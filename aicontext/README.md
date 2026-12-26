@@ -12,6 +12,7 @@
 - [Coerência e "E se…"](modules/campaign-coherence.md): o que não fecha na preparação ainda não jogada, com evidência e sugestão, e a simulação isolada de consequências (DND-143).
 - [Estruturação da campanha](modules/campaign-structure.md): proposta de história, roteiro e elenco a partir dos materiais e da ideia do mestre, origem de cada trecho, homônimos, aprovação e identificação de nomes (DND-128).
 - [Histórico da campanha](modules/campaign-history.md): reconstrução de uma campanha em andamento a partir de resumos, notas, diário e sessões, com data incerta, revisão, importação e retirada (DND-145).
+- [Final da história](modules/campaign-conclusion.md): continuar, concluir ou virar campanha, textos do final com sugestão da IA, publicação por destinatário e a Recordação no Diário (DND-173).
 - [Preparação de capítulos](modules/campaign-chapters.md): um capítulo aprofundado por vez ou em lote, revisão, sessões, impactos e aplicação só no próprio capítulo (DND-129).
 - [Preparação de sessões](modules/campaign-sessions.md): roteiro de cada sessão com começo, cenas e fim, preparo em lote, edição e reordenação, trechos refeitos ou travados, recursos da mesa e versões (DND-130).
 - [Elenco da sessão](modules/campaign-cast.md): fichas, retratos e tokens de quem o roteiro cita, grupos com PV próprio, NPCs recorrentes, custo antes e retomada (DND-135).
@@ -22,6 +23,7 @@
 - [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada e desfecho sem luta (DND-137).
 - [Recompensas e documentos](modules/campaign-rewards.md): entrega com posse única refletida na ficha, transferir e desfazer, e documentos revelados por destinatário (DND-138).
 - [Conferência da sessão](modules/campaign-ready.md): o que está pronto, falta ou mudou, e "Preparar tudo para jogar" com custo, teto, retomada e abertura explícita da mesa (DND-138).
+- [Lobby da campanha](modules/campaign-lobby.md): apresentação da aventura no convite e no lobby, sugestão de sinopse por IA, "Estou pronto" e o que o mestre vê do grupo. **Leia ao criar um caminho que tire uma ficha da mesa ou encerre uma partida** (DND-171).
 - [Biblioteca de aventuras](modules/campaign-adventures.md): preparação guardada para começar outras campanhas ou levar trechos a uma existente, o que vai e o que nunca vai, cópia com retomada e ajuste para o segundo grupo. **Leia ao criar coleção `campaign_*` ou entrada de jogo** (DND-146).
 - [Atlas da campanha](modules/campaign-atlas.md): mapas do mundo ao interior de uma construção ligados aos locais do diário, rotas percorridas e planejadas, e o que cada jogador recebe (DND-140).
 - [Rede de relacionamentos](modules/campaign-network.md): vínculos entre os registros do diário, com natureza, contexto, história por sessão e o que cada jogador recebe (DND-139).

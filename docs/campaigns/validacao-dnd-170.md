@@ -48,7 +48,7 @@ Caminhos a partir de `tests/`.
 
 ## Orçamento da coleta
 
-A cota da Preparação foi de 832 para 871 séries, medida pelo teste de `backend/telemetry/budget.test.ts`.
+A cota da Preparação foi de 876 para 926 séries, já integrada às DND-171 e 173, medida pelo teste de `backend/telemetry/budget.test.ts`.
 
 ## Execução
 

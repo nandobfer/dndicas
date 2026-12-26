@@ -10,10 +10,11 @@ import { apiErrorMessage } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
 import { useActivationHeld } from "../../hooks/useActivateScene"
-import { usePlay, usePlayActions, usePlays, usePlayScript, type PlayQueueControl } from "../../hooks/useCampaignPlay"
+import { clockOffset, usePlay, usePlayActions, usePlays, usePlayScript, type PlayQueueControl } from "../../hooks/useCampaignPlay"
+import { usePlayPacing } from "../../hooks/usePlayPacing"
 import type { SetShield, ShieldState } from "../../hooks/useShieldState"
 import type { PlayDto, PlayScriptDto } from "../../play/dto"
-import { preview, queueOf, type Refused } from "../../play/queue"
+import { preview, queueOf, shownSetting, type Refused } from "../../play/queue"
 import { emptyPlay, renew } from "../../play/rules"
 import type { PlayCommand } from "../../play/types"
 import { commandText, shieldTarget } from "../../play/view"
@@ -27,6 +28,7 @@ import { PlayStatus, RefusedList, SaveStatus, ShieldPicker } from "./ShieldHeade
 import { ShieldCast } from "./ShieldCast"
 import { ShieldHandouts } from "./ShieldHandouts"
 import { ShieldLog } from "./ShieldLog"
+import { ShieldPacing } from "./ShieldPacing"
 import { ShieldProvider, type Shield } from "./shield-context"
 import { ShieldResume } from "./ShieldResume"
 import { ShieldScenes } from "./ShieldScenes"
@@ -80,6 +82,7 @@ export function ShieldWindow(props: Props) {
                             canEdit={list.data.canEdit}
                             busyElsewhere={list.data.open !== null}
                             dto={target.type === "play" ? (play.data ?? null) : null}
+                            offset={clockOffset(play)}
                             script={target.type === "play" ? play.data!.script : script.data!}
                         />
                     )}
@@ -89,17 +92,19 @@ export function ShieldWindow(props: Props) {
     )
 }
 
-function ShieldBody({ campaign, paused, view, set, queue, openScript, openScenes, canEdit, busyElsewhere, dto, script }: Props & { canEdit: boolean; busyElsewhere: boolean; dto: PlayDto | null; script: PlayScriptDto }) {
+function ShieldBody({ campaign, paused, view, set, queue, openScript, openScenes, canEdit, busyElsewhere, dto, offset, script }: Props & { canEdit: boolean; busyElsewhere: boolean; dto: PlayDto | null; offset: number; script: PlayScriptDto }) {
     const actions = usePlayActions(campaign.id)
     const id = dto?.play.id ?? null
     const own = useMemo(() => queueOf(queue.queue, id ?? ""), [queue.queue, id])
     const saved = dto?.state
-    const state = useMemo(() => (saved ? preview(saved, own) : emptyPlay()), [saved, own])
+    const state = useMemo(() => (saved ? preview(saved, own, offset) : emptyPlay()), [saved, own, offset])
+    const pacing = usePlayPacing(dto, state, offset)
     const send = (command: PlayCommand) => {
-        if (id) queue.add(id, command)
+        // O aviso dispensado é o do ajuste que está na tela: um da fila, ou o que o servidor já confirmou.
+        if (id) queue.add(id, command.type === "pace-dismiss" && saved ? { ...command, setting: shownSetting(saved, own) } : command)
     }
     const running = canEdit && dto?.play.status === "open"
-    const shield: Shield = { campaign, script, play: dto, state, running, writable: canEdit && dto !== null, paused, unsent: own.pending.length > 0, view, set, send, openScript, openScenes }
+    const shield: Shield = { campaign, script, play: dto, state, pacing, running, writable: canEdit && dto !== null, paused, unsent: own.pending.length > 0, view, set, send, openScript, openScenes }
 
     const held = useActivationHeld(campaign)
     const refused = own.refused.map((item: Refused) => {
@@ -134,6 +139,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, openScenes
             ) : (
                 <p className="text-xs text-white/60">{script.session.chapter && `${script.session.chapter} · `}Só consulta: nada é salvo até você começar a partida.</p>
             )}
+            {tab(<ShieldPacing />)}
             {running && dto.changed && view.tab !== "log" && (
                 <p className="flex flex-wrap items-center gap-2 rounded-lg border border-white/15 px-3 py-1.5 text-xs text-white/70">
                     <span className="mr-auto">O roteiro mudou depois que a partida começou.</span>

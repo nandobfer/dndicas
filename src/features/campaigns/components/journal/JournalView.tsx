@@ -1,7 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useState } from "react"
-import { CalendarClock, Image as ImageIcon, MapPinned, NotebookPen, BookOpen, ScrollText, Waypoints } from "lucide-react"
+import { CalendarClock, Flag, Image as ImageIcon, MapPinned, NotebookPen, BookOpen, ScrollText, Waypoints } from "lucide-react"
 import { ErrorState } from "@/components/feedback/ErrorState"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Skeleton } from "@/components/ui/opex/skeleton"
@@ -18,6 +18,7 @@ import { useCampaignJournalNavigation } from "./journal-navigation"
 import { JournalEntryList, KIND_ICONS, StatusFilter } from "./JournalEntryList"
 import type { JournalEntryEditorStart } from "./JournalEntryEditor"
 import { JournalMasterProvider } from "./JournalMasterProvider"
+import { JournalRecollection } from "./JournalRecollection"
 import { JournalNotes } from "./JournalNotes"
 import { JournalSearch } from "./JournalSearch"
 import { JournalSessions } from "./JournalSessions"
@@ -86,6 +87,8 @@ function JournalContent({ summary, color, start }: { summary: JournalSummaryDto;
 
     const tabs: IntegrationTabDef<CampaignJournalTab>[] = [
         { id: "capitulos", label: "Capítulos", icon: KIND_ICONS.chapter, badge: counts.chapter },
+        // Quem não tem nada do final para ler não fica sabendo que ele existe.
+        ...(summary.recollection || tab === "recordacao" ? [{ id: "recordacao" as const, label: "Recordação", icon: Flag }] : []),
         { id: "sessoes", label: "Sessões", icon: ScrollText },
         { id: "cronologia", label: "Cronologia", icon: CalendarClock },
         { id: "galeria", label: "Galeria", icon: ImageIcon, badge: counts.images },
@@ -146,6 +149,7 @@ function JournalContent({ summary, color, start }: { summary: JournalSummaryDto;
                             <JournalNetwork campaignId={campaignId} members={summary.members ?? []} />
                         </Suspense>
                     )}
+                    {tab === "recordacao" && <JournalRecollection campaignId={campaignId} name={summary.name} color={color} />}
                     {tab === "sessoes" && <JournalSessions campaignId={campaignId} editable={summary.status === "active"} />}
                     {tab === "cronologia" && <JournalChronology campaignId={campaignId} color={color} />}
                     {tab === "galeria" && <JournalGallery campaignId={campaignId} color={color} />}

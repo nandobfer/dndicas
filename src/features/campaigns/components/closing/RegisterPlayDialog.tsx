@@ -62,7 +62,7 @@ export function RegisterPlayDialog({ campaignId, from, onClose }: { campaignId: 
         <GuardedModal title="Registrar sessão" description="Para uma sessão jogada sem o Escudo ou sem gravação. Só você vê." dirty={!done && JSON.stringify(form) !== JSON.stringify(initial(from))} busy={actions.isPending} onClose={onClose}>
             {(close) =>
                 done ? (
-                    <ReviewStep campaignId={campaignId} dto={done} onClose={onClose} />
+                    <ReviewStep campaignId={campaignId} dto={done} ended onClose={onClose} />
                 ) : (
                     <form
                         className="space-y-4 text-sm"

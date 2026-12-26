@@ -8,7 +8,7 @@ import type { PlayWhen } from "../play/when"
 export type PlayVersion = { version: number | null; at: number; summary: string; plan?: number | null }
 
 /** Sessões jogadas, conduzidas pelo Escudo do Mestre (DND-131), registradas depois (DND-132) ou reconstruídas do histórico (DND-145). Só do mestre. Uma aberta por campanha. */
-export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues"> & {
+export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues" | "pace"> & {
     _id: string
     campaignId: string
     /** Sessão do plano; `null`: o que se jogou não estava planejado. */

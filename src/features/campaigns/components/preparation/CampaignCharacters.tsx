@@ -1,5 +1,5 @@
 "use client"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { randomId } from "@/lib/random-id"
 import { GlassButton } from "@/components/ui/glass-button"
 import { GlassModal, GlassModalContent, GlassModalTitle, GlassModalDescription } from "@/components/ui/glass-modal"
@@ -16,6 +16,7 @@ import { characterOptionsOf } from "../../character-options"
 import { usePreparation } from "../../hooks/usePreparation"
 import { usePregenClaim } from "../../hooks/usePregens"
 import type { Campaign } from "../../types"
+import type { CharacterRequest } from "../lobby/character-request"
 import { CampaignSheetEditor } from "./CampaignSheetEditor"
 import { ImageSourcePicker } from "../media/ImageSourcePicker"
 import { ChevronDown, UserPlus, Users } from "lucide-react"
@@ -30,7 +31,7 @@ import { PregenPicker } from "./pregens/PregenPicker"
 
 export type Card = CharacterSheet & { revision: number; memberId: string; /** Veio do banco de personagens preparados. */ pregenId?: string | null }
 
-export function CampaignCharacters({ campaign, paused, active = true }: { campaign: Campaign; paused?: boolean; active?: boolean }) {
+export function CampaignCharacters({ campaign, paused, active = true, request }: { campaign: Campaign; paused?: boolean; active?: boolean; request?: CharacterRequest }) {
     const { query, rows, save, pending } = usePreparation<Card>(campaign, "characters", paused, { active })
     const central = usePreparationNavigation() !== null
     const [modal, setModal] = useState<"create" | "pick">(),
@@ -57,6 +58,22 @@ export function CampaignCharacters({ campaign, paused, active = true }: { campai
     const addable = editable && (can.create || can.link)
     // Sem personagem, o que o mestre preparou vem primeiro. As chaves mantêm as duas partes montadas quando a ordem muda.
     const pregensFirst = !owner && status !== "loading" && !mine.length
+    const [asked, answer] = useState<CharacterRequest>()
+    if (request && request !== asked) {
+        answer(request)
+        if (request.action === "open") setOpen(request.sheet)
+        else if (request.action !== "pregens" && editable && (request.action === "create" ? can.create : can.link)) {
+            setOperation(request.operation)
+            setModal(request.action)
+        }
+    }
+    const root = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (request?.action !== "pregens") return
+        const list = root.current?.querySelector<HTMLElement>("[data-pregens]") ?? root.current
+        list?.focus({ preventScroll: true })
+        list?.scrollIntoView({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+    }, [request])
     const members = Array.from(new Set(rows.map((s) => s.memberId)))
     const add = (label = "Adicionar personagem") => (
         <GlassDropdownMenu>
@@ -210,7 +227,7 @@ export function CampaignCharacters({ campaign, paused, active = true }: { campai
         />
     )
     return (
-        <div className="space-y-6 pt-4">
+        <div ref={root} tabIndex={-1} className="scroll-mt-24 space-y-6 pt-4 outline-none">
             {pregensFirst ? [pregens, linked] : [linked, pregens]}
             {modal === "create" && (
                 <AssistedSheetCreationModal

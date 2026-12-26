@@ -118,6 +118,11 @@ export async function register() {
             .then(({ recoverCoherence }) => recoverCoherence())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a leitura de coerência"))
 
+        // DND-173: sugestões do final da história que o reinício interrompeu.
+        void import("@/features/campaigns/server/conclusion/recovery")
+            .then(({ recoverConclusions }) => recoverConclusions())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar as sugestões do final da história"))
+
         // DND-134: rodadas de ajustes da preparação que o reinício interrompeu.
         void import("@/features/campaigns/server/reconcile/recovery")
             .then(({ recoverReconcile }) => recoverReconcile())

@@ -68,7 +68,7 @@ export function PregenBank({
         void guard((confirmed) => save({ suffix: `/${p._id}/available`, method: "PATCH", body: { available }, revision: p.revision, confirmed })).catch(() => undefined)
     const holder = (p: Pregen) => campaign.members.find((m) => m.id === p.claimedBy)?.name ?? "um participante"
     return (
-        <section aria-label="Banco de personagens preparados" className="space-y-3">
+        <section data-pregens tabIndex={-1} aria-label="Banco de personagens preparados" className="scroll-mt-24 space-y-3 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary/60">
             <PreparationToolbar
                 icon={UserRoundCheck}
                 title="Personagens preparados"

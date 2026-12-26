@@ -3,6 +3,7 @@ import { beforeEach, it, expect, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderWithQueryClient } from "../test-utils"
+import { emptyLobby } from "./lobby-api"
 import { CampaignsPage } from "@/features/campaigns/components/CampaignsPage"
 import { CampaignPage } from "@/features/campaigns/components/CampaignPage"
 import { InviteAcceptPage } from "@/features/campaigns/components/InviteAcceptPage"
@@ -26,24 +27,31 @@ const silence = () => ({ data: { success: true, data: { now: Date.now(), channel
 // O banco de personagens preparados tem os próprios testes: aqui fica vazio.
 // A lista também pergunta pelas cópias de preparação (DND-146): aqui não há nenhuma.
 const noDrafts = { canEdit: false, ai: { available: false, reason: null }, images: false, defaults: { count: 1, level: 1 }, batches: [], drafts: [], balance: null }
-const get = async (path: string, ...rest: unknown[]) => (path.endsWith("/sound") ? silence() : path.endsWith("/pregen-drafts") ? ok(noDrafts) : path === "/campaigns/adventures/copies" || path.endsWith("/pregens") ? { data: { success: true, data: [] } } : api.get(path, ...rest))
+const get = async (path: string, ...rest: unknown[]) => (path.endsWith("/sound") ? silence() : path.endsWith("/pregen-drafts") ? ok(noDrafts) : path === "/campaigns/adventures/copies" || path.endsWith("/pregens") ? { data: { success: true, data: [] } } : (emptyLobby(path) ?? api.get(path, ...rest)))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { ...api, get: (path: string, ...rest: unknown[]) => get(path, ...rest) } }))
 class Channel extends EventEmitter {
     bind = this.on
     unbind = this.off
 }
 const channels = new Map<string, Channel>()
+// Como no cliente real: quem pede o mesmo canal divide a assinatura, e ela só acaba quando todos soltam.
+const holders = new Map<string, number>()
 const connection = new Channel()
 let available = false
 vi.mock("@/lib/pusher/client", () => ({
     isPusherClientAvailable: () => available,
     getPusherClient: () => ({ connection }),
     acquireChannel: (name: string) => {
-        const ch = new Channel()
+        const ch = channels.get(name) ?? new Channel()
         channels.set(name, ch)
+        holders.set(name, (holders.get(name) ?? 0) + 1)
         return ch
     },
-    releaseChannel: (name: string) => channels.delete(name),
+    releaseChannel: (name: string) => {
+        const left = (holders.get(name) ?? 1) - 1
+        holders.set(name, left)
+        if (!left) channels.delete(name)
+    },
 }))
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
@@ -67,6 +75,7 @@ const confirm = async (name: string) => fireEvent.click(within(await screen.find
 beforeEach(() => {
     vi.clearAllMocks()
     channels.clear()
+    holders.clear()
     available = false
     api.get.mockImplementation(async (path: string) => ok(path.endsWith("/invite") ? { token: "abc" } : campaign))
 })
@@ -220,7 +229,7 @@ it("jogador só escolhe a própria cor e confirma a saída", async () => {
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/campanhas"))
 })
 it.each([false, true])("convite humano com participação prévia %s", async (alreadyMember) => {
-    api.get.mockResolvedValue(ok({ campaignId: "c1", ownerName: "Ana", name: "Ilha", memberCount: 2, alreadyMember }))
+    api.get.mockResolvedValue(ok({ campaignId: "c1", ownerName: "Ana", name: "Ilha", memberCount: 2, alreadyMember, presentation: null, characters: { create: true, link: true, pregens: null } }))
     api.post.mockResolvedValue(ok({ campaignId: "c1" }))
     renderWithQueryClient(<InviteAcceptPage token="abc" />)
     await screen.findByText("Ilha")

@@ -18,7 +18,8 @@ import { copyPortrait } from "./npc-create"
 import type { EntryChange } from "./journal/publication"
 import { LevelUpError } from "@/features/character-sheets/level-up/level-up-context"
 import { requirePlayable } from "./adventures/playable"
-import { campaignFailure, countCampaign, measureCampaign } from "./telemetry"
+import { campaignFailure, countCampaign, countReadinessEnded, measureCampaign } from "./telemetry"
+import { notifyReadiness } from "./realtime"
 import { characterOptionsOf, type CharacterOptions } from "../character-options"
 
 type Kind = "characters" | "npcs" | "pregens"
@@ -83,6 +84,8 @@ interface Effect {
     pregens?: "all" | "owner"
     /** O pedido devolveu a vaga de um preparado. */
     released?: boolean
+    /** A pessoa estava pronta com a ficha que saiu da mesa. */
+    unready?: boolean
     /** Personagem que saiu da mesa para este entrar (troca). */
     left?: { id: string; revision: number; pregenId?: string | null }
 }
@@ -211,6 +214,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
             throw error
         })
         if (result.effect?.released || result.effect?.left) countCampaign("pregen.release", "ok")
+        if (result.effect?.unready) countReadinessEnded("character")
         if (portraitKey && !result.effect) await cleanup(portraitKey)
         if (portrait && !write) {
             if (!result.key) throw missing()
@@ -267,6 +271,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                     if (left) await notifyLink(id, kind, left.id)
                 }
                 await notifySheet(id, result.ownerId, effect.event ?? kind, effect.members)
+                if (effect.unready) await notifyReadiness(id)
             } catch (err) {
                 logger.warn({ err, campaignId: id }, "Falha ao notificar alterações no lobby")
             }

@@ -13,6 +13,7 @@ import { characterOptionsOf, type CharacterOptions } from "../character-options"
 import type { PregenRole } from "../pregens/constants"
 import type { Campaign } from "../types"
 import { campaignJournalKey } from "./useCampaignJournal"
+import { campaignReadinessKey } from "./useCampaignReadiness"
 import { useRefreshOnShow } from "./useRefreshOnShow"
 
 export type Pregen = CharacterSheet & {
@@ -141,6 +142,7 @@ export function usePregenClaim(campaign: Campaign) {
         // A resposta só chega à tela com as listas em dia: no conflito, a pessoa já vê quem continua livre.
         onSettled: () => {
             void client.invalidateQueries({ queryKey: campaignJournalKey(userId, campaign.id) })
+            void client.invalidateQueries({ queryKey: campaignReadinessKey(userId, campaign.id) })
             return Promise.all([
                 client.invalidateQueries({ queryKey: campaignPregensKey(userId, campaign.id) }),
                 client.invalidateQueries({ queryKey: ["campaigns", userId, campaign.id, "characters"] }),

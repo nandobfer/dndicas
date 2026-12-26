@@ -15,6 +15,7 @@ export function CampaignInviteLayout<T extends { name: string; ownerName: string
     colorOf,
     badges,
     description,
+    details,
     closed,
     notice,
     openLabel = "Abrir campanha",
@@ -25,6 +26,8 @@ export function CampaignInviteLayout<T extends { name: string; ownerName: string
     colorOf: (invite: T) => string
     badges: (invite: T) => ReactNode
     description: (invite: T) => ReactNode
+    /** O que ajuda a decidir antes de entrar. */
+    details?: (invite: T) => ReactNode
     closed?: (invite: T) => string | null
     notice?: (invite: T) => ReactNode
     openLabel?: string
@@ -65,6 +68,7 @@ export function CampaignInviteLayout<T extends { name: string; ownerName: string
                 </span>
             </div>
             <p className="text-sm text-white/70">{description(invite)}</p>
+            {details?.(invite)}
             {invite.alreadyMember ? (
                 <Button onClick={open}>{openLabel}</Button>
             ) : closed?.(invite) ? (

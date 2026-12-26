@@ -32,6 +32,8 @@ export const COPY_RULES = {
     campaign_pregens: "never",
     campaign_pregen_batches: "never",
     campaign_pregen_drafts: "never",
+    // Apresentação do lobby (DND-171): foi escrita para aquele grupo
+    campaign_presentations: "reset",
     campaign_hp_previews: "never",
     campaign_scene_descriptions: "copy",
     campaign_scene_preps: "copy",
@@ -88,6 +90,8 @@ export const COPY_RULES = {
     campaign_chapter_preps: "reset",
     campaign_chapter_parts: "reset",
     campaign_histories: "never",
+    campaign_conclusions: "never",
+    campaign_conclusion_items: "never",
     campaign_history_items: "never",
     campaign_ready_marks: "reset",
     campaign_ready_runs: "reset",

@@ -5,6 +5,7 @@ import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
 import { SCENE_MARK_LABELS, SCENE_MARKS, type SceneMark } from "../../play/constants"
+import { rowText } from "../../play/pacing"
 import { markScene, nextScene } from "../../play/rules"
 import { blocksIn, sessionEnds } from "../../session-prep/view"
 import { shortDate } from "../preparation/materials/materials-ui"
@@ -20,7 +21,10 @@ const TONES: Record<SceneMark, string> = { done: "#34D399", postponed: "#FBBF24"
 const MARK_ACTIONS: Record<SceneMark, string> = { done: "Concluir", postponed: "Adiar", skipped: "Pular" }
 
 function SceneChips({ id }: { id: string }) {
-    const { state, script } = useShield()
+    const { state, script, pacing } = useShield()
+    const settings = state.pace?.settings
+    const row = settings?.on ? pacing?.rows.find((item) => item.id === id) : undefined
+    const time = row && rowText(row)
     const mark = state.scenes[id]?.mark
     const before = script.before[id]
     return (
@@ -32,6 +36,8 @@ function SceneChips({ id }: { id: string }) {
                     {SCENE_MARK_LABELS[before.mark]} antes, em {shortDate(new Date(before.at).toISOString())}
                 </span>
             )}
+            {row && settings?.climax === id && <span className="rounded-full border border-primary/60 px-2 py-0.5 text-[11px] font-semibold text-white">Clímax</span>}
+            {time && <span className="text-[11px] tabular-nums text-white/60">{time}</span>}
         </>
     )
 }

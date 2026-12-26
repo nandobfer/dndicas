@@ -3,6 +3,7 @@ import { expect, it, vi, afterEach } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import Layout from "@/app/(dashboard)/campanhas/[id]/layout"
 import { renderWithQueryClient } from "../test-utils"
+import { emptyLobby } from "./lobby-api"
 import { CampaignPage } from "@/features/campaigns/components/CampaignPage"
 import { EventEmitter } from "node:events"
 import { RecordingPanel } from "@/features/campaigns/components/recordings/RecordingPanel"
@@ -180,7 +181,7 @@ it("reabre o transporte da mesa, reconcilia a revisão e mantém a mesma faixa n
         return <RecordingPanel compact />
     }
     let revision = 3
-    current.mockImplementation(async () => ({
+    current.mockImplementation(async (path: string) => emptyLobby(path)?.data ?? ({
         data: { id: "rec", revision, status: "recording", elapsed: revision * 10000, now: Date.now() },
     }))
     const v = renderWithQueryClient(

@@ -2,6 +2,8 @@
 
 Uma campanha pode ser uma [aventura](campaign-adventures.md) (`kind: "adventure"`, DND-146): só preparação, que não é jogada. Toda entrada de jogo chama `requirePlayable`, e toda coleção `campaign_*` nova precisa de uma decisão em `adventures/registry.ts`.
 
+O convite e o lobby mostram a [apresentação da aventura e a prontidão do grupo](campaign-lobby.md) (DND-171).
+
 O lobby e a mesa abrem o [diário da campanha](campaign-journal.md) numa janela de vidro (página própria em `/campanhas/[id]/diario`).
 
 O lobby e a mesa compartilham as [sessões gravadas](campaign-recordings.md). Uma sessão aberta ou em finalização impede arquivar a campanha. Depois da transcrição, a [análise da sessão](campaign-session-analysis.md) fica pronta para o mestre revisar e publicar.
@@ -114,6 +116,7 @@ outra coisa, o modelo privado da biblioteca, que não tem formato (`ADVENTURE_FO
 - Regras puras em `format/`; campos em `components/FormatFields.tsx`, usados ao criar, ao editar e na cópia da biblioteca. A duração usa o
   `DurationField` da preparação: um valor pela metade bloqueia o envio, em vez de salvar o anterior.
 - Confirmar "Outra" leva o foco ao campo (`use-other-focus.ts`, `onConfirm` do `OptionTabs`); as setas ficam no seletor.
+- "Virar campanha", no [final da história](campaign-conclusion.md) (DND-173), troca o formato pela mesma regra (`setPlanning`) e não conta em `format.save`.
 - Telemetria: `format.save` e `dndicas_campaign_format_saves_total` ([telemetria](telemetry.md)). Reenviar o que já está salvo não conta.
 
 ## Dados e concorrência
@@ -135,7 +138,8 @@ outra coisa, o modelo privado da biblioteca, que não tem formato (`ADVENTURE_FO
 | `[id]/archive` | POST arquivar |
 | `[id]/cover` | GET imagem privada sem cache, POST multipart `file` PNG/JPEG/WebP até 5 MB, DELETE remover |
 | `[id]/invite` | GET token vigente ou nulo, POST gerar/renovar imediatamente (somente mestre) |
-| `invites/[token]` | GET resumo mínimo, POST aceitar com nova validação |
+| `[id]/presentation`, `[id]/readiness`, `[id]/members/me/ready` | [Apresentação e prontidão](campaign-lobby.md) |
+| `invites/[token]` | GET resumo mínimo, com a apresentação publicada e os caminhos para ter um personagem, POST aceitar com nova validação |
 | `[id]/members/me/color` | PATCH `{primaryColor}` |
 | `[id]/leave` | POST sair |
 | `[id]/members/[memberId]` | DELETE remover jogador |
