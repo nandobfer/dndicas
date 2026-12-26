@@ -84,7 +84,7 @@ async function scriptDto(master: Master, content: PlanContent, head: PlayScriptD
             return { id, title, summary, involved, resources: resourcesOf({ id, title, sceneId, imageId }, blocks, stock), sceneId: exists ? sceneId : null, imageId: alive(imageId, stock.images), link: exists ? "linked" : sceneId ? "lost" : "none" }
         }),
         blocks: blocks.map(blockDto),
-        route: route ? { key: route.key, target: targetOf(route, minutes), scenes: routeIn(script)! } : null,
+        route: route ? { key: route.key, target: targetOf(route, minutes), scenes: routeIn(script)!, ...(route.adapted ? { adapted: true as const } : {}) } : null,
         before: Object.fromEntries(past.flatMap((row) => Object.entries(row.scenes).flatMap(([id, { mark, at }]) => (mark ? [[id, { mark, at }]] : [])))),
         previous,
     }

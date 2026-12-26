@@ -16,6 +16,7 @@ tela em `journal/knowledge.ts`.
 | `shown`: confirmada, rumor ou crença de alguém (`believerId`) | quem recebeu |
 | `grants`: para quem, como descobriu, em qual sessão e por quem | cada um lê só a própria entrega |
 | `truth`, `npcs` (sabe, acredita, suspeita, nega) e `history` (50 mudanças) | só o mestre |
+| `clue`: a pista do roteiro de onde veio, quando contada pelo [Escudo](campaign-shield.md#adaptar-o-restante-dnd-178) | só o mestre; nem ele a recebe na tela |
 
 O destinatário é o vínculo do jogador (`memberId`) ou `"party"`, que vale para o grupo de hoje e para quem entrar depois. Limites em
 `KNOWLEDGE_LIMITS`: 100 informações por entrada.

@@ -31,8 +31,8 @@ export interface RouteCheckInput {
 
 const quoted = (text: string) => `“${text || "Sem nome"}”`
 
-/** Itens que ficam no caminho mas dependem de algo que saiu. Só conta o que se cumpria no Planejado. */
-function broken(content: Pick<PlanContent, "nodes">, gone: ReadonlySet<string>, before: ReadonlySet<string>) {
+/** Itens que ficam no caminho mas dependem de algo que saiu. Só conta o que se cumpria em `before`. */
+export function broken(content: Pick<PlanContent, "nodes">, gone: ReadonlySet<string>, before: ReadonlySet<string>) {
     if (!gone.size) return []
     const tree = planTree(content)
     const inside = new Set([...gone].flatMap((id) => tree.subtreeOf(id).map((node) => node.id)))
@@ -55,8 +55,10 @@ function broken(content: Pick<PlanContent, "nodes">, gone: ReadonlySet<string>, 
  */
 export function checkRoute({ script, content, minutes, oneShot, others, pending }: RouteCheckInput, route: Route): RouteIssue[] {
     const issues: RouteIssue[] = []
+    // O Planejado adaptado durante a partida também tira cenas (DND-178).
+    const own = route.key !== "planned" || !!route.adapted
     const add = (kind: RouteIssue["kind"], id: string, text: string, { block = false, sceneId = null, clueId = null }: { block?: boolean; sceneId?: string | null; clueId?: string | null } = {}) =>
-        issues.push({ key: `${kind}:${id}`, kind, level: block && route.key !== "planned" ? "block" : "warn", text, sceneId, clueId })
+        issues.push({ key: `${kind}:${id}`, kind, level: block && own ? "block" : "warn", text, sceneId, clueId })
     const baseline = { ...PLANNED, added: route.added }
     const scenes = routeScenes(script, route)
     const kept = scenes.filter((scene) => !scene.out)
@@ -80,9 +82,9 @@ export function checkRoute({ script, content, minutes, oneShot, others, pending 
         else if (cited) add("elsewhere", id, `${quoted(clue.title)} sai desta sessão, e ${quoted(cited.title)} conta com ela.`, at)
     }
 
-    const own = new Set(script.scenes.map((scene) => scene.id))
+    const here = new Set(script.scenes.map((scene) => scene.id))
     for (const { node, need } of broken(content, skippedIn(script, route), skippedIn(script, baseline)))
-        add("depends", node.id, `${quoted(node.title)} depende de ${quoted(need?.title ?? "algo que saiu")}, que não acontece neste caminho.`, { block: true, sceneId: own.has(node.id) ? node.id : need && own.has(need.id) ? need.id : null })
+        add("depends", node.id, `${quoted(node.title)} depende de ${quoted(need?.title ?? "algo que saiu")}, que não acontece neste caminho.`, { block: true, sceneId: here.has(node.id) ? node.id : need && here.has(need.id) ? need.id : null })
 
     for (const scene of scenes) {
         const at = { sceneId: scene.id }
@@ -101,7 +103,7 @@ export function checkRoute({ script, content, minutes, oneShot, others, pending 
 
     const timing = routeTiming(script, route, { minutes }, oneShot)
     const warning = timingWarning(timing)
-    if (warning) add("time", "", timing.fit === "over" && route.key !== "planned" ? `As cenas obrigatórias somam ${timeText(timing.required)}, e este caminho deveria durar ${timeText(timing.target!)}.` : warning)
+    if (warning) add("time", "", timing.fit === "over" && own ? `As cenas obrigatórias somam ${timeText(timing.required)}, e este caminho deveria durar ${timeText(timing.target!)}.` : warning)
     return issues.sort((a, b) => Number(b.level === "block") - Number(a.level === "block"))
 }
 export const isBlocked = (issues: readonly RouteIssue[]) => issues.some((issue) => issue.level === "block")

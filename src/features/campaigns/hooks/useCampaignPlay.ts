@@ -52,12 +52,12 @@ function requestOf(command: PlayCommand): { method: string; path: string; data?:
         case "pace-set":
             return { method: "POST", path: "/pace/settings", data: command.settings, revision: command.revision }
         case "pace-dismiss":
-            return { method: "POST", path: "/pace/dismiss", data: { key: command.key } }
+            return { method: "POST", path: "/pace/dismiss", data: { key: command.key, ...(command.offered && { offered: command.offered }) } }
     }
 }
 
 /** Sem resposta, sessão vencida ou servidor indisponível: vale tentar de novo. O resto é uma recusa. */
-function temporary(error: unknown) {
+export function temporary(error: unknown) {
     const status = isAxiosError(error) ? (error.response?.status ?? 0) : 0
     return status === 0 || status === 401 || status === 408 || status === 429 || status >= 500
 }

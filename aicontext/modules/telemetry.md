@@ -36,12 +36,12 @@ nem outra instância: a chave do SDK é uma só por processo.
 
 ## Limites
 
-- **1.556 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
+- **1.605 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
   `telemetry_series_limited_total`. Até a DND-147 eram 500, o padrão do SDK.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
 - Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Declare só os resultados que a medição pode dar. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 531 séries, com as do próprio SDK; Preparação, 1.051. A DND-165 passou 16 da Preparação para Campanhas, a DND-167, 12, e a DND-172, 5.
+- Cotas: Campanhas, 536 séries, com as do próprio SDK; Preparação, 1.051. A DND-165 passou 16 da Preparação para Campanhas, a DND-167, 12, e a DND-172, 5.
   A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
   A DND-173 tirou de `campaigns.table.command` e `campaigns.table.render` os resultados que nunca saem, e o espaço foi para as séries do final da
   história, com 16 devolvidas à Preparação. Junto com a DND-172 faltaram 3, e o limite subiu de 1.329 para 1.332.
@@ -51,6 +51,8 @@ nem outra instância: a chave do SDK é uma só por processo.
   A DND-169 (encaixe da one-shot no tempo) acrescentou 10 séries na Preparação, e o limite subiu para 1.477.
   A DND-176 (improvisar no tempo) pediu 13 em Campanhas, e o limite subiu para 1.490.
   A DND-175 (caminhos de duração) pediu 66 na Preparação, e o limite subiu para 1.556, com 4.330 das 4.500 amostras no teste.
+  A DND-174 (preparar a one-shot) pediu 26 na Preparação, e o limite subiu para 1.582.
+  A DND-178 (adaptar o restante) pediu 23 em Campanhas, e o limite subiu para 1.605, com 4.428 das 4.500 amostras no teste.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
@@ -115,6 +117,7 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `story.close` | Decidir o rumo da história | Continuar, concluir ou virar campanha. Encerrar uma partida não conta. Sem `campaigns.play`, em simulação ou quem não é o mestre = `denied`; repetir o pedido não conta | `conclusion/commands.ts` | DND-173 |
 | `story.publish` | Publicar o final da história | Um pedido, com quantos textos levar. As recusas de acesso contam como em `story.close`. Cada entrada criada também conta em `journal.publish` | `conclusion/publish.ts` | DND-173 |
 | `pacing.use` | Acompanhar o ritmo da partida | Uma vez, ao encerrar uma partida com o ritmo ligado. Só `ok` | `plays/commands.ts` | DND-172 |
+| `pacing.adapt` | Adaptar o restante da partida | Mudança aplicada ou desfeita no caminho da partida. Sugestão vencida = `conflict`; regra que impede = `refused`. Repetir o mesmo pedido não conta. Abrir o painel também não | `plays/adapt.ts` | DND-178 |
 | `pacing.improvise` | Improvisar no tempo com o Agente Opex | Do envio até guardar as opções. Agente indisponível ou resposta sem opções = `refused`; falha = `error`; interrompido ou cancelado na confirmação = `cancelled`. Cada resultado conta uma vez por pedido, mesmo com novas tentativas, e só se o banco confirmar que é o primeiro; as tentativas aparecem no consumo de IA. Com confirmação, conta na decisão, desde o envio. Reaproveitar o rascunho não conta. Incorporar conta em `improvise.incorporate` | `improvisation/time-tool.ts`, `opex-agent/server/time-outcome.ts` | DND-176 |
 
 `CAMPAIGN_UNTIMED` lista as operações sem tempo: pôr na fila e acompanhar o ritmo não têm espera a medir, e o fim das etapas passa do que cabe no
@@ -138,6 +141,7 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | `dndicas_campaign_pacing_difference_minutes{direction}` | Minutos entre o término combinado e o real, ao encerrar a partida. `early`: acabou antes. `late`: passou. Sem término combinado, não conta |
 | `dndicas_campaign_pacing_recoveries_total{outcome}` | Troca de cena, pausa ou ajuste que esperou 5 s ou mais pela conexão. `saved`: valeu. `refused`: recusado, e o mestre decide |
 | `dndicas_campaign_pacing_proposals_total{outcome}` | Destino das opções de tempo. `incorporated`: usada. `discarded`: descartada pelo mestre; as que saem junto com a escolhida não contam. `stale`: tentou usar um rascunho vencido, uma vez por revisão, se o banco confirmar |
+| `dndicas_campaign_pacing_adaptations_total{decision,change}` | Decisões sobre adaptar o restante, uma vez por tipo de mudança em cada decisão. `applied`: aplicada. `ignored`: o mestre ignorou a sugestão, com os tipos à vista quando ele decidiu, enviados com a dispensa (ela pode esperar a conexão). `undone`: desfeita, só o que voltou. `change`: `condense`, `skip`, `restore`, `expand`, `extra` `clue` (pista levada a outra cena) ou, só em `ignored`, `none` (ignorou sem ajustes à vista, como pela faixa). Dispensa sem essa informação não conta. Repetir o pedido não conta. Fechar o painel sem decidir não é ignorar. Recusa e falha ficam em `pacing.adapt` |
 | `dndicas_campaign_encounter_difference_minutes{direction}` | Minutos entre a duração real da luta, sem as pausas, e o meio da faixa estimada no início. `shorter`: acabou antes. `longer`: passou. Sai uma vez por luta, quando o combate termina de verdade: registrar o desfecho com a luta aberta não conta. Também não conta sem estimativa, em outra partida ou com dois encontros na mesma luta (`encounters/measure.ts`) |
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
 | `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |

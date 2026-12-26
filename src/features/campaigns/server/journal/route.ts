@@ -6,7 +6,7 @@ import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
 import { journalBlockSchema, journalEntryInputSchema, journalHappenedSchema, journalNoteInputSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
-import { knowledgePreviewSchema, knowledgeRevokeSchema, knowledgeWriteSchema } from "../../journal/knowledge"
+import { knowledgeCreateSchema, knowledgePreviewSchema, knowledgeRevokeSchema, knowledgeWriteSchema } from "../../journal/knowledge"
 import { missing } from "../access"
 import { changeBlock } from "./blocks"
 import { chronology } from "./chronology"
@@ -120,8 +120,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
             if (third === "knowledge") {
                 if (!fourth && method === "GET") return reply(await entryKnowledge(viewer, second))
                 if (!fourth && method === "POST") {
-                    const { knowledge, release } = knowledgeWriteSchema.parse(await body())
-                    return reply(await createKnowledge(campaignId, account.id, second, operation(), knowledge, release), 201)
+                    const { knowledge, release, clue } = knowledgeCreateSchema.parse(await body())
+                    return reply(await createKnowledge(campaignId, account.id, second, operation(), knowledge, release, clue), 201)
                 }
                 if (fourth === "preview" && !fifth && method === "POST") {
                     const { knowledge, memberId } = knowledgePreviewSchema.parse(await body())

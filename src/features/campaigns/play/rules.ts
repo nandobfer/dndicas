@@ -1,6 +1,6 @@
 import type { PrepBlock } from "../session-prep/types"
 import type { SceneMark } from "./constants"
-import { isAlertKey, rebased, tracked } from "./pacing"
+import { isAlertKey, isIgnoredKey, rebased, tracked } from "./pacing"
 import type { PlayCommand, PlayState } from "./types"
 
 /** Regras da partida (DND-131), as mesmas no servidor e na tela: o que está na fila aparece como vai ficar. Módulo puro. */
@@ -75,7 +75,7 @@ function applied(state: PlayState, command: PlayCommand, at: number): PlayState 
         case "pace-set":
             return state.pace ? { ...state, pace: { ...state.pace, settings: command.settings, settingsRevision: state.pace.settingsRevision + 1, dismissed: [] } } : state
         case "pace-dismiss":
-            return state.pace && isAlertKey(command.key, state.pace) && !state.pace.dismissed.includes(command.key) ? { ...state, pace: { ...state.pace, dismissed: [...state.pace.dismissed, command.key] } } : state
+            return state.pace && (isAlertKey(command.key, state.pace) || isIgnoredKey(command.key, state)) && !state.pace.dismissed.includes(command.key) ? { ...state, pace: { ...state.pace, dismissed: [...state.pace.dismissed, command.key] } } : state
     }
 }
 

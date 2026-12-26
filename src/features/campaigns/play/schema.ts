@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { objectId } from "../scenes/schema"
+import { ADAPT_TYPES } from "./adapt"
 import { NOTE_KINDS, PLAY_LIMITS as L, SCENE_MARKS } from "./constants"
 import { PACE_LIMITS as P } from "./pacing"
 
@@ -29,6 +30,7 @@ export const paceSettingsSchema = z.strictObject({
     reserves: z.record(z.uuid(), minutes(P.reserve)),
     epilogue: minutes(P.epilogue),
 })
-export const paceDismissSchema = z.strictObject({ key: z.string().max(40) })
+/** `offered`: os tipos de ajuste que a tela mostrava. Só para a medição. */
+export const paceDismissSchema = z.strictObject({ key: z.string().max(40), offered: z.array(z.enum(ADAPT_TYPES)).max(ADAPT_TYPES.length).optional() })
 /** Há quanto tempo o comando foi dado, em ms. Sem ela, ou sem sentido, vale a hora em que chegou. */
 export const operationAgeSchema = z.coerce.number().min(0).catch(0)
