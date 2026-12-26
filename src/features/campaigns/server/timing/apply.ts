@@ -7,6 +7,7 @@ import { emptyBlock } from "../../session-prep/types"
 import { suggestionsIn } from "../../timing/compare"
 import type { TimingApplyInput } from "../../timing/schema"
 import type { TimingAppliedDto } from "../../timing/types"
+import { holdPlan } from "../cast/distribution/hold"
 import { ownerTransaction } from "../journal/entries"
 import { requireWritable, type Master } from "../materials/access"
 import { countSuggestions } from "../preparation-telemetry"
@@ -63,6 +64,8 @@ export async function applyTiming(master: Master, operation: string, input: Timi
             }
             await storePrepBlocks(campaignId, before, editing.blocks, session)
         }
+        // Remover ou mover uma cena pela Linha do Tempo grava só o plano: sem escrever nele aqui, a transação não veria que ele mudou.
+        await holdPlan(campaignId, session)
         await timingRevisions().insertOne({ _id, campaignId, ownerId: viewer.ownerId, scenes, at: Date.now() }, { session })
         return { scenes, fresh: { bySession, suggested } }
     }).catch(async (error: { code?: number }) => {

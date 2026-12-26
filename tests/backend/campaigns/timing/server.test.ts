@@ -12,6 +12,7 @@ import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaig
 import { timingRevisions } from "@/features/campaigns/models/timing"
 import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { editPlan } from "@/features/campaigns/server/plan/plan"
 import { addBlock } from "@/features/campaigns/server/session-prep/edit"
 import { measureRevised } from "@/features/campaigns/server/timing/outcome"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
@@ -321,6 +322,34 @@ describe("aplicar", () => {
         expect(await sessionBlocks().countDocuments({ campaignId: library, sceneId: portão!.id, "content.kind": "encounter" })).toBe(1)
         expect(await paceIn(library)).toEqual(before)
         // Só a cópia que a edição da outra aba guardou.
+        expect(await sessionVersions().countDocuments({ campaignId: library })).toBe(kept)
+        expect(await timingRevisions().countDocuments()).toBe(0)
+        expect(preparation("suggestions_total", "timing")).toEqual({})
+    })
+
+    it("a cena removida pela Linha do Tempo durante a aplicação, num roteiro já editado, não recebe duração", async () => {
+        const { library } = await threeGroups()
+        const [portão] = await wanted(library)
+        const session = await idIn(library, "Descida")
+        // Já editado, o roteiro não grava o plano por conta própria.
+        await addBlock({ campaignId: library, userId: U.gm, status: "active", kind: "adventure" }, session, { id: crypto.randomUUID(), sceneId: null, index: null, content: { ...emptyBlock("notes"), text: "Lembrete" } } as never)
+        expect((await sessionPreps().findOne({ _id: session }))!.editedAt).toBeTruthy()
+        const before = await paceIn(library)
+        const kept = await sessionVersions().countDocuments({ campaignId: library })
+        const preps = sessionPreps()
+        const find = preps.findOne.bind(preps)
+        const looking = vi.spyOn(preps, "findOne").mockImplementationOnce((async (...args: Parameters<typeof find>) => {
+            vi.setSystemTime(Date.now() + MIN)
+            await editPlan(library, U.gm, (await CampaignPlans.findOne({ campaignId: library }).lean())!.revision, op(), [{ type: "remove", id: portão!.id }])
+            return find(...args)
+        }) as never)
+        try {
+            await apply(library, { scenes: [portão] }, 404)
+        } finally {
+            looking.mockRestore()
+        }
+        expect((await CampaignPlans.findOne({ campaignId: library }).lean())!.nodes.map((node) => node.id)).not.toContain(portão!.id)
+        expect(await paceIn(library)).toEqual(before)
         expect(await sessionVersions().countDocuments({ campaignId: library })).toBe(kept)
         expect(await timingRevisions().countDocuments()).toBe(0)
         expect(preparation("suggestions_total", "timing")).toEqual({})

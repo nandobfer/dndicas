@@ -43,8 +43,9 @@ export interface TimingNight {
     measured: boolean
     /** O mestre encerrou a sessão como terminada; `false`, ela continuava em outra noite; `null`, ele não disse. */
     finished: boolean | null
-    /** Cenas que o roteiro ainda tinha por jogar no começo da noite, e quantas delas foram jogadas. */
-    scenes: number
+    /** Cenas que o roteiro ainda tinha por jogar no começo da noite. Nulo: o roteiro mudou, e não há um total só. */
+    scenes: number | null
+    /** Quantas delas foram jogadas; se o roteiro mudou, todas as jogadas na noite, inclusive as que saíram dele. */
     reached: number
     /** O roteiro mudou enquanto se jogava, sem um previsto só com que comparar a noite. */
     changed: boolean

@@ -142,14 +142,20 @@ describe("cada noite", () => {
         })
 
         it("com a cena em jogo, mostra o tempo e diz que mudou, sem diferença", () => {
-            const explained = "12/03/2026: de mesa 1 h · o roteiro mudou durante a noite, sem um previsto só para comparar · 1 de 1 cena jogada · terminada"
+            const explained = "12/03/2026: de mesa 1 h · o roteiro mudou durante a noite, sem um previsto só para comparar · 1 cena jogada · terminada"
             // Outra luta, com a mesma duração prevista ou com outra; só outra duração.
             for (const next of [adopted(30), adopted(60), script({ a: 60 }, 10 * MIN)]) {
                 const { total, text } = only([[0, "a"]], 60, script({ a: 30 }), next)
                 expect(total).toMatchObject({ changed: true, planned: null, played: 60 * MIN })
                 expect(text).toBe(explained)
             }
-            expect(only([[0, "a"]], 60, script({ a: 30 }), script({ a: 30, b: 20 }, 10 * MIN)).total).toMatchObject({ changed: true, planned: null, scenes: 2, reached: 1 })
+            expect(only([[0, "a"]], 60, script({ a: 30 }), script({ a: 30, b: 20 }, 10 * MIN)).total).toMatchObject({ changed: true, planned: null, scenes: null, reached: 1 })
+        })
+
+        it("a cena jogada que saiu do roteiro continua na contagem da noite", () => {
+            const { total, text } = only([[0, "a"], [20, "b"]], 60, script({ a: 30, b: 40 }), script({ b: 40 }, 20 * MIN))
+            expect(total).toMatchObject({ changed: true, scenes: null, reached: 2, played: 60 * MIN })
+            expect(text).toBe("12/03/2026: de mesa 1 h · o roteiro mudou durante a noite, sem um previsto só para comparar · 2 cenas jogadas · terminada")
         })
 
         it("só o texto mudou: o previsto é o mesmo, e a diferença vale", () => {

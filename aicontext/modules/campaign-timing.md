@@ -31,7 +31,7 @@ one-shot e para vários capítulos. **As contas são do produto**: não há IA, 
 - Por sessão (`TimingSession.nights`, `nightTotals`): cada noite com o que faltava do previsto, o tempo de mesa, as cenas jogadas e se terminou. A
   diferença só aparece na noite terminada e com todas as cenas estimadas. O previsto é o do roteiro **com que se jogou**: o adotado antes de alguma
   cena entrar em jogo vale no lugar do da abertura. Se ele mudou no meio do jogo (cenas, durações, tipo ou encontros), `changed`: a tela mostra o
-  tempo, diz que o roteiro mudou e não calcula a diferença. Só o texto mudar não conta.
+  tempo, diz que o roteiro mudou, não calcula a diferença e conta todas as cenas jogadas na noite, sem total (`scenes: null`). Só o texto mudar não conta.
 - Revisita soma na duração e aparece à parte. Tempo sem cena em jogo e trecho antigo sem cena conhecida ficam por execução.
 - O total da aventura só usa execuções **completas**. Nas outras o texto diz "na soma de N cenas medidas".
 - Sugestão: mediana arredondada a 5 min, com 2 execuções comparáveis e diferença de ao menos 5 min e 10%. Prolongada: mais de 25% e 5 min acima do
@@ -46,7 +46,8 @@ one-shot e para vários capítulos. **As contas são do produto**: não há IA, 
 - **A sugestão é conferida de novo antes de gravar**: cada cena leva o valor que a tela mostrou (`suggested`). Se o acesso a uma execução, uma versão
   ou uma partida nova mudou essa conta, ou não sobrou sugestão, responde `TIMING_CONFLICT` e nada é gravado.
   A conta é refeita **dentro da transação que grava** (`readTiming(viewer, session)`), sobre os mesmos dados. Toda edição do roteiro grava também o
-  preparo da sessão, como `openScript`: se alguém gravar entre a conta e a escrita, a transação recomeça e confere tudo outra vez. Nela as leituras
+  preparo da sessão, como `openScript`: se alguém gravar entre a conta e a escrita, a transação recomeça e confere tudo outra vez. O plano também é
+  disputado (`holdPlan`), porque remover ou mover uma cena pela Linha do Tempo não grava o preparo. Nela as leituras
   são uma por vez (`together`); só o acesso é lido fora, para valer o de agora.
 - Pedido sem resposta fica guardado com o mesmo corpo e `X-Operation` (`TimingDraft.pending`) até o desfecho: a janela oferece repeti-lo mesmo que a
   releitura já tenha tirado a sugestão, ou depois de recarregar a página.

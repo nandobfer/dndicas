@@ -76,7 +76,7 @@ export function nightText({ at, when, measured, finished, scenes, reached, chang
         changed && "o roteiro mudou durante a noite, sem um previsto só para comparar",
         planned !== null && missing > 0 && `${count(missing, "cena", "cenas")} sem estimativa`,
         idle > 0 && `${spentText(idle)} sem cena conhecida`,
-        scenes > 0 && (measured || reached > 0) && `${reached} de ${count(scenes, "cena jogada", "cenas jogadas")}`,
+        scenes !== 0 && (measured || reached > 0) && `${scenes === null ? "" : `${reached} de `}${count(scenes ?? reached, "cena jogada", "cenas jogadas")}`,
         finished === null ? "não diz se terminou" : finished ? "terminada" : "encerrada antes do fim",
     ]
     return `${dateOf({ at, ...(when ? { when } : {}) })}: ${parts.filter(Boolean).join(" · ")}`

@@ -190,11 +190,12 @@ export function nightTotals(nights: readonly Night[]): Omit<TimingNight, "run" |
         const changed = used.some((row) => row !== script && !foreseesSame(row, script!, settled))
         const waiting = script ? waitingIn(script, settled) : []
         const timed = waiting.filter((scene) => scene.minutes !== null)
+        const isReached = (id: string) => !!time?.scenes.get(id)?.played || marks[id]?.mark === "done"
         const total = {
             measured: !!time,
             finished,
-            scenes: waiting.length,
-            reached: waiting.filter(({ id }) => time?.scenes.get(id)?.played || marks[id]?.mark === "done").length,
+            scenes: changed ? null : waiting.length,
+            reached: (changed ? [...new Set([...(time?.scenes.keys() ?? []), ...Object.keys(marks)])] : waiting.map(({ id }) => id)).filter(isReached).length,
             changed,
             planned: timed.length && !changed ? timed.reduce((sum, { id, minutes }) => sum + Math.max(0, minutes! * MINUTE - (before.get(id) ?? 0)), 0) : null,
             missing: waiting.length - timed.length,
