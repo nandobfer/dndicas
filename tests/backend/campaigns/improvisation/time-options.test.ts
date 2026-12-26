@@ -234,6 +234,25 @@ describe("depois de um desvio, um final em 30 minutos", () => {
         expect(all).toEqual(names.map((nome, at) => ({ id: `r${at + 1}`, nome, restam: at === 1 ? "0 de 1" : "1 de 1" })))
     })
 
+    it("dois nomes longos que só diferem por um caractere literal chegam ao modelo com o saldo de cada um", async () => {
+        await start()
+        const prefix = "Marca do guardião ".repeat(6)
+        // Como a ficha guarda: o campo de nome é rico, e o nome manual pode vir sem marcação.
+        const resourceCharges = [
+            { id: "gasto", name: `<p>${prefix}Selo</p>`, total: 1, used: 1 },
+            { id: "livre", name: `<p>${prefix}Selo*</p>`, total: 1, used: 0 },
+            { id: "simples", name: `${prefix}**Selo_#**`, total: 2, used: 1 },
+        ]
+        await Characters.collection.insertOne({ campaignId: world.id, createdBy: U.gm, operation: "Lia", memberId: world.a, name: "Lia", active: true, conditions: [], sheet: { name: "Lia", resourceCharges } } as never)
+        const seen = async (input: object = {}) => compactToolOutput(await run("get_campaign_play_context", input)) as Record<string, unknown>
+        const [lia] = (await seen()).grupo as { id: string }[]
+        expect((await seen({ personagem: lia!.id })).recursos).toEqual([
+            { id: "gasto", nome: `${prefix}Selo`, restam: "0 de 1" },
+            { id: "livre", nome: `${prefix}Selo*`, restam: "1 de 1" },
+            { id: "simples", nome: `${prefix}**Selo_#**`, restam: "1 de 2" },
+        ])
+    })
+
     it("num final apressado, a cena guardada sai da conta quando o plano a deixa de fora", async () => {
         await detour({})
         const cut = { passos: [{ texto: "Todos voltam à vila.", minutos: 25, epilogo: true }], estimativas: [{ cena: ALTAR, opcional: true }] }
