@@ -43,11 +43,11 @@ export function firstVisit({ track, legacy }: Pick<PlayPace, "track" | "legacy">
     return played
 }
 
-/** Os roteiros com que a cena foi de fato jogada, do primeiro ao último: os de cada trecho dela sem pausa. A partida começa no primeiro, mesmo que a hora dele venha depois. */
-function scriptsIn(scripts: readonly NightScript[], { track, legacy }: Pick<PlayPace, "track" | "legacy">, sceneId: string, until: number): NightScript[] {
+/** Os roteiros com que a cena (ou, sem ela, qualquer uma) foi de fato jogada, do primeiro ao último: os de cada trecho sem pausa. A partida começa no primeiro, mesmo que a hora dele venha depois. */
+function scriptsIn(scripts: readonly NightScript[], { track, legacy }: Pick<PlayPace, "track" | "legacy">, until: number, sceneId?: string): NightScript[] {
     const spans = track.flatMap(({ at, sceneId: current, paused }, index) => {
         const to = Math.min(track[index + 1]?.at ?? until, until)
-        return current === sceneId && !paused && to > at && !(legacy && index === 0) ? [{ from: at, to }] : []
+        return current && (!sceneId || current === sceneId) && !paused && to > at && !(legacy && index === 0) ? [{ from: at, to }] : []
     })
     return scripts.filter((script, index) => spans.some(({ from, to }) => (index === 0 || script.at < to) && (scripts[index + 1]?.at ?? Infinity) > from))
 }
@@ -81,7 +81,7 @@ export function sceneRun(nights: readonly Night[], id: string): SceneRun | null 
         known = true
         seen ??= last ?? null
         if (time?.played) {
-            const used = scriptsIn(scripts, pace!, id, endedAt).map((script) => ({ script, view: viewIn(script, id) }))
+            const used = scriptsIn(scripts, pace!, endedAt, id).map((script) => ({ script, view: viewIn(script, id) }))
             if (!run.scripts.length) {
                 run.first = firstVisit(pace!, id, endedAt)
                 run.planned = used[0]?.view?.minutes ?? null
@@ -159,27 +159,44 @@ export function isSteady({ scripts }: Pick<SceneRun, "scripts">, id: string): bo
     return version === "same" || version === "revised"
 }
 
+/** O que o roteiro previa para a noite: as cenas dele ainda por jogar. */
+const waitingIn = (script: NightScript, settled: ReadonlySet<string>) =>
+    script.scenes.flatMap((scene) => {
+        const view = settled.has(scene.id) ? null : viewIn(script, scene.id)
+        return view && !view.out ? [{ id: scene.id, scene, minutes: view.minutes, mode: view.mode }] : []
+    })
+/** Dois roteiros preveem a mesma noite: as mesmas cenas, com as mesmas durações, sem uma que tenha virado outra. */
+function foreseesSame(a: NightScript, b: NightScript, settled: ReadonlySet<string>): boolean {
+    const [before, after] = [waitingIn(a, settled), new Map(waitingIn(b, settled).map((row) => [row.id, row]))]
+    return (
+        before.length === after.size &&
+        before.every(({ id, scene, minutes, mode }) => {
+            const next = after.get(id)
+            return next && next.minutes === minutes && next.mode === mode && versionOf({ scene, blocks: a.blocks }, { scene: next.scene, blocks: b.blocks }) !== "changed"
+        })
+    )
+}
 /**
- * Cada noite de uma execução, na ordem. O previsto é o que faltava quando ela começou: a sessão que continua em outra noite não conta de
- * novo o que já tinha sido jogado, e o que mudou no meio aparece como diferença.
+ * Cada noite de uma execução, na ordem. O previsto é o do roteiro com que se jogou, e não o de quando ela abriu; se ele mudou no meio, não
+ * há um previsto só. Conta o que faltava: a sessão que continua em outra noite não repete o que já tinha sido jogado.
  */
 export function nightTotals(nights: readonly Night[]): Omit<TimingNight, "run" | "at" | "when">[] {
     const before = new Map<string, number>()
     const settled = new Set<string>()
     return nights.map(({ endedAt, finished, pace, marks, scripts }) => {
         const time = pace && timeOf(pace, endedAt)
-        const script = scripts[0]
-        const waiting = (script?.scenes ?? []).flatMap(({ id }) => {
-            const view = settled.has(id) ? null : viewIn(script!, id)
-            return view && !view.out ? [{ id, minutes: view.minutes }] : []
-        })
+        const used = pace ? scriptsIn(scripts, pace, endedAt) : scripts
+        const script = used.at(-1) ?? scripts.at(-1)
+        const changed = used.some((row) => row !== script && !foreseesSame(row, script!, settled))
+        const waiting = script ? waitingIn(script, settled) : []
         const timed = waiting.filter((scene) => scene.minutes !== null)
         const total = {
             measured: !!time,
             finished,
             scenes: waiting.length,
             reached: waiting.filter(({ id }) => time?.scenes.get(id)?.played || marks[id]?.mark === "done").length,
-            planned: timed.length ? timed.reduce((sum, { id, minutes }) => sum + Math.max(0, minutes! * MINUTE - (before.get(id) ?? 0)), 0) : null,
+            changed,
+            planned: timed.length && !changed ? timed.reduce((sum, { id, minutes }) => sum + Math.max(0, minutes! * MINUTE - (before.get(id) ?? 0)), 0) : null,
             missing: waiting.length - timed.length,
             played: [...(time?.scenes.values() ?? [])].reduce((sum, scene) => sum + scene.played, 0),
             idle: time ? time.idle + time.unknown : 0,

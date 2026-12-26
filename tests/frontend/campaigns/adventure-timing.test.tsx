@@ -91,7 +91,7 @@ describe("comparação", () => {
     })
 
     it("mostra cada noite da sessão, com a que parou antes do fim, e esconde as da execução desmarcada", async () => {
-        const night = { run: "r1", at: Date.UTC(2026, 2, 1, 12), measured: true, finished: false, scenes: 2, reached: 1, planned: 60 * MIN, missing: 0, played: 50 * MIN, idle: 0 }
+        const night = { run: "r1", at: Date.UTC(2026, 2, 1, 12), measured: true, finished: false, scenes: 2, reached: 1, changed: false, planned: 60 * MIN, missing: 0, played: 50 * MIN, idle: 0 }
         state.timing = { ...base, sessions: [{ ...base.sessions[0]!, nights: [night, { ...night, at: Date.UTC(2026, 2, 2, 12), finished: true, scenes: 1, planned: 30 * MIN, played: 45 * MIN }] }] }
         await open()
         const nights = within(await screen.findByRole("list", { name: "Noites de “Noite 1”" })).getAllByRole("listitem")

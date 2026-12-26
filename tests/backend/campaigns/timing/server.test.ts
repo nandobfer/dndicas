@@ -8,10 +8,11 @@ import { countedOutcomes } from "@/features/campaigns/models/counted-outcomes"
 import { encounters } from "@/features/campaigns/models/encounters"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { plays } from "@/features/campaigns/models/plays"
-import { sessionBlocks, sessionVersions } from "@/features/campaigns/models/session-prep"
+import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import { timingRevisions } from "@/features/campaigns/models/timing"
 import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { addBlock } from "@/features/campaigns/server/session-prep/edit"
 import { measureRevised } from "@/features/campaigns/server/timing/outcome"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { suggestionsIn } from "@/features/campaigns/timing/compare"
@@ -161,6 +162,24 @@ describe("comparar as execuções", () => {
         expect(timing.sessions[0]!.nights.map((night) => night.run)).toEqual([timing.runs[0]!.key, timing.runs[0]!.key])
     })
 
+    it("a noite em que o mestre adotou outro roteiro antes de jogar a cena se compara com o adotado", async () => {
+        const from = START + ++night * DAY
+        const send = (path: string, body: object, rev = 0, status = 200) => read(playing(path, "POST", body, { rev }), status)
+        vi.setSystemTime(from)
+        const { id } = (await send("", { sessionId: P("Descida") }, 0, 201)).play as { id: string }
+        await sessionBlocks().updateOne({ _id: P("Altar-1") }, { $set: { sceneId: P("Portão") } })
+        await sessionBlocks().updateOne({ campaignId: world.id, sceneId: P("Portão"), "content.kind": "pace" }, { $set: { "content.minutes": 60 } })
+        vi.setSystemTime(from + 5 * MIN)
+        await read(playing(`${id}/script`, "POST", {}, { rev: 1 }))
+        vi.setSystemTime(from + 10 * MIN)
+        await send(`${id}/current`, { sceneId: P("Portão"), sceneRevision: null })
+        vi.setSystemTime(from + 70 * MIN)
+        await send(`${id}/end`, {})
+        const timing = await load()
+        // Portão 60 e Altar 60; com o roteiro da abertura seriam 90.
+        expect(timing.sessions[0]!.nights).toMatchObject([{ changed: false, planned: 120 * MIN, played: 60 * MIN, idle: 10 * MIN }])
+    })
+
     it("ligar a partida encerrada a outra sessão, ou a nenhuma, não muda o que foi jogado nela", async () => {
         const second = await copy(request(campaign("Outro grupo")))
         const { id } = await play(world.id, [[0, "Portão"]], 50, { marks: { Portão: "done" } })
@@ -278,6 +297,33 @@ describe("aplicar", () => {
         }
         expect(await timingRevisions().countDocuments()).toBe(1)
         expect((await paceIn(library))[first!.id]).toEqual([45, 2])
+    })
+
+    it("se o roteiro muda entre a conferência e a escrita, a sugestão é conferida de novo e nada é gravado", async () => {
+        const { library } = await threeGroups()
+        const [portão] = await wanted(library)
+        const before = await paceIn(library)
+        const [session, content] = [await idIn(library, "Descida"), { ...emptyBlock("encounter", "Reforços"), type: "combat" as const, participants: [{ id: crypto.randomUUID(), name: "Orc", ref: null, count: 2, role: "" }] }]
+        // `openScript` procura o preparo depois de a sugestão ser conferida e antes de qualquer escrita: aí a outra aba grava a luta nova.
+        const preps = sessionPreps()
+        const find = preps.findOne.bind(preps)
+        let kept = 0
+        const looking = vi.spyOn(preps, "findOne").mockImplementationOnce((async (...args: Parameters<typeof find>) => {
+            await addBlock({ campaignId: library, userId: U.gm, status: "active", kind: "adventure" }, session, { id: crypto.randomUUID(), sceneId: portão!.id, index: null, content } as never)
+            kept = await sessionVersions().countDocuments({ campaignId: library })
+            return find(...args)
+        }) as never)
+        try {
+            expect((await apply(library, { scenes: [portão] }, 409)).code).toBe("TIMING_CONFLICT")
+        } finally {
+            looking.mockRestore()
+        }
+        expect(await sessionBlocks().countDocuments({ campaignId: library, sceneId: portão!.id, "content.kind": "encounter" })).toBe(1)
+        expect(await paceIn(library)).toEqual(before)
+        // Só a cópia que a edição da outra aba guardou.
+        expect(await sessionVersions().countDocuments({ campaignId: library })).toBe(kept)
+        expect(await timingRevisions().countDocuments()).toBe(0)
+        expect(preparation("suggestions_total", "timing")).toEqual({})
     })
 
     it("a sugestão que perdeu a base não é gravada: acesso retirado, execução desmarcada, outra versão da cena ou outra conta", async () => {

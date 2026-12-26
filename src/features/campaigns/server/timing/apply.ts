@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { timingRevisions, type TimingRevisionDoc } from "../../models/timing"
 import type { PrepBlock } from "../../session-prep/types"
@@ -24,36 +25,28 @@ export async function applyTiming(master: Master, operation: string, input: Timi
     const { campaignId, userId } = master
     requireWritable(master)
     const _id = `${campaignId}:${operation}`
-    const stored = () => timingRevisions().findOne({ _id }, { projection: { scenes: 1 } })
+    const stored = (session?: ClientSession) => timingRevisions().findOne({ _id }, { session, projection: { scenes: 1 } })
     const done = await stored()
     if (done) return { applied: done.scenes.length }
 
-    const timing = await readTiming(master)
-    const places = new Map(timing.sessions.flatMap((session) => session.scenes.map((scene) => [scene.id, { session: session.id, scene }] as const)))
-    const suggested = new Map(suggestionsIn(timing.sessions, new Set(input.without)).map(({ scene, minutes }) => [scene.id, minutes]))
-    const refusal = ({ id, revision, suggested: seen }: TimingApplyInput["scenes"][number]) => {
-        const place = places.get(id)
-        if (!place) return sessionMissing()
-        if (place.scene.played) return playedScene()
-        if (place.scene.revision !== revision) return prepConflict()
-        // O acesso a uma execução, a versão da cena ou uma partida nova podem ter mudado o que sustentava a sugestão.
-        if (suggested.get(id) !== seen) return new DomainError(409, `As execuções que se comparam com “${place.scene.title}” mudaram, e a sugestão que você viu não vale mais. Nada foi gravado.`, "TIMING_CONFLICT")
-        return null
-    }
-    for (const scene of input.scenes) {
-        const refused = refusal(scene)
-        if (!refused) continue
-        // O mesmo pedido, reenviado antes de a primeira resposta chegar, pode ter gravado durante a leitura.
-        const known = await stored()
-        if (known) return { applied: known.scenes.length }
-        throw refused
-    }
-    const bySession = Map.groupBy(input.scenes, ({ id }) => places.get(id)!.session)
-    const identities = new Map((await kinOf(campaignId, input.scenes.map((scene) => scene.id))).map((kin) => [kin.id, kin.identity]))
-
     const saved = await ownerTransaction(campaignId, userId, async (viewer, session) => {
-        const known = await timingRevisions().findOne({ _id }, { session, projection: { scenes: 1 } })
-        if (known) return { scenes: known.scenes, fresh: false }
+        const known = await stored(session)
+        if (known) return { scenes: known.scenes, fresh: null }
+        // A conta é refeita aqui, sobre os mesmos dados que a escrita vê. Quem mexe no roteiro disputa o preparo com `openScript`: se alguém
+        // gravar depois desta leitura, a transação recomeça e a sugestão é conferida outra vez.
+        const timing = await readTiming(viewer, session)
+        const places = new Map(timing.sessions.flatMap((row) => row.scenes.map((scene) => [scene.id, { session: row.id, scene }] as const)))
+        const suggested = new Map(suggestionsIn(timing.sessions, new Set(input.without)).map(({ scene, minutes }) => [scene.id, minutes]))
+        for (const { id, revision, suggested: seen } of input.scenes) {
+            const place = places.get(id)
+            if (!place) throw sessionMissing()
+            if (place.scene.played) throw playedScene()
+            if (place.scene.revision !== revision) throw prepConflict()
+            // O acesso a uma execução, a versão da cena ou uma partida nova podem ter mudado o que sustentava a sugestão.
+            if (suggested.get(id) !== seen) throw new DomainError(409, `As execuções que se comparam com “${place.scene.title}” mudaram, e a sugestão que você viu não vale mais. Nada foi gravado.`, "TIMING_CONFLICT")
+        }
+        const bySession = Map.groupBy(input.scenes, ({ id }) => places.get(id)!.session)
+        const identities = new Map((await kinOf(campaignId, input.scenes.map((scene) => scene.id), session)).map((kin) => [kin.id, kin.identity]))
         const scenes: TimingRevisionDoc["scenes"] = []
         for (const [sessionId, wanted] of bySession) {
             const editing = await openScript(viewer, session, sessionId, { keep: true })
@@ -71,17 +64,17 @@ export async function applyTiming(master: Master, operation: string, input: Timi
             await storePrepBlocks(campaignId, before, editing.blocks, session)
         }
         await timingRevisions().insertOne({ _id, campaignId, ownerId: viewer.ownerId, scenes, at: Date.now() }, { session })
-        return { scenes, fresh: true }
+        return { scenes, fresh: { bySession, suggested } }
     }).catch(async (error: { code?: number }) => {
         if (error.code !== 11000) throw error
         // O mesmo pedido, ao mesmo tempo, já gravou; se não foi ele, alguém mexeu no roteiro.
         const known = await stored()
         if (!known) throw prepConflict()
-        return { scenes: known.scenes, fresh: false }
+        return { scenes: known.scenes, fresh: null }
     })
     if (saved.fresh) {
-        for (const [sessionId, scenes] of bySession) await announce(master, sessionId, "aplicar-duracoes", { scenes: scenes.length })
-        countDecisions(input, suggested)
+        for (const [sessionId, scenes] of saved.fresh.bySession) await announce(master, sessionId, "aplicar-duracoes", { scenes: scenes.length })
+        countDecisions(input, saved.fresh.suggested)
     }
     return { applied: saved.scenes.length }
 }

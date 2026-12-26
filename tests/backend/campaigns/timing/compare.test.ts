@@ -111,16 +111,53 @@ describe("cada noite", () => {
         const three = { a: 30, b: 20, c: 40 }
         const nights = [night([[0, "a"], [30, "b"], [40, null], [45, "b", "pausa"]], 60, { scripts: [script(three)], marks: { a: "done" }, finished: false }), night([[0, "b"], [20, "c"]], 75, { scripts: [script(three)], finished: true }), night(null, 60, { scripts: [], finished: null })]
         const [first, second, blind] = nightTotals(nights)
-        expect(first).toEqual({ measured: true, finished: false, scenes: 3, reached: 2, planned: 90 * MIN, missing: 0, played: 40 * MIN, idle: 5 * MIN })
+        expect(first).toEqual({ measured: true, finished: false, scenes: 3, reached: 2, changed: false, planned: 90 * MIN, missing: 0, played: 40 * MIN, idle: 5 * MIN })
         // Da cena que continuou, só o que faltava.
-        expect(second).toEqual({ measured: true, finished: true, scenes: 2, reached: 2, planned: 50 * MIN, missing: 0, played: 75 * MIN, idle: 0 })
-        expect(blind).toEqual({ measured: false, finished: null, scenes: 0, reached: 0, planned: null, missing: 0, played: 0, idle: 0 })
+        expect(second).toEqual({ measured: true, finished: true, scenes: 2, reached: 2, changed: false, planned: 50 * MIN, missing: 0, played: 75 * MIN, idle: 0 })
+        expect(blind).toEqual({ measured: false, finished: null, scenes: 0, reached: 0, changed: false, planned: null, missing: 0, played: 0, idle: 0 })
         const at = new Date(2026, 2, 12).getTime()
         const text = (total: typeof first) => nightText({ run: "1", at, ...total! })
         expect(text(first)).toBe("12/03/2026: previsto 1 h 30 min, de mesa 40 min · 5 min sem cena conhecida · 2 de 3 cenas jogadas · encerrada antes do fim")
         expect(text(second)).toBe("12/03/2026: previsto 50 min, de mesa 1 h 15 min (+25 min) · 2 de 2 cenas jogadas · terminada")
         expect(text(blind)).toBe("12/03/2026: sem medição · não diz se terminou")
         expect(text({ ...second!, missing: 1 })).toContain("de mesa 1 h 15 min · 1 cena sem estimativa")
+    })
+
+    describe("quando o roteiro muda na mesma noite", () => {
+        const at = new Date(2026, 2, 12).getTime()
+        const fight: ScriptBlock = { id: "luta", sceneId: "a", order: 1, locked: false, content: { ...emptyBlock("encounter", "Emboscada"), type: "combat", participants: [{ id: "x", name: "Goblin", ref: null, count: 3, role: "" }] } as never }
+        /** O roteiro adotado no minuto 10, com a luta nova na cena. */
+        const adopted = (minutes: number): NightScript => ({ ...script({ a: minutes }, 10 * MIN), blocks: [pace("a", minutes), fight] })
+        const only = (steps: Step[], end: number, ...scripts: NightScript[]) => {
+            const [total] = nightTotals([night(steps, end, { scripts, finished: true })])
+            return { total: total!, text: nightText({ run: "1", at, ...total! }) }
+        }
+
+        it("antes de jogar a cena, vale o previsto do roteiro adotado", () => {
+            const { total, text } = only([[0, null], [10, "a"]], 70, script({ a: 30 }), adopted(60))
+            expect(total).toMatchObject({ changed: false, planned: 60 * MIN, played: 60 * MIN })
+            expect(text).toBe("12/03/2026: previsto 1 h, de mesa 1 h (+0 min) · 10 min sem cena conhecida · 1 de 1 cena jogada · terminada")
+            // O de antes só esteve em uso com a mesa parada.
+            expect(only([[0, "a", "pausa"], [10, "a"]], 70, script({ a: 30 }), adopted(60)).total).toMatchObject({ changed: false, planned: 60 * MIN })
+        })
+
+        it("com a cena em jogo, mostra o tempo e diz que mudou, sem diferença", () => {
+            const explained = "12/03/2026: de mesa 1 h · o roteiro mudou durante a noite, sem um previsto só para comparar · 1 de 1 cena jogada · terminada"
+            // Outra luta, com a mesma duração prevista ou com outra; só outra duração.
+            for (const next of [adopted(30), adopted(60), script({ a: 60 }, 10 * MIN)]) {
+                const { total, text } = only([[0, "a"]], 60, script({ a: 30 }), next)
+                expect(total).toMatchObject({ changed: true, planned: null, played: 60 * MIN })
+                expect(text).toBe(explained)
+            }
+            expect(only([[0, "a"]], 60, script({ a: 30 }), script({ a: 30, b: 20 }, 10 * MIN)).total).toMatchObject({ changed: true, planned: null, scenes: 2, reached: 1 })
+        })
+
+        it("só o texto mudou: o previsto é o mesmo, e a diferença vale", () => {
+            const rewritten = { ...script({ a: 30 }, 10 * MIN), scenes: [scene("a", { summary: "Outro texto." })] }
+            const { total, text } = only([[0, "a"]], 45, script({ a: 30 }), rewritten)
+            expect(total).toMatchObject({ changed: false, planned: 30 * MIN })
+            expect(text).toContain("previsto 30 min, de mesa 45 min (+15 min)")
+        })
     })
 })
 

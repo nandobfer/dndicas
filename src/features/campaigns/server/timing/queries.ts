@@ -1,3 +1,4 @@
+import type { ClientSession } from "mongoose"
 import { sessionBlocks, sessionPreps } from "../../models/session-prep"
 import { planTree } from "../../plan/tree"
 import type { PlanContent } from "../../plan/types"
@@ -14,32 +15,34 @@ import { isPlayed } from "../session-prep/access"
 import { scenesOf } from "../session-prep/blocks"
 import { minutesOf } from "../session-prep/queries"
 import { routesIn } from "../session-routes/access"
-import { eachRelative, kinOf, readExecution, relativesOf, type Kin, type Relative, type SceneNow } from "./family"
+import { eachRelative, kinOf, readExecution, relativesOf, together, type Kin, type Relative, type SceneNow } from "./family"
 
 /** Previsto e real de uma aventura (DND-180), só do mestre e relido a cada consulta: nada agregado fica guardado. */
 
 const sessionsOf = (content: PlanContent) => planTree(content).sequence.filter((node) => node.kind === "session")
 
-export async function readTiming(master: Master): Promise<TimingDto> {
+/** `tx`: a transação que vai gravar com base nesta conta, para a conta e a escrita verem os mesmos dados. */
+export async function readTiming(master: Master, tx?: ClientSession): Promise<TimingDto> {
     const { campaignId, userId } = master
-    const plan = await planDocOf(campaignId)
+    const plan = await planDocOf(campaignId, tx)
     const content = contentOf(plan)
     const sessions = sessionsOf(content).flatMap((session) => {
         const scenes = scenesOf(content, session.id)
         return scenes.length ? [{ session, scenes }] : []
     })
     const ids = sessions.flatMap(({ scenes }) => scenes.map((scene) => scene.id))
-    const [stored, lived, routes, preps, { format }, { pacing }] = await Promise.all([
-        sessionBlocks().find({ campaignId, removed: false, sceneId: { $in: ids } }, { projection: { sceneId: 1, order: 1, content: 1, locked: 1, revision: 1 } }).toArray(),
-        livedEntries(campaignId, content),
-        routesIn(campaignId),
-        sessionPreps().find({ campaignId }, { projection: { config: 1 } }).toArray(),
-        loadPlanning(campaignId),
-        pacingOf(campaignId, plan?.pacing),
-    ])
+    const [stored, lived, routes, preps, { format }, { pacing }] = await together(
+        tx,
+        () => sessionBlocks().find({ campaignId, removed: false, sceneId: { $in: ids } }, { session: tx, projection: { sceneId: 1, order: 1, content: 1, locked: 1, revision: 1 } }).toArray(),
+        () => livedEntries(campaignId, content, tx),
+        () => routesIn(campaignId, tx),
+        () => sessionPreps().find({ campaignId }, { session: tx, projection: { config: 1 } }).toArray(),
+        () => loadPlanning(campaignId, tx),
+        () => pacingOf(campaignId, plan?.pacing),
+    )
     const blocks = Map.groupBy(stored, (block) => block.sceneId!)
     const fights = stored.filter((block) => block.content.kind === "encounter")
-    const kin = new Map((await kinOf(campaignId, [...ids, ...fights.map((block) => block._id), ...sessions.map(({ session }) => session.id)])).map((item) => [item.id, item]))
+    const kin = new Map((await kinOf(campaignId, [...ids, ...fights.map((block) => block._id), ...sessions.map(({ session }) => session.id)], tx)).map((item) => [item.id, item]))
     const places = sessions.map(({ session }) => kin.get(session.id)!)
     const now = sessions.flatMap(({ session, scenes }) =>
         scenes.map((scene): SceneNow => ({
@@ -50,8 +53,8 @@ export async function readTiming(master: Master): Promise<TimingDto> {
             encounters: fights.filter((block) => block.sceneId === scene.id).map((block) => kin.get(block._id)!),
         })),
     )
-    const relatives = await relativesOf(userId, campaignId, now, [...now.flatMap((scene) => scene.encounters), ...places])
-    const read = await eachRelative(userId, relatives.filter((row) => row.kind === "campaign"), async (relative) => ({ own: relative.campaignId === campaignId, ...(await readExecution(campaignId, relative, now, places)) }))
+    const relatives = await relativesOf(userId, campaignId, now, [...now.flatMap((scene) => scene.encounters), ...places], tx)
+    const read = await eachRelative(userId, relatives.filter((row) => row.kind === "campaign"), async (relative) => ({ own: relative.campaignId === campaignId, ...(await readExecution(campaignId, relative, now, places, tx)) }), tx)
     const executions = read.flatMap(({ own, execution }) => (execution ? [{ own, ...execution }] : [])).sort((a, b) => a.run.from.at - b.run.from.at || a.run.key.localeCompare(b.run.key))
     const mine = executions.find((execution) => execution.own)
     const configs = new Map(preps.map((doc) => [doc._id, doc.config]))

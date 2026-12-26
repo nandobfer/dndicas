@@ -68,11 +68,12 @@ export function frequencyText({ skipped, decided, long, planned, revisited, agai
 }
 export const signedText = (ms: number) => `${ms < 0 ? "−" : "+"}${spentText(Math.abs(ms))}`
 
-/** "12/03/2026: previsto 2 h, de mesa 2 h 15 min (+15 min) · 3 de 3 cenas jogadas · terminada". A diferença só aparece quando a noite foi até o fim do que estava previsto. */
-export function nightText({ at, when, measured, finished, scenes, reached, planned, missing, played, idle }: TimingNight): string {
+/** "12/03/2026: previsto 2 h, de mesa 2 h 15 min (+15 min) · 3 de 3 cenas jogadas · terminada". A diferença só aparece quando a noite foi até o fim do que estava previsto, com um previsto só. */
+export function nightText({ at, when, measured, finished, scenes, reached, changed, planned, missing, played, idle }: TimingNight): string {
     const spent = measured ? `de mesa ${spentText(played)}${finished && played > 0 && planned !== null && !missing ? ` (${signedText(played - planned)})` : ""}` : "sem medição"
     const parts = [
         [planned !== null && `previsto ${spentText(planned)}`, spent].filter(Boolean).join(", "),
+        changed && "o roteiro mudou durante a noite, sem um previsto só para comparar",
         planned !== null && missing > 0 && `${count(missing, "cena", "cenas")} sem estimativa`,
         idle > 0 && `${spentText(idle)} sem cena conhecida`,
         scenes > 0 && (measured || reached > 0) && `${reached} de ${count(scenes, "cena jogada", "cenas jogadas")}`,

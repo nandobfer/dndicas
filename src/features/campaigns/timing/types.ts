@@ -46,7 +46,9 @@ export interface TimingNight {
     /** Cenas que o roteiro ainda tinha por jogar no começo da noite, e quantas delas foram jogadas. */
     scenes: number
     reached: number
-    /** O que faltava das estimativas dessas cenas. Nulo: nenhuma tinha. */
+    /** O roteiro mudou enquanto se jogava, sem um previsto só com que comparar a noite. */
+    changed: boolean
+    /** O que faltava das estimativas dessas cenas. Nulo: nenhuma tinha, ou o roteiro mudou. */
     planned: number | null
     /** Quantas dessas cenas não tinham estimativa. */
     missing: number

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import type { ClientSession } from "mongoose"
 import { CampaignModel } from "../../models"
 import { copyOrigins } from "../../models/adventures"
 import { CombatFacts } from "../../models/combat-facts"
@@ -20,13 +21,21 @@ import { isMaster } from "../materials/access"
  * mesma é `campaign_copy_origins`, e não o nome nem a campanha de onde a cópia saiu. Notas, resumos e jogadores nunca são lidos aqui.
  */
 
+/** Leituras juntas; dentro de uma transação, uma por vez, que é o que o MongoDB aceita nela. */
+export async function together<const T extends readonly (() => PromiseLike<unknown>)[]>(session: ClientSession | undefined, ...reads: T): Promise<{ -readonly [K in keyof T]: Awaited<ReturnType<T[K]>> }> {
+    const found: unknown[] = []
+    if (session) for (const read of reads) found.push(await read())
+    else found.push(...(await Promise.all(reads.map((read) => read()))))
+    return found as { -readonly [K in keyof T]: Awaited<ReturnType<T[K]>> }
+}
+
 /** Um item de agora, com o id dele na primeira campanha em que existiu. */
 export interface Kin {
     id: string
     identity: string
 }
-export async function kinOf(campaignId: string, ids: readonly string[]): Promise<Kin[]> {
-    const rows = await copyOrigins().find({ campaignId, itemId: { $in: [...ids] } }, { projection: { itemId: 1, origin: 1 } }).toArray()
+export async function kinOf(campaignId: string, ids: readonly string[], session?: ClientSession): Promise<Kin[]> {
+    const rows = await copyOrigins().find({ campaignId, itemId: { $in: [...ids] } }, { session, projection: { itemId: 1, origin: 1 } }).toArray()
     const origins = new Map(rows.map((row) => [row.itemId, row.origin]))
     return ids.map((id) => ({ id, identity: origins.get(id) ?? id }))
 }
@@ -40,15 +49,16 @@ export interface Relative {
     idOf: (kin: Kin) => string
 }
 /** Tudo que é do mestre e tem alguma destas cenas. */
-export async function relativesOf(userId: string, campaignId: string, scenes: readonly Kin[], others: readonly Kin[] = []): Promise<Relative[]> {
+export async function relativesOf(userId: string, campaignId: string, scenes: readonly Kin[], others: readonly Kin[] = [], session?: ClientSession): Promise<Relative[]> {
     if (!scenes.length) return []
-    const owned = await CampaignModel.find({ ownerId: userId }).select("name kind status").lean()
+    const owned = await CampaignModel.find({ ownerId: userId }).select("name kind status").session(session ?? null).lean()
     const ids = owned.map((row) => String(row._id))
     const wanted = scenes.map((scene) => scene.identity)
-    const [copied, first] = await Promise.all([
-        copyOrigins().find({ campaignId: { $in: ids }, origin: { $in: [...wanted, ...others.map((item) => item.identity)] } }, { projection: { campaignId: 1, origin: 1, itemId: 1 } }).toArray(),
-        CampaignPlans.find({ campaignId: { $in: ids }, "nodes.id": { $in: wanted } }).select("campaignId").lean<{ campaignId: unknown }[]>(),
-    ])
+    const [copied, first] = await together(
+        session,
+        () => copyOrigins().find({ campaignId: { $in: ids }, origin: { $in: [...wanted, ...others.map((item) => item.identity)] } }, { session, projection: { campaignId: 1, origin: 1, itemId: 1 } }).toArray(),
+        () => CampaignPlans.find({ campaignId: { $in: ids }, "nodes.id": { $in: wanted } }).select("campaignId").session(session ?? null).lean<{ campaignId: unknown }[]>(),
+    )
     const known = new Set(wanted)
     const came = Map.groupBy(copied, (row) => row.campaignId)
     const kin = new Set([campaignId, ...copied.flatMap((row) => (known.has(row.origin) ? [row.campaignId] : [])), ...first.map((row) => String(row.campaignId))])
@@ -97,7 +107,7 @@ function usedIn({ sessionId, origin, status, startedAt, endedAt, versions }: Pla
     if (used.length === versions.length) return { sessionId, versions }
     return origin === "manual" || origin === "import" ? { sessionId, versions: versions.slice(-1) } : { sessionId: used.at(-1)?.sessionId, versions: used }
 }
-async function withScripts(campaignId: string, rows: readonly PlayRow[]): Promise<Played[]> {
+async function withScripts(campaignId: string, rows: readonly PlayRow[], session?: ClientSession): Promise<Played[]> {
     const found = rows.map((row) => ({ row, ...usedIn(row) }))
     const wanted = found.flatMap(({ row, sessionId, versions }) => {
         const numbers = versions.flatMap(({ version }) => version ?? [])
@@ -105,7 +115,7 @@ async function withScripts(campaignId: string, rows: readonly PlayRow[]): Promis
         // Sem a sessão guardada, as cenas jogadas dizem de qual roteiro a versão é.
         return [sessionId ? { sessionId, version: { $in: numbers } } : { kind: "play" as const, "scenes.id": { $in: scenesIn(row) }, version: { $in: numbers } }]
     })
-    const docs = wanted.length ? await sessionVersions().find<VersionRow>({ campaignId, $or: wanted }, { projection: VERSION }).toArray() : []
+    const docs = wanted.length ? await sessionVersions().find<VersionRow>({ campaignId, $or: wanted }, { session, projection: VERSION }).toArray() : []
     return found.map(({ row, sessionId, versions }) => {
         const known = new Set(sessionId === undefined ? scenesIn(row) : [])
         const from = sessionId === undefined ? docs.find((doc) => versions.some(({ version }) => version === doc.version) && doc.scenes.some((scene) => known.has(scene.id)))?.sessionId : sessionId
@@ -118,7 +128,7 @@ async function withScripts(campaignId: string, rows: readonly PlayRow[]): Promis
 }
 
 const nightOf = ({ row: { startedAt, endedAt, closing, pace, scenes }, scripts }: Played): Night => ({ startedAt, endedAt: endedAt ?? startedAt, finished: closing?.finished ?? null, ...(pace?.track.length ? { pace } : {}), marks: scenes ?? {}, scripts })
-const readPlays = async (campaignId: string) => withScripts(campaignId, await plays().find<PlayRow>({ campaignId }, { projection: PLAY }).sort({ startedAt: 1, _id: 1 }).toArray())
+const readPlays = async (campaignId: string, session?: ClientSession) => withScripts(campaignId, await plays().find<PlayRow>({ campaignId }, { session, projection: PLAY }).sort({ startedAt: 1, _id: 1 }).toArray(), session)
 
 /** As cenas que esta campanha já jogou até o fim, com o que estava previsto. `at`: a noite em que cada uma começou. */
 export async function finishedScenes(campaignId: string): Promise<{ identity: string; planned: number; played: number; at: number }[]> {
@@ -132,11 +142,11 @@ export async function finishedScenes(campaignId: string): Promise<{ identity: st
 }
 
 /** Uma campanha medida. `null`: nada desta aventura foi jogado nela. `open`: há uma partida dela em andamento, que ainda não conta. */
-export async function readExecution(viewed: string, relative: Relative, now: readonly SceneNow[], sessions: readonly Kin[]): Promise<{ execution: Execution | null; open: boolean }> {
+export async function readExecution(viewed: string, relative: Relative, now: readonly SceneNow[], sessions: readonly Kin[], session?: ClientSession): Promise<{ execution: Execution | null; open: boolean }> {
     const { campaignId, idOf } = relative
     const here = new Map(now.map((item) => [idOf(item), item.session]))
     const places = new Map(sessions.map((item) => [idOf(item), item.id]))
-    const related = (await readPlays(campaignId)).flatMap((play) => {
+    const related = (await readPlays(campaignId, session)).flatMap((play) => {
         const scenes = [...play.scripts.flatMap((script) => script.scenes.map((scene) => scene.id)), ...scenesIn(play.row)]
         const found = scenes.find((id) => here.has(id))
         // Importada, ou registrada sem roteiro: só o vínculo diz de que sessão ela é, e nada diz que cenas foram jogadas.
@@ -168,7 +178,7 @@ export async function readExecution(viewed: string, relative: Relative, now: rea
         execution: {
             run: { key, from: date(played[0]!), to: date(played.at(-1)!), nights: nights.length, unmeasured: nights.filter((night) => !night.pace).length, idle: sum("idle"), unknown: sum("unknown"), elsewhere: new Set(times.flatMap((time) => [...time.scenes.keys()].filter((id) => !here.has(id)))).size },
             samples,
-            fights: await readFights(key, relative, now, nights, samples),
+            fights: await readFights(key, relative, now, nights, samples, session),
             nights: new Map([...Map.groupBy(totals, (row) => row.place)].map(([place, rows]) => [place, rows.map((row) => row.night)])),
         },
         open,
@@ -176,17 +186,18 @@ export async function readExecution(viewed: string, relative: Relative, now: rea
 }
 
 /** As lutas com início, fim e estimativa conhecidos. A que juntou dois encontros não mede nenhum deles. */
-async function readFights(run: string, { campaignId, idOf }: Relative, now: readonly SceneNow[], nights: readonly Night[], samples: ReadonlyMap<string, TimingSample>): Promise<Map<string, TimingFight[]>> {
+async function readFights(run: string, { campaignId, idOf }: Relative, now: readonly SceneNow[], nights: readonly Night[], samples: ReadonlyMap<string, TimingSample>, session?: ClientSession): Promise<Map<string, TimingFight[]>> {
     const found = new Map<string, TimingFight[]>()
     const wanted = now.flatMap((scene) => scene.encounters.map((item) => ({ item, scene: scene.id, id: idOf(item) })))
     if (!wanted.length) return found
-    const docs = await encounters().find({ campaignId, _id: { $in: wanted.map((row) => row.id) }, "started.estimate": { $type: "object" }, "started.joined": false }, { projection: { started: 1 } }).toArray()
+    const docs = await encounters().find({ campaignId, _id: { $in: wanted.map((row) => row.id) }, "started.estimate": { $type: "object" }, "started.joined": false }, { session, projection: { started: 1 } }).toArray()
     const combats = docs.flatMap((doc) => doc.started?.combat ?? [])
     if (!combats.length) return found
-    const [shared, ends] = await Promise.all([
-        encounters().find({ campaignId, "started.combat": { $in: combats } }, { projection: { "started.combat": 1 } }).toArray(),
-        CombatFacts.find({ campaignId, kind: "end", encounter: { $in: combats } }).select("encounter at").sort({ at: 1 }).lean(),
-    ])
+    const [shared, ends] = await together(
+        session,
+        () => encounters().find({ campaignId, "started.combat": { $in: combats } }, { session, projection: { "started.combat": 1 } }).toArray(),
+        () => CombatFacts.find({ campaignId, kind: "end", encounter: { $in: combats } }).select("encounter at").sort({ at: 1 }).session(session ?? null).lean(),
+    )
     const ended = new Map(ends.map((fact) => [fact.encounter, fact.at.getTime()]))
     for (const { item, scene, id } of wanted) {
         const started = docs.find((doc) => doc._id === id)?.started
@@ -199,13 +210,15 @@ async function readFights(run: string, { campaignId, idOf }: Relative, now: read
     return found
 }
 
-/** Em lotes, e com o acesso conferido depois da leitura: o que o mestre deixou de poder ler enquanto isso não sai daqui. */
-export async function eachRelative<T>(userId: string, relatives: readonly Relative[], read: (relative: Relative) => Promise<T>): Promise<T[]> {
+/** Em lotes, e com o acesso conferido depois da leitura: o que o mestre deixou de poder ler enquanto isso não sai daqui. Numa transação, uma por vez. */
+export async function eachRelative<T>(userId: string, relatives: readonly Relative[], read: (relative: Relative) => Promise<T>, session?: ClientSession): Promise<T[]> {
     const found: T[] = []
-    for (let at = 0; at < relatives.length; at += TIMING.batch) {
+    const batch = session ? 1 : TIMING.batch
+    for (let at = 0; at < relatives.length; at += batch) {
         const part = await Promise.all(
-            relatives.slice(at, at + TIMING.batch).map(async (relative) => {
+            relatives.slice(at, at + batch).map(async (relative) => {
                 const value = await read(relative)
+                // Sem a transação, de propósito: vale o acesso deste instante.
                 return (await isMaster(relative.campaignId, userId)) ? [value] : []
             }),
         )
