@@ -7,15 +7,17 @@ import { cn } from "@/lib/utils"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import { isSheet, STRUCTURE_KIND_LABELS, STRUCTURE_LIMITS, type StructureAlert } from "../../../structure/constants"
 import type { StructureItemDto, StructureRecordDto } from "../../../structure/dto"
+import { ENDING_OUTCOME_LABELS } from "../../../plan/constants"
 import { structureEditSchema } from "../../../structure/schema"
 import type { StructureContent } from "../../../structure/types"
-import { formEdit, titleOf } from "../../../structure/view"
+import { formEdit, STRUCTURE_FIELD_LABELS, titleOf } from "../../../structure/view"
 import { EntryPicker } from "../../journal/EntryPicker"
 import { usePreparationNavigation } from "../preparation-navigation"
 import { Section } from "../timeline/timeline-ui"
 import { ProposalCompare, ProposalContent, ProposalFields } from "./proposal-fields"
 import { RedoDialog } from "./StructureDialogs"
 import { useProposalText, useStructure } from "./structure-context"
+import { TimeSection } from "./TimeSection"
 
 const ALERTS: Record<StructureAlert, string> = {
     reference: "A IA citou algo que não existe na proposta. O trecho virou texto simples: confira e salve.",
@@ -23,10 +25,10 @@ const ALERTS: Record<StructureAlert, string> = {
 }
 const CHANGED = "A proposta mudou enquanto você escrevia. Seu texto continua aqui: confira e salve de novo."
 const notice = "flex items-start gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2 text-xs text-amber-100"
-const differs = (a: StructureContent, b: StructureContent) => (Object.keys(a) as (keyof StructureContent)[]).filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]))
+const differs = (a: StructureContent, b: StructureContent) => (Object.keys(a) as (keyof StructureContent)[]).filter((key) => key !== "time" && key !== "outcome" && JSON.stringify(a[key]) !== JSON.stringify(b[key]))
 
 export function StatusBadge({ item }: { item: StructureItemDto }) {
-    const [text, tone] = item.status === "approved" ? (item.update ? ["Atualização sugerida", "border-amber-400/40 bg-amber-500/10 text-amber-100"] : ["Aprovado", "border-emerald-400/35 bg-emerald-500/10 text-emerald-100"]) : item.status === "rejected" ? ["Rejeitado", "border-white/15 text-white/50"] : isSheet(item.kind) && item.target === null ? ["Falta escolher", "border-amber-400/40 bg-amber-500/10 text-amber-100"] : ["Para revisar", "border-white/20 text-white/75"]
+    const [text, tone] = item.status === "approved" ? (item.update ? ["Atualização sugerida", "border-amber-400/40 bg-amber-500/10 text-amber-100"] : ["Aprovado", "border-emerald-400/35 bg-emerald-500/10 text-emerald-100"]) : item.status === "rejected" ? [item.reserved ? "Reservado" : "Rejeitado", "border-white/15 text-white/50"] : isSheet(item.kind) && item.target === null ? ["Falta escolher", "border-amber-400/40 bg-amber-500/10 text-amber-100"] : ["Para revisar", "border-white/20 text-white/75"]
     return (
         <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", tone)}>
             {item.locked && <Lock className="size-3" aria-label="Bloqueado" />} {text}
@@ -225,6 +227,13 @@ export function ProposalPanel({ item, focus, onClose, className }: { item: Struc
                             </section>
                         )}
                         {pending && isSheet(item.kind) && <TargetField item={item} />}
+                        {item.kind === "ending" && item.content.outcome && (
+                            <Section title={STRUCTURE_FIELD_LABELS.outcome}>
+                                <p className="text-sm text-white/85">{ENDING_OUTCOME_LABELS[item.content.outcome]}</p>
+                            </Section>
+                        )}
+                        {run.oneShot && item.kind === "milestone" && item.status !== "rejected" && <TimeSection item={item} />}
+                        {item.reserved && <p className={notice}>Este trecho está reservado: ficou fora da aventura, e você pode trazê-lo de volta.</p>}
                         <ProposalContent item={item} />
                         {Boolean(item.holds?.length) && (
                             <Section title="Também conta sobre" hint="Nomes lidos nos materiais que ficaram aqui, sem ficha própria.">

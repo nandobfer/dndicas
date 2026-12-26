@@ -91,6 +91,7 @@ beforeEach(() => {
             block("vela", "Portão", 1, { ...emptyBlock("npc", "Irmã Vela"), objective: "Proteger o selo." }),
         ],
         timing,
+        place: null,
         entries: [],
         catalog: {},
         images: [],
@@ -435,5 +436,30 @@ describe("Sessões — o roteiro", () => {
         expect(within(lost).getByText("Só meu.")).toBeTruthy()
         fireEvent.click(within(lost).getByRole("button", { name: "Descartar" }))
         await waitFor(() => expect(screen.queryByRole("alert", { name: "Textos não salvos" })).toBeNull())
+    })
+})
+
+describe("Sessões — one-shot", () => {
+    const shot = (at: number) => (detail = { ...detail, place: { at, of: 2, last: at === 2 }, timing: { ...timing, required: 175, slack: 20, fit: "over" } })
+
+    it("na última, a duração mostra a folga e o fim fala dos três desfechos", async () => {
+        shot(2)
+        await openScript()
+        fireEvent.click(screen.getByRole("button", { name: "Apoio" }))
+        expect(await screen.findByText(/Sessão 2 de 2 da one-shot: a aventura termina nela/)).toBeTruthy()
+        expect(screen.getByText(/O grupo joga 3 h, com 20 min de folga/)).toBeTruthy()
+        expect(screen.getByText(/vitória, sucesso parcial e derrota\. Um gancho para depois é opcional/)).toBeTruthy()
+    })
+
+    it("na primeira, o fim é uma pausa", async () => {
+        shot(1)
+        await openScript()
+        expect(screen.getByText(/Onde a história pausa/)).toBeTruthy()
+        expect(screen.queryByText(/sucesso parcial/)).toBeNull()
+    })
+
+    it("na convencional, nada disso aparece", async () => {
+        await openScript()
+        expect(screen.queryByText(/de folga|da one-shot|sucesso parcial/)).toBeNull()
     })
 })

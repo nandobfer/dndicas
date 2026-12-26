@@ -276,7 +276,7 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                                     {!scenes.length && (
                                         <EmptyState card size="sm" title="Nenhuma cena ainda" description={preparable ? "Peça à IA para montar a sessão ou crie a primeira cena você mesmo." : "Esta sessão não tem cenas."} action={editable ? { label: "Criar cena", variant: "outline", onClick: () => ask({ type: "scene", id: null }) } : undefined} />
                                     )}
-                                    <SessionPart title="Fim" text="Encerramentos, ganchos, oportunidades e notas da sessão inteira.">
+                                    <SessionPart title="Fim" text={!dto.place ? "Encerramentos, ganchos, oportunidades e notas da sessão inteira." : dto.place.last ? "Os desfechos da aventura: vitória, sucesso parcial e derrota. Um gancho para depois é opcional." : "Onde a história pausa e o que puxa o grupo para a próxima sessão."}>
                                         <BlockList sceneId={null} blocks={end} kinds={ENDS} label="Fim da sessão" />
                                     </SessionPart>
                                 </>

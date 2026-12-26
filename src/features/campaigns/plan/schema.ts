@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { ARC_KINDS } from "../arcs/constants"
-import { PLAN_KINDS, PLAN_LIMITS as L, PLAN_SECTIONS, PLAN_STATUSES, SESSION_SIZES } from "./constants"
+import { ENDING_OUTCOMES, PLAN_KINDS, PLAN_LIMITS as L, PLAN_SECTIONS, PLAN_STATUSES, SESSION_SIZES } from "./constants"
 
 /** Contratos do plano (DND-126). O conteúdo gravado tem exatamente esta forma: `applyPlan` parte dele e devolve outro igual. */
 
@@ -26,7 +26,7 @@ export const planStorySchema = z.strictObject({
     context: storyText,
     tone: storyText,
     conflict: storyText,
-    endings: z.array(z.strictObject({ id: planId, title, text: storyText })).max(L.endings),
+    endings: z.array(z.strictObject({ id: planId, title, text: storyText, outcome: z.enum(ENDING_OUTCOMES).optional() })).max(L.endings),
 })
 
 const way = z.strictObject({ id: planId, text: z.string().trim().min(1).max(L.way), entryId: objectId.nullable() })

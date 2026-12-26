@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { PLAN_LIMITS } from "../plan/constants"
-import { STRUCTURE_FREEDOMS, STRUCTURE_LIMITS as S } from "../structure/constants"
-import { aiShape, milestoneShape, sheetShape, structureEditSchema } from "../structure/schema"
+import { MILESTONE_BEATS, STRUCTURE_FREEDOMS, STRUCTURE_LIMITS as S } from "../structure/constants"
+import { aiShape, mark, milestoneShape, playTimeSchema, sheetShape, structureEditSchema } from "../structure/schema"
 import { CAST_KINDS, CHAPTER_LIMITS as L, CHAPTER_PACES } from "./constants"
 
 /** Contratos da preparação de capítulos (DND-129): o que a tela envia e o que a IA pode devolver. */
@@ -14,6 +14,8 @@ const revision = z.number().int().min(0)
 
 const pacing = { minutes: z.number().int().min(L.minutes.min, `Use pelo menos ${L.minutes.min} minutos.`).max(L.minutes.max, `Use até ${L.minutes.max / 60} horas.`).nullable(), pace: z.enum(CHAPTER_PACES) }
 export const pacingSchema = z.strictObject(pacing)
+/** Só numa one-shot: quantas sessões a aventura inteira tem. */
+const sessions = playTimeSchema.shape.sessions.optional()
 const scope = z
     .strictObject({ materialId: uuid, /** Versão já escolhida antes. Sem ela, vale a que o plano cita ou a atual. */ version: z.number().int().min(1).optional(), from: z.number().int().min(1), to: z.number().int().min(1) })
     .refine((row) => row.from <= row.to, "A primeira página precisa vir antes da última.")
@@ -27,6 +29,7 @@ export const chapterStartSchema = z
             .min(1, "Escolha um capítulo.")
             .max(L.batch, `Prepare até ${L.batch} capítulos por vez.`),
         ...pacing,
+        sessions,
         freedom: z.enum(STRUCTURE_FREEDOMS),
         guidance: long(L.guidance),
     })
@@ -41,6 +44,7 @@ export const partEditSchema = structureEditSchema
         ways: z.array(way).max(PLAN_LIMITS.ways),
         entry: entryId.nullable(),
         minutes: z.number().int().min(5).max(L.minutes.max).nullable(),
+        required: z.boolean(),
         scope: z.enum(["main", "side"]).nullable(),
         participants: z.array(entryId).max(S.involved),
     })
@@ -58,7 +62,7 @@ export const chapterCommandSchema = z.discriminatedUnion("type", [
     /** Levar, ou não, a versão nova de algo já aplicado. */
     z.strictObject({ type: z.literal("take"), id: partId, take: z.boolean() }),
     z.strictObject({ type: z.literal("choose"), option: uuid }),
-    z.strictObject({ type: z.literal("pacing"), ...pacing }),
+    z.strictObject({ type: z.literal("pacing"), ...pacing, sessions }),
     z.strictObject({ type: z.literal("session-merge"), id: uuid }),
     z.strictObject({ type: z.literal("session-split"), id: uuid, at: z.number().int().min(1).max(PLAN_LIMITS.covers) }),
     z.strictObject({ type: z.literal("session-move"), id: uuid, index: z.number().int().min(0).max(PLAN_LIMITS.covers) }),
@@ -110,3 +114,22 @@ export const minutesOutput = z.object({ units: z.array(z.object({ code: z.string
 export const namesOutput = z.object({ sessions: z.array(z.object({ code: z.string(), title: name(), summary: word(1200).nullish().transform((value) => value ?? "") })) })
 
 export const partRedoOutput = { block: z.object({ title: name(), text: segments, ways }), milestone, cast: sheet.extend({ title: name(), aliases: every(name(80)) }) }
+
+/* One-shot (DND-169): o que só ela traz é opcional nas formas comuns, para a geração ler as duas do mesmo jeito. */
+
+export type ChapterSituations = SituationsOutput & { together?: SituationsOutput["opening"]; spotlights?: SituationsOutput["goals"] }
+type UnitMinutes = z.infer<typeof minutesOutput>["units"][number]
+export interface ChapterShapes {
+    situations: z.ZodType<ChapterSituations>
+    situationsMore: z.ZodType<ChapterSituations>
+    routes: z.ZodType<z.infer<typeof routesOutput> & { partial?: SituationsOutput["opening"] }>
+    minutes: z.ZodType<{ units: (UnitMinutes & { required?: boolean; beat?: (typeof MILESTONE_BEATS)[number] | null })[] }>
+}
+export const CAMPAIGN_CHAPTER: ChapterShapes = { situations: situationsOutput, situationsMore: situationsMoreOutput, routes: routesOutput, minutes: minutesOutput }
+const shotSituations = situationsMoreOutput.extend({ together: segments, spotlights: every(block) })
+export const ONE_SHOT_CHAPTER: ChapterShapes = {
+    situations: shotSituations.refine((value) => value.situations.length > 0),
+    situationsMore: shotSituations,
+    routes: routesOutput.extend({ partial: segments }),
+    minutes: z.object({ units: z.array(minutesOutput.shape.units.element.extend({ required: z.boolean().nullish().catch(null).transform((value) => value ?? true), beat: mark(MILESTONE_BEATS) })) }),
+}

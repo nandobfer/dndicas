@@ -1,4 +1,5 @@
 import { telemetry } from "@/features/telemetry/server/telemetry"
+import { FITS, type Fit } from "../format/budget"
 import { MATERIAL_KINDS, type MaterialKind } from "../materials/constants"
 import {
     MATERIAL_SIZES,
@@ -9,6 +10,7 @@ import {
     PREPARATION_BUCKETS,
     PREPARATION_DECISIONS,
     PREPARATION_FAILURES,
+    PREPARATION_FIT_AREAS,
     PREPARATION_ITEMS,
     PREPARATION_REQUESTS,
     PREPARATION_RESUMES,
@@ -17,6 +19,7 @@ import {
     PREPARATION_SUGGESTIONS,
     preparationFailure,
     RECONCILE_CYCLE_BUCKETS,
+    type FitArea,
     type Metered,
     type PreparationArea,
     type PreparationDecision,
@@ -44,6 +47,7 @@ const resumes = telemetry.counter("dndicas_preparation_resumes_total", "Trabalho
 const failures = telemetry.counter("dndicas_preparation_failures_total", "Trabalhos da Preparação que não terminaram, por categoria")
 const items = telemetry.counter("dndicas_preparation_items_total", "Itens da Preparação criados, aproveitados ou preservados")
 const suggestions = telemetry.counter("dndicas_preparation_suggestions_total", "Sugestões da IA que o mestre aceitou, ajustou ou descartou")
+const fits = telemetry.counter("dndicas_preparation_duration_fit_total", "One-shots preparadas, por como couberam no tempo de jogo previsto")
 const materials = telemetry.counter("dndicas_preparation_materials_total", "Materiais recebidos, por tipo e faixa de tamanho")
 // Uma série para cada etapa: o Opex separa as operações por um rótulo só, e somar as duas não diria nada.
 const stages = {
@@ -69,6 +73,7 @@ export function seedPreparationSeries() {
         for (const [operation, scopes] of each(PREPARATION_REQUESTS)) for (const scope of scopes) requests({ operation, scope }, 0)
         for (const [area, kinds] of each(PREPARATION_ITEMS)) for (const kind of kinds) items({ area, kind }, 0)
         for (const area of PREPARATION_SUGGESTIONS) for (const decision of PREPARATION_DECISIONS) suggestions({ area, decision }, 0)
+        for (const area of PREPARATION_FIT_AREAS) for (const fit of FITS) fits({ area, fit }, 0)
         for (const type of MATERIAL_KINDS) for (const size of MATERIAL_SIZES) materials({ type, size }, 0)
         for (const type of MATERIAL_KINDS) for (const [stage, results] of each(MATERIAL_STAGES)) for (const result of results) stages[stage]({ type, result }, 0)
         for (const area of PREPARATION_AI_AREAS) {
@@ -163,6 +168,8 @@ export const countItems = <A extends PreparationArea>(area: A, kind: Preparation
 export const countSuggestions = (area: SuggestionArea, decision: PreparationDecision, amount = 1) => {
     if (amount > 0) safely(() => suggestions({ area, decision }, amount))
 }
+/** Uma vez por rodada concluída de one-shot. Editar, continuar ou tentar de novo não conta outra vez. */
+export const countFit = (area: FitArea, fit: Fit) => safely(() => fits({ area, fit }))
 /** O que o mestre aprovou: como a IA escreveu ou depois de mudar. */
 export function countApproved(area: SuggestionArea, items: readonly { edit: unknown }[]) {
     const adjusted = items.filter((item) => item.edit).length

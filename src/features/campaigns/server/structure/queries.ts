@@ -1,4 +1,6 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
+import { DomainError } from "@/lib/api/route"
+import { plannedChapters } from "../../format/view"
 import { materials, parts, versions, type PartDoc } from "../../models/materials"
 import { structures, type StructureConfig, type StructureDoc } from "../../models/structure"
 import { STRUCTURE_FAILURES, STRUCTURE_STAGES } from "../../structure/constants"
@@ -9,6 +11,7 @@ import { effective, type Segment, type StructureContent } from "../../structure/
 import { loadRecords } from "../analysis/records"
 import { journalLinkTargets } from "../journal/markdown"
 import type { Master } from "../materials/access"
+import { loadPlanning } from "../defaults"
 import { houseRulesOf } from "../plan/house-rules"
 import { excerptOf } from "../world/records"
 import { loadBlocks, loadSources } from "./blocks"
@@ -33,8 +36,8 @@ export const idsOf = (content: Partial<StructureContent>) => [
 export async function readStructure(master: Master): Promise<StructureDto> {
     const { campaignId } = master
     const { settings } = await loadCampaignStructurer()
-    const [doc, stored, ai] = await Promise.all([structures().findOne({ _id: campaignId }), loadItems(campaignId), structurerAvailability(settings)])
-    const base = { campaignId, canEdit: master.status === "active", ai: { available: ai.available, reason: ai.available ? null : STRUCTURE_FAILURES.unavailable } }
+    const [doc, stored, ai, planning] = await Promise.all([structures().findOne({ _id: campaignId }), loadItems(campaignId), structurerAvailability(settings), loadPlanning(campaignId)])
+    const base = { campaignId, canEdit: master.status === "active", ai: { available: ai.available, reason: ai.available ? null : STRUCTURE_FAILURES.unavailable }, planning }
     if (!doc) return { ...base, run: null, items: [], records: [], sources: { titles: {}, labels: {} } }
 
     const records = await loadRecords(campaignId, null)
@@ -43,7 +46,7 @@ export async function readStructure(master: Master): Promise<StructureDto> {
     const wanted = new Set(items.flatMap((item) => [...item.options, ...(item.target ? [item.target] : [])]))
     const cited = new Set(items.flatMap((item) => [...idsOf(effective(item)), ...idsOf(item.update ?? {}), ...(item.applied ? [item.applied.entryId] : [])]))
     const contents = items.flatMap((item) => [item.machine, item.edit ?? {}, item.update ?? {}])
-    const refs = [...contents.flatMap(segmentsOf), ...doc.contradictions.flatMap((row) => [row.kept, row.dropped]), ...(doc.missing ?? []).flatMap((row) => [...row.segments, ...(row.unchecked ?? [])])].flatMap((segment) => segment.sources)
+    const refs = [...contents.flatMap(segmentsOf), ...doc.contradictions.flatMap((row) => [row.kept, row.dropped]), ...(doc.missing ?? []).flatMap((row) => [...row.segments, ...(row.unchecked ?? [])]), ...(doc.cuts ?? []).flatMap((cut) => cut.segments)].flatMap((segment) => segment.sources)
     return {
         ...base,
         run: await runDto(doc, own),
@@ -85,6 +88,9 @@ async function runDto(doc: StructureDoc, own: ReadonlySet<string>): Promise<Stru
         config: { materials: config.materials.map((row) => row.materialId).filter((id) => byId.has(id)), idea: config.idea, houseRules, freedom: config.freedom, levels: config.levels, chapters: config.chapters },
         progress: doc.progress,
         redoing: doc.state === "running" ? (doc.redo?.item ?? null) : null,
+        oneShot: config.oneShot ?? null,
+        time: config.oneShot ? { sessions: config.oneShot.sessions, minutes: config.oneShot.minutes, ...doc.time } : null,
+        cuts: (doc.cuts ?? []).map(({ id, kind, title, reason, minutes, segments }) => ({ id, kind, title, reason, minutes, segments })),
         gaps: doc.gaps.map((gap) => ({ ...gap, title: byId.get(gap.materialId)?.title ?? "Material excluído" })),
         trimmed: doc.trimmed,
         missing: (doc.missing ?? []).map(({ id, kind, name, segments, unchecked = [] }) => ({ id, kind, name, segments, unchecked })),
@@ -97,13 +103,17 @@ async function runDto(doc: StructureDoc, own: ReadonlySet<string>): Promise<Stru
     }
 }
 
-/** A versão atual de cada material escolhido; os que não existem mais saem. */
-export async function configOf(campaignId: string, input: StructureStartInput): Promise<StructureConfig> {
+/** A versão atual de cada material escolhido; os que não existem mais saem. O formato e o previsto vêm da campanha, nunca da tela. */
+export async function configOf(campaignId: string, { time, ...input }: StructureStartInput): Promise<StructureConfig> {
+    const { format, defaults } = await loadPlanning(campaignId)
+    if (time && format !== "one_shot") throw new DomainError(409, "Esta campanha não é mais uma one-shot. Confira o formato e tente de novo.", "INVALID_STATE")
     const docs = await materials().find({ campaignId, _id: { $in: input.materials }, movedTo: { $exists: false } }).toArray()
     const current = await versions().find({ campaignId, $or: [{ _id: "" }, ...docs.map((doc) => ({ material: doc._id, version: doc.current }))] }, { projection: { material: 1, version: 1 } }).toArray()
     const byMaterial = new Map(current.map((row) => [row.material, row]))
     return {
         ...input,
+        chapters: input.chapters ?? plannedChapters(format),
+        ...(format === "one_shot" ? { oneShot: { ...defaults, ...time } } : {}),
         materials: [...new Set(input.materials)].flatMap((materialId) => {
             const row = byMaterial.get(materialId)
             return row ? [{ materialId, versionId: row._id, version: row.version! }] : []

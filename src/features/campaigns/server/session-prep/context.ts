@@ -14,11 +14,13 @@ import { briefEntries, entriesOf } from "../../plan/view"
 import { PREP_BLOCK_LABELS } from "../../session-prep/constants"
 import { spotlightOf } from "../../session-prep/spotlight"
 import { isMine } from "../../session-prep/scenes"
+import { placeOf } from "../../session-prep/timing"
 import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { loadRecords } from "../analysis/records"
 import { arcsContext } from "../arcs/context"
 import { CHAPTER_RECORDS, clean, nodeLine, roleText, rows, sheetRows, stateText } from "../chapters/context"
 import { freezeSources } from "../chapters/scope"
+import { loadPlanning } from "../defaults"
 import { readFacts, livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { StageError } from "../structure/job"
@@ -69,7 +71,7 @@ async function peopleOf(campaignId: string, records: readonly WikiRecord[]) {
 
 export async function buildContext(doc: Pick<SessionPrepDoc, "_id" | "campaignId" | "config" | "waits" | "alone" | "wrote">, settings: CampaignStructurerSettings): Promise<PrepContext> {
     const { campaignId, _id: sessionId } = doc
-    const [plan, state, records, arcs] = await Promise.all([CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(), JournalStates.findOne({ campaignId }).lean<JournalStateDoc>(), loadRecords(campaignId, null), arcsContext(campaignId)])
+    const [plan, state, records, arcs, planning] = await Promise.all([CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(), JournalStates.findOne({ campaignId }).lean<JournalStateDoc>(), loadRecords(campaignId, null), arcsContext(campaignId), loadPlanning(campaignId)])
     const content = contentOf(plan)
     const tree = planTree(content)
     const session = tree.byId.get(sessionId)
@@ -129,7 +131,9 @@ export async function buildContext(doc: Pick<SessionPrepDoc, "_id" | "campaignId
 
     const story = content.story && rows([...STORY_PARTS.map((part) => content.story![part] && `${STORY_PART_LABELS[part]}: ${clean(content.story![part])}`)])
     const spotlight = new Map(spotlightOf(people, facts.filter((fact) => !fact.masterOnly)).map((row) => [row.id, row]))
+    const place = planning.format === "one_shot" ? placeOf(content, sessionId, planning.defaults.sessions) : null
     const context = {
+        ...(place ? { place } : {}),
         session: { title: session.title, summary: clean(session.summary), chapter: chapter.title, chapterSummary: clean(chapter.summary), levels: chapter.levels ? `do ${chapter.levels.from} ao ${chapter.levels.to}` : "" },
         covers,
         chapterBrief: rows(elsewhere.map((block) => `${PLAN_SECTION_LABELS[block.section]}${block.title ? ` — ${block.title}` : ""}: ${briefText(block)}`)),

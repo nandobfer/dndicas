@@ -106,12 +106,15 @@ beforeEach(() => {
     rejects = []
     const content = plan(add("Vila", "chapter", null, { entryId: E(9) }), add("Cripta", "chapter"), add("Torre", "chapter"))
     server = { ...content, campaignId: "c1", revision: 4, canEdit: true, originalVersion: 1, facts: [{ entryId: E(9), kind: "event", title: "A chegada", excerpt: "", label: "", refs: [], masterOnly: false }], entries: [], scenes: [], images: [], issues: planIssues(content) }
-    list = { campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, planned: null, recent: { minutes: 220, sessions: 3 }, party: null, runs: [] }
+    list = { campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, planned: null, recent: { minutes: 220, sessions: 3 }, party: null, planning: { format: "campaign", defaults: { sessions: null, minutes: null, players: null, level: null, experience: null } }, runs: [] }
     const door = part("Porta selada", "block", "situation", { ways: [{ ...said("Decifrar as runas."), entry: null }] as unknown as PartContent["ways"] })
     detail = {
         campaignId: "c1",
         canEdit: true,
         planRevision: 4,
+        planning: { format: "campaign", defaults: { sessions: null, minutes: null, players: null, level: null, experience: null } },
+        oneShot: null,
+        ends: { first: false, last: false },
         title: "Cripta",
         run: run(),
         config: { minutes: 180, pace: "normal", freedom: "balanced", scopes: [], guidance: "" },
@@ -473,5 +476,73 @@ describe("Capítulo preparado no painel", () => {
         await waitFor(() => expect(childrenOf(server, "Cripta")).toEqual(["Descida"]))
         expect(childrenOf(server, "Descida")).toEqual(["Selo rompido"])
         expect(node(server, "Descida").session?.covers).toHaveLength(3)
+    })
+})
+
+describe("Capítulo da one-shot — duração", () => {
+    const planned = { sessions: 1, minutes: 180, players: 4, level: null, experience: null }
+    const shot = (sessions = 1) => {
+        const defaults = { ...planned, sessions }
+        list = { ...list, planned: 180, planning: { format: "one_shot", defaults } }
+        detail = {
+            ...detail,
+            planning: { format: "one_shot", defaults },
+            // 3h menos 20 min de folga.
+            oneShot: { defaults, sessions, session: 160, total: 160 * sessions },
+            ends: { first: true, last: true },
+            parts: detail.parts.map((row) => (row.kind === "block" && row.section === "situation") || row.kind === "milestone" ? { ...row, content: { ...row.content, minutes: 60, required: true, beat: row.content.title === "Altar" ? "climax" : null } } : row),
+        }
+    }
+    const budget = async () => within(await screen.findByTestId("budget-panel"))
+
+    it("a soma, o que falta e as saídas aparecem na aba Sessões; aceitar uma manda só o tempo", async () => {
+        shot()
+        await review("sessoes")
+        const box = await budget()
+        expect(box.getByRole("status").textContent).toBe("Passa 20 min")
+        expect(box.getByText(/Falta na proposta: .*abertura.*desfecho de vitória/)).toBeTruthy()
+        fireEvent.click(box.getByRole("button", { name: "2 sessões de 3h" }))
+        await waitFor(() => expect(commands()).toEqual([{ type: "pacing", pace: "normal", sessions: 2, minutes: 180 }]))
+    })
+
+    it("o clímax não sai; o que não é essencial sai do capítulo ou fica para se der tempo", async () => {
+        shot()
+        await review("sessoes")
+        const box = await budget()
+        fireEvent.click(box.getByRole("button", { name: "Escolher o que reservar" }))
+        expect(box.queryByRole("button", { name: "Tirar do capítulo: “Altar”" })).toBeNull()
+        // O marco precisa da situação que ele encerra: só ele pode sair primeiro.
+        expect(box.queryByRole("button", { name: "Tirar do capítulo: “Porta selada”" })).toBeNull()
+        fireEvent.click(box.getByRole("button", { name: "Deixar “Selo rompido” para se der tempo" }))
+        await waitFor(() => expect(commands()).toEqual([{ type: "edit", id: P("Selo rompido"), changes: { required: false } }]))
+    })
+
+    it("a divisão prevista vem marcada, e com menos partes do que sessões isso é dito", async () => {
+        shot(2)
+        const first = renderWithQueryClient(<Screen start={`area=linha-do-tempo&visao=lista&preparo=${P("Cripta")}&aba=sessoes`} />)
+        expect(await screen.findByRole("radio", { name: "2 sessões · o previsto" })).toBeTruthy()
+        expect(screen.getByRole("radio", { name: "1 sessão · pelo tempo estimado" })).toBeTruthy()
+        first.unmount()
+        shot(4)
+        await review("sessoes")
+        expect(await screen.findByText(/O previsto são 4 sessões, e só há 3 partes para dividir/)).toBeTruthy()
+    })
+
+    it("a convencional não tem painel de duração nem número de sessões previsto", async () => {
+        await review("sessoes")
+        expect(screen.queryByTestId("budget-panel")).toBeNull()
+        expect(screen.queryByText("o previsto", { exact: false })).toBeNull()
+    })
+
+    it("ao preparar, o número de sessões vai junto, com a folga à vista", async () => {
+        shot()
+        list = { ...list, pacing: { minutes: 180, pace: "normal" } }
+        await open()
+        await fromMenu("Cripta", /Preparar capítulo/)
+        const dialog = within(await screen.findByTestId("chapter-setup"))
+        expect(dialog.getByText("1 sessão de 3h · 20 min de folga")).toBeTruthy()
+        await dialog.findByText(/Cerca de 6 pedidos à IA/)
+        fireEvent.click(dialog.getByRole("button", { name: "Preparar" }))
+        await waitFor(() => expect(calls("/chapters/start")[0]?.body).toMatchObject({ sessions: 1, minutes: 180 }))
     })
 })

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/opex/input"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { cn } from "@/lib/utils"
 import { CAMPAIGN_FORMAT_HINTS, CAMPAIGN_FORMAT_LABELS, CAMPAIGN_FORMATS, GROUP_EXPERIENCE_LABELS, GROUP_EXPERIENCES, type CampaignFormat } from "../format/constants"
+import { campaignDefaultsSchema } from "../format/schema"
 import { hasDetails, playTimeText, readDraft, type FormatDraft, type FormatErrors } from "../format/view"
 import { useOtherFocus } from "./use-other-focus"
 import { DurationField } from "./preparation/chapters/DurationField"
@@ -33,7 +34,8 @@ export function FormatSelector({ value, onChange, note }: { value: CampaignForma
     )
 }
 
-function SessionsField({ value, error, onChange }: { value: string | null; error?: string; onChange: (value: string | null) => void }) {
+/** `onPick`: o que foi escolhido nas opções prontas, quando quem usa trata a digitação à parte. */
+function SessionsField({ value, error, disabled = false, onChange, onPick = onChange, onCommit }: { value: string | null; error?: string; disabled?: boolean; onChange: (value: string | null) => void; onPick?: (value: string | null) => void; onCommit?: () => void }) {
     const id = useId()
     const [other, setOther] = useState(false)
     const { field, focusField } = useOtherFocus()
@@ -46,16 +48,21 @@ function SessionsField({ value, error, onChange }: { value: string | null; error
             <div className="flex flex-wrap items-center gap-2">
                 <OptionTabs
                     aria-labelledby={id}
+                    disabled={disabled}
                     value={choice}
                     options={[...USUAL.map((count) => ({ value: count, label: count })), { value: OTHER, label: "Outra" }, { value: UNKNOWN, label: "Não sei" }]}
                     onChange={(next) => {
                         setOther(next === OTHER)
-                        if (next !== OTHER) onChange(next === UNKNOWN ? null : next)
-                        else if (choice !== OTHER) onChange("")
+                        if (next !== OTHER) onPick(next === UNKNOWN ? null : next)
+                        else if (choice !== OTHER) onPick("")
                     }}
                     onConfirm={(next) => next === OTHER && focusField()}
                 />
-                {choice === OTHER && <Input ref={field} className="h-9 w-28" inputMode="numeric" aria-label="Número de sessões" aria-invalid={!!error} placeholder="Ex.: 6" value={value ?? ""} onChange={(event) => onChange(event.target.value)} />}
+                {choice === OTHER && <Input ref={field} className="h-9 w-28" inputMode="numeric" aria-label="Número de sessões" aria-invalid={!!error} placeholder="Ex.: 6" disabled={disabled} value={value ?? ""} onChange={(event) => onChange(event.target.value)} onBlur={onCommit} onKeyDown={(event) => {
+                    if (event.key !== "Enter" || !onCommit) return
+                    event.preventDefault()
+                    onCommit()
+                }} />}
             </div>
             {error && (
                 <p role="alert" className="text-xs text-amber-200">
@@ -63,6 +70,30 @@ function SessionsField({ value, error, onChange }: { value: string | null; error
                 </p>
             )}
         </div>
+    )
+}
+
+/** O número de sessões que já vale: o digitado só sai daqui inteiro e válido (DND-169). `onPending` avisa quem vai enviar. */
+export function SessionCountField({ value, disabled, error, onChange, onPending }: { value: number | null; disabled?: boolean; error?: string; onChange: (sessions: number | null) => void; onPending?: (pending: boolean) => void }) {
+    const [typed, setTyped] = useState<string | null>(null)
+    const read = campaignDefaultsSchema.shape.sessions.safeParse(typed?.trim() ? Number(typed) : null)
+    const type = (next: string | null) => {
+        setTyped(next)
+        onPending?.(next !== null)
+    }
+    const set = (sessions: number | null) => {
+        type(null)
+        if (sessions !== value) onChange(sessions)
+    }
+    return (
+        <SessionsField
+            value={typed ?? (value === null ? null : String(value))}
+            disabled={disabled}
+            error={typed?.trim() && !read.success ? read.error.issues[0]!.message : error}
+            onChange={type}
+            onPick={(next) => (next === "" ? type("") : set(next === null ? null : Number(next)))}
+            onCommit={() => typed?.trim() && read.success && set(read.data)}
+        />
     )
 }
 

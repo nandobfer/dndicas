@@ -205,7 +205,7 @@ export function planWith(before: PlanContent, chosen: readonly StoredItem[], ite
         else {
             const at = story.endings.findIndex((row) => row.id === item.id)
             const known = item.update ? story.endings[at] : undefined
-            const ending = { id: item.id, title: known && !item.update?.title ? known.title : content.title, text: known && !item.update?.segments ? known.text : written(item, content) }
+            const ending = { id: item.id, title: known && !item.update?.title ? known.title : content.title, text: known && !item.update?.segments ? known.text : written(item, content), ...(content.outcome ? { outcome: content.outcome } : {}) }
             if (at >= 0) story.endings[at] = ending
             else if (story.endings.length >= PLAN_LIMITS.endings) throw new DomainError(400, `A história aceita até ${PLAN_LIMITS.endings} desfechos.`, "PLAN_LIMIT")
             else story.endings.push(ending)

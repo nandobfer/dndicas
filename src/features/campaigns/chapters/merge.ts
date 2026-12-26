@@ -20,13 +20,13 @@ export interface PartDraft {
 }
 
 /** Seções com um texto só; as demais têm vários blocos, reconhecidos pelo nome. */
-const SINGLE: ReadonlySet<string> = new Set<PlanSection>(["opening", "success", "failure", "future"])
+const SINGLE: ReadonlySet<string> = new Set<PlanSection>(["opening", "together", "success", "partial", "failure", "future"])
 
 export const matchParts = (parts: readonly ChapterPart[], drafts: readonly PartDraft[]) => matchDrafts(parts, drafts, (section) => SINGLE.has(section))
 
 /** O tempo de mesa e o ponto de parada só servem para dividir em sessões: mudar só isso não é novidade para o mestre. */
 function novelty(before: PartContent, after: PartContent): Partial<PartContent> | null {
-    const { minutes: _minutes, stop: _stop, ...fields } = changedFields(before, after) ?? {}
+    const { minutes: _minutes, stop: _stop, required: _required, beat: _beat, ...fields } = changedFields(before, after) ?? {}
     return Object.keys(fields).length ? fields : null
 }
 
@@ -42,7 +42,7 @@ export function mergePart(part: ChapterPart, draft: PartDraft, held: ReadonlySet
         if (isCast(part.kind)) return part
         const update = novelty(before, content)
         const { take, ...rest } = part
-        return { ...rest, machine: { ...part.machine, minutes: content.minutes, stop: content.stop }, update, ...(take !== undefined && same(update, part.update) ? { take } : {}), alerts: draft.alerts }
+        return { ...rest, machine: { ...part.machine, minutes: content.minutes, stop: content.stop, ...(content.required === undefined ? {} : { required: content.required, beat: content.beat }) }, update, ...(take !== undefined && same(update, part.update) ? { take } : {}), alerts: draft.alerts }
     }
     const changed = novelty(part.machine, content) !== null
     const choice = part.target ? { target: part.target, options: part.options } : { target: draft.target, options: draft.options }

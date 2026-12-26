@@ -21,6 +21,7 @@ import { StageError } from "../structure/job"
 import { excerptOf } from "../world/records"
 import { loadParts, type StoredPart } from "./parts"
 import { SECRET } from "./fit"
+import { plannedPartyText } from "./one-shot"
 import { freezeSources } from "./scope"
 import { partsNow } from "./state"
 
@@ -120,7 +121,7 @@ export async function buildContext(doc: Pick<ChapterPrepDoc, "_id" | "campaignId
         arcs: told,
         before: rows(chapters.slice(0, at).map(brief)),
         after: rows(chapters.slice(at + 1).map(nodeLine)),
-        party: party.map((row) => rows([`${row.name || "Personagem"}: ${row.className || "classe não informada"}, nível ${row.level}`])).join("\n"),
+        party: party.map((row) => rows([`${row.name || "Personagem"}: ${row.className || "classe não informada"}, nível ${row.level}`])).join("\n") || (doc.config.oneShot ? plannedPartyText(doc.config.oneShot.defaults) : ""),
         sheets: sheetRows(near.map((record) => ({ title: record.title, body: record.entry?.body ?? "" }))),
         records: [
             ...near.map((record) => ({ id: record.id, kind: record.kind as string, title: record.title, role: roleText(record.entry?.body), entryId: record.entry?.id ?? null })),

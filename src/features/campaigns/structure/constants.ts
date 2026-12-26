@@ -40,6 +40,19 @@ export const STRUCTURE_KIND_LABELS: Record<StructureKind, string> = {
 }
 export const isSheet = (kind: string): kind is SheetKind => (SHEET_KINDS as readonly string[]).includes(kind)
 
+/** Momentos que uma one-shot precisa ter (DND-169). */
+export const MILESTONE_BEATS = ["opening", "decision", "climax", "conclusion"] as const
+export type MilestoneBeat = (typeof MILESTONE_BEATS)[number]
+export const MILESTONE_BEAT_LABELS: Record<MilestoneBeat, string> = { opening: "Abertura", decision: "Decisão", climax: "Clímax", conclusion: "Conclusão" }
+/** Sem eles a aventura não começa ou não termina: nunca ficam para "se der tempo". */
+export const isEssentialBeat = (beat: MilestoneBeat | null | undefined) => beat === "opening" || beat === "climax" || beat === "conclusion"
+
+/** O que a fonte tem e a one-shot não usa inteiro: resumido para caber, guardado para outra hora ou, sem a IA dizer nada, não usado. */
+export const AI_CUT_KINDS = ["condensed", "reserved"] as const
+export const CUT_KINDS = [...AI_CUT_KINDS, "unused"] as const
+export type CutKind = (typeof CUT_KINDS)[number]
+export const CUT_KIND_LABELS: Record<CutKind, string> = { condensed: "Condensado", reserved: "Reservado", unused: "Não usado" }
+
 export const STRUCTURE_ITEM_STATUSES = ["pending", "approved", "rejected"] as const
 export type StructureItemStatus = (typeof STRUCTURE_ITEM_STATUSES)[number]
 
@@ -111,6 +124,8 @@ export const STRUCTURE_LIMITS = {
     cast: 150,
     facts: 80,
     contradictions: 20,
+    /** Trechos condensados e reservados por pedido: chegando nele, outro pedido traz os que faltam. */
+    cuts: 30,
     level: 20,
     /** Itens decididos de uma vez na revisão. */
     batch: 2000,

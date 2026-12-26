@@ -2,6 +2,7 @@ import mongoose from "mongoose"
 import type { PlanPacing } from "../chapters/types"
 import type { PrepStage, PrepVersionKind, SceneType } from "../session-prep/constants"
 import type { RewriteInput } from "../session-prep/schema"
+import type { SessionPlace } from "../session-prep/timing"
 import type { PrepBlock } from "../session-prep/types"
 import type { StructureFailure, StructureFreedom, StructureState } from "../structure/constants"
 import type { Budget } from "../server/structure/capacity"
@@ -33,6 +34,8 @@ export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "arcs
     before: string
     after: string
     houseRules: string
+    /** Só na one-shot (DND-169). */
+    place?: SessionPlace
     characters: { id: string; name: string; text: string; seen: number; low: boolean }[]
     /** Cenas que a sessão já tem, na ordem. */
     scenes: { id: string; title: string; summary: string; /** Criada ou mudada pelo mestre: a IA não a tira. */ mine: boolean; pace: { type: SceneType; required: boolean; minutes: number | null } | null }[]

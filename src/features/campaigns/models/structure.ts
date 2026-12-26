@@ -1,5 +1,7 @@
 import mongoose from "mongoose"
-import type { SheetKind, StorySection, StructureFailure, StructureFreedom, StructureKind, StructureStage, StructureState } from "../structure/constants"
+import type { CampaignDefaults } from "../format/schema"
+import type { PlayTime } from "../format/budget"
+import type { CutKind, SheetKind, StorySection, StructureFailure, StructureFreedom, StructureKind, StructureStage, StructureState } from "../structure/constants"
 import type { Budget } from "../server/structure/capacity"
 import type { Segment, StructureItem } from "../structure/types"
 import type { PlanLevels } from "../plan/schema"
@@ -17,7 +19,12 @@ export type StructureConfig = {
     freedom: StructureFreedom
     levels: PlanLevels | null
     chapters: number | null
+    /** O previsto da one-shot no início da rodada (DND-169): continuar ou refazer usa o mesmo tempo, e o que já foi pago serve de novo. */
+    oneShot?: CampaignDefaults
 }
+
+/** O que a fonte tem e a one-shot condensou ou reservou. `segments`: o que foi lido, com a origem. */
+export type Cut = { id: string; kind: CutKind; title: string; reason: string; minutes: number | null; segments: Segment[] }
 
 /** Contradição entre fontes ou com o que o mestre escreveu: os dois lados, e qual está valendo. */
 export type Contradiction = { id: string; topic: string; reason: string; kept: Segment; dropped: Segment }
@@ -61,6 +68,10 @@ export type StructureDoc = {
     dismissed?: string[]
     /** Pares de fichas que podem ser a mesma coisa. */
     doubts?: Doubt[]
+    /** O que não entrou inteiro na one-shot. */
+    cuts?: Cut[]
+    /** O tempo de jogo com que o mestre recalculou a proposta, sem refazê-la. Sem ele, vale o do início da rodada. */
+    time?: PlayTime
     /** O que o mestre já respondeu sobre pares de nomes. */
     identities?: Identity[]
     attempts: number

@@ -37,7 +37,7 @@ const item = (id: string, kind: StructureItemDto["kind"], title: string, content
     id, kind, section: null, content: { ...emptyContent(title), ...content }, original: null, update: null, news: false, alerts: [], status: "pending", locked: false, target: "new", options: [], entryId: null, ...over,
 })
 const run = (over: Partial<StructureRunDto> = {}): StructureRunDto => ({
-    revision: 7, state: "ready", failure: null, config: { materials: [BOOK], idea: "", houseRules: "", freedom: "balanced", levels: null, chapters: null }, progress: { stage: "check", done: 1, total: 1 }, redoing: null, gaps: [], trimmed: 0, missing: [], doubts: [], contradictions: [], outdated: 0, cost: { usd: 0.4, calls: 6 }, round: { usd: 0.1, calls: 2, stages: { cast: { usd: 0.1, calls: 1 }, outline: { usd: null, calls: 1 } } }, finishedAt: "2026-12-20T12:00:00Z", reviewedAt: null, ...over,
+    revision: 7, state: "ready", failure: null, config: { materials: [BOOK], idea: "", houseRules: "", freedom: "balanced", levels: null, chapters: null }, progress: { stage: "check", done: 1, total: 1 }, redoing: null, gaps: [], trimmed: 0, missing: [], doubts: [], contradictions: [], cuts: [], time: null, oneShot: null, outdated: 0, cost: { usd: 0.4, calls: 6 }, round: { usd: 0.1, calls: 2, stages: { cast: { usd: 0.1, calls: 1 }, outline: { usd: null, calls: 1 } } }, finishedAt: "2026-12-20T12:00:00Z", reviewedAt: null, ...over,
 })
 
 let server: StructureDto
@@ -58,6 +58,7 @@ beforeEach(() => {
         campaignId: "c1",
         canEdit: true,
         ai: { available: true, reason: null },
+        planning: { format: "campaign", defaults: { sessions: null, minutes: null, players: null, level: null, experience: null } },
         run: run(),
         items: [
             item(SYNOPSIS, "story", "Sinopse", { segments: [fromBook(`O [duque](#diario:npc:${DUKE}) caiu.`, "O duque Varn foi deposto."), said("Ninguém sabe por quê.")] }, { section: "synopsis" }),
@@ -82,6 +83,9 @@ beforeEach(() => {
             const command = body as StructureCommand
             if (command.type === "edit") patch(command.id, { content: { ...find(command.id).content, title: command.changes.title ?? find(command.id).content.title, ...(command.changes.segments ? { segments: command.changes.segments.map((text) => said(text, { origin: "master" })) } : {}) } })
             if (command.type === "target") patch(command.id, { target: command.target })
+            if (command.type === "estimate") patch(command.id, { content: { ...find(command.id).content, time: { ...find(command.id).content.time!, minutes: command.minutes, required: command.required } } })
+            if (command.type === "reserve") patch(command.id, { status: "rejected", reserved: true })
+            if (command.type === "retime") server = { ...server, run: { ...server.run!, time: { sessions: command.sessions, minutes: command.minutes } } }
             if (command.type === "reject") for (const id of command.ids) patch(id, { status: "rejected" })
         }
         if (url.endsWith("/approve")) for (const id of (body as { expected: string[] }).expected) patch(id, { status: "approved" })
@@ -438,5 +442,158 @@ describe("cobertura das fontes", () => {
         patch(DUKE, { holds: ["Mordomo Edrin"] })
         show(`area=estruturar&aba=elenco&proposta=${DUKE}`)
         expect(await (await panel()).findByText("Mordomo Edrin")).toBeTruthy()
+    })
+})
+
+describe("o tempo da one-shot", () => {
+    const [RITUAL, CLIMAX] = [U(4), U(5)]
+    const planned = { sessions: 1, minutes: 240, players: 4, level: 3, experience: null }
+    const beat = (minutes: number | null, over: object = {}) => ({ time: { minutes, required: true, beat: null, ...over } }) as Partial<StructureContent>
+    const adventure = (over: Partial<StructureRunDto> = {}, defaults: StructureDto["planning"]["defaults"] = planned) => {
+        server = {
+            ...server,
+            planning: { format: "one_shot", defaults },
+            run: run({ oneShot: planned, time: { sessions: planned.sessions, minutes: planned.minutes }, ...over }),
+            items: [
+                item(CHAPTER, "chapter", "O cerco"),
+                item(MILESTONE, "milestone", "O portão", { parent: CHAPTER, order: 0, segments: [fromBook("O portão cede.", "O portão ruiu.")], ...beat(60, { beat: "opening" }) }),
+                item(RITUAL, "milestone", "O ritual", { parent: CHAPTER, order: 1, ...beat(120) }),
+                item(CLIMAX, "milestone", "O duque cai", { parent: CHAPTER, order: 2, ...beat(75, { beat: "climax" }) }),
+            ],
+        }
+    }
+    const budget = async () => within(await screen.findByTestId("budget-panel"))
+    const route = "area=estruturar&aba=linha"
+
+    it("mostra o que passa, sem o que é opcional, e as saídas; nada muda sem o clique, e a soma se refaz sem nova rodada", async () => {
+        adventure()
+        show(route)
+        const box = await budget()
+        // 60 + 120 + 75 contra 4h menos 25 min de folga.
+        expect(box.getByRole("status").textContent).toBe("Passa 40 min")
+        expect(box.getByText(/\+ 25 min de folga/)).toBeTruthy()
+        expect(box.getByRole("button", { name: /O portão.*Abertura.*1h.*Essencial.*1 fonte/ })).toBeTruthy()
+        const options = within(box.getByRole("group", { name: "Para caber" }))
+        expect(options.getAllByRole("button").map((button) => button.textContent!.trim())).toEqual(["2 sessões de 4h", "Sessão de 5h", "Escolher o que reservar"])
+        expect(sent("commands")).toEqual([])
+
+        // A abertura e o clímax não saem; o resto pode esperar.
+        click(box, "Escolher o que reservar")
+        expect(box.queryByRole("button", { name: "Reservar: “O portão”" })).toBeNull()
+        expect(box.queryByRole("button", { name: "Reservar: “O duque cai”" })).toBeNull()
+        click(box, "Deixar “O ritual” para se der tempo")
+        await waitFor(() => expect(box.getByRole("status").textContent).toBe("Cabe no tempo"))
+        expect(sent("commands")).toEqual([{ body: { type: "estimate", id: RITUAL, minutes: 120, required: false }, seen: "7" }])
+        // Quem usou o teclado continua na conta nova.
+        expect(document.activeElement).toBe(box.getByRole("status"))
+        expect(box.getByText("Se der tempo: 2h")).toBeTruthy()
+        expect(sent("start")).toEqual([])
+    })
+
+    it("escolher outro tempo envia só o tempo, e a conta passa a caber", async () => {
+        adventure()
+        show(route)
+        const box = await budget()
+        click(box, "2 sessões de 4h")
+        await waitFor(() => expect(box.getByRole("status").textContent).not.toMatch(/Passa/))
+        expect(sent("commands").map((call) => call.body)).toEqual([{ type: "retime", sessions: 2, minutes: 240 }])
+    })
+
+    it("lista o condensado, o reservado e o não usado com motivo e página, e traz de volta", async () => {
+        const quote = fromBook("O moinho guarda a chave.", "A chave está no moinho.").sources
+        const cut = (id: string, kind: "condensed" | "reserved" | "unused", title: string, reason = "") => ({ id, kind, title, reason, minutes: kind === "reserved" ? 45 : null, segments: [{ ...said(`Texto de ${title}.`, { origin: "material" }), sources: quote }] })
+        adventure({ cuts: [cut("a", "condensed", "A vila", "Virou uma cena só."), cut("b", "reserved", "O moinho", "Não cabe em uma sessão."), cut("c", "unused", "A ponte")] })
+        show(route)
+        const box = await budget()
+        expect(["Condensado (1)", "Reservado (1)", "Não usado (1)"].every((name) => box.getByRole("button", { name }))).toBe(true)
+        click(box, "Reservado (1)")
+        const reserved = within(box.getByRole("list", { name: "Reservado" }))
+        expect(reserved.getByText("Não cabe em uma sessão.")).toBeTruthy()
+        click(reserved, /1 fonte/)
+        expect((await screen.findByRole("list", { name: "Fontes deste trecho" })).textContent).toContain("Página 47")
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
+        click(reserved, "Trazer de volta “O moinho”")
+        await waitFor(() => expect(sent("commands").map((call) => call.body)).toEqual([{ type: "restore", id: "b" }]))
+        click(box, "Condensado (1)")
+        expect(within(box.getByRole("list", { name: "Condensado" })).queryByRole("button", { name: /Trazer de volta/ })).toBeNull()
+    })
+
+    it("sem a duração, mostra só o tamanho, sem horas nem saídas", async () => {
+        adventure({ oneShot: { ...planned, minutes: null }, time: { sessions: 1, minutes: null } }, { ...planned, minutes: null })
+        show(route)
+        const box = await budget()
+        expect(box.getByRole("status").textContent).toBe("Não dá para saber")
+        expect(box.getByText(/diga quanto dura cada sessão/)).toBeTruthy()
+        expect(box.getByRole("list", { name: "Partes da aventura" }).textContent).not.toMatch(/\d+ ?(h|min)/)
+        expect(box.queryByRole("group", { name: "Para caber" })).toBeNull()
+    })
+
+    it("no painel do marco, o tempo digitado fica quando a gravação falha; o essencial não vira opcional", async () => {
+        adventure()
+        rejects = [failure(409, "A proposta mudou.", "REVISION_CONFLICT")]
+        show(`${route}&proposta=${RITUAL}`)
+        const minutes = (await (await panel()).findByLabelText("Minutos")) as HTMLInputElement
+        fireEvent.change(minutes, { target: { value: "50" } })
+        fireEvent.keyDown(minutes, { key: "Enter" })
+        expect(await (await panel()).findByText(/A proposta mudou nesse meio-tempo/)).toBeTruthy()
+        expect(minutes.value).toBe("50")
+        await waitFor(() => expect(minutes.disabled).toBe(false))
+        fireEvent.keyDown(minutes, { key: "Enter" })
+        await waitFor(() => expect(find(RITUAL).content.time!.minutes).toBe(50))
+        cleanup()
+
+        show(`${route}&proposta=${CLIMAX}`)
+        const climax = await panel()
+        await climax.findByText(/ele é sempre essencial/)
+        for (const option of within(climax.getByRole("radiogroup", { name: "Prioridade" })).getAllByRole("radio")) expect((option as HTMLButtonElement).disabled).toBe(true)
+        expect(climax.queryByRole("button", { name: /Reservar/ })).toBeNull()
+    })
+
+    it("quando o previsto muda, diz para qual tempo a proposta foi feita e recalcula sem a IA", async () => {
+        adventure({}, { ...planned, sessions: 2 })
+        show(route)
+        const box = await budget()
+        expect(box.getByText(/feita para 1 sessão de 4h\. O previsto da campanha agora é 2 sessões de 4h/)).toBeTruthy()
+        click(box, "Recalcular sem IA")
+        await waitFor(() => expect(sent("commands").map((call) => call.body)).toEqual([{ type: "retime", sessions: 2, minutes: 240 }]))
+        expect(sent("start")).toEqual([])
+    })
+
+    it("no modo Fiel, diz o que a fonte não traz; a proposta antiga da one-shot orienta a atualizar", async () => {
+        adventure({ config: { ...run().config, freedom: "faithful" } })
+        const { unmount } = show(route)
+        expect((await budget()).getByText(/A fonte não traz: .*conclusão.*desfecho de vitória/)).toBeTruthy()
+        unmount()
+        adventure({ oneShot: null, time: null })
+        show(route)
+        expect(await screen.findByText(/não considerou o tempo de jogo/)).toBeTruthy()
+        expect(screen.queryByTestId("budget-panel")).toBeNull()
+    })
+
+    it("a campanha convencional não mostra nada disso, nem ao configurar nem ao revisar", async () => {
+        const { unmount } = show(route)
+        await review()
+        expect(screen.queryByTestId("budget-panel")).toBeNull()
+        expect(screen.queryByText(/tempo de jogo/i)).toBeNull()
+        unmount()
+        server = { ...server, run: null, items: [] }
+        show()
+        await screen.findByTestId("structure-setup")
+        expect(screen.queryByRole("region", { name: "Tempo de jogo" })).toBeNull()
+    })
+
+    it("ao configurar, o tempo previsto já vem preenchido, com a folga, e vai no pedido", async () => {
+        server = { ...server, planning: { format: "one_shot", defaults: planned }, run: null, items: [] }
+        show("area=estruturar", { ...campaign, format: "one_shot", defaults: planned } as Campaign)
+        const setup = within(await screen.findByTestId("structure-setup"))
+        const time = within(setup.getByRole("region", { name: "Tempo de jogo" }))
+        expect(time.getByText("1 sessão de 4h · 25 min de folga")).toBeTruthy()
+        fireEvent.click(time.getByRole("radio", { name: "2" }))
+        expect(time.getByText("2 sessões de 4h · 25 min de folga em cada")).toBeTruthy()
+        fireEvent.change(setup.getByRole("textbox", { name: "Sua ideia" }), { target: { value: "Um duque impostor." } })
+        click(setup, "Estruturar")
+        const dialog = within(await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog")))
+        click(dialog, "Começar")
+        await waitFor(() => expect(sent("start")[0]!.body).toMatchObject({ time: { sessions: 2, minutes: 240 }, chapters: 1 }))
     })
 })

@@ -14,7 +14,7 @@ import { emptyBlock, independentRoutes, isBlank, type BlockDraft, type PrepBlock
 import { STRUCTURE_LIMITS } from "../../structure/constants"
 import { plainRefs, refBook, type RefBook, type RefKind, type RefTarget } from "../../structure/refs"
 import type { AiSegment } from "../../structure/schema"
-import type { Context } from "../structure/prompts"
+import { join, type Context } from "../structure/prompts"
 import { contextRoom, digested, factsFor, fitTexts, outlineRoom } from "../chapters/fit"
 import { readScope } from "../chapters/scope"
 import { continued, textPages } from "../chapters/stages"
@@ -28,6 +28,7 @@ import { blockLine } from "./context"
 import { aloudBook, blockWriter, clueDraft, codeIn, encounterDraft, joinClues, loadNames, namesIn, npcDraft, rewardDraft, splitClue, wayOf, type Names, type Place } from "./drafts"
 import { asks, progress, type PrepJob } from "./job"
 import type { z } from "zod"
+import { oneShotFrame, oneShotOutline, sessionTable } from "./one-shot"
 import { clueWaysInstructions, clueWaysPrompt, frameInstructions, framePrompt, outlineInstructions, outlinePrompt, recapInstructions, recapPrompt, rewriteInstructions, rewritePrompt, sceneInstructions, scenePrompt, type RewriteShape } from "./prompts"
 
 /** Etapas da preparação de uma sessão (DND-130): do trecho das fontes às cenas escritas. Nada é gravado aqui. */
@@ -244,7 +245,8 @@ async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], dr
     const book = refBook([...characters, ...recordTargets(context).filter((target) => target.kind !== "character"), ...sceneTargets(scenes)])
     const told = await fitTexts(reading, ask, Object.fromEntries(context.characters.map((row) => [row.id, row.text])), context.characters.map((row) => row.id), outlineRoom(reading.budget))
     const rows = context.characters.map((row) => `${book.codeOf(row.id)} | ${row.name}${row.low ? " | pouco presente" : ""}${told[row.id] ? `\n${told[row.id]}` : ""}`)
-    const instructions = frameInstructions(job.settings.structurer.instructions, job.doc.config.freedom)
+    const [own, freedom] = [job.settings.structurer.instructions, job.doc.config.freedom]
+    const instructions = context.place ? oneShotFrame(own, freedom, context.place.last) : frameInstructions(own, freedom)
     const outline = await outlineFor(job, desk, "frame", outlineText(scenes, drafts))
     const input = {
         list: desk.names(book, outline, ...rows),
@@ -254,11 +256,11 @@ async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], dr
         guidance: job.doc.config.guidance,
     }
     const about = { names: [context.session.title, ...context.characters.map((row) => row.name)] }
-    const facts = await factsFor(reading, instructions, (facts) => framePrompt(context, facts, input), (room) => gather(reading, ask, about, room), reading.budget.share)
+    const facts = await factsFor(reading, instructions, (facts) => placed(job, framePrompt(context, facts, input)), (room) => gather(reading, ask, about, room), reading.budget.share)
     const output = await inSlices<FrameOutput, Context["facts"][number]>(FRAME_FIELDS, {
         facts: facts.facts,
         total: reading.budget.total,
-        request: (rows, slice) => ({ instructions, prompt: framePrompt(context, { ...facts, facts: rows }, { ...input, ...slice }) }),
+        request: (rows, slice) => ({ instructions, prompt: placed(job, framePrompt(context, { ...facts, facts: rows }, { ...input, ...slice })) }),
         send: (request) => writeStage(asks(job), reading, book, "frame", frameOutput, request),
     })
     const session = (kind: Parameters<typeof proseDraft>[2], row: AiProse, sceneId: string | null = null) => proseDraft(reading, book, kind, sceneId, row)
@@ -275,6 +277,9 @@ async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], dr
 
 const timeOf = ({ minutes, pace }: SessionPrepDoc["config"]) => `${minutes ? timeText(minutes) : "duração não informada; pense em uma noite comum de 3 a 4 h"}, ritmo ${CHAPTER_PACE_LABELS[pace].toLowerCase()}.`
 
+/** O lugar desta sessão na one-shot, na frente do pedido. Na convencional, ele sai igual ao que era (DND-169). */
+const placed = ({ doc: { context, config } }: PrepJob, prompt: string) => (context?.place ? join(sessionTable(context.place, config.minutes), prompt) : prompt)
+
 type Outline = z.infer<typeof sceneOutlineMoreOutput>
 export async function prepare(job: PrepJob): Promise<Generated> {
     const { doc, settings } = job
@@ -286,7 +291,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     await progress(job, "outline", 0, 1)
     const book = refBook([...recordTargets(context), ...context.covers.map((row) => place(row.id, "situation", row.title)), ...context.scenes.map((scene) => place(scene.id, "scene", scene.title))])
     const present = new Set(context.scenes.map((scene) => scene.id))
-    const rules = outlineInstructions(settings.structurer.instructions, config.freedom)
+    const rules = (context.place ? oneShotOutline : outlineInstructions)(settings.structurer.instructions, config.freedom)
     const planned = await outlineFor(job, desk, "outline", context.covers.map((row) => `${book.codeOf(row.id)} | ${row.label} | ${row.title} | ${row.text}`).join("\n"))
     const existing = await outlineFor(job, desk, "outline", context.scenes.map((scene) => `${book.codeOf(scene.id)} | ${scene.title}${scene.mine ? " | do mestre" : ""}${scene.summary ? ` | ${scene.summary}` : ""}`).join("\n"))
     const input = {
@@ -298,7 +303,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
         time: timeOf(config),
         guidance: config.guidance,
     }
-    const whole = await factsFor(reading, rules, (facts) => outlinePrompt(context, facts, input), (room) => overview(reading, condenser(asks(job), "outline"), room))
+    const whole = await factsFor(reading, rules, (facts) => placed(job, outlinePrompt(context, facts, input)), (room) => overview(reading, condenser(asks(job), "outline"), room))
     const { value: told } = await complete<Outline>(
         (earlier, known) =>
             inSlices<Outline, Context["facts"][number]>(["scenes", "clues"], {
@@ -306,7 +311,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
                 total: reading.budget.total,
                 earlier,
                 known,
-                request: (rows, slice) => ({ instructions: rules, prompt: outlinePrompt(context, { ...whole, facts: rows }, { ...input, ...slice }) }),
+                request: (rows, slice) => ({ instructions: rules, prompt: placed(job, outlinePrompt(context, { ...whole, facts: rows }, { ...input, ...slice })) }),
                 send: (request, { done }) => writeStage(asks(job), reading, book, "outline", done.length ? sceneOutlineMoreOutput : sceneOutlineOutput, request),
             }),
         [{ key: "clues", max: L.clues }],
@@ -424,8 +429,8 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
     const current = text(blockLine(block!))
     const wanted = { kind: content.kind, title: content.title, current, outline, list: desk.names(book, outline, current, guidance), guidance }
     const about = { codes: factCodes(origins([block!])), names: [content.title, scene?.title ?? context.session.title].filter(Boolean), also: () => true }
-    const facts = await factsFor(reading, instructions, (facts) => rewritePrompt(context, facts, wanted), (room) => gather(reading, condenser(asks(job), stage), about, room), reading.budget.share)
-    const request = { instructions, prompt: rewritePrompt(context, facts, wanted) }
+    const facts = await factsFor(reading, instructions, (facts) => placed(job, rewritePrompt(context, facts, wanted)), (room) => gather(reading, condenser(asks(job), stage), about, room), reading.budget.share)
+    const request = { instructions, prompt: placed(job, rewritePrompt(context, facts, wanted)) }
     const run = asks(job)
     const at = async (names: readonly string[]): Promise<Place> => ({ reading, book, names: await loadNames(job.doc.campaignId, context, reading, names), sceneId })
     const drafts = await (async (): Promise<BlockDraft[]> => {

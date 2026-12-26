@@ -3,14 +3,19 @@ import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/se
 import { DomainError } from "@/lib/api/route"
 import { JournalEntries } from "../../models/journal"
 import { structures, type StructureDoc } from "../../models/structure"
-import { isSheet, STRUCTURE_FAILURES } from "../../structure/constants"
+import { samePlayTime, type PlayTime } from "../../format/budget"
+import { PLAN_LIMITS } from "../../plan/constants"
+import { isEssentialBeat, isSheet, MILESTONE_BEAT_LABELS, STRUCTURE_FAILURES } from "../../structure/constants"
 import { editedSegment } from "../../structure/provenance"
 import type { StructureCommand, StructureEdit, StructureStartInput } from "../../structure/schema"
+import { milestonesIn, neededBy, promoted, timeIn } from "../../structure/timing"
 import { effective, emptyContent, type StructureContent } from "../../structure/types"
 import { loadRecords, recordOf } from "../analysis/records"
 import { requireWritable, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { savePlayTime } from "../defaults"
 import { setHouseRules } from "../plan/house-rules"
+import { changed } from "../realtime"
 import { countRequest, countResume, countSuggestions, runsCancelled } from "../preparation-telemetry"
 import { structureConflict, structureMissing, structureRunning } from "./access"
 import { addItem, dropItem, loadItems, settleItem, writeItem, type StoredItem } from "./items"
@@ -36,6 +41,9 @@ async function announce(master: Master, action: string, details: Record<string, 
     await notifyStructure(master.campaignId, master.userId)
 }
 
+/** O previsto mudou por aqui: a campanha é avisada como em Configurações. A sala não usa isto e continua aberta. */
+export const announceTime = ({ campaignId, userId }: Master, time: PlayTime) => changed(campaignId, userId, "ATUALIZAR", { defaults: time }, "changed", undefined, false)
+
 /** Primeira rodada, ou outra por cima da mesma proposta. */
 export async function startStructure(master: Master, revision: number, input: StructureStartInput) {
     await requireAgent()
@@ -50,11 +58,13 @@ export async function startStructure(master: Master, revision: number, input: St
             throw (error as { code?: number }).code === 11000 ? structureConflict() : error
         })
     } else {
-        const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: userId, config, known }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, redo: 1, claim: 1, until: 1, reviewedAt: 1 } })
+        const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: userId, config, known }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, redo: 1, claim: 1, until: 1, reviewedAt: 1, time: 1 } })
         if (!saved.matchedCount) throw structureConflict()
     }
     countRequest("structure.run")
     await setHouseRules(campaignId, config.houseRules)
+    const { time } = input
+    if (time && (await savePlayTime(campaignId, time))) await announceTime(master, time)
     wakeStructure()
     await announce(master, "iniciar", { materials: config.materials.length, idea: config.idea.length > 0, freedom: config.freedom })
 }
@@ -158,12 +168,69 @@ async function settleReading(campaignId: string, doc: StructureDoc, command: Ext
     await change({ $set: { missing: found.unchecked?.length ? doc.missing!.map((row) => (row === found ? { ...row, segments: [] } : row)) : others } })
 }
 
+const plain = (message: string) => new DomainError(409, message, "INVALID_STATE")
+/** Sem isto a história não chega ao fim: não vai para "se der tempo" nem para a reserva. */
+function requireSpare(item: StoredItem, items: readonly StoredItem[]) {
+    const { title, ...content } = effective(item)
+    const { beat } = timeIn(content)
+    if (isEssentialBeat(beat)) throw plain(`“${title}” é o momento “${MILESTONE_BEAT_LABELS[beat!]}” da aventura e precisa ficar.`)
+    const by = neededBy(items, item.id)
+    if (by) throw plain(`“${by}” depende de “${title}”. Mude a dependência antes.`)
+}
+
+/** O tempo da one-shot (DND-169), sem chamar a IA. */
+async function settleTime(campaignId: string, doc: StructureDoc, command: Extract<StructureCommand, { type: "estimate" | "reserve" | "restore" }>, session: ClientSession) {
+    if (!doc.config.oneShot) throw plain("Esta proposta não é de uma one-shot.")
+    const items = await loadItems(campaignId, session)
+    const save = (item: StoredItem) => writeItem(campaignId, item, session)
+    const item = items.find((row) => row.id === command.id)
+    if (command.type === "restore") {
+        if (item) {
+            if (!item.reserved) throw plain("Este item não está reservado.")
+            return save({ ...item, status: "pending", reserved: undefined })
+        }
+        // Uma rodada no meio gravaria a lista dela por cima.
+        if (doc.state === "running") throw structureRunning()
+        const cut = doc.cuts?.find((row) => row.id === command.id && row.kind === "reserved")
+        const parts = milestonesIn(items)
+        const chapters = items.filter((row) => row.kind === "chapter" && row.status !== "rejected").sort((a, b) => effective(a).order - effective(b).order)
+        if (!cut) throw structureMissing()
+        if (!chapters.length) throw plain("A proposta não tem um capítulo para receber este trecho.")
+        // Antes do clímax, que resolve a história; sem ele, no fim.
+        const climax = parts.find((row) => timeIn(row.content).beat === "climax")
+        const parent = climax?.content.parent ?? chapters.at(-1)!.id
+        const last = Math.max(-1, ...parts.filter((row) => row.content.parent === parent).map((row) => row.content.order))
+        const content = { ...emptyContent(cut.title.slice(0, PLAN_LIMITS.title), climax ? climax.content.order - 0.5 : last + 1), parent, segments: cut.segments, time: { minutes: cut.minutes, required: false, beat: null } }
+        const id = newId("milestone")
+        await addItem(campaignId, { id, kind: "milestone", content }, items.length, session)
+        // Foi o mestre que o trouxe: outra rodada não o tira da proposta.
+        await save({ ...(await loadItems(campaignId, session)).find((row) => row.id === id)!, target: null, edit: { time: content.time } })
+        await structures().updateOne({ _id: campaignId }, { $set: { cuts: doc.cuts!.filter((row) => row !== cut) } }, { session })
+        return
+    }
+    if (item?.kind !== "milestone" || item.status === "rejected") throw structureMissing()
+    if (command.type === "reserve") {
+        pendingOnly(item)
+        requireSpare(item, items)
+        return save({ ...item, status: "rejected", reserved: true })
+    }
+    if (!command.required) requireSpare(item, items)
+    const timed = (row: StoredItem, change: Partial<ReturnType<typeof timeIn>>): StoredItem => ({ ...row, edit: { ...row.edit, time: { ...timeIn(effective(row)), ...change } } })
+    const next = timed(item, { minutes: command.minutes, required: command.required })
+    await save(next)
+    // O que ele passou a exigir vira essencial junto.
+    const raised = new Set(promoted(milestonesIn(items.map((row) => (row === item ? next : row))).map((row) => ({ id: row.item.id, content: row.content }))))
+    for (const row of items) if (raised.has(row.id)) await save(timed(row, { required: true }))
+}
+
 export async function commandStructure(master: Master, revision: number, command: StructureCommand) {
     requireWritable(master)
     const { campaignId } = master
     let discarded = 0
+    let retimed: PlayTime | null = null
     await mongoose.connection.transaction(async (session) => {
         discarded = 0
+        retimed = null
         const doc = await structures().findOneAndUpdate({ _id: campaignId, revision }, { $inc: { revision: 1 }, $set: { updatedAt: Date.now() } }, { session })
         if (!doc) throw structureConflict()
         if (command.type === "swap") {
@@ -177,6 +244,15 @@ export async function commandStructure(master: Master, revision: number, command
             // Uma rodada no meio gravaria a lista dela por cima.
             if (doc.state === "running") throw structureRunning()
             return settleReading(campaignId, doc, command, session)
+        }
+        if (command.type === "estimate" || command.type === "reserve" || command.type === "restore") return settleTime(campaignId, doc, command, session)
+        if (command.type === "retime") {
+            if (doc.state === "running") throw structureRunning()
+            if (!doc.config.oneShot) throw plain("Esta proposta não é de uma one-shot.")
+            const time = { sessions: command.sessions, minutes: command.minutes }
+            await structures().updateOne({ _id: campaignId }, samePlayTime(time, doc.config.oneShot) ? { $unset: { time: 1 } } : { $set: { time } }, { session })
+            if (await savePlayTime(campaignId, time, session)) retimed = time
+            return
         }
         const items = await loadItems(campaignId, session)
         const find = (id: string) => {
@@ -207,7 +283,7 @@ export async function commandStructure(master: Master, revision: number, command
                 return save({ ...item, edit: null, news: false })
             case "reopen":
                 if (item.status !== "rejected") throw new DomainError(409, "Este item não está rejeitado.", "INVALID_STATE")
-                return save({ ...item, status: "pending" })
+                return save({ ...item, status: "pending", reserved: undefined })
             case "lock":
                 return save({ ...item, locked: command.locked })
             case "target": {
@@ -233,5 +309,6 @@ export async function commandStructure(master: Master, revision: number, command
         }
     })
     countSuggestions("structure", "discarded", discarded)
+    if (retimed) await announceTime(master, retimed)
     await announce(master, command.type)
 }

@@ -9,12 +9,17 @@ import { SearchInput } from "@/components/ui/search-input"
 import { cn } from "@/lib/utils"
 import { KIND_ICONS } from "../../../journal/entity-visuals"
 import { nameKey } from "../../../journal/aliases"
-import { SHEET_KINDS, STRUCTURE_KIND_LABELS, STRUCTURE_KINDS, type SheetKind } from "../../../structure/constants"
+import { budgetOf } from "../../../format/budget"
+import { ENDING_OUTCOME_LABELS } from "../../../plan/constants"
+import { isEssentialBeat, SHEET_KINDS, STRUCTURE_KIND_LABELS, STRUCTURE_KINDS, type CutKind, type SheetKind } from "../../../structure/constants"
 import type { ContradictionDto, StructureItemDto } from "../../../structure/dto"
+import { lackingIn, milestonesIn, neededBy, timeIn } from "../../../structure/timing"
 import type { Segment } from "../../../structure/types"
-import { pendingDecisions, plainText, proposalPlan, sectionOf, titleOf } from "../../../structure/view"
+import { asItem, pendingDecisions, plainText, proposalPlan, sectionOf, sourceCount, titleOf } from "../../../structure/view"
 import type { Campaign } from "../../../types"
 import type { StructureSection, TimelineViewMode } from "../../../world/links"
+import { BudgetPanel, NoTime, StaleTime, type BudgetRow } from "../budget/BudgetPanel"
+import { CutsSection, type CutRow } from "../budget/CutsSection"
 import { plural } from "../materials/materials-ui"
 import { TimelineActionsProvider, TimelineModelProvider, useTimelineModel, type TimelineActions, type TimelineSource } from "../timeline/timeline-context"
 import { TimelineCanvas } from "../timeline/TimelineCanvas"
@@ -51,7 +56,7 @@ export function StoryTab({ selected }: { selected: string | null }) {
             {items.map((item) => (
                 <article key={item.id} aria-label={titleOf(item)} className={cn("space-y-2 rounded-2xl border bg-white/[0.03] p-4", selected === item.id ? "border-primary/60" : "border-white/10", item.status === "rejected" && "opacity-55")}>
                     <header className="flex flex-wrap items-center gap-2">
-                        {item.kind === "ending" && <span className="text-xs text-white/50">{STRUCTURE_KIND_LABELS.ending}</span>}
+                        {item.kind === "ending" && <span className="text-xs text-white/50">{[STRUCTURE_KIND_LABELS.ending, item.content.outcome && ENDING_OUTCOME_LABELS[item.content.outcome]].filter(Boolean).join(" · ")}</span>}
                         <h4 className="mr-auto min-w-0 break-words">
                             <OpenTitle item={item} />
                         </h4>
@@ -71,17 +76,56 @@ const MODES = [
 const nothing = () => {}
 const never = async () => "failed" as const
 
+/** Quanto a one-shot leva contra o que o grupo tem, e o que a fonte tem a mais (DND-169). */
+function AdventureBudget({ selected, onUpdate }: { selected: string | null; onUpdate: () => void }) {
+    const { dto, run, editable, running, actions, open } = useStructure()
+    // Aberto aqui, e não na lista: abrir o material e voltar cai no mesmo lugar.
+    const [cuts, setCuts] = useState<CutKind | null>(null)
+    const items = useMemo(() => dto.items.map(asItem), [dto.items])
+    const free = editable && !running
+    if (!run.oneShot || !run.time) return dto.planning.format === "one_shot" ? <NoTime busy={!free || actions.busy} onUpdate={onUpdate} /> : null
+    const { time } = run
+    const { total, slack } = budgetOf(time)
+    const rows = milestonesIn(items).map(({ item, content }): BudgetRow => {
+        const { minutes, required, beat } = timeIn(content)
+        return { id: item.id, title: content.title, minutes, required, beat, sources: sourceCount(content.segments), movable: item.status === "pending" && !isEssentialBeat(beat) && neededBy(items, item.id) === null }
+    })
+    const reserved = dto.items.flatMap((item): CutRow[] => (item.reserved ? [{ id: item.id, kind: "reserved", title: titleOf(item), reason: "Você tirou da aventura.", minutes: timeIn(item.content).minutes, segments: item.content.segments, restorable: true }] : []))
+    return (
+        <BudgetPanel
+            title="Duração da aventura"
+            rows={rows}
+            time={time}
+            total={total}
+            slack={slack === null || time.sessions === null ? null : slack * time.sessions}
+            lacking={lackingIn(items)}
+            source={run.config.freedom === "faithful"}
+            editable={free}
+            busy={actions.busy}
+            selected={selected}
+            notice={free && <StaleTime made={run.oneShot} compared={time} planned={dto.planning.defaults} oneShot={dto.planning.format === "one_shot"} busy={actions.busy} onRecalculate={() => void actions.command({ type: "retime", sessions: dto.planning.defaults.sessions, minutes: dto.planning.defaults.minutes })} onUpdate={onUpdate} />}
+            onOpen={open}
+            onTime={(next) => actions.command({ type: "retime", ...next })}
+            onDefer={(id) => actions.command({ type: "estimate", id, minutes: rows.find((row) => row.id === id)!.minutes, required: false })}
+            onReserve={(id) => actions.command({ type: "reserve", id })}
+        >
+            <CutsSection cuts={[...run.cuts.map((cut) => ({ ...cut, restorable: cut.kind === "reserved" })), ...reserved]} timed={time.minutes !== null} editable={free} busy={actions.busy} open={cuts} onOpen={setCuts} onRestore={(id) => void actions.command({ type: "restore", id })} />
+        </BudgetPanel>
+    )
+}
+
 /** O roteiro proposto no mesmo mapa da linha do tempo, só para ler: as ações ficam no painel do item. */
-export function RouteTab({ campaign, mode, onMode, selected }: { campaign: Campaign; mode: TimelineViewMode; onMode: (mode: TimelineViewMode) => void; selected: string | null }) {
+export function RouteTab({ campaign, mode, onMode, selected, onUpdate }: { onUpdate: () => void; campaign: Campaign; mode: TimelineViewMode; onMode: (mode: TimelineViewMode) => void; selected: string | null }) {
     const { dto, mentions, open, drafts } = useStructure()
     const source = useMemo<TimelineSource>(() => ({ ...proposalPlan(dto), facts: [], entries: [...mentions], scenes: [], images: [] }), [dto, mentions])
     const model = useTimelineModel(source, null)
     const actions = useMemo<TimelineActions>(() => ({ campaign, editable: false, revision: 0, originalVersion: null, run: never, open, add: nothing, branch: nothing, menu: null, ask: nothing, unsaved: new Set(drafts.keys()) }), [campaign, open, drafts])
     const arcs = dto.items.filter((item) => item.kind === "arc").sort(byOrder)
-    const rejected = dto.items.filter((item) => sectionOf(item.kind) === "linha" && item.kind !== "arc" && item.status === "rejected")
+    const rejected = dto.items.filter((item) => sectionOf(item.kind) === "linha" && item.kind !== "arc" && item.status === "rejected" && !item.reserved)
     const node = model.tree.byId.has(selected ?? "") ? selected : null
     return (
         <div className="space-y-3">
+            <AdventureBudget selected={selected} onUpdate={onUpdate} />
             <div className="flex flex-wrap items-center gap-2">
                 <GlassSelector size="sm" value={mode} options={MODES} onChange={(next) => onMode(next as TimelineViewMode)} layoutId="structure-view-mode" />
                 <span className="mr-auto" />

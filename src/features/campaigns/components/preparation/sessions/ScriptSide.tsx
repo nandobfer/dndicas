@@ -12,6 +12,7 @@ import { readiness } from "../../../session-prep/resources"
 import { timeText, timingWarning } from "../../../session-prep/timing"
 import { castOf, missingRecords, recordItems } from "../../../session-prep/view"
 import { STRUCTURE_FREEDOM_LABELS } from "../../../structure/constants"
+import { DurationBar } from "../chapters/SessionBoard"
 import { plural } from "../materials/materials-ui"
 import { usePreparationNavigation } from "../preparation-navigation"
 import { RefBadge } from "./BlockText"
@@ -36,7 +37,7 @@ function CastSituation({ members }: { members: readonly CastMemberDto[] }) {
 /** Duração, recursos, elenco, fichas que faltam e fontes, ao lado do roteiro. */
 export function ScriptSide() {
     const { dto, editable, actions, show } = useScript()
-    const { timing, config, gaps, trimmed } = dto
+    const { timing, config, gaps, trimmed, place } = dto
     const table = readiness(dto.scenes.flatMap((scene) => scene.resources))
     const cast = castOf(dto.blocks, dto)
     const missing = missingRecords(dto.blocks, dto)
@@ -47,9 +48,15 @@ export function ScriptSide() {
     return (
         <div className="space-y-3">
             <Part title="Duração">
+                {place && (
+                    <p className="text-xs text-white/60">
+                        Sessão {place.at} de {place.of} da one-shot{place.last ? ": a aventura termina nela." : "."}
+                    </p>
+                )}
+                {timing.slack !== undefined && <DurationBar minutes={timing.required} target={timing.target! - timing.slack} slack={timing.slack} optional={timing.optional} />}
                 <p>
                     {timeText(timing.required)} em cenas obrigatórias{timing.optional > 0 && ` e ${timeText(timing.optional)} em opcionais`}
-                    {timing.target ? `. O grupo joga ${timeText(timing.target)}.` : "."}
+                    {timing.target ? `. O grupo joga ${timeText(timing.target)}${timing.slack === undefined ? "" : `, com ${timeText(timing.slack)} de folga`}.` : "."}
                 </p>
                 {timing.missing > 0 && <p className="text-xs text-white/60">{plural(timing.missing, ["cena sem duração", "cenas sem duração"])}: a soma está incompleta.</p>}
                 {warning && (

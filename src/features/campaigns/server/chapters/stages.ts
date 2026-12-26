@@ -3,13 +3,14 @@ import mongoose from "mongoose"
 import { CAST_KINDS, CHAPTER_LIMITS as L, CHAPTER_PART_LABELS, isCast, type CastKind, type ChapterPartKind } from "../../chapters/constants"
 import { matchParts, type PartDraft } from "../../chapters/merge"
 import { unitsOf } from "../../chapters/preview"
-import { chapterCastOutput, minutesOutput, namesOutput, partRedoOutput, routesOutput, situationsMoreOutput, situationsOutput, waysOutput, type AiCastSheet, type AiRouteMilestone, type AiWay, type SituationsOutput } from "../../chapters/schema"
+import { CAMPAIGN_CHAPTER, chapterCastOutput, namesOutput, ONE_SHOT_CHAPTER, partRedoOutput, waysOutput, type AiCastSheet, type AiRouteMilestone, type AiWay, type ChapterSituations, type SituationsOutput } from "../../chapters/schema"
 import { draftSessions, orderUnits, suggest } from "../../chapters/sessions"
+import { isEssentialPart, raisedParts } from "../../chapters/timing"
 import { effectivePart, emptyPart, independentWays, type ChapterPart, type PartContent, type PartWay, type SessionDraft } from "../../chapters/types"
 import { nameKey } from "../../journal/aliases"
 import type { JournalEntryKind } from "../../journal/constants"
 import { entryLink } from "../../journal/links"
-import type { Context } from "../structure/prompts"
+import { join, type Context } from "../structure/prompts"
 import type { ChapterContext, ChapterPrepDoc } from "../../models/chapters"
 import { PLAN_LIMITS, PLAN_SECTION_LABELS, type PlanSection } from "../../plan/constants"
 import { STRUCTURE_LIMITS as S } from "../../structure/constants"
@@ -27,6 +28,7 @@ import { CHAPTER_RECORDS } from "./context"
 import { contextRoom, digested, factsFor, fitTexts, outlineRoom } from "./fit"
 import { asks, progress, type ChapterJob } from "./job"
 import { loadParts } from "./parts"
+import { chapterTable, oneShotMinutes, oneShotNames, oneShotPartRedo, oneShotRoutes, oneShotSituations } from "./one-shot"
 import { chapterCastInstructions, chapterCastPrompt, minutesInstructions, minutesPrompt, namesInstructions, namesPrompt, partRedoInstructions, partRedoPrompt, routesInstructions, routesPrompt, situationsInstructions, situationsPrompt, unitRows, waysInstructions, waysPrompt, type PartShape, type UnitRow } from "./prompts"
 import { read } from "./scope"
 
@@ -201,6 +203,28 @@ async function settleReading(job: ChapterJob, found: Reading, stage: "situations
 
 /** O elenco vem antes: se a resposta for dividida, o resto já sabe os nomes dele. */
 const SITUATION_FIELDS = ["cast", "opening", "goals", "conflicts", "situations", "revelations"] as const satisfies readonly (keyof SituationsOutput)[]
+const ONE_SHOT_FIELDS = [...SITUATION_FIELDS, "together", "spotlights"] as const satisfies readonly (keyof ChapterSituations)[]
+
+/** O que muda numa one-shot (DND-169): formas, instruções e o tempo na frente do pedido. Na convencional, tudo sai igual ao que era. */
+function formatOf({ doc, settings }: ChapterJob) {
+    const shot = doc.config.oneShot
+    const [own, freedom] = [settings.structurer.instructions, doc.config.freedom]
+    const { before, after } = doc.context!
+    const table = shot && chapterTable(shot, { first: !before, last: !after })
+    return {
+        oneShot: Boolean(shot),
+        fields: shot ? ONE_SHOT_FIELDS : SITUATION_FIELDS,
+        shapes: shot ? ONE_SHOT_CHAPTER : CAMPAIGN_CHAPTER,
+        rules: {
+            situations: (shot ? oneShotSituations : situationsInstructions)(own, freedom),
+            routes: (shot ? oneShotRoutes : routesInstructions)(own, freedom),
+            minutes: (shot ? oneShotMinutes : minutesInstructions)(own, freedom),
+            names: (shot ? oneShotNames : namesInstructions)(own, freedom),
+            redo: (shape: PartShape) => (shot && shape !== "cast" ? oneShotPartRedo(own, freedom, shape) : partRedoInstructions(own, freedom, shape)),
+        },
+        timed: (prompt: string) => (table ? join(table, prompt) : prompt),
+    }
+}
 
 /** Uma rodada inteira. */
 export async function prepare(job: ChapterJob): Promise<Generated> {
@@ -210,6 +234,7 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
     const run = asks(job)
     const { reading: found, gaps } = await read(job)
     const { context, reading, names } = await settleReading(job, found, "situations")
+    const { oneShot, fields, shapes, rules, timed } = formatOf(job)
     const { budget } = reading
     const knownParts = known.map(knownPart)
     const alive = known.filter((part) => !part.out)
@@ -224,20 +249,20 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
     const placesIn = (section: PlanSection, kind: RefKind) => alive.filter((part) => part.section === section).map((part) => place(part.id, kind, part.title))
     const existing = refBook([...cast.map((part) => entity(part.id, part.kind, part.title)), ...others.map(recordTarget), ...placesIn("situation", "situation"), ...placesIn("revelation", "revelation")])
     const loose = alive.flatMap((part) => (part.section === "goal" || part.section === "conflict" ? [{ label: PLAN_SECTION_LABELS[part.section], title: part.title }] : []))
-    const situationRules = situationsInstructions(own, config.freedom)
+    const situationRules = rules.situations
     const asked = { list: names(existing, roles, ...reading.facts.map((fact) => fact.text)), loose, out: outTitles((part) => part.kind !== "milestone") }
-    const whole = await factsFor(reading, situationRules, (facts) => situationsPrompt(context, facts, asked), (room) => overview(reading, condenser(run, "situations"), room))
-    const { value: told } = await complete<SituationsOutput>(
+    const whole = await factsFor(reading, situationRules, (facts) => timed(situationsPrompt(context, facts, asked)), (room) => overview(reading, condenser(run, "situations"), room))
+    const { value: told } = await complete<ChapterSituations>(
         (earlier, known) =>
-            inSlices<SituationsOutput, Context["facts"][number]>(SITUATION_FIELDS, {
+            inSlices<ChapterSituations, Context["facts"][number]>(fields, {
                 facts: whole.facts,
                 total: budget.total,
                 earlier,
                 known,
-                request: (rows, slice) => ({ instructions: situationRules, prompt: situationsPrompt(context, { ...whole, facts: rows }, { ...asked, ...slice }) }),
+                request: (rows, slice) => ({ instructions: situationRules, prompt: timed(situationsPrompt(context, { ...whole, facts: rows }, { ...asked, ...slice })) }),
                 send: (request, { done, only }) => {
                     const more = done.length > 0 || (only.length > 0 && !only.includes("situations"))
-                    return writeStage(run, reading, existing, "situations", more ? situationsMoreOutput : situationsOutput, request, (output) => output.cast.map(roleOf))
+                    return writeStage(run, reading, existing, "situations", more ? shapes.situationsMore : shapes.situations, request, (output) => output.cast.map(roleOf))
                 },
             }),
         [
@@ -275,7 +300,8 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
         return matchParts(knownParts, rows.map((row, i) => draftOf("block", emptyPart(row.title), { section, id: claims[i] }))).map((part) => part?.id ?? newPartId("block"))
     }
     push("block", book, (write) => ({ ...emptyPart(""), segments: write.segments(told.opening) }), { section: "opening" })
-    for (const [section, rows] of [["goal", told.goals], ["conflict", told.conflicts]] as const) {
+    push("block", book, (write) => ({ ...emptyPart(""), segments: write.segments(told.together ?? []) }), { section: "together" })
+    for (const [section, rows] of [["goal", told.goals], ["conflict", told.conflicts], ["spotlight", told.spotlights ?? []]] as const) {
         const ids = reserve(section, null, rows)
         rows.forEach((row, order) => push("block", book, (write) => ({ ...emptyPart(row.title, order), segments: write.segments(row.text) }), { section, id: ids[order] }))
     }
@@ -364,10 +390,10 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
     const current = new Set([...context.milestones.filter((row) => row.own).map((row) => row.id), ...alive.filter((part) => part.kind === "milestone").map((part) => part.id)])
     const situations = drafts.filter((draft) => draft.section === "situation" && !outIds.has(draft.id!))
     const stage = refBook([...people, ...situations.map((draft) => place(draft.id!, "situation", draft.content.title)), ...context.chapters.map((row) => place(row.id, "chapter", row.title)), ...milestoneTargets.map((row) => place(row.id, "milestone", row.title))])
-    const routeRules = routesInstructions(own, config.freedom)
+    const routeRules = rules.routes
     const route = { situations: outline, list: names(stage, roles, written), existing: stage.rows.filter((row) => current.has(row.target.id)).map((row) => `${row.code} | ${row.target.title}`).join("\n"), out: outTitles((part) => part.kind === "milestone") }
-    const near = await factsFor(reading, routeRules, (facts) => routesPrompt(context, facts, route), (room) => overview(reading, condenser(run, "routes"), room))
-    const { value: routes } = await complete((done) => writeStage(run, reading, stage, "routes", routesOutput, { instructions: routeRules, prompt: routesPrompt(context, near, { ...route, done }) }), [{ key: "milestones", max: L.milestones }])
+    const near = await factsFor(reading, routeRules, (facts) => timed(routesPrompt(context, facts, route)), (room) => overview(reading, condenser(run, "routes"), room))
+    const { value: routes } = await complete((done) => writeStage(run, reading, stage, "routes", shapes.routes, { instructions: routeRules, prompt: timed(routesPrompt(context, near, { ...route, done })) }), [{ key: "milestones", max: L.milestones }])
     const claims = routes.milestones.map((row) => {
         const id = row.is ? stage.get(codeIn(row.is))?.id : undefined
         return id && current.has(id) ? id : null
@@ -396,7 +422,7 @@ export async function prepare(job: ChapterJob): Promise<Generated> {
         content.requires = content.requires.filter((id) => !gone.has(id))
         content.choices = content.choices.map((choice) => (choice.target && gone.has(choice.target) ? { ...choice, target: null } : choice))
     }
-    for (const section of ["success", "failure", "future"] as const) push("block", stage, (write) => ({ ...emptyPart(""), segments: write.segments(routes[section]) }), { section })
+    for (const section of ["success", ...(oneShot ? (["partial"] as const) : []), "failure", "future"] as const) push("block", stage, (write) => ({ ...emptyPart(""), segments: write.segments(routes[section] ?? []) }), { section })
     // O texto de um marco que passa do que o plano aceita continua no que fica para depois do capítulo.
     for (const draft of drafts.filter((draft) => draft.kind === "milestone")) {
         const [text = [], ...rest] = textPages(draft.content.segments, PLAN_LIMITS.text)
@@ -419,7 +445,7 @@ const UNITS = 40
 /** A IA estima cada unidade e dá nome às divisões; quem soma e divide é o servidor. */
 async function sessionsFor(job: ChapterJob, drafts: readonly PartDraft[]): Promise<SessionDraft[][]> {
     const { config, context } = job.doc
-    const own = job.settings.structurer.instructions
+    const { oneShot, shapes, rules, timed } = formatOf(job)
     const byId = new Map(drafts.flatMap((draft) => (draft.id ? [[draft.id, draft] as const] : [])))
     const parts = () => [...byId].map(([id, draft]): ChapterPart => ({ ...knownPart({ id, kind: draft.kind, section: draft.section, title: "", target: null, entryId: null, out: false }), machine: draft.content }))
     const units = () => orderUnits(unitsOf(parts(), new Map([...byId.keys()].map((id) => [id, "new" as const]))))
@@ -432,30 +458,36 @@ async function sessionsFor(job: ChapterJob, drafts: readonly PartDraft[]): Promi
     }
     const rows = ordered.map((unit, i) => rowOf(unit.id, i))
     const { budget } = job.doc
-    const minuteRules = minutesInstructions(own, config.freedom)
+    const minuteRules = rules.minutes
     const sizeOfUnit = (row: UnitRow) => unitRows([row]).length + 1
-    const estimates = await lanes(partition(rows, sizeOfUnit, roomFor(budget!, budget!.share, minuteRules, minutesPrompt(context!, [])), UNITS), job.settings.concurrency, (group) => divide(group, (part, divisible) => asks(job)("sessions", minutesOutput, { instructions: minuteRules, prompt: minutesPrompt(context!, part), divisible })))
+    const estimates = await lanes(partition(rows, sizeOfUnit, roomFor(budget!, budget!.share, minuteRules, timed(minutesPrompt(context!, []))), UNITS), job.settings.concurrency, (group) => divide(group, (part, divisible) => asks(job)("sessions", shapes.minutes, { instructions: minuteRules, prompt: timed(minutesPrompt(context!, part)), divisible })))
     for (const row of estimates.flat().flatMap((answer) => answer.units)) {
         const unit = ordered[rows.findIndex(({ code }) => code === codeIn(row.code).toUpperCase())]
-        if (unit) Object.assign(byId.get(unit.id)!.content, { minutes: row.minutes, stop: row.stop })
+        if (unit) Object.assign(byId.get(unit.id)!.content, { minutes: row.minutes, stop: row.stop, ...(oneShot ? { required: row.required !== false || isEssentialPart(row), beat: row.beat ?? null } : {}) })
+    }
+    if (oneShot) {
+        const own = ordered.map(({ id }) => ({ id, content: byId.get(id)!.content }))
+        // Sem resposta, vale o mais seguro: essencial.
+        for (const { content } of own) content.required ??= true
+        for (const id of raisedParts(own)) byId.get(id)!.content.required = true
     }
     await progress(job, "sessions", 1, 2)
-    const timed = units()
-    const divisions = suggest(timed, config)
+    const settledUnits = units()
+    const divisions = suggest(settledUnits, config)
     const groups = [...new Map(divisions.flat().map((covers) => [covers.join(), covers])).values()]
     const codeOf = new Map(ordered.map((unit, i) => [unit.id, rows[i]!.code]))
-    const nameRules = namesInstructions(own, config.freedom)
+    const nameRules = rules.names
     const wanted = groups.map((covers, i) => ({ code: `J${i + 1}`, units: covers.map((id) => codeOf.get(id)!) }))
     const unitsIn = (part: readonly (typeof wanted)[number][]) => rows.filter((row) => part.some((session) => session.units.includes(row.code)))
-    const nameRoom = roomFor(budget!, budget!.share, nameRules, namesPrompt(context!, [], wanted))
-    const answers = await lanes(partition(wanted, (session) => unitsIn([session]).reduce((sum, row) => sum + sizeOfUnit(row), 0), nameRoom, UNITS), job.settings.concurrency, (group) => divide(group, (part, divisible) => asks(job)("sessions", namesOutput, { instructions: nameRules, prompt: namesPrompt(context!, unitsIn(part), part), divisible })))
+    const nameRoom = roomFor(budget!, budget!.share, nameRules, timed(namesPrompt(context!, [], wanted)))
+    const answers = await lanes(partition(wanted, (session) => unitsIn([session]).reduce((sum, row) => sum + sizeOfUnit(row), 0), nameRoom, UNITS), job.settings.concurrency, (group) => divide(group, (part, divisible) => asks(job)("sessions", namesOutput, { instructions: nameRules, prompt: timed(namesPrompt(context!, unitsIn(part), part)), divisible })))
     const named = answers.flat().flatMap((answer) => answer.sessions)
     const empty = refBook([])
     const names = groups.flatMap((covers, i): SessionDraft[] => {
         const row = named.find(({ code }) => codeIn(code).toUpperCase() === `J${i + 1}`)
         return row ? [{ id: "", title: plainRefs(row.title, empty), summary: plainRefs(row.summary, empty), covers }] : []
     })
-    const byUnit = new Map(timed.map((unit) => [unit.id, unit]))
+    const byUnit = new Map(settledUnits.map((unit) => [unit.id, unit]))
     return divisions.map((covers) => draftSessions(covers, [], names, byUnit, randomUUID))
 }
 
@@ -488,14 +520,16 @@ export async function rewrite(job: ChapterJob, id: string, guidance: string): Pr
     const label = `${part.section ? PLAN_SECTION_LABELS[part.section] : CHAPTER_PART_LABELS[part.kind]}${now.title ? ` — ${now.title}` : ""}`
     const written = [now.segments, now.ways, now.conditions, now.choices, now.consequences].flat()
     const texts = written.map((row) => withoutJournalLinks(row.text))
-    const instructions = partRedoInstructions(job.settings.structurer.instructions, config.freedom, shape)
+    const { rules, timed } = formatOf(job)
+    const instructions = rules.redo(shape)
+    const framed = (facts: Context) => (shape === "cast" ? partRedoPrompt(context, facts, asked) : timed(partRedoPrompt(context, facts, asked)))
     const asked = { label, current: texts.join("\n\n"), guidance, list: names(book, new Map(others.map((row) => [row.entryId ?? row.id, row.role])), label, guidance, ...texts) }
     // De onde o texto atual saiu vai inteiro, mesmo sem dizer o nome; o resto do trecho das fontes vai junto, resumido se não couber.
     const { segments, ways, conditions, choices, consequences } = part.machine
     const codes = new Set(behind(reading.facts)([...written, ...segments, ...ways, ...conditions, ...choices, ...consequences].flatMap((row) => row.sources)))
     const about = { codes, names: [now.title || context.chapter.title, ...now.aliases], also: () => true }
-    const facts = await factsFor(reading, instructions, (facts) => partRedoPrompt(context, facts, asked), (room) => gather(reading, condenser(run, stageName), about, room), reading.budget.share)
-    const request = { instructions, prompt: partRedoPrompt(context, facts, asked) }
+    const facts = await factsFor(reading, instructions, framed, (room) => gather(reading, condenser(run, stageName), about, room), reading.budget.share)
+    const request = { instructions, prompt: framed(facts) }
     const write = writer(reading, book)
     const { order } = part.machine
     const pages = await (async (): Promise<{ id: string | null; content: PartContent }[]> => {
@@ -505,7 +539,7 @@ export async function rewrite(job: ChapterJob, id: string, guidance: string): Pr
             const content = castContent(write, { id, kind, name: row.title, aliases: row.aliases }, order, row)
             return sheetPages(content, id, () => newPartId(kind)).map((page, i) => ({ id: page.id, content: i ? { ...emptyPart(page.content.title, order), ...page.content } : { ...content, ...page.content } }))
         }
-        const { minutes, stop } = part.machine
+        const { minutes, stop, required, beat } = part.machine
         if (shape === "milestone") {
             const row = await writeStage(run, reading, book, stageName, partRedoOutput.milestone, request)
             const before = new Set([...context.milestones.filter((other) => !other.own).map((other) => other.id), ...own.filter((other) => effectivePart(other).order < now.order).map((other) => other.id)])
@@ -518,7 +552,7 @@ export async function rewrite(job: ChapterJob, id: string, guidance: string): Pr
                 },
                 next: resolver(book, ["chapter", "milestone"], new Map()),
             })
-            return [{ id, content: { ...redone, parent: redone.parent ?? part.machine.parent, minutes, stop } }]
+            return [{ id, content: { ...redone, parent: redone.parent ?? part.machine.parent, minutes, stop, ...(required === undefined ? {} : { required, beat }) } }]
         }
         const row = await writeStage(run, reading, book, stageName, partRedoOutput.block, request)
         const { segments, ways } = routed(write, part.section === "situation" || part.section === "revelation" ? row : { ...row, ways: [] })

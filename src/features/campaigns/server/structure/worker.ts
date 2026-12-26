@@ -4,7 +4,7 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { identifications, structures, structureStages, type StructureDoc } from "../../models/structure"
 import { instance } from "../materials/uploads"
-import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countFit, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { runIdentification } from "./identify"
 import { loadItems, saveRedo, saveRound } from "./items"
 import { backoff, commit, failureOf, free, LEASE, leased, LostLease, operationOf, type Job } from "./job"
@@ -91,6 +91,7 @@ async function run(job: Job) {
     const result = await generate(job)
     const saved = await saveRound(job, result)
     runEnded(operation, job.doc, "ok")
+    if (saved.fit) countFit("structure", saved.fit)
     // Só contagens: nem campanha, nem nomes, nem textos.
     logger.info({ module: "campaign-structure", ...result.counts, ...saved, seconds: Math.round((Date.now() - job.doc.startedAt) / 1000), ...(await roundSpent("campaign-structure", campaignId, job.doc.round ?? 0)) }, "Estruturação concluída.")
     await structureStages().deleteMany({ campaignId, updatedAt: { $lt: Date.now() - KEEP } })

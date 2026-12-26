@@ -1,6 +1,6 @@
 import mongoose from "mongoose"
 import type { ChapterPartKind, ChapterStage } from "../chapters/constants"
-import type { ChapterPart, PlanPacing, SessionOption } from "../chapters/types"
+import type { ChapterPacing, ChapterPart, SessionOption } from "../chapters/types"
 import type { PlanSection } from "../plan/constants"
 import type { Source } from "../server/structure/blocks"
 import type { Budget } from "../server/structure/capacity"
@@ -15,7 +15,8 @@ import type { Metered } from "../preparation-telemetry-catalog"
 
 /** Páginas de um material que o capítulo usa. */
 export type ChapterScope = { materialId: string; versionId: string; version: number; from: number; to: number }
-export type ChapterConfig = PlanPacing & { freedom: StructureFreedom; scopes: ChapterScope[]; guidance: string }
+/** `oneShot`: fixado no início (DND-169): continuar repete os mesmos pedidos, e o que já foi pago serve de novo. */
+export type ChapterConfig = ChapterPacing & { freedom: StructureFreedom; scopes: ChapterScope[]; guidance: string }
 
 /** O que a campanha era quando a rodada começou: a retomada repete os mesmos pedidos, e o que já foi pago é reaproveitado. */
 export type ChapterContext = {
