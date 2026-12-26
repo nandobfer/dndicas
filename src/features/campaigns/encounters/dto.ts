@@ -1,9 +1,11 @@
+import type { GroupExperience } from "../format/constants"
 import type { PlannedParty } from "../format/view"
 import type { Dimensions, Grid } from "../maps/schema"
 import type { PrepContentOf } from "../session-prep/schema"
 import type { OutcomeKind } from "./constants"
+import type { FightClock, Range } from "./duration"
 import type { Issue } from "./placement"
-import type { EncounterPlan, Hero, RunResult, Unit, Wave } from "./types"
+import type { Alternative, EncounterPlan, Hero, RunResult, Unit, UsedAlternative, Wave } from "./types"
 
 /** O que a tela do mestre recebe do encontro (DND-137). Jogador nunca lê isto. */
 export interface EncounterSceneDto extends Dimensions {
@@ -43,6 +45,16 @@ export interface EncounterDto extends Pick<EncounterPlan, "target" | "terrain" |
     /** `mine`: este encontro está no combate aberto. `ends`: foi ele que o abriu e está sozinho nele, então pode encerrá-lo. */
     combat: { status: "preparing" | "running" | "ended"; mine: boolean; ends: boolean; round: number }
     started: string | null
-    outcome: { kind: OutcomeKind; note: string; at: string } | null
+    /** Duração estimada no início, em minutos. Nula: não havia como estimar ou o encontro não começou. */
+    estimate: Range | null
+    outcome: { kind: OutcomeKind; note: string; at: string; alternative: UsedAlternative | null } | null
+    /** Saídas preparadas (DND-177). */
+    alternatives: Alternative[]
+    /** Experiência do grupo prevista na campanha. */
+    experience: GroupExperience | null
+    /** As horas da luta em andamento. Nulo: ela não está correndo ou não é deste encontro. */
+    clock: FightClock | null
+    /** A preparação das saídas com IA. */
+    draft: { generating: boolean; /** Para parar só a que a tela mostra. */ operation: string | null; failure: string | null }
 }
 export type EncounterRunDto = { result: RunResult; encounter: EncounterDto }

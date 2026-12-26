@@ -1,5 +1,5 @@
 import { ENCOUNTER_LIMITS as L } from "./constants"
-import type { EncounterCommand } from "./schema"
+import type { AlternativeInput, EncounterCommand } from "./schema"
 import type { EncounterPlan, Hero, Unit, UnitPlan } from "./types"
 
 /** O plano do encontro: o que o mestre muda, quem entra em cada momento e o que ainda precisa ir para a mesa. Módulo puro. */
@@ -36,6 +36,12 @@ export function editPlan(before: EncounterPlan, command: EncounterCommand, conte
         let row = plan.party.find((entry) => entry.characterId === characterId)
         if (!row) plan.party.push((row = { characterId, out: false, position: null }))
         return row
+    }
+    /** Só o reforço opcional aponta para um reforço, e ele precisa existir. */
+    const waveOf = ({ kind, waveId }: Pick<AlternativeInput, "kind" | "waveId">) => {
+        if (kind !== "reinforcement" || !waveId) return null
+        if (!plan.waves.some((wave) => wave.id === waveId)) throw new PlanError("Este reforço não existe mais.")
+        return waveId
     }
     // A primeira posição já é conferida no mapa que está na tela.
     const marks = () => {
@@ -102,6 +108,25 @@ export function editPlan(before: EncounterPlan, command: EncounterCommand, conte
             plan.waves = plan.waves.filter((row) => row.id !== command.id)
             // Fora do encontro, e não no começo dele: remover um reforço não pode deixar o início mais difícil.
             for (const row of plan.units) if (row.waveId === command.id) Object.assign(row, { waveId: null, out: true })
+            // A saída fica, com a lacuna à vista: o texto dela é do mestre.
+            for (const row of plan.alternatives ?? []) if (row.waveId === command.id) row.waveId = null
+            return plan
+        case "alternative": {
+            const rows = (plan.alternatives ??= [])
+            if (rows.some((row) => row.id === command.alternative.id)) throw new PlanError("Esta saída já está no encontro.")
+            if (rows.length >= L.alternatives) throw new PlanError(`Prepare até ${L.alternatives} saídas.`)
+            rows.push({ ...command.alternative, waveId: waveOf(command.alternative), origin: "master", edited: false })
+            return plan
+        }
+        case "alternative-edit": {
+            const row = plan.alternatives?.find((entry) => entry.id === command.id)
+            if (!row) throw new PlanError("Esta saída não existe mais.")
+            Object.assign(row, command.patch, { edited: row.origin === "ai" })
+            row.waveId = waveOf(row)
+            return plan
+        }
+        case "alternative-remove":
+            plan.alternatives = (plan.alternatives ?? []).filter((row) => row.id !== command.id)
             return plan
     }
 }

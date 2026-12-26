@@ -1,6 +1,7 @@
 import type { Point } from "../maps/geometry"
-import type { Difficulty, InitiativeMode, OutcomeKind, Side, Terrain } from "./constants"
-import type { Area, WaveInput } from "./schema"
+import type { AlternativeKind, Difficulty, InitiativeMode, OutcomeKind, Side, Terrain } from "./constants"
+import type { Range } from "./duration"
+import type { AlternativeInput, Area, WaveInput } from "./schema"
 
 /** O que o mestre decidiu sobre uma criatura. Quem não está aqui segue o padrão do Elenco. */
 export interface UnitPlan {
@@ -22,10 +23,24 @@ export interface PartyPlan {
 export interface Wave extends WaveInput {
     appliedAt: Date | null
 }
+/** Uma saída preparada (DND-177). `edited`: o mestre mudou o que a IA escreveu, e gerar de novo não a troca. */
+export interface Alternative extends AlternativeInput {
+    origin: "master" | "ai"
+    edited: boolean
+}
+/** A saída usada, copiada: o desfecho continua legível se ela for apagada. */
+export interface UsedAlternative {
+    id: string
+    kind: AlternativeKind
+    title: string
+}
 export interface Outcome {
     kind: OutcomeKind
     note: string
     at: Date
+    alternative?: UsedAlternative
+    /** O pedido que o registrou: repetido, não registra de novo. */
+    operation?: string
 }
 export interface Started {
     /** Combate em que este encontro entrou. */
@@ -35,6 +50,8 @@ export interface Started {
     /** Quem já foi para a mesa. As outras fichas do plano continuam reservadas: publicar a cena não as mostra. */
     tokens: EnteredToken[]
     at: Date
+    /** Duração estimada na hora do início, em minutos (DND-177). Ausente ou nula: não havia como estimar. */
+    estimate?: Range | null
 }
 /** O token com que uma criatura entrou no encontro. */
 export interface EnteredToken {
@@ -71,6 +88,8 @@ export interface EncounterPlan {
     party: PartyPlan[]
     areas: Area[]
     waves: Wave[]
+    /** Ausente nos encontros de antes da DND-177. */
+    alternatives?: Alternative[]
 }
 
 /** Uma criatura do encontro, já com a ficha lida. */

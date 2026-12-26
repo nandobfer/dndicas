@@ -84,7 +84,8 @@ beforeEach(() => {
         scenes: [{ id: "cena1", name: "Ponte", linked: true, open: true }],
         issues: [], problems: { start: [], waves: {} }, stamps: { start: SEEN, waves: { [W]: SEEN } },
         combat: { status: "ended", mine: false, ends: false, round: 0 },
-        started: null, outcome: null,
+        started: null, outcome: null, estimate: null,
+        alternatives: [], experience: null, clock: null, draft: { generating: false, operation: null, failure: null },
     }
     http.get.mockImplementation(async (url: string) => {
         if (url === path) return ok(dto)
@@ -103,7 +104,7 @@ const openPage = async (tab?: string) => {
     if (tab) fireEvent.click(screen.getByRole("tab", { name: new RegExp(tab) }))
 }
 const openShield = async (over: Partial<Shield> = {}) => {
-    const shield = { campaign, script: { session: { id: S } }, paused: false, ...over } as unknown as Shield
+    const shield = { campaign, script: { session: { id: S } }, paused: false, state: {}, pacing: null, ...over } as unknown as Shield
     renderWithQueryClient(<ShieldProvider value={shield}><EncounterActions sessionId={S} blockId={B} /></ShieldProvider>)
     await screen.findByText("Emboscada")
 }
