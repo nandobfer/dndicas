@@ -27,7 +27,7 @@ const items = [
     item("varn", "entry", "Duque Varn", { kind: "npc" }),
     item("cobra", "entry", "Culto da Cobra", { kind: "faction", born: true }),
 ]
-const content: CopyContentDto = { source: { id: "adv", name: "Ponte partida", kind: "adventure", status: "active" }, version: "prepared", originalMissing: null, items, level: 3 }
+const content: CopyContentDto = { source: { id: "adv", name: "Ponte partida", kind: "adventure", status: "active" }, version: "prepared", originalMissing: null, items, level: 3, minutes: 240 }
 const preview: CopyPreviewDto = {
     counts: { chapters: 1, sessions: 1, entries: 1 },
     bytes: 2048,
@@ -48,6 +48,7 @@ const preview: CopyPreviewDto = {
 }
 const copy = (over: Partial<CopyDto> = {}): CopyDto => ({ id: "k1", state: "running", stage: "files", progress: { done: 2, total: 5 }, failure: null, source: { id: "adv", name: "Ponte partida" }, target: { kind: "campaign", id: "nova", name: "Mesa de sexta" }, counts: { chapters: 1 }, lost: 0, updatedAt: "2026-12-24T00:00:00.000Z", ...over })
 const party: PartyDto = {
+    planned: null,
     expected: { size: 4, level: 3, difficulty: "moderate" },
     heroes: [],
     total: 1,
@@ -120,7 +121,14 @@ describe("janela de cópia", () => {
         fireEvent.change(screen.getByLabelText(/Nome da campanha/), { target: { value: "Mesa de sexta" } })
         fireEvent.click(button("Criar campanha"))
         await waitFor(() => expect(posts("copies")).toHaveLength(1))
-        expect(sent().target).toEqual({ kind: "campaign", name: "Mesa de sexta", party: { size: 4, level: 5, difficulty: "moderate" } })
+        expect(sent().target).toEqual({
+            kind: "campaign",
+            name: "Mesa de sexta",
+            party: { size: 4, level: 5, difficulty: "moderate" },
+            format: "campaign",
+            // A duração veio da origem.
+            defaults: { sessions: null, minutes: 240, players: 4, level: 5, experience: null },
+        })
         // Nome e grupo não refazem a conferência.
         expect(posts("preview")).toHaveLength(previews)
     })

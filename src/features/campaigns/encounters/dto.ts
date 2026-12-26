@@ -1,4 +1,4 @@
-import type { ExpectedParty } from "../adventures/schema"
+import type { PlannedParty } from "../format/view"
 import type { Dimensions, Grid } from "../maps/schema"
 import type { PrepContentOf } from "../session-prep/schema"
 import type { OutcomeKind } from "./constants"
@@ -29,7 +29,7 @@ export interface EncounterDto extends Pick<EncounterPlan, "target" | "terrain" |
     units: Unit[]
     heroes: Hero[]
     /** Grupo previsto pelo mestre: vale para a dificuldade enquanto não há personagens (DND-146). */
-    expected?: ExpectedParty | null
+    expected?: PlannedParty | null
     waves: (Omit<Wave, "appliedAt"> & { appliedAt: string | null })[]
     scene: EncounterSceneDto | null
     /** A cena escolhida foi excluída. */

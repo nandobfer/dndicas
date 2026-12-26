@@ -23,6 +23,7 @@ import { catalogImages, catalogNames } from "../journal/catalog"
 import { mentionDtos } from "../journal/dto"
 import { journalLinkTargets } from "../journal/markdown"
 import { loadViewer } from "../journal/visibility"
+import { pacingOf } from "../defaults"
 import type { Master } from "../materials/access"
 import { LISTED } from "../materials/queries"
 import { castPlaces } from "../cast/places"
@@ -91,7 +92,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
         campaignId,
         canEdit: master.status === "active",
         ai: { available: ai.available, reason: ai.available ? null : PREP_FAILURES.unavailable },
-        pacing: plan?.pacing ?? null,
+        ...(await pacingOf(campaignId, plan?.pacing)),
         recent,
         party,
         houseRules,

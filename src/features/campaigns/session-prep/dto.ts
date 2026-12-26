@@ -47,7 +47,7 @@ export interface PrepSessionDto {
     lost: Pick<ScopeInput, "materialId" | "version">[]
     run: PrepRunDto | null
 }
-export type SessionPrepsDto = Pick<ChaptersDto, "campaignId" | "canEdit" | "ai" | "pacing" | "recent" | "party"> & {
+export type SessionPrepsDto = Pick<ChaptersDto, "campaignId" | "canEdit" | "ai" | "pacing" | "planned" | "recent" | "party"> & {
     houseRules: string
     sessions: PrepSessionDto[]
 }

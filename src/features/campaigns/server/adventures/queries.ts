@@ -9,7 +9,9 @@ import { MATERIAL_LIMITS } from "../../materials/constants"
 import { CampaignModel } from "../../models"
 import { copies, type CopyDoc } from "../../models/adventures"
 import { JournalEntries } from "../../models/journal"
+import { effectivePacing } from "../../format/view"
 import { missing } from "../access"
+import { planningOf } from "../defaults"
 import { loadMaster } from "../materials/access"
 import { usedBytes } from "../materials/uploads"
 import { originalMissing } from "./baseline"
@@ -33,7 +35,7 @@ export async function listSources(userId: string): Promise<CopySourceDto[]> {
 /** O que dá para levar da origem, nesta versão. */
 export async function readContent(userId: string, sourceId: string, version: CopyVersion): Promise<CopyContentDto> {
     await loadMaster(sourceId, userId)
-    const row = await CampaignModel.findById(sourceId).select("name kind status").lean()
+    const row = await CampaignModel.findById(sourceId).select("name kind status defaults").lean()
     if (!row) throw missing()
     const source = await readSource(sourceId)
     const without = originalMissing(source)
@@ -45,6 +47,7 @@ export async function readContent(userId: string, sourceId: string, version: Cop
         originalMissing: without,
         items: [...graph.items.values()].filter(isPickable).map((item) => ({ ...refOf(item), parentId: item.parentId ?? null, order: item.order ?? 0, levels: item.levels ?? null, bytes: item.bytes, change: item.change ?? "none", born: !!item.born, players: !!item.players })),
         level: firstLevel(graph.content.nodes),
+        minutes: effectivePacing(source.plan?.pacing, planningOf(row).defaults.minutes)?.minutes ?? null,
     }
 }
 

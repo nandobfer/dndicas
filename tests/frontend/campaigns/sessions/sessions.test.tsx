@@ -68,6 +68,7 @@ beforeEach(() => {
         canEdit: true,
         ai: { available: true, reason: null },
         pacing: { minutes: 180, pace: "normal" },
+        planned: null,
         recent: null,
         party: null,
         houseRules: "Poção como ação bônus.",

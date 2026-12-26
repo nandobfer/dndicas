@@ -143,7 +143,7 @@ function Structure({ campaign, navigation, data, refreshing, stale, onRetry }: {
                 </div>
             )}
             {setup ? (
-                <StructureSetup campaignId={campaign.id} data={data} actions={actions} onMaterials={() => go({ area: "materiais", material: null, version: null, place: null })} onClose={run ? () => setConfiguring(false) : undefined} onDirty={setSetupDirty} />
+                <StructureSetup campaignId={campaign.id} format={campaign.format} level={campaign.defaults?.level} data={data} actions={actions} onMaterials={() => go({ area: "materiais", material: null, version: null, place: null })} onClose={run ? () => setConfiguring(false) : undefined} onDirty={setSetupDirty} />
             ) : (
                 !run && <EmptyState card size="sm" icon={Sparkles} title="Nenhuma proposta." description="A campanha foi arquivada sem uma estruturação." />
             )}

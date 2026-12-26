@@ -16,7 +16,7 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 | `campaign_structure_stages` | Respostas da IA, as mesmas da estruturação: pedido igual não é pago duas vezes. `rounds` liga a resposta às rodadas de capítulo que já contam com ela |
 | `PlanNode.brief` (capítulo) | O capítulo aplicado: trechos `{ id, section, title, text, entryId, ways, requires }`, com até 100 mil caracteres ao todo. A quantidade não limita o mestre: uma rodada propõe até 60 (30 só do elenco) e a trava técnica é 150 |
 | `PlanNode.session` (sessão) | `{ minutes, size, covers }`: tempo ou tamanho, e as situações e marcos previstos |
-| `campaign_plans.pacing` | Duração e ritmo escolhidos da última vez. Fica **fora do conteúdo versionado** |
+| `campaign_plans.pacing` | Duração e ritmo escolhidos da última vez. Fica **fora do conteúdo versionado**. Sem ele, vale a duração prevista na [campanha](campaigns.md#formato-e-previsto-para-o-jogo-dnd-167) (`pacingOf`), que `ChaptersDto.planned` traz à parte |
 
 - Todo id é definitivo desde a proposta. Plano e versão antigos não têm `brief` nem `session`: são completados na leitura (`contentOf`).
 - Existir `brief` é o que marca um capítulo como **Aprofundado**. "Preparado" continua sendo a intenção do mestre.

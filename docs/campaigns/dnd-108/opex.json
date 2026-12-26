@@ -20,6 +20,7 @@
     },
     "histogram": "dndicas_campaign_operation_duration_seconds",
     "names": [
+      {"value": "format.save", "label": "Salvar formato da campanha", "feature": "Campanhas"},
       {"value": "invite.accept", "label": "Aceitar convite", "feature": "Campanhas"},
       {"value": "member.leave", "label": "Sair da campanha", "feature": "Campanhas"},
       {"value": "member.remove", "label": "Remover participante", "feature": "Campanhas"},
@@ -67,6 +68,7 @@
     {"value": "campaigns.sheet.zoom", "label": "Usar o zoom manual da ficha", "feature": "Campanhas"}
   ],
   "deliveries": {
+    "format.save": ["DND-167"],
     "invite.accept": ["DND-84"],
     "member.leave": ["DND-84"],
     "member.remove": ["DND-84"],
@@ -136,6 +138,7 @@
     "DND-131": {"issue": 444, "epic": "DND-123"},
     "DND-137": {"issue": 450, "epic": "DND-123"},
     "DND-159": {"issue": 513, "epic": "DND-123"},
-    "DND-165": {"issue": 532, "epic": "DND-83"}
+    "DND-165": {"issue": 532, "epic": "DND-83"},
+    "DND-167": {"issue": 537, "epic": "DND-166"}
   }
 }

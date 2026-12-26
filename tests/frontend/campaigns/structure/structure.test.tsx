@@ -115,6 +115,28 @@ describe("configurar", () => {
         server = { ...server, run: null, items: [] }
     })
 
+    it("na one-shot sugere um capítulo e o nível previsto, sem enviar nada sozinha; depois vale a última escolha", async () => {
+        const shot = { ...campaign, format: "one_shot", defaults: { sessions: 2, minutes: 180, players: 4, level: 5, experience: null } } as Campaign
+        const view = show("area=estruturar", shot)
+        const setup = within(await screen.findByTestId("structure-setup"))
+        expect(setup.getByLabelText(/Quantos capítulos/)).toHaveProperty("value", "1")
+        expect(http.post).not.toHaveBeenCalled()
+        fireEvent.change(setup.getByRole("textbox", { name: "Sua ideia" }), { target: { value: "Um duque impostor." } })
+        click(setup, "Estruturar")
+        await waitFor(() => expect(sent("estimate").length + sent("start").length).toBeGreaterThan(0))
+        expect([...sent("estimate"), ...sent("start")][0]!.body).toMatchObject({ chapters: 1, levels: { from: 5, to: 5 } })
+        view.unmount()
+
+        // Já estruturada com três capítulos: o número do mestre fica, com o sugerido a um clique.
+        server = { ...server, run: run({ config: { ...run().config, chapters: 3 } }) }
+        show("area=estruturar", shot)
+        fireEvent.click(await screen.findByRole("button", { name: "Atualizar" }))
+        const again = within(await screen.findByTestId("structure-setup"))
+        expect(again.getByLabelText(/Quantos capítulos/)).toHaveProperty("value", "3")
+        click(again, "Usar 1 capítulo")
+        expect(again.getByLabelText(/Quantos capítulos/)).toHaveProperty("value", "1")
+    })
+
     it("só com a ideia: mostra os pedidos previstos, diz que não há custo estimado e só então começa", async () => {
         show()
         const setup = within(await screen.findByTestId("structure-setup"))

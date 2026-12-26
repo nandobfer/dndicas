@@ -1,21 +1,27 @@
 import mongoose from "mongoose"
 import { dbConnect } from "@/lib/db"
+import { DomainError } from "@/lib/api/route"
 import { CAMPAIGN_COLORS } from "../constants"
 import { CampaignModel, MemberModel } from "../models"
 import type { CampaignInput } from "../schemas"
 import { requireCampaignOwner } from "./access"
 import { getCampaignDetail } from "./dto"
+import { planningOf } from "./defaults"
 import { changed } from "./realtime"
+import { countFormat, measureCampaign } from "./telemetry"
 import { clearTokenGestures } from "./token-realtime"
 import { clearTools } from "./tool-realtime"
 
 export async function createCampaign(input: CampaignInput, userId: string) {
     await dbConnect()
-    const id = await mongoose.connection.transaction(async (session) => {
+    const { format = "campaign", defaults } = input
+    const id = await measureCampaign("format.save", () => mongoose.connection.transaction(async (session) => {
         const campaign = new CampaignModel({
             name: input.name,
             description: input.description,
             ownerId: userId,
+            format,
+            ...(defaults ? { defaults } : {}),
         })
         await campaign.save({ session })
         await new MemberModel({
@@ -25,20 +31,32 @@ export async function createCampaign(input: CampaignInput, userId: string) {
             primaryColor: CAMPAIGN_COLORS[0],
         }).save({ session })
         return String(campaign._id)
-    })
-    await changed(id, userId, "CRIAR", { name: input.name })
+    }))
+    countFormat(format, "created")
+    await changed(id, userId, "CRIAR", { name: input.name, format, ...(defaults ? { defaults } : {}) })
     return getCampaignDetail(id, userId)
 }
 
 export async function updateCampaign(id: string, userId: string, input: Partial<CampaignInput>) {
     await dbConnect()
-    await mongoose.connection.transaction(async (session) => {
+    const planning = input.format !== undefined || input.defaults !== undefined
+    const save = () => mongoose.connection.transaction(async (session) => {
         const c = await requireCampaignOwner(id, userId, session)
+        if (planning && c.kind === "adventure") throw new DomainError(400, "Uma aventura da biblioteca não tem formato: ele é escolhido na campanha que nasce dela.", "ADVENTURE_FORMAT")
+        const before = planningOf(c).format
         if (input.name !== undefined) c.name = input.name
         if (input.description !== undefined) c.description = input.description
+        if (input.format !== undefined) c.format = input.format
+        if (input.defaults !== undefined) c.defaults = input.defaults
+        const format = planningOf(c).format
+        const done = { format, moved: format !== before, shown: c.isModified("name") || c.isModified("description") }
         await c.save({ session })
+        return done
     })
-    await changed(id, userId, "ATUALIZAR", input)
+    const { format, moved, shown } = await (planning ? measureCampaign("format.save", save) : save())
+    if (planning) countFormat(format, moved ? "changed" : "kept")
+    // A sala não usa o formato nem o previsto: a mesa continua aberta quando só eles mudam.
+    await changed(id, userId, "ATUALIZAR", input, "changed", undefined, shown)
     return getCampaignDetail(id, userId)
 }
 

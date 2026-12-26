@@ -8,6 +8,8 @@ import { countTexts, levelsText, sizeText } from "../../adventures/labels"
 import { firstLevel, shiftLevels } from "../../adventures/levels"
 import type { ExpectedParty } from "../../adventures/schema"
 import type { CopyPreviewDto } from "../../adventures/types"
+import type { FormatDraft, FormatErrors } from "../../format/view"
+import { FormatFields } from "../FormatFields"
 import { PartyFields } from "./PartyFields"
 
 export function FinishStep({
@@ -21,6 +23,10 @@ export function FinishStep({
     nameError,
     party,
     onParty,
+    format,
+    onFormat,
+    formatErrors,
+    inherited,
 }: {
     kind: CopyTargetKind
     preview: CopyPreviewDto | null
@@ -32,6 +38,11 @@ export function FinishStep({
     nameError?: string
     party: ExpectedParty
     onParty: (party: ExpectedParty) => void
+    format: FormatDraft
+    onFormat: (format: FormatDraft) => void
+    formatErrors: FormatErrors | null
+    /** A duração na tela é a da origem. */
+    inherited: boolean
 }) {
     const chapters = (preview?.levels ?? []).map((row) => ({ ...row, levels: row.from }))
     const first = firstLevel(chapters)
@@ -43,6 +54,7 @@ export function FinishStep({
                     <Input id="copy-name" required maxLength={COPY_LIMITS.name} value={name} onChange={(event) => onName(event.target.value)} />
                 </Field>
             )}
+            {kind === "campaign" && <FormatFields bare value={format} errors={formatErrors} onChange={onFormat} hint={inherited ? `A duração veio de “${source}”: confirme ou troque.` : undefined} />}
             {kind === "campaign" && (
                 <section aria-label="Grupo previsto" className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
                     <div>

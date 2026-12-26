@@ -43,8 +43,10 @@ export interface ChaptersDto {
     campaignId: string
     canEdit: boolean
     ai: { available: boolean; reason: string | null }
-    /** O que o mestre escolheu da última vez. */
+    /** O que o mestre escolheu da última vez ou, sem isso, a duração prevista na campanha. */
     pacing: PlanPacing | null
+    /** Duração por sessão prevista na campanha (DND-167). Nula: o mestre não sabe. */
+    planned: number | null
     /** Quanto duraram as últimas sessões gravadas. */
     recent: { minutes: number; sessions: number } | null
     party: PartyDto | null
