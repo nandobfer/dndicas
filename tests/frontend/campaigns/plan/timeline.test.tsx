@@ -652,6 +652,25 @@ describe("Linha do tempo — caminhos de duração (DND-175)", () => {
         expect(setViewport.calls).toHaveLength(moves)
         expect(http.post).not.toHaveBeenCalled()
     })
+    it("diz o que falta preparar no caminho à vista, e a pendência sai com a cena pulada", async () => {
+        const answer = http.get.getMockImplementation()!
+        const script = { scenes: [{ id: P("Briga"), title: "Briga", summary: "", involved: [] }], blocks: [] }
+        const kept = { ...emptyRoute(300), scenes: [change("Briga", "expand", { minutes: 40 })] }
+        http.get.mockImplementation(async (url: string) =>
+            url === `/campaigns/c1/session-routes/${P("Encontro")}` ? ok(routesDto({ script, pending: new Map([[P("Briga"), ["cena da mesa"]]]) }, { ...noRoutes(), routes: { essential, extended: kept } }, { session: { id: P("Encontro"), title: "Encontro" } })) : answer(url),
+        )
+        await open(`item=${P("Encontro")}`)
+        await screen.findByRole("group", { name: "Caminho de duração" })
+        fireEvent.click(routes().getByRole("button", { name: /Essencial/ }))
+        expect(screen.queryByText(/Falta preparar em/)).toBeNull()
+        fireEvent.click(routes().getByRole("button", { name: /Estendido/ }))
+        const missing = within(screen.getByRole("list", { name: "Falta preparar no Estendido" }))
+        expect(missing.getByText("Falta preparar em “Briga”: cena da mesa.")).toBeTruthy()
+        fireEvent.click(missing.getByRole("button", { name: "Ver cena" }))
+        expect(location.item).toBe(P("Briga"))
+        fireEvent.click(routes().getByRole("button", { name: /Essencial/ }))
+        expect(screen.queryByText(/Falta preparar em/)).toBeNull()
+    })
     it("leva à comparação da sessão no caminho à vista, e fora dela não aparece", async () => {
         await open(`item=${P("Briga")}`)
         await screen.findByRole("group", { name: "Caminho de duração" })

@@ -5,7 +5,7 @@ import { checkRoute } from "@/features/campaigns/session-routes/check"
 import { ROUTE_KEYS, routeTarget } from "@/features/campaigns/session-routes/constants"
 import { planStarted, type RouteRunDto, type SessionRoutesDto } from "@/features/campaigns/session-routes/dto"
 import { routeScenes, routeTiming } from "@/features/campaigns/session-routes/effective"
-import { draftRoute, emptyRoute, type RouteState, type ScriptScene } from "@/features/campaigns/session-routes/types"
+import { chosenRoute, draftRoute, emptyRoute, type RouteState, type ScriptScene } from "@/features/campaigns/session-routes/types"
 import { NIGHT } from "../../../backend/campaigns/session-routes/build"
 
 export const NO_RUN: RouteRunDto = { operation: null, running: null, clueId: null, failure: null, options: null, shortened: false }
@@ -15,10 +15,12 @@ interface Input {
     script: { scenes: ScriptScene[]; blocks: PrepBlock[] }
     content?: PlanContent
     minutes?: number | null
+    /** O que falta na mesa, por cena. */
+    pending?: ReadonlyMap<string, readonly string[]>
 }
 /** A resposta da comparação, montada pelas mesmas regras do servidor. */
-export function routesDto({ script, content = { nodes: [], connections: [], arcs: [] } as unknown as PlanContent, minutes = 240 }: Input, state: RouteState = noRoutes(), over: Partial<SessionRoutesDto> = {}): SessionRoutesDto {
-    const input = { script, content, minutes, oneShot: true, others: [], pending: new Map<string, string[]>() }
+export function routesDto({ script, content = { nodes: [], connections: [], arcs: [] } as unknown as PlanContent, minutes = 240, pending = new Map() }: Input, state: RouteState = noRoutes(), over: Partial<SessionRoutesDto> = {}): SessionRoutesDto {
+    const input = { script, content, minutes, oneShot: true, others: [], pending }
     return {
         campaignId: "c1",
         canEdit: true,
@@ -29,6 +31,7 @@ export function routesDto({ script, content = { nodes: [], connections: [], arcs
         minutes,
         chosen: state.applied?.key ?? "planned",
         stale: false,
+        blocked: checkRoute(input, chosenRoute(state)).find((issue) => issue.level === "block")?.text ?? null,
         routes: ROUTE_KEYS.map((key) => {
             const route = draftRoute(state, key)
             const issues = checkRoute(input, route)

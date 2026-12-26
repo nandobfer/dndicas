@@ -7,7 +7,7 @@ import { applyRoute, proposedPlan } from "@/features/campaigns/session-routes/ap
 import { checkRoute, isBlocked, type OtherSession } from "@/features/campaigns/session-routes/check"
 import { routeTarget } from "@/features/campaigns/session-routes/constants"
 import { alignedScenes, differences, stepDifference } from "@/features/campaigns/session-routes/diff"
-import { effectiveScript, routeScenes, routeTiming, scenePrint } from "@/features/campaigns/session-routes/effective"
+import { effectiveScript, placedBlocks, routeScenes, routeTiming, scenePrint } from "@/features/campaigns/session-routes/effective"
 import { emptyRoute, PLANNED, type Route, type ScriptScene } from "@/features/campaigns/session-routes/types"
 import { add, all, nameOf, P, plan, update } from "../plan/build"
 import { block, clue, extra, paces, route, row, TIMES, way } from "./build"
@@ -82,6 +82,18 @@ describe("conferência", () => {
         // Só citada lá: continua sem como ser descoberta.
         expect(kinds(check(script, short(), { others: [{ ...other, clues: new Set() }] }), "block")).toEqual(["clue"])
     })
+    it("a pista bloqueada não sai da cena dela, mesmo com destino dado antes do bloqueio", () => {
+        const senha = (locked: boolean) => block("senha", "Salão", 2, clue("A senha", { ways: [way("livro", "Cripta")] }), { locked })
+        const essential = route("essential", { scenes: [row("Cripta", "skip", { transition: "x" })], clues: [{ id: P("senha"), sceneId: P("Portão"), text: "Na guarita.", source: null }] })
+        const at = (script: ReturnType<typeof make>) => [placedBlocks(script, essential), effectiveScript(script, essential).blocks].map((blocks) => blocks.find((item) => item.id === P("senha")))
+        for (const found of at(make([senha(false)]))) expect(found).toMatchObject({ sceneId: P("Portão"), content: { ways: [{ text: "Na guarita." }] } })
+        const script = make([senha(true)])
+        for (const found of at(script)) expect(found).toEqual(senha(true))
+        expect(check(script, essential)[0]).toMatchObject({ kind: "clue", level: "block", clueId: P("senha") })
+        // A saída que resta é manter a cena em que ela é descoberta.
+        expect(clueAlternatives(script, essential, P("senha"))).toEqual({ source: [], scenes: [], condense: { id: P("Cripta"), title: "Cripta" }, locked: true })
+        expect(kinds(check(script, route("essential", { scenes: [row("Cripta", "condense", { minutes: 20 })] })), "block")).toEqual([])
+    })
     it("cena mantida que depende da pulada impede, também em outra sessão", () => {
         const safe = short({ clues: [moved] })
         const now = check(make(), safe, { content: story(update("Ritual", { requires: [all("Cripta")] }), update("Depois", { requires: [all("Cripta")] })) })
@@ -129,6 +141,10 @@ describe("ajustes do mestre", () => {
         expect(() => applyRoute(base, scene("Salão", "skip"), script, [])).toThrow("bloqueado")
         expect(() => applyRoute(short().plan!, { type: "clue", route: "essential", id: P("carta"), to: { sceneId: P("Cripta"), text: "x", source: null } }, make(), [])).toThrow("acontece neste caminho")
         expect(() => applyRoute(base, scene("Fora", "skip"), script, [])).toThrow("não está mais")
+        const locked = make([block("carta", "Salão", 1, clue("A carta", { ways: [way("lareira", "Cripta")] }), { locked: true })])
+        expect(() => applyRoute(base, { type: "clue", route: "essential", id: P("carta"), to: { sceneId: P("Portão"), text: "x", source: null } }, locked, [])).toThrow("bloqueada")
+        // Nem a proposta da IA a leva.
+        expect(proposedPlan(base, { ...base, scenes: [row("Cripta", "skip")], clues: [{ ...moved, sceneId: P("Portão") }] }, locked, "essential", []).clues).toEqual([])
     })
     it("propor de novo não muda o que está travado nem o lugar que ele deu à pista", () => {
         const before = { ...emptyRoute(120), scenes: [row("Salão", "condense", { minutes: 40, how: "Meu jeito", locked: true })], clues: [moved], extras: [extra("Minha", "Salão", { locked: true }), extra("Solta", "Salão")] }

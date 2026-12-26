@@ -47,6 +47,8 @@ export interface SessionRoutesDto {
     chosen: RouteKey
     /** O caminho em uso foi ajustado depois de escolhido, e o ajuste ainda não vale. */
     stale: boolean
+    /** Por que o caminho em uso não serve mais para o roteiro de agora. Enquanto não é nulo, a partida não começa. */
+    blocked: string | null
     routes: RouteDto[]
     /** O que cada cena já usa: quem participa, a cena da mesa e a imagem. Um caminho usa os mesmos registros. */
     links: Record<string, { people: string[]; map: RouteLink | null; image: RouteLink | null }>

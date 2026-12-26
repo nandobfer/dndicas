@@ -8,7 +8,7 @@ import { P } from "../../../backend/campaigns/plan/build"
 import { block, clue, extra, NIGHT, paces, row, TIMES, way } from "../../../backend/campaigns/session-routes/build"
 import { movePreparation } from "@/features/campaigns/components/preparation/preparation-navigation"
 import { SessionsView } from "@/features/campaigns/components/preparation/sessions/SessionsView"
-import type { SessionPrepsDto } from "@/features/campaigns/session-prep/dto"
+import type { SessionPrepDto, SessionPrepsDto } from "@/features/campaigns/session-prep/dto"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { applyRoute } from "@/features/campaigns/session-routes/apply"
 import type { SessionRoutesDto } from "@/features/campaigns/session-routes/dto"
@@ -45,6 +45,11 @@ let location: PreparationLocation
 let width: number
 const answer = () => routesDto({ script }, state, { revision, entries: [{ id: MIRA, kind: "npc", title: "Mira", portraitUrl: null } as SessionRoutesDto["entries"][number]], links: { [P("Salão")]: { people: [MIRA], map: { id: "m1", name: "Salão do duque" }, image: null } }, ...over })
 const list = () => ({ campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: { minutes: 240, pace: "normal" }, planned: null, recent: null, party: null, houseRules: "", sessions: [] }) as unknown as SessionPrepsDto
+const detail = () => ({
+    campaignId: "c1", canEdit: true, planRevision: 1, session: { id: NIGHT, title: "Noite 1", summary: "", chapter: { id: P("Cap"), title: "Cap" }, lived: false, happened: false }, run: null,
+    config: { minutes: 240, pace: "normal", freedom: "balanced", scopes: [], guidance: "" }, gaps: [], trimmed: 0, scenes: script.scenes.map((scene) => ({ ...scene, resources: [] })), blocks: script.blocks,
+    timing: { required: 195, optional: 45, target: 240, missing: 0, fit: "ok" }, route: null, place: null, entries: [], catalog: {}, images: [], catalogImages: {}, sources: { titles: {}, labels: {} },
+}) as unknown as SessionPrepDto
 const sent = (action: string) => http.post.mock.calls.filter(([url]) => url === `${path}/${action}`).map(([, body, config]) => ({ body, seen: (config as { headers?: Record<string, string> } | undefined)?.headers?.["If-Match"] }))
 
 beforeEach(() => {
@@ -60,6 +65,8 @@ beforeEach(() => {
     http.get.mockImplementation(async (url: string) => {
         if (url === "/campaigns/c1/session-prep") return ok(list())
         if (url === path) return ok(answer())
+        if (url === `/campaigns/c1/session-prep/${NIGHT}`) return ok(detail())
+        if (url === `/campaigns/c1/scene-prep/sessions/${NIGHT}`) return ok({ campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, places: [] })
         return ok({ items: [], more: false })
     })
     http.post.mockImplementation(async (url: string, body: RouteCommand & { route: "essential" | "extended" }, config?: { headers: Record<string, string> }) => {
@@ -92,11 +99,11 @@ async function open(route = "essencial") {
     await screen.findByRole("group", { name: "Caminho de duração" })
 }
 const cell = (name: string, route = "Essencial") => screen.getByRole("button", { name: `${route}: ${name}` })
-const detail = () => within(screen.getByTestId("route-scene-detail"))
+const opened = () => within(screen.getByTestId("route-scene-detail"))
 const openScene = (name: string, route?: string) => fireEvent.click(cell(name, route))
 const selector = () => within(screen.getByRole("group", { name: "Caminho de duração" }))
 const pick = (name: RegExp) => fireEvent.click(selector().getByRole("button", { name }))
-const mode = (name: string) => fireEvent.click(within(detail().getByRole("group", { name: "O que acontece com a cena" })).getByRole("button", { name }))
+const mode = (name: string) => fireEvent.click(within(opened().getByRole("group", { name: "O que acontece com a cena" })).getByRole("button", { name }))
 const cut = (plan: Partial<RouteState["routes"]["essential"]>, route: "essential" | "extended" = "essential") => (state = { ...state, routes: { ...state.routes, [route]: { ...state.routes[route], ...plan } } })
 const short = () => cut({ target: 120, scenes: [row("Portão", "condense", { minutes: 25 }), row("Salão", "condense", { minutes: 35 }), row("Cripta", "skip", { transition: "O zelador conta." }), row("Ritual", "condense", { minutes: 60 })] })
 
@@ -122,11 +129,29 @@ describe("comparar os caminhos", () => {
         await open()
         expect(screen.queryByRole("button", { name: "Planejado: Portão" })).toBeNull()
         openScene("Salão")
-        expect(detail().getByText("35 min", { exact: false })).toBeInTheDocument()
+        expect(opened().getByText("35 min", { exact: false })).toBeInTheDocument()
         pick(/Planejado/)
         await waitFor(() => expect(cell("Salão", "Planejado")).toHaveAttribute("aria-expanded", "true"))
         expect(location.routes).toBe("planned")
-        expect(detail().getByText(/Este é o próprio roteiro/)).toBeInTheDocument()
+        expect(opened().getByText(/Este é o próprio roteiro/)).toBeInTheDocument()
+    })
+    it("voltar ao roteiro e reabrir mantém a cena; a que saiu do roteiro não volta aberta", async () => {
+        short()
+        await open()
+        openScene("Cripta")
+        const round = async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Voltar ao roteiro" }))
+            fireEvent.click(await screen.findByRole("button", { name: "Caminhos" }))
+            await screen.findByRole("group", { name: "Caminho de duração" })
+        }
+        await round()
+        expect(cell("Cripta", "Planejado")).toHaveAttribute("aria-expanded", "true")
+        await waitFor(() => expect(cell("Cripta", "Planejado")).toHaveFocus())
+        pick(/Essencial/)
+        await waitFor(() => expect(cell("Cripta")).toHaveAttribute("aria-expanded", "true"))
+        script.scenes = script.scenes.filter((scene) => scene.title !== "Cripta")
+        await round()
+        await waitFor(() => expect(screen.queryByTestId("route-scene-detail")).toBeNull())
     })
     it("mostra só as diferenças e anda entre elas pelo teclado", async () => {
         cut({ scenes: [row("Salão", "condense", { minutes: 30 }), row("Ritual", "condense", { minutes: 30 })] })
@@ -174,7 +199,7 @@ describe("ajustar um caminho", () => {
         mode("Condensada")
         await waitFor(() => expect(cell("Portão")).toHaveTextContent("1 h → 30 min"))
         expect(sent("edit")).toEqual([{ body: { type: "scene", route: "essential", id: P("Portão"), mode: "condense", minutes: 30, how: "", transition: "" }, seen: "0" }])
-        expect(detail().getByLabelText("O que fica e o que sai")).toBeInTheDocument()
+        expect(opened().getByLabelText("O que fica e o que sai")).toBeInTheDocument()
     })
     it("a pista perdida impede; levá-la para onde a fonte já está libera", async () => {
         cut({ scenes: [row("Cripta", "skip", { transition: "O zelador conta." })] })
@@ -187,7 +212,7 @@ describe("ajustar um caminho", () => {
         await waitFor(() => expect(screen.queryByRole("region", { name: "O que impede este caminho" })).toBeNull())
         expect(cell("Salão")).toHaveTextContent("Recebe 1 pista de outra cena")
         openScene("Salão")
-        fireEvent.click(detail().getByRole("button", { name: "Devolver" }))
+        fireEvent.click(opened().getByRole("button", { name: "Devolver" }))
         await screen.findByRole("region", { name: "O que impede este caminho" })
     })
     it("condensar em vez de pular também resolve", async () => {
@@ -197,47 +222,92 @@ describe("ajustar um caminho", () => {
         await waitFor(() => expect(cell("Cripta")).toHaveTextContent("Condensada"))
         expect(screen.queryByRole("region", { name: "O que impede este caminho" })).toBeNull()
     })
+    it("a pista bloqueada explica que não muda de cena e oferece manter a cena da descoberta", async () => {
+        script.blocks = [...paces(), block("senha", "Salão", 1, clue("A senha", { ways: [way("livro", "Cripta")] }), { locked: true })]
+        cut({ scenes: [row("Cripta", "skip", { transition: "x" })] })
+        await open()
+        const blocked = within(await screen.findByRole("region", { name: "O que impede este caminho" }))
+        expect(blocked.getByText(/bloqueada no roteiro/)).toBeInTheDocument()
+        expect(blocked.queryByRole("button", { name: /^Levar|outras formas/ })).toBeNull()
+        fireEvent.click(blocked.getByRole("button", { name: "Condensar “Cripta” em vez de pular" }))
+        await waitFor(() => expect(screen.queryByRole("region", { name: "O que impede este caminho" })).toBeNull())
+    })
+    it.each([true, false])("o que ele digita enquanto o estado da cena é gravado fica (texto começado antes: %s)", async (before) => {
+        short()
+        await open()
+        openScene("Portão")
+        const text = () => opened().getByLabelText("Transição para a cena seguinte")
+        const type = (value: string) => fireEvent.change(text(), { target: { value } })
+        if (before) type("Os guardas")
+        const post = http.post.getMockImplementation()!
+        let release = () => {}
+        const held = new Promise<void>((resolve) => (release = resolve))
+        http.post.mockImplementation(async (...args: Parameters<typeof post>) => (await held, post(...args)))
+        mode("Ampliada")
+        await waitFor(() => expect(sent("edit")).toHaveLength(1))
+        type("Os guardas abrem o portão.")
+        release()
+        await waitFor(() => expect(cell("Portão")).toHaveTextContent("Ampliada"))
+        expect(text()).toHaveValue("Os guardas abrem o portão.")
+        await waitFor(() => expect(opened().getByLabelText("Duração neste caminho, em minutos")).toHaveValue(90))
+    })
+    it("descartar o texto enquanto o estado é gravado não o traz de volta", async () => {
+        short()
+        await open()
+        openScene("Portão")
+        fireEvent.change(opened().getByLabelText("Transição para a cena seguinte"), { target: { value: "Os guardas" } })
+        const post = http.post.getMockImplementation()!
+        let release = () => {}
+        const held = new Promise<void>((resolve) => (release = resolve))
+        http.post.mockImplementation(async (...args: Parameters<typeof post>) => (await held, post(...args)))
+        mode("Ampliada")
+        await waitFor(() => expect(sent("edit")).toHaveLength(1))
+        fireEvent.click(opened().getByRole("button", { name: "Descartar" }))
+        release()
+        await waitFor(() => expect(cell("Portão")).toHaveTextContent("Ampliada"))
+        expect(opened().queryByText("Texto não salvo")).toBeNull()
+    })
     it("a cena já jogada e a que tem trecho bloqueado explicam o que não dá para fazer", async () => {
         script.scenes[0]!.played = true
         script.blocks.push(block("runas", "Salão", 2, emptyBlock("aloud"), { locked: true }))
         await open()
         openScene("Portão")
-        expect(detail().getByText(/Já jogada/)).toBeInTheDocument()
+        expect(opened().getByText(/Já jogada/)).toBeInTheDocument()
         openScene("Salão")
-        expect(detail().getByRole("button", { name: "Pulada" })).toBeDisabled()
-        expect(detail().getByRole("button", { name: "Ampliada" })).toBeEnabled()
+        expect(opened().getByRole("button", { name: "Pulada" })).toBeDisabled()
+        expect(opened().getByRole("button", { name: "Ampliada" })).toBeEnabled()
     })
     it("o texto não salvo sobrevive a trocar de caminho, a um erro, a um conflito e a recarregar", async () => {
         short()
         await open()
         openScene("Portão")
-        fireEvent.change(detail().getByLabelText("O que fica e o que sai"), { target: { value: "Vá direto ao portão." } })
+        fireEvent.change(opened().getByLabelText("O que fica e o que sai"), { target: { value: "Vá direto ao portão." } })
         expect(screen.getByRole("button", { name: "Propor de novo" })).toBeDisabled()
         pick(/Planejado/)
         await waitFor(() => expect(cell("Portão", "Planejado")).toBeInTheDocument())
         pick(/Essencial/)
-        await waitFor(() => expect(detail().getByLabelText("O que fica e o que sai")).toHaveValue("Vá direto ao portão."))
+        await waitFor(() => expect(opened().getByLabelText("O que fica e o que sai")).toHaveValue("Vá direto ao portão."))
         rejects = [failure(500, "caiu")]
-        fireEvent.click(detail().getByRole("button", { name: "Salvar" }))
+        fireEvent.click(opened().getByRole("button", { name: "Salvar" }))
         await waitFor(() => expect(toast.error).toHaveBeenCalled())
-        expect(detail().getByLabelText("O que fica e o que sai")).toHaveValue("Vá direto ao portão.")
+        expect(opened().getByLabelText("O que fica e o que sai")).toHaveValue("Vá direto ao portão.")
         cleanup()
 
         // Enquanto isso, outra aba mudou o texto da mesma cena.
         cut({ scenes: state.routes.essential.scenes.map((scene) => (scene.id === P("Portão") ? { ...scene, how: "Outro texto." } : scene)) })
         await open()
         openScene("Portão")
-        expect(detail().getByLabelText("O que fica e o que sai")).toHaveValue("Vá direto ao portão.")
-        expect(detail().getByText(/mudou enquanto você escrevia/)).toBeInTheDocument()
+        expect(opened().getByLabelText("O que fica e o que sai")).toHaveValue("Vá direto ao portão.")
+        expect(opened().getByText(/mudou enquanto você escrevia/)).toBeInTheDocument()
         revision = 7
-        fireEvent.click(detail().getByRole("button", { name: "Salvar" }))
+        fireEvent.click(opened().getByRole("button", { name: "Salvar" }))
         await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2))
-        expect(detail().getByLabelText("O que fica e o que sai")).toHaveValue("Vá direto ao portão.")
-        await waitFor(() => expect(detail().getByRole("button", { name: "Salvar" })).toBeEnabled())
+        expect(opened().getByLabelText("O que fica e o que sai")).toHaveValue("Vá direto ao portão.")
+        await waitFor(() => expect(opened().getByRole("button", { name: "Salvar" })).toBeEnabled())
         // O conflito releu a comparação: agora a revisão é a certa.
         await waitFor(() => expect(http.get.mock.calls.filter(([url]) => url === path).length).toBeGreaterThan(2))
-        fireEvent.click(detail().getByRole("button", { name: "Salvar" }))
-        await waitFor(() => expect(detail().queryByRole("button", { name: "Salvar" })).toBeNull())
+        fireEvent.click(opened().getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(opened().queryByRole("button", { name: "Salvar" })).toBeNull())
         expect(state.routes.essential.scenes.find((scene) => scene.id === P("Portão"))!.how).toBe("Vá direto ao portão.")
         expect(window.sessionStorage.length).toBe(0)
     })
@@ -253,7 +323,7 @@ describe("ajustar um caminho", () => {
         fireEvent.click(form.getByRole("button", { name: "Salvar" }))
         await waitFor(() => expect(cell("O moinho", "Estendido")).toHaveTextContent("Nova"))
         openScene("O moinho", "Estendido")
-        fireEvent.click(detail().getByRole("button", { name: "Remover do caminho" }))
+        fireEvent.click(opened().getByRole("button", { name: "Remover do caminho" }))
         fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remover" }))
         await waitFor(() => expect(screen.queryByRole("button", { name: "Estendido: O moinho" })).toBeNull())
     })
@@ -268,7 +338,7 @@ describe("proposta da IA", () => {
         await screen.findByText("A IA está montando o Essencial…")
         expect(sent("start")).toMatchObject([{ body: { route: "essential", minutes: 120, operation: expect.any(String) } }])
         openScene("Portão")
-        expect(detail().getByRole("button", { name: "Pulada" })).toBeDisabled()
+        expect(opened().getByRole("button", { name: "Pulada" })).toBeDisabled()
         fireEvent.click(screen.getByRole("button", { name: "Parar" }))
         await screen.findByRole("button", { name: "Propor com IA" })
         expect(sent("stop")).toMatchObject([{ body: { operation: "op-1" } }])
@@ -291,7 +361,7 @@ describe("proposta da IA", () => {
         expect(screen.getByText("A IA não está disponível.")).toBeInTheDocument()
         expect(screen.queryByRole("button", { name: "Propor com IA" })).toBeNull()
         openScene("Portão")
-        expect(detail().getByRole("button", { name: "Pulada" })).toBeEnabled()
+        expect(opened().getByRole("button", { name: "Pulada" })).toBeEnabled()
     })
 })
 
@@ -319,6 +389,22 @@ describe("usar um caminho", () => {
         expect(sent("choose")).toEqual([])
         fireEvent.click(dialog.getByRole("button", { name: "Usar este caminho" }))
         await waitFor(() => expect(sent("choose")).toHaveLength(1))
+    })
+    it("o caminho em uso que o roteiro quebrou avisa em qualquer aba e não diz que está tudo certo", async () => {
+        cut({ target: 120, scenes: [row("Cripta", "skip", { transition: "x" })], clues: [{ id: P("carta"), sceneId: P("Salão"), text: "Mira confessa.", source: null }] })
+        state = { ...state, applied: { key: "essential", plan: state.routes.essential } }
+        script.scenes = script.scenes.filter((scene) => scene.title !== "Salão")
+        await open("planejado")
+        expect(screen.getByText(/a partida não começa assim/)).toHaveTextContent("A carta")
+        fireEvent.click(screen.getByRole("button", { name: "Abrir o Essencial" }))
+        const blocked = within(await screen.findByRole("region", { name: "O que impede este caminho" }))
+        expect(screen.queryByText("A sessão segue este caminho")).toBeNull()
+        over = { stale: true }
+        fireEvent.click(blocked.getByRole("button", { name: "Condensar “Cripta” em vez de pular" }))
+        fireEvent.click(await screen.findByRole("button", { name: "Usar com os ajustes" }))
+        over = {}
+        await screen.findByText("A sessão segue este caminho")
+        expect(screen.queryByText(/a partida não começa assim/)).toBeNull()
     })
     it("com uma partida em andamento só consulta, e diz por quê", async () => {
         short()

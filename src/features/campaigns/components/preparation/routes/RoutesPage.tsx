@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { ArrowDown, ArrowLeft, ArrowUp, Ban, Check, GitCompareArrows, MapPinned, Plus, Timer, TriangleAlert, Users } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
@@ -39,6 +39,9 @@ interface PageProps {
     /** O caminho à vista, que mora no endereço. */
     current: RouteKey
     texts: RouteDrafts
+    /** A cena aberta, guardada por quem continua montado ao voltar para o roteiro. */
+    selected: string | null
+    onSelect: (scene: string | null) => void
 }
 
 /** Essencial, Planejado e Estendido lado a lado (DND-175): o mestre compara, ajusta e escolhe qual a noite segue. */
@@ -76,11 +79,10 @@ export function RoutesPage(props: PageProps) {
 const totalOf = ({ timing }: RouteDto) => timing.required + timing.optional
 const cellId = (route: RouteKey, scene: string) => `route-${route}-${scene}`
 
-function Comparison({ campaign, navigation, sessionId, current, texts, dto, actions, refreshing, stale, onRetry }: PageProps & { dto: SessionRoutesDto; actions: SessionRouteActions; refreshing: boolean; stale: boolean; onRetry: () => void }) {
+function Comparison({ campaign, navigation, sessionId, current, texts, selected: remembered, onSelect: select, dto, actions, refreshing, stale, onRetry }: PageProps & { dto: SessionRoutesDto; actions: SessionRouteActions; refreshing: boolean; stale: boolean; onRetry: () => void }) {
     const [width, measure] = useWidth()
     const wide = width >= WIDE
     const root = useRef<HTMLDivElement>(null)
-    const [selected, select] = useState<string | null>(null)
     const [only, setOnly] = useState(false)
     const [said, say] = useState("")
     const route = dto.routes.find((row) => row.key === current)!
@@ -89,6 +91,8 @@ function Comparison({ campaign, navigation, sessionId, current, texts, dto, acti
     const order = alignedScenes(dto.routes.map((row) => row.scenes))
     const changed = differences(compared.map((row) => row.scenes))
     const names = new Map(dto.routes.flatMap((row) => row.scenes.map((scene) => [scene.id, scene.title] as const)))
+    // Ela pode ter saído do roteiro enquanto a comparação estava fechada.
+    const selected = remembered && names.has(remembered) ? remembered : null
     const visible = order.filter((id) => (only ? changed.includes(id) : wide || route.scenes.some((scene) => scene.id === id)))
 
     const go = (key: RouteKey) => navigation.go({ routes: key })
@@ -99,6 +103,10 @@ function Comparison({ campaign, navigation, sessionId, current, texts, dto, acti
             if (focus) cell?.focus({ preventScroll: true })
             cell?.scrollIntoView({ block: "center" })
         })
+    const back = useEffectEvent(() => {
+        if (selected) reach(current, selected, true)
+    })
+    useEffect(() => back(), [])
     const show = (scene: string) => {
         if (!changed.includes(scene)) setOnly(false)
         select(scene)
@@ -166,6 +174,18 @@ function Comparison({ campaign, navigation, sessionId, current, texts, dto, acti
                         <Button size="sm" variant="ghost" onClick={onRetry} disabled={refreshing}>
                             Tentar de novo
                         </Button>
+                    </div>
+                )}
+                {dto.blocked && !dto.closed && (
+                    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-sm text-red-100">
+                        <span className="min-w-0 flex-1 basis-60 break-words">
+                            O roteiro mudou, e o {ROUTE_LABELS[dto.chosen]}, em uso nesta sessão, não serve mais: a partida não começa assim. {dto.blocked}
+                        </span>
+                        {current !== dto.chosen && (
+                            <Button size="sm" variant="ghost" onClick={() => go(dto.chosen)}>
+                                Abrir o {ROUTE_LABELS[dto.chosen]}
+                            </Button>
+                        )}
                     </div>
                 )}
                 <div className="flex flex-wrap items-end justify-between gap-3">
@@ -352,6 +372,7 @@ function Choose() {
     const unsaved = [...texts.drafts.values()].some((draft) => draft.sessionId === dto.session.id && draft.route === key)
     const blocked = route.issues.some((issue) => issue.level === "block")
     const reason = dto.closed ?? (!route.started ? null : blocked ? "Resolva o que impede este caminho antes de usá-lo." : unsaved ? "Salve ou descarte os textos deste caminho antes de usá-lo." : null)
+    if (using && dto.blocked) return null
     if (using)
         return (
             <p role="status" className="flex items-center gap-1.5 text-sm text-emerald-200">

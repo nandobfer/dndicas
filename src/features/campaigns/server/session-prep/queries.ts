@@ -6,10 +6,10 @@ import type { PrepBlockDto, PrepEstimateDto, PrepRunDto, PrepVersionDetailDto, P
 import { PREP_FAILURES, PREP_STAGES } from "../../session-prep/constants"
 import type { PrepRef, PrepStartInput } from "../../session-prep/schema"
 import { resourcesOf, type TableStock } from "../../session-prep/resources"
-import { placeOf, timingOf } from "../../session-prep/timing"
+import { placeOf } from "../../session-prep/timing"
 import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
-import { effectiveScript, targetOf } from "../../session-routes/effective"
-import { PLANNED, type Route, type RouteScript, type ScriptScene } from "../../session-routes/types"
+import { routeTiming } from "../../session-routes/effective"
+import { PLANNED } from "../../session-routes/types"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { materials, versions } from "../../models/materials"
 import { Assets } from "../../models/media"
@@ -73,12 +73,6 @@ export const blockDto = ({ sessionId: _session, home: _home, removed: _removed, 
 /** A duração escolhida ao preparar a sessão vale mesmo quando é "Não sei". Sem preparo, ou no roteiro à mão que nasceu sem uma, vale a do plano ou a prevista. */
 export const minutesOf = (config: PrepConfig | undefined, pacing: PlanPacing | null) => config?.minutes ?? (config && !config.manual ? null : (pacing?.minutes ?? null))
 
-/** O tempo da sessão no caminho em uso (DND-175). */
-function timingIn(script: RouteScript<ScriptScene, PrepBlock>, route: Route, minutes: number | null, oneShot: boolean) {
-    const { scenes, blocks } = effectiveScript(script, route)
-    return timingOf(scenes.map((scene) => scene.id), blocks, { minutes: targetOf(route, minutes) }, oneShot)
-}
-
 export async function readPreps(master: Master): Promise<SessionPrepsDto> {
     const { campaignId } = master
     const { settings } = await loadCampaignStructurer()
@@ -132,7 +126,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
                 lived: isLived(content, node.id, lived),
                 scenes: scenes.length,
                 blocks: own.length,
-                timing: timingIn(script, route, minutes, format === "one_shot"),
+                timing: routeTiming(script, route, { minutes }, format === "one_shot"),
                 route: briefOf(route, script, minutes),
                 scopes: last?.map(({ lost: _lost, ...scope }) => scope) ?? null,
                 lost: (last ?? []).flatMap(({ materialId, version, lost }) => (lost ? [{ materialId, version }] : [])),
@@ -204,7 +198,7 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
         trimmed: doc?.trimmed ?? 0,
         scenes: script.scenes.map((scene) => ({ id: scene.id, title: scene.title, summary: scene.summary, involved: scene.involved, played: scene.played, resources: resourcesOf(scene, blocks, stock) })),
         blocks: blocks.map(blockDto),
-        timing: timingIn(script, route, config.minutes, format === "one_shot"),
+        timing: routeTiming(script, route, config, format === "one_shot"),
         route: briefOf(route, script, config.minutes),
         place: format === "one_shot" ? placeOf(content, sessionId, defaults.sessions) : null,
         entries: cited.entries,

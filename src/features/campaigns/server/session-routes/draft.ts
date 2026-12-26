@@ -5,7 +5,7 @@ import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { routeRuns, type RouteRunDoc } from "../../models/session-routes"
 import { proposedPlan } from "../../session-routes/apply"
-import { ROUTE_FAILURES, type EditableRoute, type RouteFailure } from "../../session-routes/constants"
+import { CLUE_LOCKED, ROUTE_FAILURES, type EditableRoute, type RouteFailure } from "../../session-routes/constants"
 import { checkRoute } from "../../session-routes/check"
 import { cluesOf } from "../../session-routes/effective"
 import type { ClueOptionsInput, RouteStartInput } from "../../session-routes/schema"
@@ -57,7 +57,9 @@ async function start(request: Request) {
     const { script, happened } = await loadRouteContext(campaignId, sessionId)
     if (happened) throw livedSession()
     if (!script.scenes.length) throw new DomainError(400, "Escreva as cenas da sessão antes de pedir um caminho.", "ROUTE_EMPTY")
-    if (clueId && !cluesOf(script.blocks).some((block) => block.id === clueId)) throw new DomainError(404, "Esta pista não está mais no roteiro.", "NOT_FOUND")
+    const clue = clueId ? cluesOf(script.blocks).find((block) => block.id === clueId) : null
+    if (clue === undefined) throw new DomainError(404, "Esta pista não está mais no roteiro.", "NOT_FOUND")
+    if (clue?.locked) throw new DomainError(400, CLUE_LOCKED, "CLUE_LOCKED")
     await expireRoutes(sessionId)
     const known = await routeRuns().findOne({ _id, campaignId })
     if (known?.operations.includes(operation)) return

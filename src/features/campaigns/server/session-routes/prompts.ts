@@ -78,7 +78,7 @@ ${JSON_ONLY} Formato:
 - extras: after é a cena que vem antes, ou null no começo. text: como conduzir. people, map e image: só códigos das listas; null ou vazio se nenhum serve.`
                 : ""
         }
-Use somente os códigos informados. Não crie pessoas, lugares, mapas nem fichas. Cenas marcadas como TRAVADA, JÁ JOGADA ou BLOQUEADA ficam como estão. Não faça uma cena mantida depender de algo pulado.
+Use somente os códigos informados. Não crie pessoas, lugares, mapas nem fichas. Cenas marcadas como TRAVADA, JÁ JOGADA ou BLOQUEADA ficam como estão. Uma pista BLOQUEADA não muda de cena: se ela é importante, mantenha a cena em que é descoberta. Não faça uma cena mantida depender de algo pulado.
 Cada texto tem até ${L.text} caracteres.`,
     )
 
@@ -114,9 +114,9 @@ function promptOf(input: RouteInput, size: number): string {
             ...own.map((block) => `- ${PREP_BLOCK_LABELS[block.content.kind]}${block.content.title ? ` "${line(block.content.title)}"` : ""}: ${plain(textsOf(block.content).join(" "), size)}`),
         ].filter(Boolean).join("\n")
     })
-    const clues = cluesOf(script.blocks).map(({ sceneId, content }, i) => {
+    const clues = cluesOf(script.blocks).map(({ sceneId, content, locked: fixed }, i) => {
         const ways = content.ways.map((way) => [plain(way.text, size), way.sceneId && code.get(way.sceneId), sourceCode(way.source)].filter(Boolean).join(" · "))
-        return `${codeAt("P", i)} | ${line(content.title)} | ${code.get(sceneId) ?? "?"} | ${content.important ? "IMPORTANTE" : "comum"} | ${plain(content.reveals || content.truth, size)}${ways.length ? ` | formas: ${ways.join("; ")}` : ""}`
+        return `${codeAt("P", i)} | ${line(content.title)} | ${code.get(sceneId) ?? "?"} | ${content.important ? "IMPORTANTE" : "comum"}${fixed ? " | BLOQUEADA" : ""} | ${plain(content.reveals || content.truth, size)}${ways.length ? ` | formas: ${ways.join("; ")}` : ""}`
     })
     const mine = before.extras.filter((extra) => extra.locked).map((extra) => `${line(extra.title)}: ${plain(extra.summary || extra.text, size)}`)
     const list = (letter: string, rows: readonly { name: string }[]) => rows.map((row, i) => `${codeAt(letter, i)} | ${line(row.name)}`).join("\n")

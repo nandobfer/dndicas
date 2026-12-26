@@ -13,7 +13,7 @@ import type { Master } from "../materials/access"
 import { citedIn, stockOf } from "../session-prep/queries"
 import { settleBudget } from "../structure/capacity"
 import { CHARS_PER_TOKEN, priceOf } from "../structure/costs"
-import { checkInputOf, loadRouteContext } from "./context"
+import { checkInputOf, chosenProblem, loadRouteContext } from "./context"
 import { expireRoutes } from "./draft"
 import { inputOf } from "./input"
 import { fittedRequest } from "./prompts"
@@ -64,6 +64,7 @@ export async function readRoutes(master: Master, sessionId: string): Promise<Ses
         minutes,
         chosen: applied?.key ?? "planned",
         stale: !!applied && JSON.stringify(applied.plan) !== JSON.stringify(doc.routes[applied.key]),
+        blocked: chosenProblem(context),
         routes: ROUTE_KEYS.map((key): RouteDto => {
             const route = draftRoute(doc, key)
             const issues = checkRoute(input, route)

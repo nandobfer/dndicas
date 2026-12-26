@@ -52,28 +52,36 @@ export const skippedIn = (script: RouteScript, route: Route) => new Set(script.s
 /** As que o Estendido propõe e o plano ainda não tem. A que o mestre tirou do plano depois de criada não volta sozinha. */
 export const pendingExtras = (script: Pick<RouteScript, "scenes">, route: Route): RouteExtra[] => (route.key === "extended" ? (route.plan?.extras ?? []).filter((extra) => !route.added.includes(extra.id) && !script.scenes.some((scene) => scene.id === extra.id)) : [])
 
+/** Cenas em que o roteiro deixa descobrir a pista: a de cada forma, ou a dela. */
+export function clueScenes({ sceneId, content }: Clue, known: ReadonlySet<string>): string[] {
+    return content.ways.length ? [...new Set(content.ways.map((way) => (way.sceneId && known.has(way.sceneId) ? way.sceneId : sceneId)))] : [sceneId]
+}
+
 export interface CluePlace {
-    /** Onde ela aparece neste caminho; nulo, em lugar nenhum. */
+    /** Onde ela aparece neste caminho; nulo, em lugar nenhum. A bloqueada continua na cena dela. */
     sceneId: string | null
     ways: PrepContentOf<"clue">["ways"]
     /** Não há mais como descobri-la. */
     lost: boolean
 }
-/** Onde cada pista fica: na cena dela, na cena de outra forma de descobrir, ou para onde o mestre a levou. */
+/**
+ * Onde cada pista fica: na cena dela, na cena de outra forma de descobrir, ou para onde o mestre a levou. A bloqueada não é levada, mesmo
+ * que o bloqueio venha depois.
+ */
 export function cluePlaces(script: RouteScript, route: Route): Map<string, CluePlace> {
     const out = skippedIn(script, route)
     const extras = pendingExtras(script, route)
     const here = new Set([...script.scenes.flatMap((scene) => (out.has(scene.id) ? [] : [scene.id])), ...extras.map((extra) => extra.id)])
     const known = new Set(script.scenes.map((scene) => scene.id))
     return new Map(
-        cluesOf(script.blocks).map(({ id, sceneId, content }) => {
+        cluesOf(script.blocks).map(({ id, sceneId, content, locked }) => {
             const at = (way: (typeof content.ways)[number]) => (way.sceneId && known.has(way.sceneId) ? way.sceneId : sceneId)
             const ways = content.ways.filter((way) => here.has(at(way)))
             const kept = here.has(sceneId)
             const open = ways.length > 0 || (kept && !content.ways.length)
-            const to: RouteClue | undefined = kept && open ? undefined : route.plan?.clues.find((row) => row.id === id && here.has(row.sceneId))
+            const to: RouteClue | undefined = locked || (kept && open) ? undefined : route.plan?.clues.find((row) => row.id === id && here.has(row.sceneId))
             if (to) return [id, { sceneId: to.sceneId, ways: [{ id, text: to.text, source: to.source, sceneId: to.sceneId }, ...ways], lost: false }]
-            return [id, { sceneId: kept ? sceneId : ways.length ? at(ways[0]!) : null, ways, lost: !open }]
+            return [id, { sceneId: kept || locked ? sceneId : ways.length ? at(ways[0]!) : null, ways, lost: !open }]
         }),
     )
 }
@@ -129,6 +137,9 @@ export function routeScenes(script: RouteScript, route: Route): RouteSceneView[]
     return list
 }
 
+/** O trecho no lugar que o caminho lhe dá. O bloqueado fica como o mestre deixou. */
+const placed = <B extends ScriptBlock>(block: B, sceneId: string, ways: CluePlace["ways"]): B => (block.locked ? block : { ...block, sceneId, content: { ...block.content, ways } })
+
 /**
  * As cenas e os trechos que valem neste caminho, na forma de um roteiro comum. As cenas novas que ainda não estão no plano ficam de fora.
  * O que é da sessão inteira continua.
@@ -141,7 +152,7 @@ export function effectiveScript<S extends ScriptScene, B extends ScriptBlock>(sc
     const here = new Set(scenes.map((scene) => scene.id))
     const blocks = script.blocks.flatMap((block): B[] => {
         const place = places.get(block.id)
-        if (place && block.content.kind === "clue") return place.sceneId && here.has(place.sceneId) ? [{ ...block, sceneId: place.sceneId, content: { ...block.content, ways: place.ways } }] : []
+        if (place && block.content.kind === "clue") return place.sceneId && here.has(place.sceneId) ? [placed(block, place.sceneId, place.ways)] : []
         if (block.sceneId && !here.has(block.sceneId)) return []
         const minutes = block.sceneId ? rows.get(block.sceneId)!.minutes : null
         return [block.content.kind === "pace" && block.sceneId && block.content.minutes !== minutes ? { ...block, content: { ...block.content, minutes } } : block]
@@ -154,7 +165,7 @@ export function placedBlocks<B extends ScriptBlock>(script: RouteScript<ScriptSc
     const places = cluePlaces(script, route)
     return script.blocks.map((block) => {
         const place = places.get(block.id)
-        return place?.sceneId && block.content.kind === "clue" ? { ...block, sceneId: place.sceneId, content: { ...block.content, ways: place.ways } } : block
+        return place?.sceneId && block.content.kind === "clue" ? placed(block, place.sceneId, place.ways) : block
     })
 }
 /** Sem nada que mude o roteiro: a sessão segue como antes de haver caminhos. */

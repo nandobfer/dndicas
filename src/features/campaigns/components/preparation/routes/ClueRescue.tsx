@@ -7,7 +7,7 @@ import { Field } from "@/components/ui/opex/field"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { draftKey } from "../../../hooks/useRouteDrafts"
-import { ROUTE_LIMITS } from "../../../session-routes/constants"
+import { CLUE_LOCKED, ROUTE_LIMITS } from "../../../session-routes/constants"
 import type { RouteClue } from "../../../session-routes/types"
 import { shorter, useRoutes } from "./routes-context"
 
@@ -29,7 +29,7 @@ export function ClueRescue({ clueId }: { clueId: string }) {
     }
     const write = (next: Partial<typeof value>) => texts.set({ kind: "clue", sessionId: dto.session.id, route: key, id: clueId, title: clue?.title || "Pista", value: { ...value, ...next }, base: null })
     const condensed = options.condense && sceneOf(options.condense.id)
-    const suggested = run.options?.clueId === clueId ? run.options.rows : []
+    const suggested = !options.locked && run.options?.clueId === clueId ? run.options.rows : []
     const busy = actions.busy || run.running === "route"
     return (
         <div className="space-y-2" role="group" aria-label={`Saídas para “${clue?.title || "a pista"}”`}>
@@ -43,13 +43,14 @@ export function ClueRescue({ clueId }: { clueId: string }) {
                     </Button>
                 </div>
             ))}
+            {options.locked && <p className="text-xs text-white/70">{CLUE_LOCKED}</p>}
             <div className="flex flex-wrap gap-1.5">
                 {condensed && (
                     <Button size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy || condensed.fixed !== null} onClick={() => void actions.edit({ type: "scene", route: key, id: condensed.id, mode: "condense", minutes: shorter(condensed.before), how: condensed.how, transition: condensed.transition })}>
                         <FoldVertical aria-hidden /> Condensar “{condensed.title}” em vez de pular
                     </Button>
                 )}
-                {dto.ai.available && (
+                {dto.ai.available && !options.locked && (
                     <Button size="sm" variant="ghost" disabled={busy || run.running !== null} onClick={() => void actions.clueOptions(key, clueId)}>
                         {run.running === "clue" && run.clueId === clueId ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Sparkles aria-hidden />} {run.running === "clue" && run.clueId === clueId ? "Procurando outras formas…" : "Pedir outras formas à IA"}
                     </Button>

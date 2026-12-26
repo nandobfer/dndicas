@@ -166,7 +166,7 @@ function SceneForm({ scene, route }: { scene: RouteSceneView; route: EditableRou
         if (next === mode) return
         const minutes = next === "condense" ? shorter(scene.before) : next === "expand" ? longer(scene.before) : null
         const done = await actions.edit({ type: "scene", route, id: scene.id, mode: next, minutes, how: scene.how, transition: scene.transition })
-        if (done === "saved" && draft) texts.set({ ...draft, value: { ...draft.value, minutes } })
+        if (done === "saved") texts.resize(key, value.minutes, minutes)
     }
     return (
         <form

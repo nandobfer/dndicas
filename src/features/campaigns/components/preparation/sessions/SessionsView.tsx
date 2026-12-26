@@ -42,6 +42,8 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
     const [drafts, setDrafts] = useState<ReadonlyMap<string, ScriptDraft>>(new Map())
     const [setup, setSetup] = useState<{ ids: readonly string[]; before?: SessionPrepDto["config"] } | null>(null)
     const [picking, setPicking] = useState<ReadonlySet<string> | null>(null)
+    /** A cena aberta na comparação de cada sessão: voltar ao roteiro não a perde. */
+    const [compared, setCompared] = useState<ReadonlyMap<string, string | null>>(new Map())
     const texts = useRouteDrafts(useAuth().userId ?? "", campaign.id)
     const [leaving, setLeaving] = useUnsavedGuard(drafts.size + texts.drafts.size > 0)
     const setDraft = useCallback<SetDraft>(
@@ -91,7 +93,7 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
                         ) : script && navigation.location.ready ? (
                             <ReadyPage key={script} campaign={campaign} navigation={navigation} sessionId={script} />
                         ) : script && navigation.location.routes ? (
-                            <RoutesPage key={script} campaign={campaign} navigation={navigation} sessionId={script} current={navigation.location.routes} texts={texts} />
+                            <RoutesPage key={script} campaign={campaign} navigation={navigation} sessionId={script} current={navigation.location.routes} texts={texts} selected={compared.get(script) ?? null} onSelect={(scene) => setCompared((before) => new Map(before).set(script, scene))} />
                         ) : script ? (
                             <ScriptPage key={script} campaign={campaign} navigation={navigation} sessionId={script} list={data} actions={actions} drafts={drafts} setDraft={setDraft} onSaved={onSaved} onPrepare={(before) => setSetup({ ids: [script], before })} />
                         ) : (

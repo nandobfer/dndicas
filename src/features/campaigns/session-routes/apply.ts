@@ -1,4 +1,4 @@
-import { ROUTE_LIMITS as L, type EditableRoute } from "./constants"
+import { CLUE_LOCKED, ROUTE_LIMITS as L, type EditableRoute } from "./constants"
 import { cluesOf, fixedBy, routeScenes, scenePrint } from "./effective"
 import type { RouteCommand } from "./schema"
 import type { RouteExtra, RoutePlan, RouteScene, RouteScript } from "./types"
@@ -24,9 +24,11 @@ export function applyRoute(plan: RoutePlan, command: RouteCommand, script: Route
     const route = { key: command.route as EditableRoute, plan, added }
     if (command.type === "target") return { ...plan, target: command.minutes }
     if (command.type === "clue") {
-        if (!cluesOf(script.blocks).some((block) => block.id === command.id)) throw new RouteError("Esta pista não está mais no roteiro.", true)
+        const clue = cluesOf(script.blocks).find((block) => block.id === command.id)
+        if (!clue) throw new RouteError("Esta pista não está mais no roteiro.", true)
         const others = plan.clues.filter((row) => row.id !== command.id)
         if (!command.to) return { ...plan, clues: others }
+        if (clue.locked) throw new RouteError(CLUE_LOCKED)
         const to = routeScenes(script, route).find((scene) => scene.id === command.to!.sceneId)
         if (!to) throw gone()
         if (to.out) throw new RouteError("Escolha uma cena que acontece neste caminho.")
@@ -82,7 +84,8 @@ export function proposedPlan(before: RoutePlan, proposal: RoutePlan, script: Rou
     const extras: RouteExtra[] = key === "extended" ? [...mine, ...proposal.extras].slice(0, Math.max(mine.length, L.extras)) : []
     const plan: RoutePlan = { target: proposal.target, scenes, extras, clues: [] }
     const here = new Set(routeScenes(script, { key, plan, added }).flatMap((scene) => (scene.out || scene.fixed === "played" ? [] : [scene.id])))
+    const locked = new Set(cluesOf(script.blocks).flatMap((block) => (block.locked ? [block.id] : [])))
     // O destino que o mestre deu à pista vale mais que o da proposta, enquanto a cena continuar no caminho.
-    const clues = new Map([...proposal.clues, ...before.clues].flatMap((row) => (here.has(row.sceneId) ? [[row.id, row] as const] : [])))
+    const clues = new Map([...proposal.clues.filter((row) => !locked.has(row.id)), ...before.clues].flatMap((row) => (here.has(row.sceneId) ? [[row.id, row] as const] : [])))
     return { ...plan, clues: [...clues.values()] }
 }

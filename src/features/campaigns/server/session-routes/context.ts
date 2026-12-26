@@ -1,4 +1,6 @@
 import type { ClientSession } from "mongoose"
+import { DomainError } from "@/lib/api/route"
+import { JournalEntries } from "../../models/journal"
 import { plays } from "../../models/plays"
 import { sessionBlocks, sessionPreps } from "../../models/session-prep"
 import type { SessionRoutesDoc } from "../../models/session-routes"
@@ -7,7 +9,8 @@ import type { PlanContent, PlanNode } from "../../plan/types"
 import { hasHappened, type LivedEntries } from "../../plan/view"
 import type { PrepBlock } from "../../session-prep/types"
 import { refsOf } from "../../session-prep/types"
-import type { OtherSession, RouteCheckInput } from "../../session-routes/check"
+import { checkRoute, type OtherSession, type RouteCheckInput } from "../../session-routes/check"
+import { ROUTE_LABELS } from "../../session-routes/constants"
 import { cluePlaces, cluesOf, effectiveScript } from "../../session-routes/effective"
 import { chosenRoute, type Route, type RouteScript, type ScriptBlock } from "../../session-routes/types"
 import { planDocOf } from "../chapters/round"
@@ -38,8 +41,15 @@ export interface RouteContext {
 
 type LoadedBlock = Pick<PrepBlock, "sessionId" | "sceneId" | "order" | "content" | "locked" | "removed"> & { _id: string }
 
-/** O que as outras noites têm, já no caminho de cada uma. */
-async function othersOf(campaignId: string, content: PlanContent, sessionId: string, session?: ClientSession): Promise<OtherSession[]> {
+/** Os registros do Diário que são a própria pista. Os demais (um NPC, um lugar) só dizem de quem ela fala. */
+async function revelationsOf(campaignId: string, blocks: readonly ScriptBlock[], session?: ClientSession): Promise<ReadonlySet<string>> {
+    const ids = [...new Set(cluesOf(blocks).flatMap(({ content: { ref } }) => (ref?.type === "entry" ? [ref.id] : [])))]
+    if (!ids.length) return new Set()
+    return new Set((await JournalEntries.find({ campaignId, deletedAt: null, kind: "clue", _id: { $in: ids } }).select({ _id: 1 }).session(session ?? null).lean()).map((row) => String(row._id)))
+}
+
+/** O que as outras noites têm, já no caminho de cada uma. `revelations`: as pistas do Diário que esta sessão usa. */
+async function othersOf(campaignId: string, content: PlanContent, sessionId: string, revelations: ReadonlySet<string>, session?: ClientSession): Promise<OtherSession[]> {
     const sessions = planTree(content).sequence.filter((node) => node.kind === "session" && node.id !== sessionId)
     if (!sessions.length) return []
     const rows = (await sessionBlocks().find({ campaignId, removed: false }, { session, projection: { sessionId: 1, sceneId: 1, order: 1, content: 1, locked: 1, removed: 1 } }).toArray()) as unknown as LoadedBlock[]
@@ -54,8 +64,8 @@ async function othersOf(campaignId: string, content: PlanContent, sessionId: str
         const places = cluePlaces(script, route)
         return {
             title: node.title,
-            cites: new Set([...now.scenes.flatMap((scene) => scene.involved), ...now.blocks.flatMap((block) => refsOf(block.content).flatMap((ref) => (ref.type === "entry" ? [ref.id] : [])))]),
-            clues: new Set(cluesOf(blocks).flatMap((block) => (block.content.ref?.type === "entry" && !places.get(block.id)!.lost ? [block.content.ref.id] : []))),
+            cites: new Set([...now.scenes.flatMap((scene) => scene.involved), ...now.blocks.flatMap((block) => refsOf(block.content).flatMap((ref) => (ref.type === "entry" ? [ref.id] : [])))].filter((id) => revelations.has(id))),
+            clues: new Set(cluesOf(blocks).flatMap((block) => (block.content.ref?.type === "entry" && revelations.has(block.content.ref.id) && !places.get(block.id)!.lost ? [block.content.ref.id] : []))),
         }
     })
 }
@@ -71,7 +81,7 @@ export async function loadRouteContext(campaignId: string, sessionId: string, se
     const prep = await sessionPreps().findOne({ _id: sessionId, campaignId }, { session, projection: { config: 1 } })
     const { pacing } = await pacingOf(campaignId, plan?.pacing)
     const { format } = await loadPlanning(campaignId, session)
-    const others = await othersOf(campaignId, content, sessionId, session)
+    const others = await othersOf(campaignId, content, sessionId, await revelationsOf(campaignId, blocks.filter((block) => !block.removed), session), session)
     const open = await plays().findOne({ campaignId, sessionId, status: "open" }, { session, projection: { _id: 1 } })
     return {
         content, lived, node, doc, others,
@@ -85,3 +95,15 @@ export async function loadRouteContext(campaignId: string, sessionId: string, se
 
 /** `pending`: o que falta na mesa, por cena. Não impede nada, e fora da tela não é preciso. */
 export const checkInputOf = ({ script, content, minutes, oneShot, others }: RouteContext, pending: RouteCheckInput["pending"] = new Map()): RouteCheckInput => ({ script, content, minutes, oneShot, others, pending })
+
+/** O que impede o caminho em uso com o roteiro de agora: ele serviu ao ser escolhido, mas o roteiro continuou mudando. Nulo: nada. */
+export function chosenProblem(context: RouteContext): string | null {
+    const route = chosenRoute(context.doc)
+    return checkRoute(checkInputOf(context), route).find((issue) => issue.level === "block")?.text ?? null
+}
+/** Uma partida só começa num caminho que ainda serve. */
+export async function requireUsableRoute(campaignId: string, sessionId: string, session: ClientSession) {
+    const context = await loadRouteContext(campaignId, sessionId, session)
+    const problem = chosenProblem(context)
+    if (problem) throw new DomainError(409, `O caminho ${ROUTE_LABELS[chosenRoute(context.doc).key]} não serve mais para o roteiro. ${problem} Ajuste-o em Caminhos, no roteiro da sessão, ou volte ao Planejado.`, "ROUTE_BLOCKED")
+}

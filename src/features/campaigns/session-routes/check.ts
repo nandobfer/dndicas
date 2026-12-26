@@ -7,10 +7,15 @@ import { independentRoutes } from "../session-prep/types"
 import { cluePlaces, cluesOf, routeScenes, routeTiming, skippedIn } from "./effective"
 import { PLANNED, type Route, type RouteIssue, type RouteScript } from "./types"
 
-/** O que as outras sessões têm, já no caminho de cada uma: registros citados e os das pistas que ainda se descobrem lá. */
+/**
+ * O que as outras sessões têm, já no caminho de cada uma. Só conta o registro que é a própria pista no Diário:
+ * duas pistas sobre o mesmo NPC não dizem a mesma coisa.
+ */
 export interface OtherSession {
     title: string
+    /** Pistas do Diário citadas lá. */
     cites: ReadonlySet<string>
+    /** As que alguma pista de lá ainda deixa descobrir. */
     clues: ReadonlySet<string>
 }
 export interface RouteCheckInput {

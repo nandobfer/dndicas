@@ -23,6 +23,8 @@ export const ROUTE_MODE_LABELS: Record<RouteMode, string> = { keep: "Mantida", c
 export const ROUTE_ISSUES = ["empty", "clue", "depends", "required", "single", "elsewhere", "duration", "transition", "resource", "time", "changed"] as const
 export type RouteIssueKind = (typeof ROUTE_ISSUES)[number]
 
+export const CLUE_LOCKED = "Esta pista está bloqueada no roteiro e não muda de cena. Mantenha a cena em que ela é descoberta ou desbloqueie a pista."
+
 export const ROUTE_LIMITS = {
     text: 1500,
     title: 160,

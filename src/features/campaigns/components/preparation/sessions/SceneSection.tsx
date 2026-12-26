@@ -42,6 +42,7 @@ export function SceneSection({ scene, index }: { scene: PrepSceneDto; index: num
                             </>
                         )}
                         {route && (route.mode !== "keep" || route.out) && <RouteModeBadge mode={route.mode} className="px-2 py-0.5 text-[11px]" />}
+                        {route && !route.out && route.minutes !== null && route.minutes !== (pace?.minutes ?? null) && <span className={chip}>{timeText(route.minutes)} neste caminho</span>}
                         {scene.played && <span className={cn(chip, "border-emerald-400/35 text-emerald-100")}>Já jogada</span>}
                     </p>
                     {scene.summary && <p className="whitespace-pre-line break-words text-sm text-white/70">{scene.summary}</p>}

@@ -14,7 +14,7 @@ import { readyRoute } from "@/features/campaigns/server/ready/route"
 import { sessionPrepRoute } from "@/features/campaigns/server/session-prep/route"
 import { expireRoutes, settleRoutes } from "@/features/campaigns/server/session-routes/draft"
 import { sessionRoutesRoute } from "@/features/campaigns/server/session-routes/route"
-import type { SessionPrepDto } from "@/features/campaigns/session-prep/dto"
+import type { SessionPrepDto, SessionPrepsDto } from "@/features/campaigns/session-prep/dto"
 import type { RouteKey } from "@/features/campaigns/session-routes/constants"
 import type { RouteEstimateDto, SessionRoutesDto } from "@/features/campaigns/session-routes/dto"
 import type { RouteCommand } from "@/features/campaigns/session-routes/schema"
@@ -154,6 +154,26 @@ describe("montar à mão", () => {
     })
 })
 
+describe("a mesma pista em outra sessão", () => {
+    /** Outra pista importante, numa cena da Noite 2, sobre o mesmo registro que a carta. */
+    const share = async (ref: string) => {
+        const doc = plan(add("Cap", "chapter"), add("Noite 1", "session", "Cap"), ...TIMES.map(([name]) => add(name, "scene", "Noite 1", name === "Salão" ? { involved: [mira] } : {})), add("Noite 2", "session", "Cap"), add("Depois", "scene", "Noite 2", { involved: [mira] }))
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { nodes: doc.nodes } })
+        await sessionBlocks().updateOne({ _id: P("carta") }, { $set: { "content.ref": { type: "entry", id: ref } } })
+        const { id, ...rest } = block("família", "Depois", 1, clue("A família", { ref: { type: "entry", id: ref }, ways: [way("retrato")] }), { sessionId: P("Noite 2") })
+        await sessionBlocks().insertOne({ _id: id, campaignId: world.id, updatedAt: 1, ...rest } as never)
+        return of(await edit(cut("Cripta", "skip")), "essential").issues.filter((issue) => issue.clueId === P("carta"))
+    }
+    it("duas pistas sobre o mesmo NPC não substituem uma à outra", async () => {
+        expect(await share(mira)).toMatchObject([{ kind: "clue", level: "block" }])
+        expect(await choose("essential", 409)).toMatchObject({ code: "ROUTE_BLOCKED" })
+    })
+    it("o mesmo registro de pista do Diário, sim", async () => {
+        expect(await share((await addEntry({ title: "A senha do ritual", kind: "clue" })).id)).toMatchObject([{ kind: "elsewhere", level: "warn" }])
+        await choose("essential")
+    })
+})
+
 describe("escolher", () => {
     it("troca o que a sessão usa e volta ao Planejado sem perder nada", async () => {
         await shorten()
@@ -221,6 +241,59 @@ describe("escolher", () => {
 })
 
 describe("na partida e na Conferência", () => {
+    it("o caminho que o roteiro quebrou depois da escolha não começa a partida, até a pista ter lugar de novo", async () => {
+        await shorten()
+        expect(await choose("essential")).toMatchObject({ chosen: "essential", blocked: null })
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $pull: { nodes: { id: P("Salão") } } })
+        expect(await load()).toMatchObject({ chosen: "essential", stale: false, blocked: expect.stringContaining("A carta") })
+        const refused = (await read(playApi("", "POST", { sessionId: NIGHT }, { operation: op() }), 409)) as { code: string; error: string }
+        expect(refused).toMatchObject({ code: "ROUTE_BLOCKED", error: expect.stringMatching(/Essencial.*A carta/) })
+        expect(await plays().countDocuments({})).toBe(0)
+        // Ajustar a proposta ainda não muda o que vale: é preciso usá-la.
+        expect(await edit({ ...toHall, to: { ...toHall.to, sceneId: P("Portão") } })).toMatchObject({ stale: true, blocked: expect.any(String) })
+        expect(await choose("essential")).toMatchObject({ stale: false, blocked: null })
+        expect((await play()).script.route).toMatchObject({ key: "essential" })
+    })
+    it("voltar ao Planejado também libera a partida", async () => {
+        await shorten()
+        await choose("essential")
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $pull: { nodes: { id: P("Salão") } } })
+        expect(await choose("planned")).toMatchObject({ blocked: null })
+        expect((await play()).script.route).toBeNull()
+    })
+    it("a pista bloqueada depois de levada volta à cena dela no Escudo, e a partida espera uma saída", async () => {
+        await sessionBlocks().insertOne({ _id: P("senha"), campaignId: world.id, updatedAt: 1, ...(({ id: _id, ...rest }) => rest)(block("senha", "Salão", 2, clue("A senha", { ways: [way("livro", "Cripta")] }))) } as never)
+        await shorten()
+        const toGate: RouteCommand = { type: "clue", route: "essential", id: P("senha"), to: { sceneId: P("Portão"), text: "Na guarita.", source: null } }
+        await edit(toGate)
+        await choose("essential")
+        const shown = async () => ((await read(playApi(`script?session=${NIGHT}`))) as PlayDto["script"]).blocks.find((row) => row.id === P("senha"))
+        expect(await shown()).toMatchObject({ sceneId: P("Portão"), content: { ways: [{ text: "Na guarita." }] } })
+        await sessionBlocks().updateOne({ _id: P("senha") }, { $set: { locked: true } })
+        expect(await shown()).toMatchObject({ sceneId: P("Salão"), content: { ways: [{ text: "Por livro." }] } })
+        await edit(toGate, 400)
+        await read(api("clue-options", { route: "essential", clueId: P("senha"), operation: randomUUID() }), 400)
+        expect(stream.generateAiText).not.toHaveBeenCalled()
+        const dto = await load()
+        expect(of(dto, "essential").alternatives[P("senha")]).toMatchObject({ source: [], scenes: [], condense: { title: "Cripta" }, locked: true })
+        await read(playApi("", "POST", { sessionId: NIGHT }, { operation: op() }), 409)
+        await edit(cut("Cripta", "condense", 20))
+        await choose("essential")
+        expect((await play()).script.blocks.find((row) => row.id === P("senha"))).toMatchObject({ sceneId: P("Salão") })
+    })
+    it("a cena sem duração no roteiro conta os minutos do caminho no roteiro, na lista e na comparação", async () => {
+        await sessionBlocks().deleteOne({ _id: P("tempo Portão") })
+        await edit(cut("Portão", "condense", 25))
+        const { timing } = of(await choose("essential"), "essential")
+        expect(timing).toMatchObject({ required: 160, optional: 45, missing: 0 })
+        const detail = await script()
+        expect(detail.timing).toEqual({ ...timing, target: 240, fit: detail.timing.fit })
+        expect(detail.route!.scenes[0]).toMatchObject({ minutes: 25 })
+        const { sessions } = (await read(prepApi(""))) as SessionPrepsDto
+        expect(sessions.find((row) => row.id === NIGHT)!.timing).toEqual(detail.timing)
+        await choose("planned")
+        expect((await script()).timing).toMatchObject({ required: 135, missing: 1 })
+    })
     it("a partida guarda o caminho em que começou, mesmo que ele mude depois", async () => {
         await shorten()
         await choose("essential")

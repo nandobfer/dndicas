@@ -28,9 +28,10 @@ mesmos registros, e o que o mestre muda no roteiro aparece nos três.
 - `effective.ts` é a **única conta** do que um caminho deixa no roteiro (`routeScenes`, `cluePlaces`, `effectiveScript`, `routeTiming`). Roteiro,
   linha do tempo, Conferência, ritmo, improviso, análise e Escudo leem daqui. Não refaça essa conta numa tela.
 - Cena já jogada é igual em todos os caminhos. Cena com trecho bloqueado não é pulada nem condensada, mesmo que o bloqueio venha depois da
-  proposta.
+  proposta. Pista bloqueada não muda de cena, nem à mão, nem pela IA, nem no Escudo: a saída é manter a cena em que ela é descoberta.
 - `check.ts` separa o que impede do que avisa. **Impede** só o que o próprio caminho quebrou:
-  - pista importante sem nenhuma forma de ser descoberta;
+  - pista importante sem nenhuma forma de ser descoberta. Outra sessão só a substitui se usar o mesmo registro do tipo **Pista** do Diário: duas
+    pistas sobre o mesmo NPC não dizem a mesma coisa;
   - cena, acontecimento ou marco mantido que depende de algo que saiu;
   - nenhuma cena no caminho.
 - **Avisa**: cena obrigatória pulada, pista importante com uma forma só, pista que outra sessão usa, falta de duração, transição ou mapa, tempo
@@ -50,6 +51,8 @@ mesmos registros, e o que o mestre muda no roteiro aparece nos três.
   começando ao mesmo tempo.
 - Na primeira escolha do Estendido, guarda cópia do roteiro e cria as cenas novas no plano com o **mesmo id** da proposta, como opcionais. Repetir
   não duplica. A que o mestre excluir do plano depois não volta sozinha.
+- O roteiro continua mudando depois da escolha. `blocked`, na leitura, diz por que o caminho em uso não serve mais, e começar a partida confere de
+  novo na transação (`requireUsableRoute`, erro `ROUTE_BLOCKED`). O mestre ajusta e usa de novo, ou volta ao Planejado.
 - Trocar de caminho não apaga nada: as cenas de fora continuam no roteiro.
 
 **IA** (`draft.ts`): uma chamada por caminho ou por pista, só quando o mestre pede, com a estimativa de custo antes. Usa o agente da
@@ -69,7 +72,7 @@ mesmos registros, e o que o mestre muda no roteiro aparece nos três.
 | [Conferência](campaign-ready.md) | O que só aparece em cenas de fora vai para "Fora do caminho": não é pendência, e "Preparar tudo" só o prepara se o mestre pedir por ele |
 | [Ritmo da partida](campaign-shield.md#ritmo-da-partida-dnd-172) | Duração, minutos e cenas do caminho |
 | [Escudo](campaign-shield.md) | Nome e tempo no cabeçalho, instruções na cena e as demais em "Fora deste caminho", todas ainda consultáveis. **Só leitura** |
-| [Linha do tempo](campaign-timeline.md) | Seletor no painel e marcas nas três visões, sem mover a câmera nem mudar o plano. Somem ao comparar com a história |
+| [Linha do tempo](campaign-timeline.md) | Seletor e o que falta preparar no painel, e marcas nas três visões, sem mover a câmera nem mudar o plano. Somem ao comparar com a história |
 | [Improviso](campaign-improvisation.md) e [análise](campaign-session-analysis.md) | A cena de fora chega marcada, e a análise não a dá por prevista |
 
 A partida usa o caminho com que começou. Trocar ou adaptar **durante o jogo** é da DND-178.
@@ -85,6 +88,7 @@ ao começo: a escolha era daquele grupo. As cenas novas já criadas vão com o p
 
 - Em tela larga, os três caminhos lado a lado, alinhados por cena. Em **contêiner** estreito, um por vez, mantendo a cena selecionada.
 - **Só diferenças** e as setas de diferença anterior e próxima servem para percorrer o que muda. Impedimentos ficam no topo e levam à cena.
+- A cena aberta de cada sessão fica em `SessionsView`: voltar ao roteiro e reabrir a comparação não a perde.
 - O estado da cena vale na hora. Texto e minutos esperam Salvar e ficam em `sessionStorage` (`useRouteDrafts`): erro, conflito, troca de caminho e
   recarregar a página não os apagam.
 

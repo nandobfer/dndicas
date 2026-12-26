@@ -84,7 +84,17 @@ export function useRouteDrafts(userId: string, campaignId: string) {
             }),
         [],
     )
+    /** O estado da cena mudou e trouxe outra duração. O resto do texto, e a duração que ele digitou enquanto a mudança saía, ficam. */
+    const resize = useCallback(
+        (id: string, from: number | null, minutes: number | null) =>
+            change((before) => {
+                const now = before.get(id)
+                if (now?.kind !== "scene" || (minutes !== null && now.value.minutes !== from)) return before
+                return new Map(before).set(id, { ...now, value: { ...now.value, minutes } })
+            }),
+        [],
+    )
     const clear = useCallback(() => change(new Map()), [])
-    return useMemo(() => ({ drafts, set, drop, saved, clear }), [drafts, set, drop, saved, clear])
+    return useMemo(() => ({ drafts, set, drop, saved, resize, clear }), [drafts, set, drop, saved, resize, clear])
 }
 export type RouteDrafts = ReturnType<typeof useRouteDrafts>

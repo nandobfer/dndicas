@@ -1,7 +1,7 @@
 "use client"
 
 import { createContext, useContext, useMemo, useState } from "react"
-import { Timer } from "lucide-react"
+import { Timer, TriangleAlert } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { useSessionRoutes } from "../../../hooks/useSessionRoutes"
 import { timeText } from "../../../session-prep/timing"
@@ -10,6 +10,7 @@ import { isDifferent } from "../../../session-routes/diff"
 import type { SessionRoutesDto } from "../../../session-routes/dto"
 import { usePreparationNavigation } from "../preparation-navigation"
 import { ROUTE_MODE_TONES, RouteModeBadge, RouteSelector } from "../routes/routes-ui"
+import { useTimelineActions } from "./timeline-context"
 import { Section } from "./timeline-ui"
 import { cn } from "@/lib/utils"
 
@@ -65,6 +66,7 @@ export function RoutePoint({ items }: { items: readonly string[] }) {
 export function RoutesSection() {
     const routes = useContext(Context)
     const navigation = usePreparationNavigation()
+    const { open } = useTimelineActions()
     if (!routes) return null
     const { dto, key, view, failed } = routes
     if (failed) return <Section title="Caminhos de duração" hint="Não foi possível carregar os caminhos desta sessão.">{null}</Section>
@@ -73,6 +75,7 @@ export function RoutesSection() {
     const row = dto.routes.find((route) => route.key === key)!
     // As cenas novas ainda não estão no plano: aqui elas só podem ser citadas.
     const ahead = row.scenes.filter((scene) => scene.extra)
+    const missing = row.started ? row.issues.filter((issue) => issue.kind === "resource") : []
     return (
         <Section title="Caminhos de duração" hint="Veja nas cenas do plano o que cada caminho muda.">
             <RouteSelector
@@ -87,6 +90,21 @@ export function RoutesSection() {
             />
             {!row.started && <p className="text-xs text-white/60">O {ROUTE_LABELS[key]} ainda não foi montado.</p>}
             {ahead.length > 0 && <p className="break-words text-xs text-white/70">Cenas novas, que entram no plano se você usar o {ROUTE_LABELS[key]}: {ahead.map((scene) => scene.title).join(", ")}.</p>}
+            {missing.length > 0 && (
+                <ul aria-label={`Falta preparar no ${ROUTE_LABELS[key]}`} className="space-y-1.5 text-xs text-amber-100">
+                    {missing.map((issue) => (
+                        <li key={issue.key} className="flex items-start gap-1.5">
+                            <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+                            <span className="min-w-0 flex-1 break-words">{issue.text}</span>
+                            {issue.sceneId && !ahead.some((scene) => scene.id === issue.sceneId) && (
+                                <button type="button" className="shrink-0 rounded underline underline-offset-2 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 pointer-coarse:py-2" onClick={() => open(issue.sceneId)}>
+                                    Ver cena
+                                </button>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
             {navigation && (
                 <Button type="button" size="sm" variant="outline" onClick={() => navigation.go({ area: "sessoes", script: dto.session.id, routes: key, cast: false, ready: false, encounter: null })}>
                     <Timer aria-hidden /> Comparar caminhos
