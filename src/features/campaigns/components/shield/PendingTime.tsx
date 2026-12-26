@@ -1,13 +1,13 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { AlertTriangle, Loader2, MessageSquare, Pencil, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OpexScopeProvider } from "@/features/opex-agent/components/OpexScopeProvider"
 import { useOpexSessions } from "@/features/opex-agent/hooks/useOpexSessions"
 import { useOpexView } from "@/features/opex-agent/hooks/useOpexSettings"
 import { requestOpenOpexSession } from "@/features/opex-agent/open-session"
-import { useRequestImprovisations } from "../../hooks/useImprovisations"
+import { useRequestImprovisations, useSceneImprovisations } from "../../hooks/useImprovisations"
 import { askTime } from "../../improvisation/ask"
 import { clearTimeRequest, type PendingTimeRequest } from "../../improvisation/requests"
 import { TIME_ACTION_LABELS } from "../../improvisation/time"
@@ -54,10 +54,16 @@ function Pending({ campaignId, row, onEdit }: Props) {
     // Lido de novo a cada resposta que termina: o rascunho pode ter ficado pronto sem o aviso chegar.
     const found = useRequestImprovisations(campaignId, requestId, `${chat ?? "-"}:${session?.status ?? "-"}:${session?.lastMessageAt ?? "-"}`)
     const ready = Boolean(found.data?.items.length)
+    // O aviso que atualiza a lista da cena também pode não ter chegado: o pedido só sai depois de ela ser lida com as opções.
+    const list = useSceneImprovisations(campaignId, row.sceneId, request.place?.sessionId ?? null)
+    const { refetch, isFetched } = list
+    const reveal = useCallback(async () => {
+        if (!(await refetch()).isError) clearTimeRequest(campaignId, requestId)
+    }, [refetch, campaignId, requestId])
     useEffect(() => {
-        if (ready) clearTimeRequest(campaignId, requestId)
-    }, [ready, campaignId, requestId])
-    if (ready) return null
+        // Uma primeira leitura ainda em curso pode ter saído antes das opções: só a seguinte vale.
+        if (ready && isFetched) void reveal()
+    }, [ready, isFetched, reveal])
 
     const off = view && !view.availability.available ? (view.availability.reason ?? "O Agente Opex não está disponível agora.") : null
     const waiting = chat ? working || (found.isFetching && !lost) : !late && !off
@@ -67,12 +73,32 @@ function Pending({ campaignId, row, onEdit }: Props) {
         setLate(false)
         askTime(campaignId, row)
     }
+    const title = (
+        <p className="text-sm font-semibold text-white">
+            {name}
+            <span className="font-normal text-white/60"> · {request.minutes === null ? "no que resta" : timeText(request.minutes)}</span>
+        </p>
+    )
+    if (ready) {
+        const failed = list.isError && !list.isFetching
+        return (
+            <div role="group" aria-label={`Pedido: ${name}`} className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-3">
+                {title}
+                <p role="status" className="flex items-start gap-1.5 text-xs text-white/75">
+                    {failed ? <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-200" aria-hidden /> : <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />}
+                    <span className="min-w-0 break-words">{failed ? "As opções estão prontas, mas não foi possível carregá-las." : "As opções estão prontas. Carregando."}</span>
+                </p>
+                {failed && (
+                    <Button size="sm" className="pointer-coarse:min-h-11" onClick={() => void reveal()}>
+                        <RefreshCw aria-hidden /> Mostrar opções
+                    </Button>
+                )}
+            </div>
+        )
+    }
     return (
         <div role="group" aria-label={`Pedido: ${name}`} className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-3">
-            <p className="text-sm font-semibold text-white">
-                {name}
-                <span className="font-normal text-white/60"> · {request.minutes === null ? "no que resta" : timeText(request.minutes)}</span>
-            </p>
+            {title}
             <p role="status" className="flex items-start gap-1.5 text-xs text-white/75">
                 {waiting && !confirm ? <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden /> : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-200" aria-hidden />}
                 <span className="min-w-0 break-words">

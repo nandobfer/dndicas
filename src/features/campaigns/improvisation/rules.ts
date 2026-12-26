@@ -110,7 +110,12 @@ export function edited(content: ImprovisationContent, input: ImprovisationEdit):
     const next = { ...content, title: input.title, records: kept.map((row) => ({ ...row, ...records.get(row.id)!, relations: row.relations.filter((relation) => !gone.has(relation.entryId)) })) }
     // O mestre muda textos e minutos e tira passos; a cena de cada um e as estimativas ficam como o servidor as montou.
     const steps = new Map(input.time?.steps.map((step) => [step.id, step]))
-    const time = content.time && input.time ? { ...content.time, transition: input.time.transition, consequences: input.time.consequences, steps: content.time.steps.flatMap((step) => (steps.has(step.id) ? [{ ...step, ...steps.get(step.id)! }] : [])) } : content.time
+    const retouched = ({ reserved, ...step }: TimePlan["steps"][number]) => {
+        const put = steps.get(step.id)
+        // Com os minutos do mestre, o passo deixa de seguir o tempo guardado.
+        return put ? [{ ...step, ...put, ...(reserved && put.minutes === step.minutes ? { reserved } : {}) }] : []
+    }
+    const time = content.time && input.time ? { ...content.time, transition: input.time.transition, consequences: input.time.consequences, steps: content.time.steps.flatMap(retouched) } : content.time
     return { ...next, ...(time ? { time } : {}), blocks: content.blocks.flatMap((row) => (blocks.has(row.id) ? [{ ...row, content: blocks.get(row.id)!.content }] : [])) }
 }
 

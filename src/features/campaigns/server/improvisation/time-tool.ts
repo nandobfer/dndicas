@@ -3,7 +3,7 @@ import { z } from "zod"
 import { defineTool, OpexToolError, type OpexToolContext } from "@/features/opex-agent/server/tools/define"
 import { TIME_TOOL } from "../../improvisation/chat"
 import type { ImprovisationContent, ImprovisationPlace, TimePlan } from "../../improvisation/schema"
-import { clockLimit, fitOf, fitText, forgotten, needsScene, requestText, sameFact, TIME_ACTION_LABELS, TIME_ACTIONS, TIME_LIMITS as L, TOLD, totalOf, type TimeAction, type TimeBasis, type TimeRequest } from "../../improvisation/time"
+import { clockLimit, fitOf, fitText, forgotten, needsScene, requestText, reservedStep, sameFact, TIME_ACTION_LABELS, TIME_ACTIONS, TIME_LIMITS as L, TOLD, totalOf, type TimeAction, type TimeBasis, type TimeRequest } from "../../improvisation/time"
 import type { ImprovisationDoc } from "../../models/improvisations"
 import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION } from "../../journal/constants"
 import { PLAN_LIMITS } from "../../plan/constants"
@@ -84,7 +84,7 @@ function planOf(plan: PlanInput, now: Situation, { action, told }: { action: Tim
     const steps = plan.passos.map((step) => ({ id: randomUUID(), text: step.texto, minutes: step.minutos, sceneId: step.cena ? scene(step.cena) : null, ...(step.epilogo ? { epilogue: true } : {}) }))
     // Pelas escolhas do modelo, e não por `scenes`: uma cena que já era opcional também pode ficar de fora.
     const chosen = plan.estimativas.map((row) => ({ sceneId: row.cena, required: !row.opcional }))
-    const rest = forgotten(action, now.reading, { steps, scenes: chosen }).map(({ sceneId, title, minutes }) => ({ id: randomUUID(), text: sceneId ? `“${title.slice(0, 140)}”, com o tempo guardado para ela.` : `${title}, com o tempo guardado para ele.`, minutes, sceneId, ...(sceneId ? {} : { epilogue: true }) }))
+    const rest = forgotten(action, now.reading, { steps, scenes: chosen }).map((row) => reservedStep(row, randomUUID()))
     if (steps.length + rest.length > L.steps) throw new OpexToolError(`Use menos passos: o tempo guardado (${rest.map((row) => row.text).join(" ")}) também conta.`)
     return { transition: plan.transicao, steps: [...steps, ...rest], consequences: plan.consequencias, scenes, facts: [...new Set(plan.fatos)].map((key) => ({ key, text: facts.get(key)! })) }
 }

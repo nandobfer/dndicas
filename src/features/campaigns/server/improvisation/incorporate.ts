@@ -210,7 +210,7 @@ async function incorporate(master: Master, id: string, revision: number, raw: In
 export async function incorporateImprovisation(master: Master, id: string, revision: number, raw: IncorporateInput): Promise<ImprovisationResult> {
     const { result, fresh } = await measurePreparation("improvise.incorporate", () => incorporate(master, id, revision, raw), { skip: ({ fresh }) => !fresh }).catch(async (error: unknown) => {
         // Uma vez por revisão: insistir no mesmo rascunho vencido não infla a conta.
-        if (error instanceof DomainError && STALE_CODES.has(error.code) && (await firstOutcome("pace-stale", master.campaignId, `${id}:${revision}`))) countTimeProposal("stale")
+        if (error instanceof DomainError && STALE_CODES.has(error.code) && (await firstOutcome("pace-stale", master.campaignId, `${id}:${revision}`, false))) countTimeProposal("stale")
         throw error
     })
     if (!fresh) return result

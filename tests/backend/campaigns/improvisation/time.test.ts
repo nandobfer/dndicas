@@ -73,16 +73,35 @@ describe("quando um rascunho envelhece", () => {
         expect([over(5), over(6)]).toEqual([[], ["time"]])
     })
     it("anotação, vida e combate só avisam", () => expect(fresh({ notes: 2, party: "q", fight: "f" })).toMatchObject({ reasons: [], notices: ["notes", "party", "fight"] }))
+    it("aumentar o tempo guardado vence o plano que vai até o fim; o que ele deixa de fora, ou diminuir, não", () => {
+        const guarded = { ...basis, reserves: [{ sceneId: "altar", minutes: 60 }, { sceneId: null, minutes: 15 }] }
+        const reasons = (over: Partial<PaceSettings>, changes: Partial<TimeBasis> = {}, scenes = plan.scenes) => freshness({ basis: { ...guarded, ...changes }, playId: "p1", sceneId: "gate", plan: { ...plan, scenes } }, now({ reading: at(120, over) })).reasons
+        expect([reasons({}), reasons({ epilogue: 5 }), reasons({ epilogue: 20 }), reasons({ reserves: { altar: 90 } }), reasons({ reserves: { gate: 200 } })]).toEqual([[], [], ["reserve"], ["reserve"], ["reserve"]])
+        expect(reasons({ reserves: { altar: 90 } }, {}, [{ ...plan.scenes[0]!, required: false }])).toEqual([])
+        expect(reasons({ epilogue: 20 }, { action: "shorten" })).toEqual([])
+    })
+    it("conferir atualiza o passo do tempo guardado e soma o que foi guardado depois, sem mexer no que o plano já dizia", () => {
+        const kept = { id: "r", text: "Epílogo, com o tempo guardado para ele.", minutes: 15, sceneId: null, epilogue: true, reserved: true }
+        const with_ = { ...plan, scenes: [], steps: [...plan.steps, kept] }
+        const guarded = { ...basis, reserves: [{ sceneId: "altar", minutes: 60 }, { sceneId: null, minutes: 15 }] }
+        const steps = (over: Partial<PaceSettings>, from: TimePlanParts = with_, known: Pick<TimeBasis, "action" | "reserves"> = guarded) => reviewed(from, now({ reading: at(120, over) }), known, () => "novo").steps.map(({ id, minutes }) => [id, minutes])
+        expect(steps({ epilogue: 20 })).toEqual([["a", 25], ["r", 20]])
+        expect(steps({ epilogue: 0 })).toEqual([["a", 25]])
+        expect(steps({ reserves: { gate: 200 } })).toEqual([["a", 25], ["r", 15], ["novo", 200]])
+        // O epílogo escrito pelo agente é dele: conferir não muda os minutos.
+        expect(steps({ epilogue: 20 }, { ...with_, steps: [...plan.steps, { ...kept, reserved: false }] })).toEqual([["a", 25], ["r", 15]])
+        expect(steps({ epilogue: 20 }, { ...with_, steps: plan.steps }, { action: "end", reserves: [{ sceneId: "altar", minutes: 60 }] })).toEqual([["a", 25], ["novo", 20]])
+    })
     it("a partida encerrada não volta; a que começou depois pode ser conferida", () => {
         expect(fresh({ playId: null })).toMatchObject({ reasons: ["ended"], canRevalidate: false })
         expect(fresh({ playId: "p2" })).toMatchObject({ reasons: ["ended"], canRevalidate: false })
         expect(fresh({}, null)).toMatchObject({ reasons: ["play"], canRevalidate: true })
     })
     it("conferir tira o que não vale mais e parte da estimativa de agora", () => {
-        expect(reviewed(plan, now({ resolved: new Set(["altar"]), facts: new Map() }))).toMatchObject({ steps: [{ sceneId: null }], scenes: [], facts: [{ key: TOLD }] })
-        expect(reviewed(plan, now({ estimates: new Map([["altar", { minutes: 30, required: true }]]) })).scenes[0]!.before).toEqual({ minutes: 30, required: true })
+        expect(reviewed(plan, now({ resolved: new Set(["altar"]), facts: new Map() }), basis, () => "novo")).toMatchObject({ steps: [{ sceneId: null }], scenes: [], facts: [{ key: TOLD }] })
+        expect(reviewed(plan, now({ estimates: new Map([["altar", { minutes: 30, required: true }]]) }), basis, () => "novo").scenes[0]!.before).toEqual({ minutes: 30, required: true })
         // O fato corrigido passa a ser o de agora.
-        expect(reviewed(plan, now({ facts: new Map([["nota:1@b", "Não fizeram as pazes"]]) })).facts[0]).toEqual({ key: "nota:1@b", text: "Não fizeram as pazes" })
+        expect(reviewed(plan, now({ facts: new Map([["nota:1@b", "Não fizeram as pazes"]]) }), basis, () => "novo").facts[0]).toEqual({ key: "nota:1@b", text: "Não fizeram as pazes" })
     })
 })
 

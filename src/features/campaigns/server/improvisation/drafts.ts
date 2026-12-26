@@ -4,7 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import { IMPROVISATION_LIMITS as L, type ImprovisationKind } from "../../improvisation/constants"
 import { citedCatalog, citedEntries, edited } from "../../improvisation/rules"
 import { improvisationContentSchema, type ImprovisationContent, type ImprovisationEdit, type ImprovisationPlace } from "../../improvisation/schema"
-import { freshness, minutesLeft, reviewed, type TimeBasis } from "../../improvisation/time"
+import { freshness, minutesLeft, reservesOf, reviewed, type TimeBasis } from "../../improvisation/time"
 import { improvisations, type ImprovisationDoc } from "../../models/improvisations"
 import { planDocOf } from "../chapters/round"
 import { catalogNames } from "../journal/catalog"
@@ -65,7 +65,7 @@ export async function createImprovisation(master: Master, input: { kind: Improvi
 }
 
 /** O estado da partida que o rascunho guarda, para saber depois se envelheceu. */
-export const basisNow = ({ sceneId, played, notes, party, fight }: Situation) => ({ sceneId, played, notes, party, fight, checkedAt: Date.now() })
+export const basisNow = ({ sceneId, reading, played, notes, party, fight }: Situation) => ({ sceneId, played, reserves: reservesOf(reading).map(({ sceneId, minutes }) => ({ sceneId, minutes })), notes, party, fight, checkedAt: Date.now() })
 /** A partida deste rascunho, dentro ou fora de uma transação. */
 export const situationOf = async (doc: Pick<ImprovisationDoc, "campaignId" | "place">, session?: ClientSession) => loadSituation(doc.campaignId, doc.place?.sessionId ?? null, contentOf(await planDocOf(doc.campaignId, session)), session)
 
@@ -146,5 +146,5 @@ export const revalidateImprovisation = (master: Master, id: string, revision: nu
         const sceneId = doc.place?.sceneId ?? null
         if (!freshness({ basis: time, playId: doc.playId, sceneId, plan: content.time }, now).canRevalidate) throw improvisationEnded()
         const left = minutesLeft(time, now, sceneId)
-        return { playId: now.playId, content: parsed({ ...content, time: reviewed(content.time, now) }), time: { ...time, ...basisNow(now), asked: time.asked === null ? null : left, limit: left } }
+        return { playId: now.playId, content: parsed({ ...content, time: reviewed(content.time, now, time, randomUUID) }), time: { ...time, ...basisNow(now), asked: time.asked === null ? null : left, limit: left } }
     })

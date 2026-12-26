@@ -67,6 +67,8 @@ export interface TimeStep {
     sceneId: string | null
     /** O epílogo da sessão: não é uma cena, mas também tem tempo guardado. */
     epilogue?: boolean
+    /** Posto pelo servidor com o tempo guardado da cena ou do epílogo, que o plano esqueceu: segue a reserva. */
+    reserved?: boolean
 }
 export interface Estimate {
     minutes: number | null
@@ -97,19 +99,27 @@ export function clockLimit(action: TimeAction, reading: PaceReading | null, scen
     return minutes(reading.remaining - (reading.reserved.ms - own))
 }
 
+/** Uma cena ou, com `sceneId` nulo, o epílogo com tempo guardado, em minutos. */
+export interface Reserve {
+    sceneId: string | null
+    minutes: number
+}
+export function reservesOf(reading: PaceReading | null): (Reserve & { title: string })[] {
+    if (!reading) return []
+    const { rows, epilogue } = reading.reserved
+    return [...rows.flatMap(({ id, title, left }) => (left ? [{ sceneId: id, title, minutes: Math.ceil(left / MINUTE) }] : [])), ...(epilogue ? [{ sceneId: null, title: "Epílogo", minutes: Math.ceil(epilogue / MINUTE) }] : [])]
+}
+
 /**
  * O tempo guardado que o plano leva até o fim da sessão sem mencionar, nem deixar de fora: cenas e epílogo contam mesmo assim, uma vez.
- * `sceneId` nulo é o epílogo.
  */
-export function forgotten(action: TimeAction, reading: PaceReading | null, { steps, scenes }: { steps: readonly Pick<TimeStep, "sceneId" | "epilogue">[]; scenes: readonly Pick<SceneEstimate, "sceneId" | "required">[] }): { sceneId: string | null; title: string; minutes: number }[] {
-    if (!reading || !toTheEnd(action)) return []
-    const { rows, epilogue } = reading.reserved
+export function forgotten(action: TimeAction, reading: PaceReading | null, { steps, scenes }: { steps: readonly Pick<TimeStep, "sceneId" | "epilogue">[]; scenes: readonly Pick<SceneEstimate, "sceneId" | "required">[] }): ReturnType<typeof reservesOf> {
+    if (!toTheEnd(action)) return []
     const seen = new Set([...steps.flatMap((step) => step.sceneId ?? []), ...scenes.flatMap((scene) => (scene.required ? [] : [scene.sceneId]))])
-    return [
-        ...rows.flatMap(({ id, title, left }) => (left && !seen.has(id) ? [{ sceneId: id, title, minutes: Math.ceil(left / MINUTE) }] : [])),
-        ...(epilogue && !steps.some((step) => step.epilogue) ? [{ sceneId: null, title: "Epílogo", minutes: Math.ceil(epilogue / MINUTE) }] : []),
-    ]
+    return reservesOf(reading).filter(({ sceneId }) => (sceneId ? !seen.has(sceneId) : !steps.some((step) => step.epilogue)))
 }
+/** O passo que põe na soma um tempo guardado que o plano esqueceu. */
+export const reservedStep = ({ sceneId, title, minutes }: ReturnType<typeof reservesOf>[number], id: string): TimeStep => ({ id, text: sceneId ? `“${title.slice(0, 140)}”, com o tempo guardado para ela.` : `${title}, com o tempo guardado para ele.`, minutes, sceneId, reserved: true, ...(sceneId ? {} : { epilogue: true }) })
 
 export type TimeFit = { type: "fits" } | { type: "over"; by: number } | { type: "none" }
 export const fitOf = (total: number, limit: number | null): TimeFit => (limit === null ? { type: "none" } : total <= limit ? { type: "fits" } : { type: "over", by: total - limit })
@@ -131,6 +141,8 @@ export interface TimeBasis {
     impasse: string
     /** Tempo jogado na última conferência, em ms: a pausa não gasta o prazo. */
     played: number
+    /** O tempo guardado na última conferência. */
+    reserves?: Reserve[]
     /** Cena que estava em jogo. */
     sceneId: string | null
     notes: number
@@ -157,7 +169,7 @@ export interface TimeSituation {
     fight: string | null
 }
 
-export const STALE_REASONS = ["ended", "play", "scene", "resolved", "fact", "estimate", "time"] as const
+export const STALE_REASONS = ["ended", "play", "scene", "resolved", "fact", "estimate", "reserve", "time"] as const
 export type StaleReason = (typeof STALE_REASONS)[number]
 export const STALE_TEXT: Record<StaleReason, string> = {
     ended: "A partida em que ele nasceu foi encerrada.",
@@ -166,6 +178,7 @@ export const STALE_TEXT: Record<StaleReason, string> = {
     resolved: "Uma cena deste plano já foi concluída ou pulada.",
     fact: "Algo de que ele partiu foi desfeito ou corrigido.",
     estimate: "A duração de uma cena mudou no roteiro.",
+    reserve: "O tempo guardado para uma cena ou para o epílogo aumentou.",
     time: "Resta menos tempo do que ele pede.",
 }
 export const TIME_NOTICES = ["notes", "party", "fight"] as const
@@ -211,17 +224,28 @@ export function freshness({ basis, playId, sceneId, plan }: { basis: TimeBasis; 
         resolved: cited.some((id) => now.resolved.has(id)),
         fact: plan.facts.some(({ key }) => key !== TOLD && !now.facts.has(key)),
         estimate: plan.scenes.some((scene) => !sameEstimate(scene.before, now.estimates.get(scene.sceneId))),
+        // O limite de quem vai até o fim não muda com a reserva, e o que o plano deixa para ela, sim.
+        reserve: toTheEnd(basis.action) && reservesOf(now.reading).some(({ sceneId, minutes }) => !plan.scenes.some((scene) => scene.sceneId === sceneId && !scene.required) && minutes > (basis.reserves?.find((row) => row.sceneId === sceneId)?.minutes ?? 0)),
         time: left !== null && needed - left > TIME_LIMITS.tolerance,
     }
     const noticed: Record<TimeNotice, boolean> = { notes: now.notes > basis.notes, party: now.party !== basis.party, fight: now.fight !== basis.fight }
     return { reasons: STALE_REASONS.filter((reason) => reason !== "ended" && is[reason]), notices: TIME_NOTICES.filter((notice) => noticed[notice]), left, canRevalidate: true }
 }
 
-/** O plano conferido pelo mestre: o que não vale mais sai, e as estimativas partem das de agora. */
-export function reviewed<T extends TimePlanParts>(plan: T, now: TimeSituation): T {
+/**
+ * O plano conferido pelo mestre: o que não vale mais sai, e as estimativas partem das de agora. O passo que veio de um tempo guardado passa a
+ * ter o de agora, e o que foi guardado depois entra na soma. O que o plano já citava, ou deixava de fora, continua como estava.
+ */
+export function reviewed<T extends TimePlanParts>(plan: T, now: TimeSituation, basis: Pick<TimeBasis, "action" | "reserves">, newId: () => string): T {
+    const guarded = reservesOf(now.reading)
+    const steps = plan.steps.flatMap((step) => {
+        if (step.reserved && now.reading) return guarded.filter((row) => row.sceneId === step.sceneId).map(({ minutes }) => ({ ...step, minutes }))
+        return [step.sceneId && now.resolved.has(step.sceneId) ? { ...step, sceneId: null } : step]
+    })
+    const added = forgotten(basis.action, now.reading, { steps, scenes: plan.scenes }).filter(({ sceneId }) => !basis.reserves?.some((row) => row.sceneId === sceneId))
     return {
         ...plan,
-        steps: plan.steps.map((step) => (step.sceneId && now.resolved.has(step.sceneId) ? { ...step, sceneId: null } : step)),
+        steps: [...steps, ...added.map((row) => reservedStep(row, newId()))],
         scenes: plan.scenes.flatMap((scene) => (now.resolved.has(scene.sceneId) ? [] : [{ ...scene, before: now.estimates.get(scene.sceneId) ?? { minutes: null, required: true } }])),
         facts: plan.facts.flatMap((fact) => {
             if (fact.key === TOLD) return [fact]

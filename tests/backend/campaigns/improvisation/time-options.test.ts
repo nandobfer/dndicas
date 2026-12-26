@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Types } from "mongoose"
+import mongoose, { Types } from "mongoose"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { TimeRequest } from "@/features/campaigns/improvisation/time"
 import type { ImprovisationDto, ImprovisationsDto } from "@/features/campaigns/improvisation/types"
@@ -19,6 +19,7 @@ import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { decideAction, requestConfirmation } from "@/features/opex-agent/server/confirmations"
 import { queueFollowUp } from "@/features/opex-agent/server/runner"
+import { countTimeRequest } from "@/features/opex-agent/server/time-outcome"
 import { withCampaignContext, type OpexServerScope } from "@/features/opex-agent/server/scope"
 import type { OpexTimeTurn, OpexToolContext } from "@/features/opex-agent/server/tools/define"
 import { findOpexTool } from "@/features/opex-agent/server/tools/registry"
@@ -192,6 +193,17 @@ describe("depois de um desvio, um final em 30 minutos", () => {
         expect((await get(made.improvisacaoId)).content.time!.steps.map(({ text, epilogue }) => [text, epilogue])).toEqual([["O capitão oferece um acordo.", undefined], ["Epílogo, com o tempo guardado para ele.", true]])
     })
 
+    it("uma ficha com muitos recursos chega inteira, com o gasto do último", async () => {
+        await start()
+        const resourceCharges = Array.from({ length: 40 }, (_, at) => ({ name: `Recurso ${at + 1}`, total: 2, used: at === 39 ? 2 : 0 }))
+        await Characters.collection.insertOne({ campaignId: world.id, memberId: world.a, name: "Lia", active: true, conditions: [], sheet: { name: "Lia", resourceCharges } } as never)
+        const now = await context()
+        const recursos = now.grupo[0]!.recursos as { nome: string; restam: string }[]
+        expect([recursos.length, recursos[38], recursos[39]]).toEqual([40, { nome: "Recurso 39", restam: "2 de 2" }, { nome: "Recurso 40", restam: "0 de 2" }])
+        // Uma saída grande demais é cortada no fim: o grupo vem antes das listas da sessão.
+        expect(Object.keys(now).indexOf("grupo")).toBeLessThan(Object.keys(now).indexOf("cenas"))
+    })
+
     it("num final apressado, a cena guardada sai da conta quando o plano a deixa de fora", async () => {
         await detour({})
         const cut = { passos: [{ texto: "Todos voltam à vila.", minutos: 25, epilogo: true }], estimativas: [{ cena: ALTAR, opcional: true }] }
@@ -331,6 +343,20 @@ describe("a partida mudou", () => {
         expect(await act(id, "revalidate")).toMatchObject({ revision: 2, status: "draft", time: { stale: [] } })
         expect(await act(id, "incorporate")).toMatchObject({ status: "incorporated" })
         expect(await paceOf(HALL)).toMatchObject({ required: reason === "resolved" })
+    })
+
+    it("aumentar o tempo do epílogo vence o final que cabia; conferido, a soma passa a contar com ele", async () => {
+        await detour({ climax: null, epilogue: 10 })
+        after(210)
+        const { improvisacaoId } = await prepare([option("O acordo", 20)], request({ minutes: null }))
+        expect((await get(improvisacaoId)).time).toMatchObject({ total: 30, fit: { type: "fits" }, stale: [] })
+        const { settings, settingsRevision } = (await plays().findOne({ _id: playId }))!.pace!
+        await command("pace/settings", { ...settings, epilogue: 20 }, settingsRevision)
+        await stale(improvisacaoId, "reserve")
+        const checked = await act(improvisacaoId, "revalidate")
+        expect(checked.content.time!.steps.map(({ minutes, epilogue }) => [minutes, !!epilogue])).toEqual([[20, false], [20, true]])
+        expect(checked.time).toMatchObject({ total: 40, fit: { type: "over", by: 10 }, stale: [] })
+        await act(improvisacaoId, "incorporate")
     })
 
     it("corrigir a anotação de que ele partiu vence o rascunho, mesmo com o mesmo registro", async () => {
@@ -509,5 +535,23 @@ describe("telemetria", () => {
         expect(proposals("discarded") - base.discarded).toBe(1)
         const text = telemetry.render()
         for (const secret of [world.id, first, asked.requestId, "acordo", "pazes"]) expect(text).not.toContain(secret)
+    })
+
+    it("sem o banco confirmar que o desfecho é o primeiro, ele não conta, e nada para", async () => {
+        const errors = () => outcomes("pacing.improvise").error ?? 0
+        const base = errors()
+        const requestId = randomUUID()
+        await countTimeRequest(world.id, requestId, "error")
+        expect(errors()).toBe(base + 1)
+        const down = vi.spyOn(mongoose.mongo.Collection.prototype, "updateOne").mockRejectedValue(new Error("tempo esgotado"))
+        try {
+            for (const id of [requestId, randomUUID()]) await expect(countTimeRequest(world.id, id, "error")).resolves.toBeUndefined()
+            expect(down).toHaveBeenCalledTimes(2)
+        } finally {
+            down.mockRestore()
+        }
+        expect(errors()).toBe(base + 1)
+        await countTimeRequest(world.id, randomUUID(), "error")
+        expect(errors()).toBe(base + 2)
     })
 })

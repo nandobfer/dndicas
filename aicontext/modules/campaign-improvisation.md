@@ -65,22 +65,25 @@ escolhe a duração, ou usa a que resta no [ritmo da partida](campaign-shield.md
 | Preencher um tempo | a folga entre o término combinado e o previsto |
 
   Nos três primeiros, a cena e o epílogo com tempo guardado que o plano não cita entram na soma, uma vez cada. O plano os cita com `cena` ou
-  `epilogo` num passo, e deixa uma cena de fora com `opcional`. Se nenhuma opção couber, a ferramenta só aceita com `impasse`: o
+  `epilogo` num passo, e deixa uma cena de fora com `opcional`. O passo posto pelo servidor leva `reserved` e segue a reserva; se o mestre muda os
+  minutos dele, passa a valer o que ele escreveu. Se nenhuma opção couber, a ferramenta só aceita com `impasse`: o
   cartão diz por que não cabe e mostra a menor saída.
 - **Parte do que aconteceu.** `get_campaign_play_context` devolve ao mestre `fatos` com chave (anotação, pista descoberta, cena, luta e saída de
-  encontro), vida, espaços de magia e cargas dos recursos de cada ficha e o que cada personagem sabe. A opção cita chaves, e o servidor recusa a que não é desta partida.
+  encontro), vida, espaços de magia e cargas de todos os recursos de cada ficha e o que cada personagem sabe. A opção cita chaves, e o servidor recusa a que não é desta partida.
   A chave leva a versão do texto (`factKey`): corrigir uma anotação troca a chave, mesmo com o mesmo registro.
   `relato` é o que o mestre contou no pedido, guardado inteiro em `time.told`.
-- **Rascunho vencido não entra** (409 `IMPROVISATION_STALE`): outra cena em jogo, cena citada concluída ou pulada, fato desfeito ou corrigido, estimativa mudada
-  ou mais de 5 minutos a menos do que ele pede. A conferência é feita na transação que grava. Anotação nova, vida do grupo e combate só avisam.
+- **Rascunho vencido não entra** (409 `IMPROVISATION_STALE`): outra cena em jogo, cena citada concluída ou pulada, fato desfeito ou corrigido, estimativa mudada,
+  tempo guardado para uma cena ou para o epílogo aumentado (nos três pedidos que vão até o fim) ou mais de 5 minutos a menos do que ele pede. A conferência é feita na transação que grava. Anotação nova, vida do grupo e combate só avisam.
   O prazo conta tempo **jogado**: a pausa não o gasta.
-- **Conferi, ainda vale** (`POST :id/revalidate`) refaz a conta com a partida de agora, sem IA. **Refazer** envia um pedido novo com `replaces`: os
+- **Conferi, ainda vale** (`POST :id/revalidate`) refaz a conta com a partida de agora, sem IA: o passo `reserved` passa a ter a
+  reserva atual, e o que foi guardado depois entra na soma. **Refazer** envia um pedido novo com `replaces`: os
   rascunhos antigos só saem quando os novos ficam prontos. Com a partida encerrada (409 `IMPROVISATION_ENDED`), sobra a consulta.
 - **Incorporar** grava uma nota privada na cena e as novas estimativas (`pace`). A cena cortada vira **opcional**: não é pulada, e nenhuma reserva,
   luta ou pista muda sozinha. As estimativas só valem na sessão em que o plano nasceu.
 - **Se o agente não responde**, a cena segue igual e o pedido continua nela (`improvisation/requests.ts`, no navegador), com o motivo, **Pedir de
   novo**, **Editar pedido** e **Desistir**. Enquanto ele trabalha, o cartão confere a conversa no servidor a cada 5 s, sem depender do aviso em
-  tempo real, e **Abrir conversa** e **Desistir** ficam sempre à mão. Se não der para conferir, ele diz isso e oferece pedir de novo. Editar, conferir, incorporar e descartar não usam IA.
+  tempo real, e **Abrir conversa** e **Desistir** ficam à mão. Prontas as opções, o pedido só sai depois de a
+  lista da cena ser lida de novo; se essa leitura falhar, fica **Mostrar opções**. Se não der para conferir, ele diz isso e oferece pedir de novo. Editar, conferir, incorporar e descartar não usam IA.
 - Limitações: os minutos de cada passo são estimativa do modelo, e o mestre os corrige no cartão. Que a opção não decida pelos personagens depende da
   instrução e da revisão do mestre.
 

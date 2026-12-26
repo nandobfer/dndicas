@@ -251,6 +251,45 @@ describe("o agente não atende", () => {
     })
 })
 
+describe("as opções ficam prontas sem o aviso chegar", () => {
+    const listed = () => http.get.mock.calls.filter(([, config]) => config?.params?.scene === SCENE).length
+    /** O pedido foi enviado e a lista da cena já foi lida, vazia; depois a conversa para, sem nenhum evento. */
+    async function finished() {
+        opex.sessions = [{ id: "s1", status: "running", lastMessageAt: "1" }]
+        const view = show()
+        const requestId = askEnd()
+        act(() => markTimeRequestSent(C, requestId, "s1"))
+        await pending()
+        await waitFor(() => expect(listed()).toBeGreaterThan(0))
+        items = [option(0, "O acordo", 25, { requestId, siblings: 0 })]
+        opex.sessions = [{ id: "s1", status: "idle", lastMessageAt: "2" }]
+        return () => view.rerender(<ShieldProvider value={shieldOf()}><SceneImprovisations scene={scene} /></ShieldProvider>)
+    }
+    const options = () => screen.findByRole("region", { name: "Opções: Encerrar a sessão" })
+
+    it("a cena mostra o cartão de revisão, e só então o pedido sai", async () => {
+        const check = await finished()
+        check()
+        expect(await options()).toBeTruthy()
+        await waitFor(() => expect(screen.queryByRole("group", { name: "Pedido: Encerrar a sessão" })).toBeNull())
+        expect(readTimeRequests(C)).toEqual([])
+    })
+
+    it("se a lista não puder ser lida, o pedido fica e dá para tentar de novo", async () => {
+        const check = await finished()
+        const answer = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (path: string, config) => (config?.params?.scene ? Promise.reject(new Error("fora")) : answer(path, config)))
+        check()
+        const button = await screen.findByRole("button", { name: "Mostrar opções" })
+        expect(within(await pending()).getByRole("status").textContent).toBe("As opções estão prontas, mas não foi possível carregá-las.")
+        expect(readTimeRequests(C)).toHaveLength(1)
+        http.get.mockImplementation(answer)
+        fireEvent.click(button)
+        expect(await options()).toBeTruthy()
+        await waitFor(() => expect(readTimeRequests(C)).toEqual([]))
+    })
+})
+
 describe("as opções", () => {
     const three = () => [option(1, "A despedida", 30), option(2, "A cerimônia", 45), option(0, "O acordo", 25)]
     it("ficam juntas, na ordem, com o tempo de cada uma dito em texto", async () => {

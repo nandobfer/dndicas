@@ -192,15 +192,16 @@ const contextTool = defineTool({
             situacao: situation.token,
             partida: play ? { titulo: play.title, capitulo: play.chapter, comecou: new Date(play.startedAt).toISOString(), cenaEmJogo: play.current.sceneId ? { cena: play.current.sceneId, titulo: titleOf(play.current.sceneId) } : null } : null,
             sessao: session ? { sessao: session.id, titulo: session.title, resumo: session.summary } : null,
+            // Antes das listas longas: uma saída grande demais é cortada no fim, e o que está gasto não pode sumir nela.
+            tempo: clockView(situation),
+            grupo: partyView(situation.members),
             cenas: scenes.map((scene) => {
                 const mark = mine?.scenes[scene.id]?.mark
                 return { cena: scene.id, titulo: scene.title, resumo: scene.summary, ...(mark ? { marca: SCENE_MARK_LABELS[mark] } : {}), ...(situation.estimates.get(scene.id)?.minutes ? { minutos: situation.estimates.get(scene.id)!.minutes } : {}), ...(situation.estimates.get(scene.id)?.required === false ? { opcional: true } : {}), ...(hasHappened(content.nodes.find((node) => node.id === scene.id), lived) ? { jaAconteceu: true } : {}) }
             }),
             pistas: (script?.blocks ?? []).flatMap((block) => (block.removed || block.content.kind !== "clue" ? [] : [{ bloco: block.id, titulo: block.content.title, importante: block.content.important, cena: titleOf(block.sceneId), descoberta: !!mine?.clues[block.id]?.found }])),
             anotacoes: notes.slice(-NOTES).map((note) => ({ tipo: NOTE_KIND_LABELS[note.kind], texto: note.text, cena: titleOf(note.sceneId) })),
-            tempo: clockView(situation),
             fatos: [...situation.facts].map(([chave, texto]) => ({ chave, texto })),
-            grupo: partyView(situation.members),
             combateEmCurso: situation.fight !== null,
             ...(exits.length ? { saidasPreparadas: exits } : {}),
             oQueOsJogadoresSabem: known,
