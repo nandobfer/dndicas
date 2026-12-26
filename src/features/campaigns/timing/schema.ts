@@ -13,6 +13,8 @@ export const timingApplySchema = z.strictObject({
             z.strictObject({
                 id: uuid,
                 minutes: z.number({ error: "Diga quantos minutos a cena dura." }).int("Use minutos inteiros.").min(1, "Use pelo menos 1 minuto.").max(PLAN_LIMITS.minutes, `Use até ${PLAN_LIMITS.minutes} minutos.`),
+                /** A estimativa sugerida que a tela mostrou: se a base dela mudou, nada é gravado. */
+                suggested: z.number().int().min(1),
                 /** Revisão do trecho que a tela viu; nulo, a cena não tinha duração. */
                 revision: z.number().int().min(0).nullable(),
             }),

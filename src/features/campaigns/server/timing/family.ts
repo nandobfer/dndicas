@@ -9,9 +9,9 @@ import { sessionVersions, type SessionVersionDoc } from "../../models/session-pr
 import { timeOf } from "../../play/pacing"
 import { publicWhen } from "../../play/when"
 import type { ScriptBlock, ScriptScene } from "../../session-routes/types"
-import { sceneRun, versionOf, type Night, type NightScript } from "../../timing/measure"
-import { TIMING, type TimingVersion } from "../../timing/constants"
-import type { TimingFight, TimingRun, TimingSample } from "../../timing/types"
+import { isSteady, nightTotals, runVersion, sceneRun, type Night, type NightScript } from "../../timing/measure"
+import { TIMING } from "../../timing/constants"
+import type { TimingFight, TimingNight, TimingRun, TimingSample } from "../../timing/types"
 import { fightMinutes } from "../encounters/measure"
 import { isMaster } from "../materials/access"
 
@@ -61,6 +61,8 @@ export async function relativesOf(userId: string, campaignId: string, scenes: re
 }
 
 export interface SceneNow extends Kin {
+    /** A sessão em que ela está agora. */
+    session: string
     scene: ScriptScene
     blocks: readonly ScriptBlock[]
     encounters: readonly Kin[]
@@ -69,57 +71,82 @@ export interface Execution {
     run: TimingRun
     samples: Map<string, TimingSample>
     fights: Map<string, TimingFight[]>
+    /** Pela sessão de agora. */
+    nights: Map<string, TimingNight[]>
 }
 
-type PlayRow = Pick<PlayDoc, "_id" | "sessionId" | "status" | "startedAt" | "endedAt" | "when" | "pace" | "scenes" | "versions" | "closing">
-const PLAY = { sessionId: 1, status: 1, startedAt: 1, endedAt: 1, when: 1, "pace.track": 1, "pace.legacy": 1, scenes: 1, "versions.version": 1, "versions.at": 1, "closing.finished": 1 }
+type PlayRow = Pick<PlayDoc, "_id" | "sessionId" | "origin" | "status" | "startedAt" | "endedAt" | "when" | "pace" | "scenes" | "versions" | "closing">
+const PLAY = { sessionId: 1, origin: 1, status: 1, startedAt: 1, endedAt: 1, when: 1, "pace.track": 1, "pace.legacy": 1, scenes: 1, "versions.version": 1, "versions.at": 1, "versions.sessionId": 1, "closing.finished": 1 }
 type VersionRow = Pick<SessionVersionDoc, "sessionId" | "version" | "scenes" | "blocks" | "route">
 const VERSION = { sessionId: 1, version: 1, "scenes.id": 1, "scenes.title": 1, "scenes.summary": 1, "scenes.involved": 1, "blocks.id": 1, "blocks.sceneId": 1, "blocks.order": 1, "blocks.content": 1, "blocks.locked": 1, "blocks.removed": 1, route: 1 }
 
-async function scriptsOf(campaignId: string, rows: readonly PlayRow[]): Promise<Map<string, NightScript[]>> {
-    const wanted = Map.groupBy(rows.flatMap(({ sessionId, versions }) => versions.flatMap(({ version }) => (sessionId && version !== null ? [{ sessionId, version }] : []))), (row) => row.sessionId)
-    const docs = wanted.size ? await sessionVersions().find<VersionRow>({ campaignId, $or: [...wanted].map(([sessionId, list]) => ({ sessionId, version: { $in: list.map((row) => row.version) } })) }, { projection: VERSION }).toArray() : []
-    const byKey = new Map(docs.map((doc) => [`${doc.sessionId}:${doc.version}`, doc]))
-    return new Map(
-        rows.map(({ _id, sessionId, versions }) => [
-            _id,
-            versions.flatMap(({ version, at }): NightScript[] => {
-                const doc = byKey.get(`${sessionId}:${version}`)
-                return doc ? [{ at, scenes: doc.scenes, blocks: doc.blocks, ...(doc.route ? { route: doc.route } : {}) }] : []
-            }),
-        ]),
-    )
+/** Uma partida com o que valeu nela. `sessionId` indefinido: ela foi ligada a outra sessão antes de guardarmos a de antes. */
+interface Played {
+    row: PlayRow
+    sessionId: string | null | undefined
+    scripts: NightScript[]
+}
+const scenesIn = ({ pace, scenes }: PlayRow) => [...new Set([...(pace?.track.flatMap((moment) => moment.sceneId ?? []) ?? []), ...Object.keys(scenes ?? {})])]
+/**
+ * As versões usadas na noite. Ligar a partida a outra sessão depois de encerrada (`linkPlan`) acrescenta uma versão que ninguém jogou: a
+ * conduzida no Escudo continua com o roteiro dela. Na registrada depois ou importada, que nunca teve um em jogo, vale o último vínculo.
+ */
+function usedIn({ sessionId, origin, status, startedAt, endedAt, versions }: PlayRow): { sessionId: string | null | undefined; versions: PlayRow["versions"] } {
+    const end = status === "open" ? Infinity : (endedAt ?? startedAt)
+    const used = versions.filter((row) => row.at <= end)
+    if (used.length === versions.length) return { sessionId, versions }
+    return origin === "manual" || origin === "import" ? { sessionId, versions: versions.slice(-1) } : { sessionId: used.at(-1)?.sessionId, versions: used }
+}
+async function withScripts(campaignId: string, rows: readonly PlayRow[]): Promise<Played[]> {
+    const found = rows.map((row) => ({ row, ...usedIn(row) }))
+    const wanted = found.flatMap(({ row, sessionId, versions }) => {
+        const numbers = versions.flatMap(({ version }) => version ?? [])
+        if (!numbers.length || sessionId === null) return []
+        // Sem a sessão guardada, as cenas jogadas dizem de qual roteiro a versão é.
+        return [sessionId ? { sessionId, version: { $in: numbers } } : { kind: "play" as const, "scenes.id": { $in: scenesIn(row) }, version: { $in: numbers } }]
+    })
+    const docs = wanted.length ? await sessionVersions().find<VersionRow>({ campaignId, $or: wanted }, { projection: VERSION }).toArray() : []
+    return found.map(({ row, sessionId, versions }) => {
+        const known = new Set(sessionId === undefined ? scenesIn(row) : [])
+        const from = sessionId === undefined ? docs.find((doc) => versions.some(({ version }) => version === doc.version) && doc.scenes.some((scene) => known.has(scene.id)))?.sessionId : sessionId
+        const scripts = versions.flatMap(({ version, at }): NightScript[] => {
+            const doc = docs.find((item) => item.sessionId === from && item.version === version)
+            return doc ? [{ at, scenes: doc.scenes, blocks: doc.blocks, ...(doc.route ? { route: doc.route } : {}) }] : []
+        })
+        return { row, sessionId: from, scripts }
+    })
 }
 
-const nightOf = ({ startedAt, endedAt, closing, pace, scenes }: PlayRow, scripts: readonly NightScript[]): Night => ({ startedAt, endedAt: endedAt ?? startedAt, finished: closing?.finished === true, ...(pace?.track.length ? { pace } : {}), marks: scenes ?? {}, scripts })
-async function readPlays(campaignId: string) {
-    const rows = await plays().find<PlayRow>({ campaignId }, { projection: PLAY }).sort({ startedAt: 1, _id: 1 }).toArray()
-    return { rows, scripts: await scriptsOf(campaignId, rows) }
-}
+const nightOf = ({ row: { startedAt, endedAt, closing, pace, scenes }, scripts }: Played): Night => ({ startedAt, endedAt: endedAt ?? startedAt, finished: closing?.finished ?? null, ...(pace?.track.length ? { pace } : {}), marks: scenes ?? {}, scripts })
+const readPlays = async (campaignId: string) => withScripts(campaignId, await plays().find<PlayRow>({ campaignId }, { projection: PLAY }).sort({ startedAt: 1, _id: 1 }).toArray())
 
 /** As cenas que esta campanha já jogou até o fim, com o que estava previsto. `at`: a noite em que cada uma começou. */
 export async function finishedScenes(campaignId: string): Promise<{ identity: string; planned: number; played: number; at: number }[]> {
-    const { rows, scripts } = await readPlays(campaignId)
-    const nights = rows.flatMap((row) => (row.status === "closed" ? [nightOf(row, scripts.get(row._id)!)] : []))
+    const nights = (await readPlays(campaignId)).flatMap((play) => (play.row.status === "closed" ? [nightOf(play)] : []))
     const kin = await kinOf(campaignId, [...new Set(nights.flatMap((night) => night.scripts.flatMap((script) => script.scenes.map((scene) => scene.id))))])
     return kin.flatMap(({ id, identity }) => {
         const run = sceneRun(nights, id)
         const at = nights.find((night) => night.pace?.track.some((moment) => moment.sceneId === id))?.startedAt
-        return run?.state === "done" && !run.resized && run.planned !== null && at !== undefined ? [{ identity, planned: run.planned, played: run.played, at }] : []
+        return run?.state === "done" && !run.resized && isSteady(run, id) && run.planned !== null && at !== undefined ? [{ identity, planned: run.planned, played: run.played, at }] : []
     })
 }
 
 /** Uma campanha medida. `null`: nada desta aventura foi jogado nela. `open`: há uma partida dela em andamento, que ainda não conta. */
-export async function readExecution(viewed: string, relative: Relative, now: readonly SceneNow[]): Promise<{ execution: Execution | null; open: boolean }> {
+export async function readExecution(viewed: string, relative: Relative, now: readonly SceneNow[], sessions: readonly Kin[]): Promise<{ execution: Execution | null; open: boolean }> {
     const { campaignId, idOf } = relative
-    const { rows, scripts } = await readPlays(campaignId)
-    if (!rows.length) return { execution: null, open: false }
-    const here = new Set(now.map(idOf))
-    const isHere = ({ _id, pace, scenes }: PlayRow) => scripts.get(_id)!.some((script) => script.scenes.some((scene) => here.has(scene.id))) || (pace?.track.some((moment) => moment.sceneId && here.has(moment.sceneId)) ?? false) || Object.keys(scenes ?? {}).some((id) => here.has(id))
-    const related = rows.filter(isHere)
-    const open = related.some((row) => row.status === "open")
-    const played = related.filter((row) => row.status === "closed")
-    const nights = played.map((row) => nightOf(row, scripts.get(row._id)!))
+    const here = new Map(now.map((item) => [idOf(item), item.session]))
+    const places = new Map(sessions.map((item) => [idOf(item), item.id]))
+    const related = (await readPlays(campaignId)).flatMap((play) => {
+        const scenes = [...play.scripts.flatMap((script) => script.scenes.map((scene) => scene.id)), ...scenesIn(play.row)]
+        const found = scenes.find((id) => here.has(id))
+        // Importada, ou registrada sem roteiro: só o vínculo diz de que sessão ela é, e nada diz que cenas foram jogadas.
+        const place = play.sessionId ? places.get(play.sessionId) : undefined
+        if (!found && (scenes.length || !place)) return []
+        return [{ ...play, linked: !found, place: place ?? here.get(found!)! }]
+    })
+    const open = related.some((play) => play.row.status === "open")
+    const played = related.filter((play) => play.row.status === "closed")
+    const nights = played.map(nightOf)
 
     // Só separa uma execução da outra: o id da campanha não sai do servidor.
     const key = createHash("sha256").update(`${viewed}:${campaignId}`).digest("hex").slice(0, 16)
@@ -128,22 +155,21 @@ export async function readExecution(viewed: string, relative: Relative, now: rea
         const id = idOf(item)
         const read = sceneRun(nights, id)
         if (!read) continue
-        const { script, resized, ...times } = read
-        const before = script?.scenes.find((scene) => scene.id === id)
-        const near = before ? versionOf({ scene: before, blocks: script!.blocks }, item) : null
-        const version: TimingVersion | null = near && near !== "changed" && resized ? "resized" : near
-        samples.set(item.id, { run: key, version, ...times })
+        const { scripts, resized, ...times } = read
+        samples.set(item.id, { run: key, version: runVersion({ scripts, resized }, id, item), ...times })
     }
-    if (![...samples.values()].some((sample) => sample.state !== "unplayed")) return { execution: null, open }
+    if (!played.some((play) => play.linked) && ![...samples.values()].some((sample) => sample.state !== "unplayed")) return { execution: null, open }
 
     const times = nights.flatMap(({ pace, endedAt }) => (pace ? [timeOf(pace, endedAt)] : []))
     const sum = (part: "idle" | "unknown") => times.reduce((total, time) => total + time[part], 0)
-    const date = ({ startedAt, when }: PlayRow) => ({ at: startedAt, ...(when ? { when: publicWhen(when)! } : {}) })
+    const date = ({ row: { startedAt, when } }: Played) => ({ at: startedAt, ...(when ? { when: publicWhen(when)! } : {}) })
+    const totals = nightTotals(nights).map((total, index) => ({ place: played[index]!.place, night: { run: key, ...date(played[index]!), ...total } }))
     return {
         execution: {
             run: { key, from: date(played[0]!), to: date(played.at(-1)!), nights: nights.length, unmeasured: nights.filter((night) => !night.pace).length, idle: sum("idle"), unknown: sum("unknown"), elsewhere: new Set(times.flatMap((time) => [...time.scenes.keys()].filter((id) => !here.has(id)))).size },
             samples,
             fights: await readFights(key, relative, now, nights, samples),
+            nights: new Map([...Map.groupBy(totals, (row) => row.place)].map(([place, rows]) => [place, rows.map((row) => row.night)])),
         },
         open,
     }

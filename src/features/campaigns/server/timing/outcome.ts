@@ -15,7 +15,8 @@ export async function measureTiming(campaignId: string, operation: string | null
     if (!operation || !measuring()) return run()
     const started = performance.now()
     const count = async (result: "ok" | "partial" | "refused" | "error", seconds: number) => {
-        if (!(await firstOutcome("timing", campaignId, `${operation}:${result}`))) return false
+        // Sem o banco para dizer que é a primeira vez, o reenvio contaria de novo: melhor perder o sinal.
+        if (!(await firstOutcome("timing", campaignId, `${operation}:${result}`, false))) return false
         countPreparation("adventure.timing", result, seconds)
         return true
     }

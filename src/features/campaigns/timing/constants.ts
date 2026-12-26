@@ -22,6 +22,6 @@ export const TIMING = {
 export const TIMING_STATES = ["done", "skipped", "postponed", "open", "unmeasured", "unplayed"] as const
 export type TimingState = (typeof TIMING_STATES)[number]
 
-/** A cena jogada perto da de agora. `resized`: um caminho de duração a condensou ou ampliou. Só as duas primeiras são comparáveis. */
-export const TIMING_VERSIONS = ["same", "revised", "changed", "resized"] as const
+/** A cena jogada perto da de agora. `mixed`: só uma parte dela foi jogada em outra versão. `resized`: um caminho de duração a condensou ou ampliou. Só as duas primeiras são comparáveis. */
+export const TIMING_VERSIONS = ["same", "revised", "changed", "mixed", "resized"] as const
 export type TimingVersion = (typeof TIMING_VERSIONS)[number]

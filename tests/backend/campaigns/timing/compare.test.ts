@@ -3,9 +3,9 @@ import type { SceneMark } from "@/features/campaigns/play/constants"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import type { Route, ScriptBlock, ScriptScene } from "@/features/campaigns/session-routes/types"
 import { compare, isComparable, median, roundedMinutes, runTotal, sceneStats, suggestionsIn } from "@/features/campaigns/timing/compare"
-import { sceneRun, versionOf, type Night, type NightScript } from "@/features/campaigns/timing/measure"
+import { isSteady, nightTotals, runVersion, sceneRun, versionOf, type Night, type NightScript } from "@/features/campaigns/timing/measure"
 import type { TimingRun, TimingSample, TimingScene } from "@/features/campaigns/timing/types"
-import { apartText, noSuggestionText, periodText, reasonText, spentText, warningsOf } from "@/features/campaigns/timing/view"
+import { apartText, nightText, noSuggestionText, periodText, reasonText, spentText, warningsOf } from "@/features/campaigns/timing/view"
 
 const MIN = 60_000
 const scene = (id: string, over: Partial<ScriptScene> = {}): ScriptScene => ({ id, title: id, summary: "", involved: [], ...over })
@@ -13,7 +13,7 @@ const pace = (sceneId: string, minutes: number | null): ScriptBlock => ({ id: `t
 const script = (minutes: Record<string, number | null>, at = 0, route?: Route): NightScript => ({ at, scenes: Object.keys(minutes).map((id) => scene(id)), blocks: Object.entries(minutes).map(([id, value]) => pace(id, value)), ...(route ? { route } : {}) })
 /** Linha do tempo em minutos: `[minuto, cena, "pausa"?]`. */
 type Step = [at: number, scene: string | null, paused?: "pausa"]
-const night = (steps: Step[] | null, end: number, { marks = {}, scripts = [script({ a: 30, b: 20 })], finished = false, legacy }: { marks?: Record<string, SceneMark>; scripts?: NightScript[]; finished?: boolean; legacy?: true } = {}): Night => ({
+const night = (steps: Step[] | null, end: number, { marks = {}, scripts = [script({ a: 30, b: 20 })], finished = false, legacy }: { marks?: Record<string, SceneMark>; scripts?: NightScript[]; finished?: boolean | null; legacy?: true } = {}): Night => ({
     startedAt: 0,
     endedAt: end * MIN,
     finished,
@@ -22,7 +22,7 @@ const night = (steps: Step[] | null, end: number, { marks = {}, scripts = [scrip
     scripts,
 })
 const run = (nights: Night[], id = "a") => {
-    const { script: _script, played, first, ...rest } = sceneRun(nights, id)!
+    const { scripts: _scripts, played, first, ...rest } = sceneRun(nights, id)!
     return { ...rest, played: played / MIN, first: first / MIN }
 }
 
@@ -80,10 +80,54 @@ describe("a cena jogada e a de agora", () => {
     })
 })
 
+describe("a cena que mudou entre uma visita e outra", () => {
+    const fight: ScriptBlock = { id: "luta", sceneId: "a", order: 1, locked: false, content: { ...emptyBlock("encounter", "Emboscada"), type: "combat", participants: [{ id: "x", name: "Goblin", ref: null, count: 3, role: "" }] } as never }
+    const plain = script({ a: 30, b: 20 })
+    const crowded = { ...script({ a: 30, b: 20 }, 20 * MIN), blocks: [pace("a", 30), pace("b", 20), fight] }
+    const against = (nights: Night[], now: NightScript) => runVersion(sceneRun(nights, "a")!, "a", { scene: now.scenes[0]!, blocks: now.blocks })
+
+    it("na mesma noite ou em outra, a visita incompatível tira a duração inteira da conta", () => {
+        const same = [night([[0, "a"], [20, "b"], [30, "a"]], 70, { scripts: [plain, crowded], marks: { a: "done" } })]
+        const apart = [night([[0, "a"]], 20, { scripts: [plain] }), night([[0, "a"]], 40, { scripts: [{ ...crowded, at: 0 }], marks: { a: "done" } })]
+        for (const nights of [same, apart]) {
+            expect(sceneRun(nights, "a")).toMatchObject({ played: 60 * MIN, visits: 2, planned: 30 })
+            expect([against(nights, plain), against(nights, crowded)]).toEqual(["mixed", "mixed"])
+            expect(isSteady(sceneRun(nights, "a")!, "a")).toBe(false)
+        }
+        const stats = sceneStats(timed("a", [sample("1", 60, { version: "mixed" }), sample("2", 60)]))
+        expect(stats.suggestion).toBeNull()
+        expect(apartText(stats)).toBe("1 jogada em parte em outra versão")
+    })
+
+    it("o roteiro que mudou com outra cena em jogo, ou na pausa, não é de nenhuma visita", () => {
+        const between = [plain, crowded, { ...plain, at: 28 * MIN }]
+        for (const steps of [[[0, "a"], [20, "b"], [30, "a"]], [[0, "a"], [20, "a", "pausa"], [30, "a"]]] as Step[][]) expect(against([night(steps, 70, { scripts: between, marks: { a: "done" } })], plain)).toBe("same")
+        expect(against([night([[0, "a"]], 20), night([[0, "a"]], 20, { scripts: [], marks: { a: "done" } })], plain)).toBeNull()
+    })
+})
+
+describe("cada noite", () => {
+    it("diz quanto faltava, quanto levou e onde parou", () => {
+        const three = { a: 30, b: 20, c: 40 }
+        const nights = [night([[0, "a"], [30, "b"], [40, null], [45, "b", "pausa"]], 60, { scripts: [script(three)], marks: { a: "done" }, finished: false }), night([[0, "b"], [20, "c"]], 75, { scripts: [script(three)], finished: true }), night(null, 60, { scripts: [], finished: null })]
+        const [first, second, blind] = nightTotals(nights)
+        expect(first).toEqual({ measured: true, finished: false, scenes: 3, reached: 2, planned: 90 * MIN, missing: 0, played: 40 * MIN, idle: 5 * MIN })
+        // Da cena que continuou, só o que faltava.
+        expect(second).toEqual({ measured: true, finished: true, scenes: 2, reached: 2, planned: 50 * MIN, missing: 0, played: 75 * MIN, idle: 0 })
+        expect(blind).toEqual({ measured: false, finished: null, scenes: 0, reached: 0, planned: null, missing: 0, played: 0, idle: 0 })
+        const at = new Date(2026, 2, 12).getTime()
+        const text = (total: typeof first) => nightText({ run: "1", at, ...total! })
+        expect(text(first)).toBe("12/03/2026: previsto 1 h 30 min, de mesa 40 min · 5 min sem cena conhecida · 2 de 3 cenas jogadas · encerrada antes do fim")
+        expect(text(second)).toBe("12/03/2026: previsto 50 min, de mesa 1 h 15 min (+25 min) · 2 de 2 cenas jogadas · terminada")
+        expect(text(blind)).toBe("12/03/2026: sem medição · não diz se terminou")
+        expect(text({ ...second!, missing: 1 })).toContain("de mesa 1 h 15 min · 1 cena sem estimativa")
+    })
+})
+
 const sample = (key: string, played: number, over: Partial<TimingSample> = {}): TimingSample => ({ run: key, state: "done", version: "same", planned: 30, played: played * MIN, first: played * MIN, visits: 1, ...over })
 const timed = (id: string, samples: TimingSample[], over: Partial<TimingScene> = {}): TimingScene => ({ id, title: id, minutes: 30, required: true, revision: 1, locked: false, played: false, samples, encounters: [], ...over })
 const runOf = (key: string, at = 0, over: Partial<TimingRun> = {}): TimingRun => ({ key, from: { at }, to: { at }, nights: 1, unmeasured: 0, idle: 0, unknown: 0, elsewhere: 0, ...over })
-const session = (...scenes: TimingScene[]) => [{ id: "s", title: "Noite", target: 240, route: null, scenes }]
+const session = (...scenes: TimingScene[]) => [{ id: "s", title: "Noite", target: 240, route: null, nights: [], scenes }]
 
 describe("estimativa revisada", () => {
     it("é a mediana, em passos de 5 minutos, e desmarcar uma execução refaz a conta", () => {

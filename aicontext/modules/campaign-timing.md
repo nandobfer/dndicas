@@ -12,7 +12,11 @@ one-shot e para vários capítulos. **As contas são do produto**: não há IA, 
 | É a mesma cena | `campaign_copy_origins`: o id dela na primeira campanha. Nunca o nome |
 | Luta | A última iniciada do encontro e o fim dela em `CombatFacts` (`fightMinutes`). Uma luta que juntou encontros não mede nenhum |
 
-- **Execução**: uma campanha do mestre com ao menos uma partida encerrada que tenha estas cenas. Várias noites são uma execução. Arquivada conta;
+- **Partida ligada a outra sessão depois de encerrada** (`linkPlan`): as versões jogadas guardam de qual sessão são (`versions[].sessionId`), e a
+  conduzida no Escudo continua valendo pela sessão em que foi jogada. Nas trocas anteriores à DND-180, sem esse campo, as cenas jogadas dizem qual
+  era. Registrada depois ou importada nunca teve roteiro em jogo: vale o último vínculo.
+- **Execução**: uma campanha do mestre com ao menos uma partida encerrada que tenha estas cenas, ou ligada a
+  uma sessão daqui (importada: aparece sem medição, sem supor quais cenas foram jogadas). Várias noites são uma execução. Arquivada conta;
   partida em andamento só gera aviso.
 - Nada agregado é guardado: cada leitura refaz a conta e **reconfere o acesso a cada execução** (`eachRelative` → `isMaster`).
 
@@ -22,6 +26,10 @@ one-shot e para vários capítulos. **As contas são do produto**: não há IA, 
   conclusão, sem medição, outra versão da cena e a que um caminho encurtou ou ampliou.
 - **Sem medição nunca é zero.** Partida importada, registrada depois, ou com um pedaço da cena sem linha do tempo é `unmeasured`.
 - Versão: `same` (ignora ids e minutos) e `revised` (texto diferente, mesmo tipo e mesmos encontros) são comparáveis; a segunda sempre avisa.
+  Vale o roteiro de **todas as visitas** (`runVersion`): se uma delas foi com outro tipo ou outros encontros, a cena inteira sai da conta (`mixed`),
+  porque não se sabe quanto levaria sem aquele pedaço.
+- Por sessão (`TimingSession.nights`, `nightTotals`): cada noite com o que faltava do previsto, o tempo de mesa, as cenas jogadas e se terminou. A
+  diferença só aparece na noite terminada e com todas as cenas estimadas.
 - Revisita soma na duração e aparece à parte. Tempo sem cena em jogo e trecho antigo sem cena conhecida ficam por execução.
 - O total da aventura só usa execuções **completas**. Nas outras o texto diz "na soma de N cenas medidas".
 - Sugestão: mediana arredondada a 5 min, com 2 execuções comparáveis e diferença de ao menos 5 min e 10%. Prolongada: mais de 25% e 5 min acima do
@@ -33,6 +41,10 @@ one-shot e para vários capítulos. **As contas são do produto**: não há IA, 
 
 - Grava só o trecho de duração das cenas marcadas, **todas ou nenhuma**, com a revisão de cada trecho e `X-Operation`. O roteiro de antes vai para
   as versões da sessão.
+- **A sugestão é conferida de novo antes de gravar**: cada cena leva o valor que a tela mostrou (`suggested`). Se o acesso a uma execução, uma versão
+  ou uma partida nova mudou essa conta, ou não sobrou sugestão, responde `TIMING_CONFLICT` e nada é gravado.
+- Pedido sem resposta fica guardado com o mesmo corpo e `X-Operation` (`TimingDraft.pending`) até o desfecho: a janela oferece repeti-lo mesmo que a
+  releitura já tenha tirado a sugestão, ou depois de recarregar a página.
 - Cena já jogada, plano arquivado ou trecho mudado em outra janela: recusa, e as escolhas ficam na tela.
 - Partidas e as versões que usaram nunca mudam. Duração travada vem desmarcada.
 - Caminhos Essencial e Estendido que mexem na cena passam a dizer que ela mudou: a marca deles inclui os minutos.
@@ -56,9 +68,11 @@ comparação sai da tela: o acesso pode ter mudado.
 
 ## Coleta
 
-`adventure.timing`, área `timing` e `timing_outcomes_total`, em [telemetria da preparação](preparation-telemetry.md). Desligada ou com falha, nada muda.
+`adventure.timing`, área `timing` e `timing_outcomes_total`, em [telemetria da preparação](preparation-telemetry.md). Desligada ou com falha, nada muda. Se o banco não
+confirma que é a primeira vez, o sinal é descartado: melhor perder um do que contar dois.
 
 ## Testes
 
-`tests/backend/campaigns/timing/` (contas; servidor com cópias e partidas pelas rotas e relógio controlado) e
+`tests/backend/campaigns/timing/` (contas; servidor com cópias e partidas pelas rotas e relógio controlado; partida
+criada pelo importador do histórico) e
 `tests/frontend/campaigns/adventure-timing.test.tsx`.

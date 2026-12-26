@@ -2,7 +2,7 @@ import { playDate, type PlayWhen } from "../play/when"
 import { timeText } from "../session-prep/timing"
 import type { Comparison, EncounterStats, SceneStats } from "./compare"
 import { TIMING, type TimingState, type TimingVersion } from "./constants"
-import type { TimingDto, TimingRun, TimingSample, TimingScene, TimingSummaryDto } from "./types"
+import type { TimingDto, TimingNight, TimingRun, TimingSample, TimingScene, TimingSummaryDto } from "./types"
 
 /** Textos da comparação de durações (DND-180). A justificativa sai das contas, sem IA. Módulo puro. */
 
@@ -31,7 +31,7 @@ export function summaryText({ measured, runs, suggestions }: TimingSummaryDto): 
 }
 
 const APART: Record<Exclude<TimingState, "done" | "unplayed">, string> = { skipped: "pulada", postponed: "adiada", open: "sem conclusão", unmeasured: "sem medição" }
-const VERSIONS: Record<Exclude<TimingVersion, "same">, string> = { revised: "texto revisado", changed: "outra versão da cena", resized: "encurtada ou ampliada na partida" }
+const VERSIONS: Record<Exclude<TimingVersion, "same">, string> = { revised: "texto revisado", changed: "outra versão da cena", mixed: "jogada em parte em outra versão", resized: "encurtada ou ampliada na partida" }
 /** Por que esta execução fica fora da conta da cena. */
 export const apartReason = ({ state, version }: Pick<TimingSample, "state" | "version">): string => (state !== "done" && state !== "unplayed" ? APART[state] : state === "unplayed" ? "não jogada" : version === null || version === "same" ? "sem o roteiro usado" : VERSIONS[version])
 export const versionNote = ({ version }: Pick<TimingSample, "version">) => (version === "revised" ? VERSIONS.revised : null)
@@ -67,6 +67,19 @@ export function frequencyText({ skipped, decided, long, planned, revisited, agai
     return [skipped > 0 && `pulada em ${skipped} de ${decided}`, long > 0 && `prolongada em ${long} de ${planned}`, revisited > 0 && `${count(revisited, "execução", "execuções")} com revisita (${spentText(again)})`].filter(Boolean).join(" · ")
 }
 export const signedText = (ms: number) => `${ms < 0 ? "−" : "+"}${spentText(Math.abs(ms))}`
+
+/** "12/03/2026: previsto 2 h, de mesa 2 h 15 min (+15 min) · 3 de 3 cenas jogadas · terminada". A diferença só aparece quando a noite foi até o fim do que estava previsto. */
+export function nightText({ at, when, measured, finished, scenes, reached, planned, missing, played, idle }: TimingNight): string {
+    const spent = measured ? `de mesa ${spentText(played)}${finished && played > 0 && planned !== null && !missing ? ` (${signedText(played - planned)})` : ""}` : "sem medição"
+    const parts = [
+        [planned !== null && `previsto ${spentText(planned)}`, spent].filter(Boolean).join(", "),
+        planned !== null && missing > 0 && `${count(missing, "cena", "cenas")} sem estimativa`,
+        idle > 0 && `${spentText(idle)} sem cena conhecida`,
+        scenes > 0 && (measured || reached > 0) && `${reached} de ${count(scenes, "cena jogada", "cenas jogadas")}`,
+        finished === null ? "não diz se terminou" : finished ? "terminada" : "encerrada antes do fim",
+    ]
+    return `${dateOf({ at, ...(when ? { when } : {}) })}: ${parts.filter(Boolean).join(" · ")}`
+}
 
 export const encounterText = ({ fights, median, estimate }: EncounterStats) => `${count(fights, "luta", "lutas")}: ${spentText(median * MINUTE)} de mesa, ${spentText(estimate * MINUTE)} estimados`
 

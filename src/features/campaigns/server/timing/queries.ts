@@ -39,17 +39,19 @@ export async function readTiming(master: Master): Promise<TimingDto> {
     ])
     const blocks = Map.groupBy(stored, (block) => block.sceneId!)
     const fights = stored.filter((block) => block.content.kind === "encounter")
-    const kin = new Map((await kinOf(campaignId, [...ids, ...fights.map((block) => block._id)])).map((item) => [item.id, item]))
-    const now = sessions.flatMap(({ scenes }) =>
+    const kin = new Map((await kinOf(campaignId, [...ids, ...fights.map((block) => block._id), ...sessions.map(({ session }) => session.id)])).map((item) => [item.id, item]))
+    const places = sessions.map(({ session }) => kin.get(session.id)!)
+    const now = sessions.flatMap(({ session, scenes }) =>
         scenes.map((scene): SceneNow => ({
             ...kin.get(scene.id)!,
+            session: session.id,
             scene,
             blocks: (blocks.get(scene.id) ?? []).map(({ _id: id, ...block }) => ({ id, ...block }) as ScriptBlock),
             encounters: fights.filter((block) => block.sceneId === scene.id).map((block) => kin.get(block._id)!),
         })),
     )
-    const relatives = await relativesOf(userId, campaignId, now, now.flatMap((scene) => scene.encounters))
-    const read = await eachRelative(userId, relatives.filter((row) => row.kind === "campaign"), async (relative) => ({ own: relative.campaignId === campaignId, ...(await readExecution(campaignId, relative, now)) }))
+    const relatives = await relativesOf(userId, campaignId, now, [...now.flatMap((scene) => scene.encounters), ...places])
+    const read = await eachRelative(userId, relatives.filter((row) => row.kind === "campaign"), async (relative) => ({ own: relative.campaignId === campaignId, ...(await readExecution(campaignId, relative, now, places)) }))
     const executions = read.flatMap(({ own, execution }) => (execution ? [{ own, ...execution }] : [])).sort((a, b) => a.run.from.at - b.run.from.at || a.run.key.localeCompare(b.run.key))
     const mine = executions.find((execution) => execution.own)
     const configs = new Map(preps.map((doc) => [doc._id, doc.config]))
@@ -61,6 +63,7 @@ export async function readTiming(master: Master): Promise<TimingDto> {
             title: session.title,
             target: route?.plan?.target ?? minutesOf(configs.get(session.id), pacing),
             route: route && route.key !== "planned" ? route.key : null,
+            nights: executions.flatMap(({ nights }) => nights.get(session.id) ?? []),
             scenes: scenes.map((scene): TimingScene => {
                 const own = blocks.get(scene.id) ?? []
                 const block = own.find((row) => row.content.kind === "pace")

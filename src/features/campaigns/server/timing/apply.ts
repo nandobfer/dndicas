@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { DomainError } from "@/lib/api/route"
 import { timingRevisions, type TimingRevisionDoc } from "../../models/timing"
 import type { PrepBlock } from "../../session-prep/types"
 import { emptyBlock } from "../../session-prep/types"
@@ -23,15 +24,29 @@ export async function applyTiming(master: Master, operation: string, input: Timi
     const { campaignId, userId } = master
     requireWritable(master)
     const _id = `${campaignId}:${operation}`
-    const done = await timingRevisions().findOne({ _id }, { projection: { scenes: 1 } })
+    const stored = () => timingRevisions().findOne({ _id }, { projection: { scenes: 1 } })
+    const done = await stored()
     if (done) return { applied: done.scenes.length }
 
     const timing = await readTiming(master)
     const places = new Map(timing.sessions.flatMap((session) => session.scenes.map((scene) => [scene.id, { session: session.id, scene }] as const)))
-    for (const { id } of input.scenes) {
+    const suggested = new Map(suggestionsIn(timing.sessions, new Set(input.without)).map(({ scene, minutes }) => [scene.id, minutes]))
+    const refusal = ({ id, revision, suggested: seen }: TimingApplyInput["scenes"][number]) => {
         const place = places.get(id)
-        if (!place) throw sessionMissing()
-        if (place.scene.played) throw playedScene()
+        if (!place) return sessionMissing()
+        if (place.scene.played) return playedScene()
+        if (place.scene.revision !== revision) return prepConflict()
+        // O acesso a uma execução, a versão da cena ou uma partida nova podem ter mudado o que sustentava a sugestão.
+        if (suggested.get(id) !== seen) return new DomainError(409, `As execuções que se comparam com “${place.scene.title}” mudaram, e a sugestão que você viu não vale mais. Nada foi gravado.`, "TIMING_CONFLICT")
+        return null
+    }
+    for (const scene of input.scenes) {
+        const refused = refusal(scene)
+        if (!refused) continue
+        // O mesmo pedido, reenviado antes de a primeira resposta chegar, pode ter gravado durante a leitura.
+        const known = await stored()
+        if (known) return { applied: known.scenes.length }
+        throw refused
     }
     const bySession = Map.groupBy(input.scenes, ({ id }) => places.get(id)!.session)
     const identities = new Map((await kinOf(campaignId, input.scenes.map((scene) => scene.id))).map((kin) => [kin.id, kin.identity]))
@@ -60,13 +75,13 @@ export async function applyTiming(master: Master, operation: string, input: Timi
     }).catch(async (error: { code?: number }) => {
         if (error.code !== 11000) throw error
         // O mesmo pedido, ao mesmo tempo, já gravou; se não foi ele, alguém mexeu no roteiro.
-        const known = await timingRevisions().findOne({ _id }, { projection: { scenes: 1 } })
+        const known = await stored()
         if (!known) throw prepConflict()
         return { scenes: known.scenes, fresh: false }
     })
     if (saved.fresh) {
         for (const [sessionId, scenes] of bySession) await announce(master, sessionId, "aplicar-duracoes", { scenes: scenes.length })
-        countDecisions(input, suggestionsIn(timing.sessions, new Set(input.without)))
+        countDecisions(input, suggested)
     }
     return { applied: saved.scenes.length }
 }
@@ -78,13 +93,10 @@ async function withMinutes(editing: Editing, sessionId: string, sceneId: string,
     return editing.blocks.map((row) => (row === block ? next : row))
 }
 
-/** Só o que foi sugerido conta: a duração que o mestre escreveu por conta própria não responde a uma sugestão. */
-function countDecisions({ scenes, dismissed }: TimingApplyInput, suggestions: ReturnType<typeof suggestionsIn>) {
-    const suggested = new Map(suggestions.map(({ scene, minutes }) => [scene.id, minutes]))
-    const chosen = scenes.filter((scene) => suggested.has(scene.id))
-    const accepted = chosen.filter((scene) => suggested.get(scene.id) === scene.minutes).length
-    const taken = new Set(chosen.map((scene) => scene.id))
+function countDecisions({ scenes, dismissed }: TimingApplyInput, suggested: ReadonlyMap<string, number>) {
+    const accepted = scenes.filter((scene) => suggested.get(scene.id) === scene.minutes).length
+    const taken = new Set(scenes.map((scene) => scene.id))
     countSuggestions("timing", "accepted", accepted)
-    countSuggestions("timing", "adjusted", chosen.length - accepted)
+    countSuggestions("timing", "adjusted", scenes.length - accepted)
     countSuggestions("timing", "discarded", new Set(dismissed.filter((id) => suggested.has(id) && !taken.has(id))).size)
 }

@@ -165,7 +165,10 @@ export async function linkPlan(master: Master, id: string, sessionId: string | n
         const planned = sessionId === null ? null : await keepScript(viewer, sessionId, session)
         const version = { ...(planned ? await planned.save() : { version: null, plan: await keepPlayed(viewer, session) }), at: Date.now(), summary: planned?.node.summary ?? "" }
         await redoPlan(play, session)
-        return { sessionId, title: planned?.node.title ?? play.title, chapter: planned?.chapter ?? "", versions: [...play.versions, version] }
+        // O que foi jogado continua sendo do roteiro de antes. Só na primeira troca se sabe de qual sessão ele é.
+        const end = play.endedAt ?? play.startedAt
+        const used = play.versions.some((row) => row.at > end) ? play.versions : play.versions.map((row) => ({ ...row, sessionId: play.sessionId }))
+        return { sessionId, title: planned?.node.title ?? play.title, chapter: planned?.chapter ?? "", versions: [...used, version] }
     })
     await announcePlan(master.campaignId, id)
 }

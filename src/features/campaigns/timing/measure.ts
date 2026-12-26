@@ -4,9 +4,11 @@ import type { PrepContent } from "../session-prep/schema"
 import { paceOf, routeScenes } from "../session-routes/effective"
 import type { Route, RouteSceneView, ScriptBlock, ScriptScene } from "../session-routes/types"
 import type { TimingState, TimingVersion } from "./constants"
-import type { TimingSample } from "./types"
+import type { TimingNight, TimingSample } from "./types"
 
 /** Quanto cada cena durou de verdade numa execução (DND-180), a partir do que o Escudo já guardou. Módulo puro. */
+
+const MINUTE = 60_000
 
 export interface NightScript {
     /** Quando a partida passou a usar este roteiro. */
@@ -18,8 +20,8 @@ export interface NightScript {
 export interface Night {
     startedAt: number
     endedAt: number
-    /** O mestre encerrou a sessão como terminada. */
-    finished: boolean
+    /** O mestre encerrou a sessão como terminada. Nulo: não disse. */
+    finished: boolean | null
     /** Ausente: importada, registrada depois ou encerrada antes da DND-172. */
     pace?: Pick<PlayPace, "track" | "legacy">
     marks: PlayState["scenes"]
@@ -41,13 +43,14 @@ export function firstVisit({ track, legacy }: Pick<PlayPace, "track" | "legacy">
     return played
 }
 
-/** O trecho em que a cena esteve em jogo: da primeira entrada à última saída. */
-function spanOf({ track }: Pick<PlayPace, "track">, sceneId: string, until: number): { from: number; to: number } | null {
-    const at = track.flatMap((moment, index) => (moment.sceneId === sceneId ? [{ from: moment.at, to: track[index + 1]?.at ?? until }] : []))
-    return at.length ? { from: at[0]!.from, to: at.at(-1)!.to } : null
+/** Os roteiros com que a cena foi de fato jogada, do primeiro ao último: os de cada trecho dela sem pausa. A partida começa no primeiro, mesmo que a hora dele venha depois. */
+function scriptsIn(scripts: readonly NightScript[], { track, legacy }: Pick<PlayPace, "track" | "legacy">, sceneId: string, until: number): NightScript[] {
+    const spans = track.flatMap(({ at, sceneId: current, paused }, index) => {
+        const to = Math.min(track[index + 1]?.at ?? until, until)
+        return current === sceneId && !paused && to > at && !(legacy && index === 0) ? [{ from: at, to }] : []
+    })
+    return scripts.filter((script, index) => spans.some(({ from, to }) => (index === 0 || script.at < to) && (scripts[index + 1]?.at ?? Infinity) > from))
 }
-/** Os roteiros que valeram nesse trecho, do primeiro ao último. A partida começa no primeiro, mesmo que a hora dele venha depois. */
-const scriptsIn = (scripts: readonly NightScript[], { from, to }: { from: number; to: number }) => scripts.filter((script, index) => (index === 0 || script.at < to) && (scripts[index + 1]?.at ?? Infinity) > from)
 
 const viewIn = ({ scenes, blocks, route }: NightScript, id: string): Pick<RouteSceneView, "minutes" | "mode" | "out"> | null => {
     if (!scenes.some((scene) => scene.id === id)) return null
@@ -56,15 +59,15 @@ const viewIn = ({ scenes, blocks, route }: NightScript, id: string): Pick<RouteS
 const isResized = (mode: RouteSceneView["mode"]) => mode === "condense" || mode === "expand"
 
 export interface SceneRun extends Omit<TimingSample, "run" | "version"> {
-    /** O roteiro da cena quando ela entrou em jogo, para comparar com o de agora. */
-    script: NightScript | null
+    /** Os roteiros com que ela foi jogada, em todas as visitas; nulo, um trecho sem o roteiro usado. Não jogada, o último que a tinha. */
+    scripts: (NightScript | null)[]
     resized: boolean
 }
 /** A cena em todas as noites de uma execução, na ordem. Nulo: nenhuma delas a tinha. */
 export function sceneRun(nights: readonly Night[], id: string): SceneRun | null {
-    const run: SceneRun = { state: "unplayed", planned: null, played: 0, first: 0, visits: 0, script: null, resized: false }
+    const run: SceneRun = { state: "unplayed", planned: null, played: 0, first: 0, visits: 0, scripts: [], resized: false }
     let known = false
-    let entered = false
+    let seen: NightScript | null = null
     let done = false
     let finished = false
     let blind = false
@@ -76,19 +79,18 @@ export function sceneRun(nights: readonly Night[], id: string): SceneRun | null 
         const time = measured?.scenes.get(id)
         if (!last && !marked && !time) continue
         known = true
-        run.script ??= last ?? null
+        seen ??= last ?? null
         if (time?.played) {
-            const used = scriptsIn(scripts, spanOf(pace!, id, endedAt)!).flatMap((script) => (viewIn(script, id) ? [{ script, view: viewIn(script, id)! }] : []))
-            if (!entered) {
-                entered = true
+            const used = scriptsIn(scripts, pace!, id, endedAt).map((script) => ({ script, view: viewIn(script, id) }))
+            if (!run.scripts.length) {
                 run.first = firstVisit(pace!, id, endedAt)
-                run.planned = used[0]?.view.minutes ?? null
-                run.script = used[0]?.script ?? run.script
+                run.planned = used[0]?.view?.minutes ?? null
             }
-            run.resized ||= used.some(({ view }) => isResized(view.mode))
+            run.resized ||= used.some(({ view }) => view && isResized(view.mode))
+            run.scripts.push(...(used.length ? used.map(({ script, view }) => view && script) : [null]))
             run.played += time.played
             run.visits += time.visits
-            finished = ended
+            finished = ended === true
         } else {
             if (!run.planned && last) run.planned = viewIn(last, id)!.minutes
             // Concluída sem ter sido posta em jogo, ou numa noite que não diz em que cena o grupo estava: não se sabe quanto durou.
@@ -100,6 +102,7 @@ export function sceneRun(nights: readonly Night[], id: string): SceneRun | null 
         else if (last && viewIn(last, id)!.out) mark ??= "skipped"
     }
     if (!known) return null
+    if (!run.scripts.length) run.scripts.push(seen)
     return { ...run, state: stateOf({ done, mark, finished, played: run.played > 0, blind }) }
 }
 function stateOf({ done, mark, finished, played, blind }: { done: boolean; mark: TimingState | null; finished: boolean; played: boolean; blind: boolean }): TimingState {
@@ -128,8 +131,64 @@ function partsOf({ scene, blocks }: SceneText) {
     return { type: pace?.type ?? null, fights: JSON.stringify(fights), text: JSON.stringify([plain(scene.title), plain(scene.summary), pace && [plain(pace.title), plain(pace.text)].filter(Boolean).join("\n"), ...own.filter((content) => content.kind !== "pace").map(bare)].map((part) => part || "")) }
 }
 /** A cena jogada perto da de agora. Sem trecho de duração, a cena não diz o tipo, e isso não é uma diferença. */
-export function versionOf(before: SceneText, now: SceneText): Exclude<TimingVersion, "resized"> {
+export function versionOf(before: SceneText, now: SceneText): Exclude<TimingVersion, "mixed" | "resized"> {
     const [a, b] = [partsOf(before), partsOf(now)]
     if (a.fights !== b.fights || (a.type && b.type && a.type !== b.type)) return "changed"
     return a.text === b.text ? "same" : "revised"
+}
+/**
+ * A cena de uma execução perto da de agora, por todos os roteiros com que foi jogada: um pedaço incompatível deixa a duração inteira fora
+ * da conta, porque não se sabe quanto a outra parte levaria sem ele. Nulo: falta o roteiro de algum trecho.
+ */
+export function runVersion({ scripts, resized }: Pick<SceneRun, "scripts" | "resized">, id: string, now: SceneText): TimingVersion | null {
+    const versions = new Set(
+        scripts.map((script) => {
+            const scene = script?.scenes.find((row) => row.id === id)
+            return scene ? versionOf({ scene, blocks: script!.blocks }, now) : null
+        }),
+    )
+    if (!versions.size || versions.has(null)) return null
+    if (versions.has("changed")) return versions.size > 1 ? "mixed" : "changed"
+    return resized ? "resized" : versions.has("revised") ? "revised" : "same"
+}
+/** A cena foi a mesma em todas as visitas: a duração inteira responde à primeira estimativa. */
+export function isSteady({ scripts }: Pick<SceneRun, "scripts">, id: string): boolean {
+    const [first] = scripts
+    const scene = first?.scenes.find((row) => row.id === id)
+    const version = scene && runVersion({ scripts, resized: false }, id, { scene, blocks: first!.blocks })
+    return version === "same" || version === "revised"
+}
+
+/**
+ * Cada noite de uma execução, na ordem. O previsto é o que faltava quando ela começou: a sessão que continua em outra noite não conta de
+ * novo o que já tinha sido jogado, e o que mudou no meio aparece como diferença.
+ */
+export function nightTotals(nights: readonly Night[]): Omit<TimingNight, "run" | "at" | "when">[] {
+    const before = new Map<string, number>()
+    const settled = new Set<string>()
+    return nights.map(({ endedAt, finished, pace, marks, scripts }) => {
+        const time = pace && timeOf(pace, endedAt)
+        const script = scripts[0]
+        const waiting = (script?.scenes ?? []).flatMap(({ id }) => {
+            const view = settled.has(id) ? null : viewIn(script!, id)
+            return view && !view.out ? [{ id, minutes: view.minutes }] : []
+        })
+        const timed = waiting.filter((scene) => scene.minutes !== null)
+        const total = {
+            measured: !!time,
+            finished,
+            scenes: waiting.length,
+            reached: waiting.filter(({ id }) => time?.scenes.get(id)?.played || marks[id]?.mark === "done").length,
+            planned: timed.length ? timed.reduce((sum, { id, minutes }) => sum + Math.max(0, minutes! * MINUTE - (before.get(id) ?? 0)), 0) : null,
+            missing: waiting.length - timed.length,
+            played: [...(time?.scenes.values() ?? [])].reduce((sum, scene) => sum + scene.played, 0),
+            idle: time ? time.idle + time.unknown : 0,
+        }
+        for (const [id, { played }] of time?.scenes ?? []) {
+            before.set(id, (before.get(id) ?? 0) + played)
+            if (finished && played) settled.add(id)
+        }
+        for (const [id, row] of Object.entries(marks)) if (row?.mark === "done" || row?.mark === "skipped") settled.add(id)
+        return total
+    })
 }

@@ -5,8 +5,8 @@ import { ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { timeText } from "../../../session-prep/timing"
 import { encounterStats, excessOf, isComparable, sceneStats, type Comparison } from "../../../timing/compare"
-import type { TimingDto, TimingScene } from "../../../timing/types"
-import { apartReason, apartText, count, encounterText, frequencyText, noSuggestionText, runName, signedText, spentText, versionNote } from "../../../timing/view"
+import type { TimingDto, TimingScene, TimingSession } from "../../../timing/types"
+import { apartReason, apartText, count, encounterText, frequencyText, nightText, noSuggestionText, runName, signedText, spentText, versionNote } from "../../../timing/view"
 
 function Fold({ title, label, open: first, children }: { title: ReactNode; label?: string; open: boolean; children: ReactNode }) {
     const id = useId()
@@ -98,13 +98,29 @@ function SceneRow({ scene, runs, without }: { scene: TimingScene; runs: TimingDt
     )
 }
 
+/** Em qual noite o tempo saiu do previsto, e qual parou no meio. */
+function SessionNights({ session, runs, without }: { session: TimingSession; runs: TimingDto["runs"]; without: ReadonlySet<string> }) {
+    const nights = session.nights.filter((night) => !without.has(night.run))
+    if (!nights.length) return null
+    return (
+        <ul aria-label={`Noites de “${session.title}”`} className="space-y-1 pt-2 text-sm text-white/70">
+            {nights.map((night) => (
+                <li key={`${night.run}:${night.at}`} className="break-words">
+                    <span className="text-white">{runName(runs, night.run)}</span>, {nightText(night)}
+                </li>
+            ))}
+        </ul>
+    )
+}
+
 export function TimingScenes({ timing, without }: { timing: TimingDto; without: ReadonlySet<string> }) {
     return (
         <section aria-label="Cena a cena" className="space-y-3">
             <h3 className="text-sm font-semibold text-white">Cena a cena</h3>
             {timing.sessions.map((session) => (
                 <div key={session.id} className="space-y-2">
-                    <Fold open={session.scenes.some((scene) => scene.samples.some((sample) => sample.state !== "unplayed"))} title={<span className="min-w-0 break-words text-sm text-white/80">{session.title}</span>}>
+                    <Fold open={session.nights.length > 0 || session.scenes.some((scene) => scene.samples.some((sample) => sample.state !== "unplayed"))} title={<span className="min-w-0 break-words text-sm text-white/80">{session.title}</span>}>
+                        <SessionNights session={session} runs={timing.runs} without={without} />
                         <ul aria-label={`Cenas de “${session.title}”`} className="space-y-2 pt-2">
                             {session.scenes.map((scene) => (
                                 <SceneRow key={scene.id} scene={scene} runs={timing.runs} without={without} />

@@ -33,6 +33,29 @@ export interface TimingRun {
     elsewhere: number
 }
 
+/** Uma noite em que uma sessão do plano foi jogada. Tempos em ms, sem pausas. */
+export interface TimingNight {
+    /** `TimingRun.key`. */
+    run: string
+    at: number
+    when?: PlayWhen
+    /** Há linha do tempo. */
+    measured: boolean
+    /** O mestre encerrou a sessão como terminada; `false`, ela continuava em outra noite; `null`, ele não disse. */
+    finished: boolean | null
+    /** Cenas que o roteiro ainda tinha por jogar no começo da noite, e quantas delas foram jogadas. */
+    scenes: number
+    reached: number
+    /** O que faltava das estimativas dessas cenas. Nulo: nenhuma tinha. */
+    planned: number | null
+    /** Quantas dessas cenas não tinham estimativa. */
+    missing: number
+    /** Com alguma cena em jogo. */
+    played: number
+    /** Sem cena em jogo, ou num trecho antigo que não diz qual era. */
+    idle: number
+}
+
 export interface TimingFight {
     run: string
     version: TimingVersion | null
@@ -65,6 +88,8 @@ export interface TimingSession {
     target: number | null
     /** Caminho de duração em uso; nulo, o roteiro como ele é. */
     route: RouteKey | null
+    /** Cada noite em que ela foi jogada, de todas as execuções. */
+    nights: TimingNight[]
     scenes: TimingScene[]
 }
 /** Outro lugar do mestre com cenas desta aventura por jogar. */

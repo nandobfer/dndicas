@@ -4,6 +4,7 @@ import AuditLog from "@/core/database/audit-log"
 import { CampaignModel } from "@/features/campaigns/models"
 import { copyOrigins } from "@/features/campaigns/models/adventures"
 import { CombatFacts } from "@/features/campaigns/models/combat-facts"
+import { countedOutcomes } from "@/features/campaigns/models/counted-outcomes"
 import { encounters } from "@/features/campaigns/models/encounters"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { plays } from "@/features/campaigns/models/plays"
@@ -62,7 +63,7 @@ const idIn = async (campaignId: string, name: string) => (campaignId === world.i
 type Step = [minute: number, scene: string | null | "pausa" | "volta"]
 let night = 0
 /** Uma noite jogada pelas rotas do Escudo, com o relógio do teste. */
-async function play(campaignId: string, steps: Step[], end: number, { marks = {}, finished = false, ended = true }: { marks?: Record<string, string>; finished?: boolean; ended?: boolean } = {}) {
+async function play(campaignId: string, steps: Step[], end: number, { marks = {}, finished = false, closing = finished, ended = true }: { marks?: Record<string, string>; finished?: boolean; closing?: boolean; ended?: boolean } = {}) {
     const from = START + ++night * DAY
     const at = (minute: number) => vi.setSystemTime(from + minute * MIN)
     const send = (path: string, body: object, rev = 0, status = 200) => read(playing(path, "POST", body, { rev, campaign: campaignId }), status)
@@ -76,7 +77,7 @@ async function play(campaignId: string, steps: Step[], end: number, { marks = {}
     }
     at(end)
     for (const [name, mark] of Object.entries(marks)) await plays().updateOne({ _id: id }, { $set: { [`scenes.${await idIn(campaignId, name)}`]: { mark, revision: 1 } } })
-    if (ended) await send(`${id}/end`, finished ? { closing: { summary: "NOTA-DO-GRUPO", notes: [], without: [], shared: [], finished: true } } : {})
+    if (ended) await send(`${id}/end`, closing ? { closing: { summary: "NOTA-DO-GRUPO", notes: [], without: [], shared: [], finished } } : {})
     return { id, from }
 }
 const get = (campaignId = world.id, { as, operation, path = "" }: { as?: string; operation?: string; path?: string } = {}) => adventures(`timing/${campaignId}${path}`, "GET", undefined, { as, operation })
@@ -139,6 +140,45 @@ describe("comparar as execuções", () => {
         expect(minutes(timing, "Portão")).toEqual([["unmeasured", "same", 30, 0]])
     })
 
+    it("a visita depois de o mestre trocar o roteiro por outro incompatível tira a cena da conta, com o motivo", async () => {
+        const second = await copy(request(campaign("Outro grupo")))
+        await play(second, [[0, "Portão"]], 60, { marks: { Portão: "done" } })
+        await play(world.id, [[0, "Portão"]], 20)
+        // Entre as noites, a cena ganhou a luta do Altar.
+        await sessionBlocks().updateOne({ _id: P("Altar-1") }, { $set: { sceneId: P("Portão") } })
+        await play(world.id, [[0, "Portão"]], 40, { marks: { Portão: "done" } })
+        const timing = await load(second)
+        expect(minutes(timing, "Portão")).toEqual([["done", "same", 30, 60], ["done", "mixed", 30, 60]])
+        expect(suggestionsIn(timing.sessions)).toEqual([])
+    })
+
+    it("mostra cada noite da sessão: previsto, tempo de mesa, cenas jogadas e se terminou", async () => {
+        await play(world.id, [[0, "Portão"], [40, "Altar"]], 60, { marks: { Portão: "done" }, finished: false, closing: true })
+        await play(world.id, [[0, "Altar"], [50, "Fuga"]], 70, { finished: true })
+        const timing = await load()
+        const nights = timing.sessions[0]!.nights.map(({ planned, played, scenes, reached, missing, finished }) => [planned! / MIN, played / MIN, reached, scenes, missing, finished])
+        expect(nights).toEqual([[90, 60, 2, 3, 1, false], [40, 70, 2, 2, 1, true]])
+        expect(timing.sessions[0]!.nights.map((night) => night.run)).toEqual([timing.runs[0]!.key, timing.runs[0]!.key])
+    })
+
+    it("ligar a partida encerrada a outra sessão, ou a nenhuma, não muda o que foi jogado nela", async () => {
+        const second = await copy(request(campaign("Outro grupo")))
+        const { id } = await play(world.id, [[0, "Portão"]], 50, { marks: { Portão: "done" } })
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $push: { nodes: { ...plan(add("A cripta", "chapter"), add("Outra", "session", "A cripta")).nodes[1]!, order: 1 } } } as never)
+        const before = await load(second)
+        expect(minutes(before, "Portão")).toEqual([["done", "same", 30, 50]])
+        const link = (sessionId: string | null) => read(playing(`${id}/plan`, "POST", { sessionId }, { rev: 0 }))
+        for (const to of [P("Outra"), null, P("Descida"), null]) {
+            vi.setSystemTime(Date.now() + DAY)
+            await link(to)
+            expect(await load(second)).toEqual(before)
+        }
+        // As que foram trocadas antes de a sessão ficar guardada: as cenas jogadas dizem qual era.
+        const { versions } = (await plays().findOne({ _id: id }))!
+        await plays().updateOne({ _id: id }, { $set: { versions: versions.map(({ sessionId: _sessionId, ...row }) => row) } })
+        expect(await load(second)).toEqual(before)
+    })
+
     it("mede a luta com início e fim conhecidos, e nunca a que juntou dois encontros", async () => {
         const { from } = await play(world.id, [[0, "Altar"], [20, "pausa"], [30, "volta"]], 90, { marks: { Altar: "done" } })
         const combat = op()
@@ -191,7 +231,7 @@ describe("acesso", () => {
 describe("aplicar", () => {
     const wanted = async (campaignId: string) => {
         const { sessions } = await load(campaignId)
-        return suggestionsIn(sessions).map(({ scene, minutes: next }) => ({ id: scene.id, minutes: next, revision: scene.revision }))
+        return suggestionsIn(sessions).map(({ scene, minutes: next }) => ({ id: scene.id, minutes: next, suggested: next, revision: scene.revision }))
     }
 
     it("muda só a duração das cenas escolhidas neste plano, com cópia do roteiro, e repetir não aplica de novo", async () => {
@@ -212,12 +252,61 @@ describe("aplicar", () => {
     })
 
     it("cria a duração que faltava e conta o que foi desmarcado", async () => {
+        const library = await copy(request(adventure("Cripta")))
+        const second = await copy(request(campaign("Outro grupo"), sources(library)))
+        for (const id of [world.id, second]) await play(id, [[0, "Portão"], [45, "Altar"], [95, "Fuga"]], 125, { finished: true })
+        const [portão, altar, fuga] = await wanted(library)
+        expect(fuga).toMatchObject({ id: await idIn(library, "Fuga"), minutes: 30, revision: null })
+        await apply(library, { scenes: [{ ...fuga!, minutes: 35 }], dismissed: [portão!.id, altar!.id] })
+        expect((await paceIn(library))[fuga!.id]).toEqual([35, 1])
+        expect(preparation("suggestions_total", "timing")).toEqual({ adjusted: 1, discarded: 2 })
+    })
+
+    it("o mesmo pedido reenviado enquanto o primeiro ainda grava responde o mesmo, e aplica uma vez", async () => {
         const { library } = await threeGroups()
-        const [first, second] = await wanted(library)
-        const fuga = await idIn(library, "Fuga")
-        await apply(library, { scenes: [{ id: fuga, minutes: 30, revision: null }], dismissed: [first!.id, second!.id] })
-        expect((await paceIn(library))[fuga]).toEqual([30, 1])
-        expect(preparation("suggestions_total", "timing")).toEqual({ discarded: 2 })
+        const [first] = await wanted(library)
+        const operation = op()
+        // O reenvio procura o pedido antes de ele existir, e o primeiro termina antes de o reenvio ler a comparação.
+        const looking = vi.spyOn(timingRevisions(), "findOne").mockImplementationOnce(async () => {
+            expect(await apply(library, { scenes: [first] }, 200, operation)).toEqual({ applied: 1 })
+            return null
+        })
+        try {
+            expect(await apply(library, { scenes: [first] }, 200, operation)).toEqual({ applied: 1 })
+        } finally {
+            looking.mockRestore()
+        }
+        expect(await timingRevisions().countDocuments()).toBe(1)
+        expect((await paceIn(library))[first!.id]).toEqual([45, 2])
+    })
+
+    it("a sugestão que perdeu a base não é gravada: acesso retirado, execução desmarcada, outra versão da cena ou outra conta", async () => {
+        const { library, second, third } = await threeGroups()
+        const [portão, altar] = await wanted(library)
+        const before = await paceIn(library)
+        const refused = async (body: object) => {
+            expect((await apply(library, body, 409)).code).toBe("TIMING_CONFLICT")
+            expect(await paceIn(library)).toEqual(before)
+            expect(await timingRevisions().countDocuments()).toBe(0)
+            expect(await sessionVersions().countDocuments({ campaignId: library })).toBe(0)
+        }
+        const runs = (await load(library)).runs.map((run) => run.key)
+        await refused({ scenes: [portão], without: runs.slice(0, 2) })
+        // Com as duas que restam, a conta dá outro valor; com uma só, não há sugestão.
+        lost.add(third)
+        expect((await wanted(library)).map((row) => row.suggested)).toEqual([50, 45])
+        await refused({ scenes: [altar] })
+        await refused({ scenes: [portão, altar] })
+        lost.add(second)
+        expect(await wanted(library)).toEqual([])
+        await refused({ scenes: [portão] })
+        lost.clear()
+        const encounter = (await sessionBlocks().findOne({ campaignId: library, "content.kind": "encounter" }))!
+        await sessionBlocks().updateOne({ _id: encounter._id }, { $set: { sceneId: portão!.id } })
+        await refused({ scenes: [portão] })
+        expect(preparation("suggestions_total", "timing")).toEqual({})
+        await sessionBlocks().updateOne({ _id: encounter._id }, { $set: { sceneId: altar!.id } })
+        expect(await apply(library, { scenes: [portão] })).toEqual({ applied: 1 })
     })
 
     it("um conflito em uma cena não grava nenhuma", async () => {
@@ -235,7 +324,7 @@ describe("aplicar", () => {
         const { library, third } = await threeGroups()
         const played = sceneOf(await load(third), "Portão")
         expect(played.played).toBe(true)
-        expect((await apply(third, { scenes: [{ id: played.id, minutes: 45, revision: played.revision }] }, 409)).code).toBe("PLAN_LIVED")
+        expect((await apply(third, { scenes: [{ id: played.id, minutes: 45, suggested: 45, revision: played.revision }] }, 409)).code).toBe("PLAN_LIVED")
         const [first] = await wanted(library)
         await apply(third, { scenes: [first] }, 404)
         await CampaignModel.updateOne({ _id: library }, { $set: { status: "archived" } })
@@ -267,10 +356,27 @@ describe("telemetria", () => {
         expect(results("adventure.timing")).toEqual({ ok: 1, refused: 1 })
     })
 
+    it("se o banco não confirma que é a primeira vez, a abertura não conta, nem no reenvio", async () => {
+        const { library } = await threeGroups()
+        fresh()
+        const operation = op()
+        const saving = vi.spyOn(countedOutcomes(), "updateOne").mockRejectedValue(new Error("tempo esgotado"))
+        try {
+            for (let again = 0; again < 2; again++) expect(((await read(get(library, { operation }))) as TimingDto).runs).toHaveLength(3)
+            expect(saving).toHaveBeenCalledTimes(2)
+        } finally {
+            saving.mockRestore()
+        }
+        expect(results("adventure.timing")).toEqual({})
+        expect(preparation("items_total", "timing")).toEqual({})
+        await read(get(library, { operation }))
+        expect(results("adventure.timing")).toEqual({ ok: 1 })
+    })
+
     it("diz uma vez se a estimativa revista acertou mais do que a antiga", async () => {
         const { library } = await threeGroups()
         const portão = await idIn(library, "Portão")
-        await apply(library, { scenes: [{ id: portão, minutes: 45, revision: 1 }] })
+        await apply(library, { scenes: [{ id: portão, minutes: 45, suggested: 45, revision: 1 }] })
         const next = await copy(request(campaign("Quarto grupo"), sources(library)))
         await play(next, [[0, "Portão"]], 50, { marks: { Portão: "done" } })
         await vi.waitFor(() => expect(preparation("timing_outcomes_total")).toEqual({ closer: 1 }))
@@ -283,7 +389,7 @@ describe("telemetria", () => {
         telemetry.configure({ enabled: false, sampleRate: 1 })
         const timing = await load(library)
         const { scene, minutes: next } = suggestionsIn(timing.sessions)[0]!
-        expect(await apply(library, { scenes: [{ id: scene.id, minutes: next, revision: scene.revision }] })).toEqual({ applied: 1 })
+        expect(await apply(library, { scenes: [{ id: scene.id, minutes: next, suggested: next, revision: scene.revision }] })).toEqual({ applied: 1 })
         expect(await paceIn(library)).toMatchObject({ [scene.id]: [45, 2] })
     })
 })
