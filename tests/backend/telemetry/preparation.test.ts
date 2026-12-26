@@ -8,6 +8,8 @@ import {
     PREPARATION_FAILURES,
     PREPARATION_ITEMS,
     PREPARATION_RESUMES,
+    PREPARATION_ROUTE_ISSUES,
+    PREPARATION_ROUTES,
     PREPARATION_SCOPES,
     PREPARATION_SERVER_OPERATIONS,
     preparationFailure,
@@ -58,7 +60,7 @@ describe("o catálogo da Preparação", () => {
         countPreparationAi("aventura-secreta", { charged: 9, estimated: 9, input: 9 })
         const allowed = new Set<string>([
             ...operations, ...CAMPAIGN_RESULTS, ...PREPARATION_FAILURES, ...PREPARATION_SCOPES, ...PREPARATION_RESUMES, ...Object.keys(PREPARATION_ITEMS), ...Object.values(PREPARATION_ITEMS).flat(),
-            ...PREPARATION_DECISIONS, ...MATERIAL_KINDS, ...MATERIAL_SIZES, ...PREPARATION_AI_AREAS, ...FITS, ...ONE_SHOT_STEPS, "charged", "estimated", "input", "output", "new", "reused",
+            ...PREPARATION_DECISIONS, ...PREPARATION_ROUTES, ...PREPARATION_ROUTE_ISSUES, ...MATERIAL_KINDS, ...MATERIAL_SIZES, ...PREPARATION_AI_AREAS, ...FITS, ...ONE_SHOT_STEPS, "charged", "estimated", "input", "output", "new", "reused",
         ])
         const lines = telemetry.render().split("\n").filter((line) => line.startsWith("dndicas_preparation_"))
         const values = lines.flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value!))

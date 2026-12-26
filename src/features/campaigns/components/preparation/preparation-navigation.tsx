@@ -26,7 +26,7 @@ export const movePreparation = (before: PreparationLocation, change: Partial<Pre
 
 /**
  * O estado é local e a URL o acompanha (a History API do navegador, que o Next integra): a tela responde na hora e a busca
- * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta, dos ajustes, da simulação, de lugar num material de mapa no atlas ou de lugar na rede cria um passo no histórico; filtros, não.
+ * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta, dos ajustes, dos caminhos de duração, da simulação, de lugar num material de mapa no atlas ou de lugar na rede cria um passo no histórico; filtros, não.
  */
 export function useUrlPreparationNavigation(): PreparationNavigation {
     const params = useSearchParams()
@@ -53,7 +53,7 @@ export function useUrlPreparationNavigation(): PreparationNavigation {
             const query = preparationQuery(next)
             if (query === preparationQuery(before)) return
             const url = `${window.location.pathname}${query ? `?${query}` : ""}`
-            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "adjust", "script", "cast", "castScenes", "ready", "part", "encounter", "simulate", "atlas"] as const).some((field) => next[field] !== before[field]) || isNetworkStep(before.network, next.network)
+            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "adjust", "script", "cast", "castScenes", "ready", "part", "encounter", "simulate", "atlas"] as const).some((field) => next[field] !== before[field]) || Boolean(next.routes) !== Boolean(before.routes) || isNetworkStep(before.network, next.network)
             if (step && !replace) window.history.pushState(null, "", url)
             else window.history.replaceState(null, "", url)
             show(next)

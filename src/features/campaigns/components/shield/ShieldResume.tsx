@@ -9,15 +9,17 @@ import { shortDate } from "../preparation/materials/materials-ui"
 import { WindowSection } from "../window"
 import { ShieldBlock } from "./ShieldBlock"
 import { playDate } from "../../play/when"
+import { useOut } from "./ShieldRoute"
 import { useShield } from "./shield-context"
 
 /** Por onde voltar: o que ficou da última partida, o começo do roteiro e a cena que vem agora. */
 export function ShieldResume() {
     const { campaign, script, state, play, set } = useShield()
     const { previous, session } = script
+    const out = useOut()
     const { start } = sessionEnds(script.blocks)
     const current = script.scenes.find((scene) => scene.id === state.current.sceneId)
-    const next = current ? undefined : script.scenes.find((scene) => scene.id === nextScene(state, script.scenes.map(({ id }) => id)))
+    const next = current ? undefined : script.scenes.find((scene) => scene.id === nextScene(state, script.scenes.map(({ id }) => id), out))
     const target = current ?? next
     const known = { campaignId: campaign.id, mentions: script.entries, images: script.images, catalogImages: script.catalogImages }
     return (

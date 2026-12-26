@@ -15,9 +15,10 @@ import type { PlayNote } from "../../play/types"
 import type { PlanContent } from "../../plan/types"
 import { knowledgeFor } from "../journal/knowledge-view"
 import type { Master } from "../materials/access"
-import { loadNotes, usedScript } from "../plays/access"
+import { loadNotes, routeIn, usedScript } from "../plays/access"
 import { paceOf } from "../plays/pacing"
 import { readScript } from "../session-prep/versions"
+import { playRoute } from "../session-routes/access"
 
 /** A partida como está agora, para improvisar dentro do tempo (DND-176). Sempre lida no servidor: o modelo não informa nada daqui. Só o mestre recebe. */
 
@@ -43,6 +44,8 @@ export interface Situation extends TimeSituation {
     play: PlayDoc | null
     /** Cenas da sessão, como o plano está agora. */
     scenes: { id: string; title: string }[]
+    /** As que o caminho de duração deixa de fora (DND-175). */
+    out: ReadonlySet<string>
     members: Party
     /** Muda com o que faria o modelo improvisar outra coisa: cena em jogo, marcas e pistas. Anotação nova não invalida a leitura dele. */
     token: string
@@ -53,7 +56,10 @@ export async function loadSituation(campaignId: string, sessionId: string | null
     const open = await plays().findOne({ campaignId, status: "open" }, { session })
     const play = open && open.sessionId === sessionId ? open : null
     const script = sessionId && content.nodes.some((node) => node.id === sessionId && node.kind === "session") ? await readScript(campaignId, sessionId, content, session) : { scenes: [], blocks: [] }
-    const estimates = new Map(paceScenes(script.scenes, script.blocks).map(({ id, minutes, required }) => [id, { minutes, required }]))
+    const used = play && (await usedScript(play, session))
+    const chosen = play ? used!.route : sessionId ? await playRoute(campaignId, sessionId, content, session) : undefined
+    const route = routeIn({ ...script, route: chosen })
+    const estimates = new Map(paceScenes(script.scenes, script.blocks, route).map(({ id, minutes, required }) => [id, { minutes, required }]))
     const members = await partyOf(campaignId, session)
     const fight = (await Combats.findOne({ campaignId }).session(session ?? null).lean())?.fight
     const base = {
@@ -61,19 +67,19 @@ export async function loadSituation(campaignId: string, sessionId: string | null
         playId: play?._id ?? null,
         scenes: script.scenes.map(({ id, title }) => ({ id, title })),
         estimates,
+        out: new Set(route?.flatMap((scene) => (scene.out ? [scene.id] : []))),
         members,
         party: digest(members.map(({ _id, conditions, sheet }) => [String(_id), conditions, sheet.hpCurrent, sheet.hpTemp, sheet.exhaustion, sheet.spellSlots, sheet.resourceCharges])),
         fight: fight?.status === "running" ? fight.encounter : null,
     }
-    if (!play) return { ...base, sceneId: null, reading: null, played: 0, resolved: new Set(), facts: new Map(), notes: 0, token: digest([sessionId]) }
+    if (!play || !used) return { ...base, sceneId: null, reading: null, played: 0, resolved: new Set(), facts: new Map(), notes: 0, token: digest([sessionId]) }
 
-    const used = await usedScript(play, session)
     const notes = await loadNotes(campaignId, play._id, session)
     const ended = await CombatFacts.find({ campaignId, kind: "end", at: { $gte: new Date(play.startedAt) } }).sort({ at: -1 }).limit(FIGHTS).session(session ?? null).lean()
     const settled = await encounters().find({ campaignId, sessionId: play.sessionId!, "outcome.at": { $gte: new Date(play.startedAt) } }, { session, projection: { outcome: 1, "started.combat": 1 } }).toArray()
     const now = Date.now()
     const pace = paceOf(play)!
-    const reading = readPacing({ pace, marks: play.scenes, scenes: paceScenes(used.scenes, used.blocks), endedAt: null }, now)
+    const reading = readPacing({ pace, marks: play.scenes, scenes: paceScenes(used.scenes, used.blocks, routeIn(used)), endedAt: null }, now)
     return {
         ...base,
         sceneId: play.current.sceneId,

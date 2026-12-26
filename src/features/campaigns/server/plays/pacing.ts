@@ -9,19 +9,24 @@ import type { PaceSettings, PlayPace } from "../../play/types"
 import { planTree } from "../../plan/tree"
 import { planningOf } from "../defaults"
 import { contentOf } from "../plan/plan"
-import type { UsedScript } from "./access"
+import { targetOf } from "../../session-routes/effective"
+import { routeIn, type UsedScript } from "./access"
 
 /** Ritmo da partida no servidor (DND-172). Nada daqui vai para o jogador, o diário, a análise ou a biblioteca. */
 
 /** A linha do tempo guardada. Uma partida aberta antes dela começa a ter uma; a que já estava encerrada fica sem. */
 export const paceOf = ({ pace, status, startedAt }: Pick<PlayDoc, "pace" | "status" | "startedAt">): PlayPace | undefined => pace ?? (status === "open" ? legacyPace(startedAt) : undefined)
 
+/** Duração de uma noite no plano. */
+export const plannedMinutes = async (campaignId: string, plan: CampaignPlanDoc | null) => effectivePacing(plan?.pacing, planningOf(await CampaignModel.findById(campaignId).select("format defaults").lean()).defaults.minutes)?.minutes ?? null
+
 /** O ajuste oferecido, e se ele já vale ao começar: só na one-shot com duração definida. */
 export async function initialPace(campaignId: string, sessionId: string | null, plan: CampaignPlanDoc | null, script: UsedScript, session?: ClientSession): Promise<{ suggested: PaceSettings; auto: boolean }> {
     const { format, defaults } = planningOf(await CampaignModel.findById(campaignId).select("format defaults").session(session ?? null).lean())
-    const minutes = effectivePacing(plan?.pacing, defaults.minutes)?.minutes ?? null
+    const planned = effectivePacing(plan?.pacing, defaults.minutes)?.minutes ?? null
+    const minutes = script.route ? targetOf(script.route, planned) : planned
     const last = planTree(contentOf(plan)).sequence.filter((node) => node.kind === "session").at(-1)?.id === sessionId
-    return { suggested: suggestedPace({ format, minutes, last, scenes: paceScenes(script.scenes, script.blocks) }), auto: format === "one_shot" && minutes !== null }
+    return { suggested: suggestedPace({ format, minutes, last, scenes: paceScenes(script.scenes, script.blocks, routeIn(script)) }), auto: format === "one_shot" && minutes !== null }
 }
 
 /** O ajuste pronto para gravar: sem cenas que saíram do roteiro e com uma hora de término possível. */

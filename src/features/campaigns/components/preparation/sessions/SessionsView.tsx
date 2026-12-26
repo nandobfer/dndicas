@@ -1,12 +1,14 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ClipboardList, Sparkles } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Checkbox } from "@/core/ui/checkbox"
 import { apiErrorMessage } from "@/lib/api"
+import { useAuth } from "@/core/hooks/useAuth"
+import { useRouteDrafts } from "../../../hooks/useRouteDrafts"
 import { useSessionPrepActions, useSessionPreps, type SessionPrepActions } from "../../../hooks/useCampaignSessionPrep"
 import { useCampaignOneShot } from "../../../hooks/useCampaignOneShot"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
@@ -17,6 +19,7 @@ import { sameContent } from "../../../session-prep/merge"
 import type { PrepContent } from "../../../session-prep/schema"
 import { timeText, timingWarning } from "../../../session-prep/timing"
 import { prepNotice } from "../../../session-prep/view"
+import { ROUTE_LABELS, type RouteKey } from "../../../session-routes/constants"
 import type { Campaign } from "../../../types"
 import { plural } from "../materials/materials-ui"
 import { PreparationState } from "../PreparationState"
@@ -27,6 +30,7 @@ import { CastPage } from "../cast/CastPage"
 import { EncounterPage } from "../encounters/EncounterPage"
 import { currentSession, SessionPicker } from "../oneshot/SessionPicker"
 import { ReadyPage } from "../ready/ReadyPage"
+import { RoutesPage } from "../routes/RoutesPage"
 import { LostDrafts } from "./LostDrafts"
 import { PreparedMark, PrepRun } from "./PrepRun"
 import type { ScriptDraft, SetDraft } from "./script-context"
@@ -41,7 +45,17 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
     const [drafts, setDrafts] = useState<ReadonlyMap<string, ScriptDraft>>(new Map())
     const [setup, setSetup] = useState<{ ids: readonly string[]; before?: SessionPrepDto["config"] } | null>(null)
     const [picking, setPicking] = useState<ReadonlySet<string> | null>(null)
-    const [leaving, setLeaving] = useUnsavedGuard(drafts.size > 0)
+    /** A cena aberta na comparação de cada sessão: voltar ao roteiro não a perde. */
+    const [compared, setCompared] = useState<ReadonlyMap<string, string | null>>(new Map())
+    /** O último caminho em que essa cena esteve à vista: a nova só existe no Estendido, e reabrir em outro a esconderia. */
+    const comparedIn = useRef(new Map<string, { key: RouteKey; extra: boolean }>())
+    const routeOfCompared = (session: string, scenes: SessionPrepDto["scenes"]) => {
+        const scene = compared.get(session)
+        const at = comparedIn.current.get(session)
+        return scene && at && (at.extra || scenes.some(({ id }) => id === scene)) ? at.key : null
+    }
+    const texts = useRouteDrafts(useAuth().userId ?? "", campaign.id)
+    const [leaving, setLeaving] = useUnsavedGuard(drafts.size + texts.drafts.size > 0)
     const setDraft = useCallback<SetDraft>(
         (id, next) =>
             setDrafts((before) => {
@@ -102,10 +116,12 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
                             <ReadyPage key={`${script}-${part}`} campaign={campaign} navigation={navigation} sessionId={script} kind={part === "lugares" ? "place" : "encounter"} tabbed />
                         ) : script && location.ready ? (
                             <ReadyPage key={script} campaign={campaign} navigation={navigation} sessionId={script} tabbed={oneShot} />
+                        ) : script && location.routes ? (
+                            <RoutesPage key={script} campaign={campaign} navigation={navigation} sessionId={script} current={location.routes} texts={texts} selected={compared.get(script) ?? null} onSelect={(scene) => setCompared((before) => new Map(before).set(script, scene))} onShown={(key, extra) => void comparedIn.current.set(script, { key, extra })} />
                         ) : script ? (
-                            <ScriptPage key={script} campaign={campaign} navigation={navigation} sessionId={script} list={data} actions={actions} drafts={drafts} setDraft={setDraft} onSaved={onSaved} onPrepare={(before) => setSetup({ ids: [script], before })} tabbed={oneShot} unnamed={oneShot && !chapters} />
+                            <ScriptPage key={script} campaign={campaign} navigation={navigation} sessionId={script} list={data} actions={actions} drafts={drafts} setDraft={setDraft} onSaved={onSaved} onPrepare={(before) => setSetup({ ids: [script], before })} tabbed={oneShot} unnamed={oneShot && !chapters} comparedIn={(scenes) => routeOfCompared(script, scenes)} />
                         ) : (
-                            <SessionList data={data} editable={editable} refreshing={query.isFetching} actions={actions} picking={picking} setPicking={setPicking} navigation={navigation} unsaved={new Set([...drafts.values()].map((draft) => draft.sessionId))} onPrepare={(ids) => setSetup({ ids })} />
+                            <SessionList data={data} editable={editable} refreshing={query.isFetching} actions={actions} picking={picking} setPicking={setPicking} navigation={navigation} unsaved={new Set([...drafts.values(), ...texts.drafts.values()].map((draft) => draft.sessionId))} onPrepare={(ids) => setSetup({ ids })} />
                         )}
                         {setup && (
                             <SessionSetup
@@ -130,13 +146,14 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
                 onOpenChange={(open) => !open && setLeaving(null)}
                 title="Sair sem salvar?"
                 description="Há textos do roteiro que ainda não foram salvos."
-                items={[...drafts.values()].map((draft) => draft.title)}
+                items={[...drafts.values(), ...texts.drafts.values()].map((draft) => draft.title)}
                 confirmLabel="Sair sem salvar"
                 variant="destructive"
                 onConfirm={() => {
                     const close = leaving
                     setLeaving(null)
                     setDrafts(new Map())
+                    texts.clear()
                     close?.()
                 }}
             />
@@ -255,7 +272,7 @@ function SessionCard({ session, editable, available, actions, unsaved, nameOf, p
     const notice = prepNotice(run)
     const warning = timingWarning(timing)
     const total = timing.required + timing.optional
-    const facts = [session.scenes > 0 && plural(session.scenes, ["cena", "cenas"]), total > 0 && timeText(total)].filter(Boolean).join(" · ")
+    const facts = [session.route && `Caminho ${ROUTE_LABELS[session.route.key]}`, session.scenes > 0 && plural(session.scenes, ["cena", "cenas"]), total > 0 && timeText(total)].filter(Boolean).join(" · ")
     return (
         <li data-testid="session-card" className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-sm">
             <div className="flex items-start gap-3">

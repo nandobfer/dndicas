@@ -1,7 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, ClipboardCheck, History, MapPinned, PanelRight, Plus, RefreshCw, Route, Shield, Sparkles, Users } from "lucide-react"
+import { ArrowLeft, ClipboardCheck, History, MapPinned, PanelRight, Plus, RefreshCw, Route, Shield, Sparkles, Timer, Users } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { GlassModal, GlassModalContent, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
@@ -21,6 +21,7 @@ import { prepContentSchema, type PrepContent } from "../../../session-prep/schem
 import { timeText } from "../../../session-prep/timing"
 import { isBlank } from "../../../session-prep/types"
 import { prepNotice, sessionEnds } from "../../../session-prep/view"
+import type { RouteKey } from "../../../session-routes/constants"
 import type { SourceRef } from "../../../structure/types"
 import type { Campaign } from "../../../types"
 import { OpeningStatus } from "../../maps/CampaignMaps"
@@ -58,6 +59,8 @@ export interface ScriptPageProps {
     /** Um rascunho foi salvo; o que mudou nele enquanto isso continua por salvar. */
     onSaved: (id: string, sent: ScriptDraft, saved: PrepContent) => void
     onPrepare: (before?: SessionPrepDto["config"]) => void
+    /** O caminho em que ficou a cena aberta na comparação; nulo, sem cena aberta ou se ela saiu do roteiro. */
+    comparedIn: (scenes: SessionPrepDto["scenes"]) => RouteKey | null
     /** Na central da one-shot (DND-174) a aba e o seletor de sessão fazem o papel da lista. */
     tabbed?: boolean
     /** Com um capítulo só, o nome dele não aparece. */
@@ -75,7 +78,7 @@ export function ScriptPage(props: ScriptPageProps) {
     return (
         <section aria-label="Roteiro da sessão" data-testid="script-page" className="space-y-4">
             {!props.tabbed && (
-                <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ script: null, cast: false, ready: false, encounter: null })}>
+                <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ script: null, cast: false, ready: false, routes: null, encounter: null })}>
                     <ArrowLeft aria-hidden /> Todas as sessões
                 </Button>
             )}
@@ -92,7 +95,7 @@ export function ScriptPage(props: ScriptPageProps) {
     )
 }
 
-function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved, onPrepare, unnamed, dto, refreshing, stale, onRetry }: ScriptPageProps & { dto: SessionPrepDto; refreshing: boolean; stale: boolean; onRetry: () => void }) {
+function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved, onPrepare, unnamed, comparedIn, dto, refreshing, stale, onRetry }: ScriptPageProps & { dto: SessionPrepDto; refreshing: boolean; stale: boolean; onRetry: () => void }) {
     const { go } = navigation
     const { session, run, scenes, blocks, timing } = dto
     const running = run?.state === "running"
@@ -210,6 +213,11 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                                 <Button size="sm" variant="outline" onClick={() => go({ ready: true })}>
                                     <ClipboardCheck aria-hidden /> Conferência
                                 </Button>
+                                {scenes.length > 0 && (
+                                    <Button size="sm" variant="outline" onClick={() => go({ routes: comparedIn(scenes) ?? dto.route?.key ?? "planned" })}>
+                                        <Timer aria-hidden /> Caminhos
+                                    </Button>
+                                )}
                                 <Button size="sm" variant="outline" onClick={() => go({ cast: true })}>
                                     <Users aria-hidden /> Elenco da mesa
                                 </Button>

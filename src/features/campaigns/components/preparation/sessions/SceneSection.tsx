@@ -10,6 +10,7 @@ import { readiness, RESOURCE_KIND_LABELS, RESOURCE_STATE_LABELS, type PrepResour
 import { timeText } from "../../../session-prep/timing"
 import { blocksIn } from "../../../session-prep/view"
 import { usePreparationNavigation } from "../preparation-navigation"
+import { RouteModeBadge } from "../routes/routes-ui"
 import { PlaceBadge } from "../scene-prep/PlaceBadge"
 import { BlockList } from "./BlockList"
 import { useScript } from "./script-context"
@@ -21,6 +22,7 @@ export function SceneSection({ scene, index }: { scene: PrepSceneDto; index: num
     const { dto, editable, available, actions, ask, running } = useScript()
     const blocks = blocksIn(dto.blocks, scene.id)
     const pace = blocks.flatMap(({ content }) => (content.kind === "pace" ? [content] : []))[0]
+    const route = dto.route?.scenes.find((row) => row.id === scene.id)
     const own = editable && !scene.played
     const move = (to: number) => void actions.scene(dto.session.id, dto.planRevision, { type: "move", id: scene.id, index: to })
     const redoing = running && dto.run?.rewriting?.id === scene.id
@@ -39,6 +41,8 @@ export function SceneSection({ scene, index }: { scene: PrepSceneDto; index: num
                                 {pace.minutes !== null && <span className={chip}>{timeText(pace.minutes)}</span>}
                             </>
                         )}
+                        {route && (route.mode !== "keep" || route.out) && <RouteModeBadge mode={route.mode} className="px-2 py-0.5 text-[11px]" />}
+                        {route && !route.out && route.minutes !== null && route.minutes !== (pace?.minutes ?? null) && <span className={chip}>{timeText(route.minutes)} neste caminho</span>}
                         {scene.played && <span className={cn(chip, "border-emerald-400/35 text-emerald-100")}>Já jogada</span>}
                     </p>
                     {scene.summary && <p className="whitespace-pre-line break-words text-sm text-white/70">{scene.summary}</p>}

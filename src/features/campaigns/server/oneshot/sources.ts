@@ -86,7 +86,7 @@ export async function loadOneShot(master: Master) {
                 const has = written.has(node.id)
                 const ready = has && !past ? await loadReady(master, node.id) : null
                 if (ready?.run) readyOf.set(node.id, ready.run)
-                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items ?? [], ready: ready?.run ? { state: ready.run.state } : null, resume: ready && run && run.state !== "done" ? await resumeOf(master, node.id, ready, run.level) : [] }
+                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items.filter((item) => !item.out) ?? [], ready: ready?.run ? { state: ready.run.state } : null, resume: ready && run && run.state !== "done" ? await resumeOf(master, node.id, ready, run.level) : [] }
             }),
         ),
     }

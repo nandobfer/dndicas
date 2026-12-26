@@ -56,6 +56,7 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
 - **Liga sozinho** na one-shot com duração definida, em tempo de jogo: vale a duração do plano e, sem ela, a prevista da campanha. A escolha é
   copiada para a partida. Nos outros casos, a faixa oferece **Acompanhar o ritmo**. A linha do tempo é gravada de qualquer forma, para dar
   para ligar no meio.
+- Com um [caminho de duração](campaign-routes.md) escolhido (DND-175), valem a duração, os minutos e as cenas dele.
 - **Hora de término** não muda com a pausa: sobra menos tempo. Em **tempo de jogo**, a pausa segura o que resta e empurra o término. Pausar o
   ritmo não pausa gravação, combate nem vídeo do mapa.
 - **Término previsto**: agora, mais o que falta das cenas obrigatórias, mais o epílogo. Cena concluída, adiada ou pulada não conta, e a que for
@@ -81,7 +82,7 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
 - `campaign_play_notes`: fatos e anotações. O `_id` vem de quem escreveu, para repetir o pedido não duplicar. **Nada vai ao diário** direto: a
   revisão da partida decide isso.
 - **Versão usada**: começar grava uma cópia do roteiro com o motivo `play` em `campaign_session_versions`. A limpeza automática não a
-  apaga, e o escudo lê sempre essa cópia. O resumo da sessão no plano, que a Retomada mostra, fica guardado em `versions` da partida, com
+  apaga, e o escudo lê sempre essa cópia, com o [caminho de duração](campaign-routes.md) em uso (`route`). O resumo da sessão no plano, que a Retomada mostra, fica guardado em `versions` da partida, com
   ou sem roteiro. A partida guarda também a versão do plano inteiro (`versions[].plan`), que a
   [comparação com a história](campaign-divergences.md) lê. Se o roteiro ou o resumo mudar, aparece **Usar o roteiro atual**: guarda outra cópia, mantém as marcas e registra o
   horário das duas.

@@ -14,7 +14,7 @@ import { clockOffset, usePlay, usePlays, type PlayQueueControl } from "./useCamp
 export function usePlayPacing(dto: PlayDto | null, state: PlayState, offset: number): PaceReading | null {
     const [clock, tick] = useState(() => Date.now())
     const script = dto?.script
-    const scenes = useMemo(() => (script ? paceScenes(script.scenes, script.blocks) : []), [script])
+    const scenes = useMemo(() => (script ? paceScenes(script.scenes, script.blocks, script.route?.scenes) : []), [script])
     const endedAt = dto?.play.endedAt ?? null
     const { pace, scenes: marks } = state
     const reading = useMemo(() => (pace ? readPacing({ pace, marks, scenes, endedAt }, clock + offset) : null), [pace, marks, scenes, endedAt, clock, offset])

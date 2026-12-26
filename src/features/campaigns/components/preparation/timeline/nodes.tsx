@@ -11,6 +11,7 @@ import type { PlanLevel } from "../../../plan/view"
 import { ChapterBadge } from "../chapters/ChapterRuns"
 import { PickMark } from "../chapters/ChapterPicking"
 import { CompareMarks } from "./compare/CompareMarks"
+import { RouteMark } from "./RouteMarks"
 import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
 import { Cast, countsText, IssueMark, NowBadge, PLAN_ICONS, STAGE_BORDERS, StageBadge, useGrow } from "./timeline-ui"
 
@@ -70,6 +71,7 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
             {current && <NowBadge />}
             {stage === "lived" && !ghost && <StageBadge stage={stage} />}
             <CompareMarks id={id} folded={closed && !leaf} />
+            <RouteMark id={id} />
             {level !== "far" && <ChapterBadge node={node} className="normal-case tracking-normal" />}
             <IssueMark count={issues.get(id)?.length ?? 0} />
         </>

@@ -7,6 +7,7 @@ import { planTree } from "../../plan/tree"
 import type { PlanContent, PlanNode } from "../../plan/types"
 import { PREP_LIMITS as L, type PrepVersionKind } from "../../session-prep/constants"
 import type { PrepBlock } from "../../session-prep/types"
+import type { Route } from "../../session-routes/types"
 import { holdPlan } from "../cast/distribution/hold"
 import { requestDistribution } from "../cast/distribution/request"
 import { ownerTransaction } from "../journal/entries"
@@ -47,14 +48,15 @@ export async function ensurePrep(campaignId: string, ownerId: string, sessionId:
 interface Script {
     scenes: readonly PlanNode[]
     blocks: readonly PrepBlock[]
+    route?: Route
 }
 /** Guarda o roteiro de agora. Vazio, não há o que guardar. */
-export async function snapshotPrep(campaignId: string, sessionId: string, kind: PrepVersionKind, { scenes, blocks }: Script, session: ClientSession, name = ""): Promise<number | null> {
+export async function snapshotPrep(campaignId: string, sessionId: string, kind: PrepVersionKind, { scenes, blocks, route }: Script, session: ClientSession, name = ""): Promise<number | null> {
     if (!scenes.length && !blocks.some((block) => !block.removed)) return null
     const prep = await sessionPreps().findOneAndUpdate({ _id: sessionId, campaignId }, { $inc: { lastVersion: 1 }, $set: { savedAt: Date.now() } }, { session, returnDocument: "after", projection: { lastVersion: 1 } })
     if (!prep) throw sessionMissing()
     const version = prep.lastVersion
-    await sessionVersions().insertOne({ _id: randomUUID(), campaignId, sessionId, version, kind, name, scenes: scenes.map(({ id, title, summary, involved, sceneId, imageId }) => ({ id, title, summary, involved, sceneId, imageId })), blocks: [...blocks], createdAt: Date.now() }, { session })
+    await sessionVersions().insertOne({ _id: randomUUID(), campaignId, sessionId, version, kind, name, scenes: scenes.map(({ id, title, summary, involved, sceneId, imageId }) => ({ id, title, summary, involved, sceneId, imageId })), blocks: [...blocks], ...(route ? { route } : {}), createdAt: Date.now() }, { session })
     if (kind === "auto" || kind === "restore") {
         // A versão usada numa partida é o que o mestre leu naquela noite, e a de antes dos ajustes (DND-134) é a volta deles: nunca saem sozinhas.
         const old = await sessionVersions().find({ campaignId, sessionId, kind: { $in: ["auto", "restore"] } }, { session, projection: { _id: 1 } }).sort({ version: -1 }).skip(L.autoVersions).toArray()

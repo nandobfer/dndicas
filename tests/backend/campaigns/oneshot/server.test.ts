@@ -11,6 +11,7 @@ import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { readyMarks, readyRuns } from "@/features/campaigns/models/ready"
 import { scenePreps } from "@/features/campaigns/models/scene-prep"
 import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session-prep"
+import { sessionRoutes } from "@/features/campaigns/models/session-routes"
 import { structureItems, structures, structureStages } from "@/features/campaigns/models/structure"
 import type { OneShotDto, OneShotEstimateDto } from "@/features/campaigns/oneshot/dto"
 import { holdCastWorker } from "@/features/campaigns/server/cast/wake"
@@ -152,7 +153,7 @@ beforeEach(async () => {
     resetCast()
     Object.assign(price, { paid: 0.1, step: 0.01 })
     for (const hold of [holdOneShotWorker, holdStructureWorker, holdChapterWorker, holdPrepWorker, holdReadyWorker, holdCastWorker, holdPlaceWorker]) hold(true)
-    await Promise.all([oneShotRuns(), structures(), structureItems(), structureStages(), chapterPreps(), chapterParts(), sessionPreps(), sessionBlocks(), readyRuns(), readyMarks(), castMembers(), scenePreps(), materials(), versions()].map((collection) => (collection as { deleteMany: (filter: object) => Promise<unknown> }).deleteMany({})))
+    await Promise.all([oneShotRuns(), structures(), structureItems(), structureStages(), chapterPreps(), chapterParts(), sessionPreps(), sessionBlocks(), readyRuns(), readyMarks(), castMembers(), scenePreps(), sessionRoutes(), materials(), versions()].map((collection) => (collection as { deleteMany: (filter: object) => Promise<unknown> }).deleteMany({})))
     await Promise.all([CampaignPlans.deleteMany({}), AiConsumption.deleteMany({}), JournalEntries.deleteMany({})])
     await CampaignModel.updateOne({ _id: world.id }, { $set: { format: "one_shot", defaults: { ...EMPTY_DEFAULTS, sessions: 1, minutes: 240, players: 4 } } })
     vi.clearAllMocks()
@@ -218,6 +219,22 @@ describe("critério 1: da ideia ou do PDF até a mesa", () => {
         expect(runs.map((row) => row._id).sort()).toEqual([P("Noite 1"), P("Noite 2")].sort())
         const written = Math.max(...(await sessionPreps().find({}).toArray()).map((row) => row.updatedAt))
         expect(Math.min(...runs.map((row) => row.startedAt))).toBeGreaterThanOrEqual(written)
+    })
+})
+
+describe("caminhos de duração (DND-175)", () => {
+    it("o que só aparece fora do caminho em uso não é pendência da central", async () => {
+        await seedPlan()
+        await start({ story: null })
+        await settle()
+        const { id, pending } = (await checkScripts()).sessions[0]!
+        expect(pending.map((row) => row.kind)).toContain("place")
+        const { scenes } = (await read(ready(id))) as ReadyDto
+        const skip = scenes.map((scene) => ({ id: scene.id, mode: "skip" as const, minutes: null, how: "", transition: "", locked: false, print: "" }))
+        const none = { target: null, scenes: [], clues: [], extras: [] }
+        await sessionRoutes().insertOne({ _id: id, campaignId: world.id, revision: 1, routes: { essential: none, extended: none }, added: [], applied: { key: "essential", plan: { ...none, scenes: skip } }, updatedAt: Date.now() })
+        expect(((await read(ready(id))) as ReadyDto).items.filter((item) => item.kind === "place").every((item) => item.out)).toBe(true)
+        expect((await load()).sessions[0]!.pending.map((row) => row.kind)).not.toContain("place")
     })
 })
 

@@ -51,7 +51,7 @@ const run = (over: Partial<PrepRunDto> = {}): PrepRunDto => ({
     ...over,
 })
 const timing = { required: 120, optional: 30, target: 180, missing: 0, fit: "ok" as const }
-const session = (name: string, over: Partial<PrepSessionDto> = {}): PrepSessionDto => ({ id: P(name), title: name, summary: "", chapter: { id: P("Cripta"), title: "Cripta" }, lived: false, scenes: 0, blocks: 0, timing: { ...timing, required: 0, optional: 0 }, scopes: null, lost: [], run: null, ...over })
+const session = (name: string, over: Partial<PrepSessionDto> = {}): PrepSessionDto => ({ id: P(name), title: name, summary: "", chapter: { id: P("Cripta"), title: "Cripta" }, lived: false, scenes: 0, blocks: 0, timing: { ...timing, required: 0, optional: 0 }, route: null, scopes: null, lost: [], run: null, ...over })
 
 let list: SessionPrepsDto
 let detail: SessionPrepDto
@@ -91,6 +91,7 @@ beforeEach(() => {
             block("vela", "Portão", 1, { ...emptyBlock("npc", "Irmã Vela"), objective: "Proteger o selo." }),
         ],
         timing,
+        route: null,
         place: null,
         entries: [],
         catalog: {},

@@ -42,7 +42,7 @@ export interface Mark {
     stamp: string
     auto: boolean
 }
-type Base = Omit<ReadyItemDto, "canCheck" | "canPrepare" | "detail"> & {
+type Base = Omit<ReadyItemDto, "canCheck" | "canPrepare" | "detail" | "out"> & {
     detail?: string
     /** Foi escrito pela IA ou vai aos jogadores: "Pronto" só com o aceite. */
     accept?: string
@@ -146,7 +146,7 @@ function scriptBase({ prep, hash }: ReadySources): Base {
 }
 
 /** O estado final, já com o que o mestre conferiu. */
-export function settle({ accept, approve, prepare, detail = "", ...item }: Base, mark: Mark | undefined, canEdit: boolean): ReadyItemDto {
+export function settle({ accept, approve, prepare, detail = "", ...item }: Base, mark: Mark | undefined, canEdit: boolean): Omit<ReadyItemDto, "out"> {
     const done = { ...item, detail, canPrepare: canEdit && !!prepare }
     if (item.state === "review") return { ...done, canCheck: canEdit && !!approve }
     if (item.state !== "ready") return { ...done, canCheck: false }
@@ -157,6 +157,7 @@ export function settle({ accept, approve, prepare, detail = "", ...item }: Base,
 
 export function readyItems(sources: ReadySources, marks: ReadonlyMap<string, Mark>): ReadyItemDto[] {
     const { prep, cast, places } = sources
+    const skipped = new Set(prep.route?.scenes.flatMap((scene) => (scene.out ? [scene.id] : [])))
     const played = new Set(prep.scenes.filter((scene) => scene.played).map((scene) => scene.id))
     const passage = new Set(prep.blocks.flatMap(({ content, sceneId }) => (sceneId && content.kind === "pace" && content.type === "transition" ? [sceneId] : [])))
     const bases = [
@@ -167,15 +168,18 @@ export function readyItems(sources: ReadySources, marks: ReadonlyMap<string, Mar
         ...prep.blocks.flatMap((block) => (block.content.kind === "encounter" ? [encounterBase(block, block.content, sources)] : block.content.kind === "reward" ? documentBases(block, block.content, sources) : [])),
     ]
     // O que só aparece em cenas já jogadas não precisa mais ficar pronto.
-    return bases.filter((item) => !item.sceneIds.length || item.sceneIds.some((id) => !played.has(id))).map((item) => settle(item, marks.get(item.key), prep.canEdit))
+    return bases.filter((item) => !item.sceneIds.length || item.sceneIds.some((id) => !played.has(id))).map((item) => ({ ...settle(item, marks.get(item.key), prep.canEdit), out: item.sceneIds.length > 0 && item.sceneIds.every((id) => skipped.has(id) || played.has(id)) }))
 }
 
 /** Prontos que ainda não têm marca: a primeira leitura guarda de que roteiro eles saíram. */
 export const unmarked = (items: readonly ReadyItemDto[], marks: ReadonlyMap<string, Mark>) => items.filter((item) => item.state === "ready" && !marks.has(item.key))
 
-export const countStates = (items: readonly ReadyItemDto[]) => READY_STATES.map((state) => ({ state, count: items.filter((item) => item.state === state).length })).filter((row) => row.count > 0)
-export const pendingOf = (items: readonly ReadyItemDto[]) => items.filter((item) => item.state !== "ready")
+export const countStates = (items: readonly ReadyItemDto[]) => READY_STATES.map((state) => ({ state, count: items.filter((item) => !item.out && item.state === state).length })).filter((row) => row.count > 0)
+export const pendingOf = (items: readonly ReadyItemDto[]) => items.filter((item) => !item.out && item.state !== "ready")
 export const inScenes = (item: Pick<ReadyItemDto, "sceneIds">, scenes: readonly string[] | null) => !scenes || !item.sceneIds.length || item.sceneIds.some((id) => scenes.includes(id))
+
+/** O que está fora do caminho em uso só é preparado quando o mestre pede por ele ou pela cena dele. */
+export const asked = (item: Pick<ReadyItemDto, "key" | "sceneIds" | "out">, { scenes, only }: { scenes: readonly string[] | null; only?: readonly string[] }) => inScenes(item, scenes) && (!only || only.includes(item.key)) && (!item.out || !!only || !!scenes)
 
 const LEVEL_KINDS: Record<ReadyLevel, ReadonlySet<ReadyItemDto["kind"]>> = {
     narrative: new Set(["script", "cast", "document"]),
@@ -183,7 +187,7 @@ const LEVEL_KINDS: Record<ReadyLevel, ReadonlySet<ReadyItemDto["kind"]>> = {
     full: new Set(["script", "cast", "document", "place"]),
 }
 /** O que uma rodada vai pedir. O que está pronto, em revisão ou à espera de uma escolha não entra: nada aprovado é refeito. */
-export function wanted(items: readonly ReadyItemDto[], { level, scenes, only }: { level: ReadyLevel; scenes: readonly string[] | null; only?: readonly string[] }): ReadyItemDto[] {
-    return items.filter((item) => item.canPrepare && LEVEL_KINDS[level].has(item.kind) && inScenes(item, scenes) && (!only || only.includes(item.key)))
+export function wanted(items: readonly ReadyItemDto[], scope: { level: ReadyLevel; scenes: readonly string[] | null; only?: readonly string[] }): ReadyItemDto[] {
+    return items.filter((item) => item.canPrepare && LEVEL_KINDS[scope.level].has(item.kind) && asked(item, scope))
 }
 export const isAttention = (state: ReadyState) => state !== "ready" && state !== "running"

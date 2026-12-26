@@ -14,6 +14,8 @@ import { SceneActions } from "./SceneActions"
 import { SceneImprovisations } from "./SceneImprovisations"
 import { PlayScene, useSceneOnTable } from "./SceneOnTable"
 import { ShieldBlock } from "./ShieldBlock"
+import { RouteModeBadge } from "../preparation/routes/routes-ui"
+import { SceneRouteNote, useOut, useRouteScene } from "./ShieldRoute"
 import { useShield } from "./shield-context"
 
 const TONES: Record<SceneMark, string> = { done: "#34D399", postponed: "#FBBF24", skipped: "#9CA3AF" }
@@ -27,10 +29,12 @@ function SceneChips({ id }: { id: string }) {
     const time = row && rowText(row)
     const mark = state.scenes[id]?.mark
     const before = script.before[id]
+    const route = useRouteScene(id)
     return (
         <>
             {state.current.sceneId === id && <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground">Em jogo</span>}
             {mark && <RarityChip color={TONES[mark]}>{SCENE_MARK_LABELS[mark]}</RarityChip>}
+            {route && route.mode !== "keep" && <RouteModeBadge mode={route.mode} className="px-2 py-0.5 text-[11px]" />}
             {!mark && before && (
                 <span className="text-[11px] text-white/50">
                     {SCENE_MARK_LABELS[before.mark]} antes, em {shortDate(new Date(before.at).toISOString())}
@@ -51,6 +55,7 @@ export function ShieldScenes() {
 function SceneList() {
     const { script, state, play, set, openScript } = useShield()
     const { end } = sessionEnds(script.blocks)
+    const out = useOut()
     const sessionId = script.session.id
     if (sessionId === null) return <p className="rounded-xl border border-dashed border-white/15 p-4 text-sm text-white/70">Esta sessão não estava no plano, então não há roteiro para mostrar.</p>
     if (!script.scenes.length && !end.length)
@@ -62,32 +67,42 @@ function SceneList() {
                 </Button>
             </div>
         )
-    const next = nextScene(state, script.scenes.map((scene) => scene.id))
+    const next = nextScene(state, script.scenes.map((scene) => scene.id), out)
+    const rows = script.scenes.map((scene, index) => ({ scene, index }))
+    const row = ({ scene, index }: (typeof rows)[number]) => (
+        <li key={scene.id}>
+            <button
+                type="button"
+                onClick={() => set({ sceneId: scene.id })}
+                className={cn("flex min-h-11 w-full items-start gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-primary/60 motion-reduce:transition-none", state.current.sceneId === scene.id && "border-primary/60")}
+            >
+                <span className="mt-0.5 w-5 shrink-0 text-right text-xs tabular-nums text-white/50">{index + 1}</span>
+                <span className="min-w-0 flex-1 space-y-1">
+                    <span className="block break-words font-medium text-white">{scene.title}</span>
+                    <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
+                        <SceneChips id={scene.id} />
+                        {scene.id === next && state.current.revision > 0 && <span className="text-[11px] text-white/50">Próxima</span>}
+                    </span>
+                </span>
+                <ChevronRight className="mt-0.5 size-4 shrink-0 text-white/40" aria-hidden />
+            </button>
+        </li>
+    )
     return (
         <div className="space-y-3">
             <p className="text-xs text-white/60">Abra as cenas em qualquer ordem. Consultar não muda a partida nem a mesa; pôr em jogo leva o mapa junto.</p>
             {play?.play.status === "open" && <SceneImprovisations scene={null} />}
             <ol aria-label="Cenas do roteiro" className="space-y-1.5">
-                {script.scenes.map((scene, index) => (
-                    <li key={scene.id}>
-                        <button
-                            type="button"
-                            onClick={() => set({ sceneId: scene.id })}
-                            className={cn("flex min-h-11 w-full items-start gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-primary/60 motion-reduce:transition-none", state.current.sceneId === scene.id && "border-primary/60")}
-                        >
-                            <span className="mt-0.5 w-5 shrink-0 text-right text-xs tabular-nums text-white/50">{index + 1}</span>
-                            <span className="min-w-0 flex-1 space-y-1">
-                                <span className="block break-words font-medium text-white">{scene.title}</span>
-                                <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
-                                    <SceneChips id={scene.id} />
-                                    {scene.id === next && state.current.revision > 0 && <span className="text-[11px] text-white/50">Próxima</span>}
-                                </span>
-                            </span>
-                            <ChevronRight className="mt-0.5 size-4 shrink-0 text-white/40" aria-hidden />
-                        </button>
-                    </li>
-                ))}
+                {rows.filter(({ scene }) => !out.has(scene.id)).map(row)}
             </ol>
+            {out.size > 0 && (
+                <details>
+                    <summary className="min-h-9 cursor-pointer rounded-md text-sm text-white/70 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-ring">Fora deste caminho ({out.size})</summary>
+                    <ol aria-label="Cenas fora deste caminho" className="space-y-1.5 pt-2">
+                        {rows.filter(({ scene }) => out.has(scene.id)).map(row)}
+                    </ol>
+                </details>
+            )}
             {end.length > 0 && (
                 <details className="group/end">
                     <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
@@ -143,6 +158,7 @@ function SceneReading({ at }: { at: number }) {
                     </div>
                 )}
             </header>
+            <SceneRouteNote id={scene.id} />
             {running && (
                 <div role="group" aria-label="Andamento da cena" className="flex flex-wrap gap-1.5 pointer-coarse:[&>button]:min-h-11">
                     {!playing && <PlayScene table={table} label={now?.mark ? "Retomar cena" : "Pôr em jogo"} />}

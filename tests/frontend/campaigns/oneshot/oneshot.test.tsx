@@ -67,7 +67,7 @@ beforeEach(() => {
         records: [],
         sources: { titles: {}, labels: {} },
     }
-    ready = { campaignId: "c1", sessionId: S1, title: "A chegada", canEdit: true, lived: false, scenes: [], items: [], run: null }
+    ready = { campaignId: "c1", sessionId: S1, title: "A chegada", canEdit: true, lived: false, scenes: [], items: [], route: null, run: null }
     http.get.mockImplementation(async (url: string) => {
         if (url === path) return ok(dto)
         if (url === "/campaigns/c1/structure") return ok(structure)
@@ -289,7 +289,7 @@ describe("sessões por partes", () => {
         expect(await screen.findByText(`Roteiro de ${S1} sem capítulo`)).toBeTruthy()
     })
     it("lugares e encontros mostram só o que é de cada um", async () => {
-        const row = (key: string, kind: ReadyItemDto["kind"], name: string): ReadyItemDto => ({ key, kind, name, sceneIds: [], state: "missing", detail: "", stamp: "v", canCheck: false, canPrepare: false, target: null, draft: null })
+        const row = (key: string, kind: ReadyItemDto["kind"], name: string): ReadyItemDto => ({ key, kind, name, sceneIds: [], state: "missing", detail: "", stamp: "v", canCheck: false, canPrepare: false, target: null, draft: null, out: false })
         ready = { ...ready, items: [row("script", "script", "Roteiro"), row("place:1", "place", "Portão")] }
         const view = renderWithQueryClient(<Sessions start="area=sessoes&parte=lugares" />)
         expect(await screen.findByText("Lugares: A chegada")).toBeTruthy()

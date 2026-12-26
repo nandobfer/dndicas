@@ -12,6 +12,7 @@ import { dropMark, planDrop, type PlanDrop } from "../../../plan/layout"
 import { describeItem, kindsAt, neighborOf, visibleLines, type PlanDirection } from "../../../plan/view"
 import { CameraControls } from "./CameraControls"
 import { compareText } from "./compare/CompareMarks"
+import { routeText, useRouteMarks } from "./RouteMarks"
 import { TIMELINE_EDGES } from "./edges"
 import { anchorsOf, HANDLE, LEVEL_SCALE, MapFocusContext, TIMELINE_NODES, type MapFocus } from "./nodes"
 import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
@@ -151,10 +152,11 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
     const focus = useMemo<MapFocus>(() => ({ level, selected, active, dragging, target, grip }), [level, selected, active, dragging, target, grip])
     const mark = drag?.drop ? dropMark(plan, layout, drag.id, drag.drop) : null
 
+    const marks = useRouteMarks()
     const step = (id: string) => {
         setActive(id)
         camera.reveal(id)
-        say(`${describeItem(tree.byId.get(id)!, tree, stages.get(id)!, { current: content.currentNodeId === id, issues: issues.get(id)?.length })}${compareText(model.compare, [id])}`)
+        say(`${describeItem(tree.byId.get(id)!, tree, stages.get(id)!, { current: content.currentNodeId === id, issues: issues.get(id)?.length })}${compareText(model.compare, [id])}${routeText(marks, [id])}`)
     }
     const visible = (id: string | null) => (id && shown.some((node) => node.id === id) ? id : null)
     const cursor = visible(active) ?? visible(selected)

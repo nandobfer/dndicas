@@ -36,12 +36,12 @@ nem outra instância: a chave do SDK é uma só por processo.
 
 ## Limites
 
-- **1.490 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
+- **1.556 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
   `telemetry_series_limited_total`. Até a DND-147 eram 500, o padrão do SDK.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
 - Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Declare só os resultados que a medição pode dar. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 531 séries, com as do próprio SDK; Preparação, 959. A DND-165 passou 16 da Preparação para Campanhas, a DND-167, 12, e a DND-172, 5.
+- Cotas: Campanhas, 531 séries, com as do próprio SDK; Preparação, 1.051. A DND-165 passou 16 da Preparação para Campanhas, a DND-167, 12, e a DND-172, 5.
   A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
   A DND-173 tirou de `campaigns.table.command` e `campaigns.table.render` os resultados que nunca saem, e o espaço foi para as séries do final da
   história, com 16 devolvidas à Preparação. Junto com a DND-172 faltaram 3, e o limite subiu de 1.329 para 1.332.
@@ -50,6 +50,7 @@ nem outra instância: a chave do SDK é uma só por processo.
   A DND-170 pediu 50 na Preparação (personagens criados com IA), e o limite subiu para 1.467, com as amostras ainda em folga.
   A DND-169 (encaixe da one-shot no tempo) acrescentou 10 séries na Preparação, e o limite subiu para 1.477.
   A DND-176 (improvisar no tempo) pediu 13 em Campanhas, e o limite subiu para 1.490.
+  A DND-175 (caminhos de duração) pediu 66 na Preparação, e o limite subiu para 1.556, com 4.330 das 4.500 amostras no teste.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 

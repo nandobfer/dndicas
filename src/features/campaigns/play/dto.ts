@@ -1,5 +1,6 @@
 import type { SessionPrepDto } from "../session-prep/dto"
 import type { Summary } from "../recordings/types"
+import type { PlayRouteDto } from "../session-routes/dto"
 import type { AnalysisStatus } from "../analysis/constants"
 import type { PlayClosing } from "./closing"
 import type { SceneMark } from "./constants"
@@ -40,6 +41,8 @@ export interface PlaysDto {
 export type PlayScriptDto = Pick<SessionPrepDto, "blocks" | "entries" | "catalog" | "images" | "catalogImages"> & {
     session: { id: string | null; title: string; summary: string; chapter: string }
     scenes: (Omit<SessionPrepDto["scenes"][number], "played"> & { /** Ligados agora, se ainda existem. */ sceneId: string | null; imageId: string | null; /** `lost`: havia uma cena da mesa ligada, e ela foi excluída. */ link: "linked" | "none" | "lost" })[]
+    /** O caminho de duração, só para leitura; `null`: o roteiro como ele é. */
+    route: PlayRouteDto | null
     /** O que foi feito de cada cena nas partidas anteriores desta sessão. */
     before: Record<string, { mark: SceneMark; at: number }>
     /** A partida encerrada mais recente da campanha, para retomar. */

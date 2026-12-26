@@ -46,6 +46,7 @@
       {"value": "ready.run", "label": "Preparar tudo para jogar", "feature": "Preparação"},
       {"value": "oneshot.prepare", "label": "Preparar one-shot", "feature": "Preparação"},
       {"value": "encounter.run", "label": "Preparar saídas de um encontro", "feature": "Preparação"},
+      {"value": "route.run", "label": "Propor um caminho de duração", "feature": "Preparação"},
       {"value": "material.open", "label": "Abrir um material", "feature": "Preparação"},
       {"value": "structure.approve", "label": "Aprovar itens da estrutura", "feature": "Preparação"},
       {"value": "chapter.apply", "label": "Aplicar o capítulo ao plano", "feature": "Preparação"},
@@ -62,7 +63,8 @@
       {"value": "adventure.save", "label": "Guardar uma aventura", "feature": "Preparação"},
       {"value": "adventure.start", "label": "Começar por uma aventura", "feature": "Preparação"},
       {"value": "improvise.incorporate", "label": "Incorporar um improviso", "feature": "Preparação"},
-      {"value": "presentation.publish", "label": "Publicar a apresentação da aventura", "feature": "Preparação"}
+      {"value": "presentation.publish", "label": "Publicar a apresentação da aventura", "feature": "Preparação"},
+      {"value": "route.choose", "label": "Escolher o caminho de uma sessão", "feature": "Preparação"}
     ]
   },
   "complementaryGroups": [
@@ -126,6 +128,7 @@
     {"value": "preparation.atlas.open", "label": "Abrir a preparação: atlas", "feature": "Preparação"},
     {"value": "preparation.calendar.open", "label": "Abrir a preparação: calendário", "feature": "Preparação"},
     {"value": "preparation.scene.return", "label": "Voltar à cena que estava aberta", "feature": "Preparação"},
+    {"value": "preparation.route.compare", "label": "Comparar os caminhos de uma sessão", "feature": "Preparação"},
     {"value": "preparation.timeline.interact_small", "label": "Interação mais lenta: linha do tempo, até 50 elementos", "feature": "Preparação"},
     {"value": "preparation.timeline.interact_medium", "label": "Interação mais lenta: linha do tempo, de 51 a 200 elementos", "feature": "Preparação"},
     {"value": "preparation.timeline.interact_large", "label": "Interação mais lenta: linha do tempo, mais de 200 elementos", "feature": "Preparação"},
@@ -166,6 +169,7 @@
     "ready.run": ["DND-138"],
     "oneshot.prepare": ["DND-174"],
     "encounter.run": ["DND-177"],
+    "route.run": ["DND-175"],
     "material.open": ["DND-127"],
     "structure.approve": ["DND-128"],
     "chapter.apply": ["DND-129"],
@@ -183,11 +187,13 @@
     "adventure.start": ["DND-146"],
     "improvise.incorporate": ["DND-144"],
     "presentation.publish": ["DND-171"],
+    "route.choose": ["DND-175"],
     "preparation.timeline.open": ["DND-126"],
     "preparation.network.open": ["DND-139"],
     "preparation.atlas.open": ["DND-140"],
     "preparation.calendar.open": ["DND-141"],
     "preparation.scene.return": ["DND-124", "DND-131"],
+    "preparation.route.compare": ["DND-175"],
     "preparation.timeline.interact_small": ["DND-126"],
     "preparation.timeline.interact_medium": ["DND-126"],
     "preparation.timeline.interact_large": ["DND-126"],
@@ -219,6 +225,7 @@
     "history": ["DND-145"],
     "conclusion": ["DND-173"],
     "encounters": ["DND-177"],
+    "routes": ["DND-175"],
     "adventure": ["DND-146"],
     "presentation": ["DND-171"]
   },
@@ -234,6 +241,8 @@
     "dndicas_preparation_items_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_suggestions_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_duration_fit_total": {"read": "prometheus", "by": "area"},
+    "dndicas_preparation_route_choices_total": {"read": "prometheus", "deliveries": ["DND-175"]},
+    "dndicas_preparation_route_issues_total": {"read": "prometheus", "deliveries": ["DND-175"]},
     "dndicas_preparation_ai_cost_usd_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_ai_tokens_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_ai_unknown_cost_total": {"read": "prometheus", "by": "area"},
@@ -287,6 +296,7 @@
     "DND-171": {"issue": 541, "epic": "DND-166"},
     "DND-173": {"issue": 543, "epic": "DND-166"},
     "DND-174": {"issue": 544, "epic": "DND-166"},
+    "DND-175": {"issue": 545, "epic": "DND-166"},
     "DND-177": {"issue": 547, "epic": "DND-166"}
   }
 }

@@ -2,7 +2,7 @@ import type { ImageFailure, PrepareImages } from "../../cast/constants"
 import { castMembers, type CastMemberDoc } from "../../models/cast"
 import type { ReadyStep } from "../../models/ready"
 import { SCRIPT_KEY, type ReadyLevel } from "../../ready/constants"
-import { inScenes, wanted } from "../../ready/rules"
+import { asked, wanted } from "../../ready/rules"
 import type { SessionPrepDto } from "../../session-prep/dto"
 import type { PrepStartInput } from "../../session-prep/schema"
 import { planOf } from "../cast/commands"
@@ -36,7 +36,7 @@ export async function selectSteps({ campaignId }: Master, sessionId: string, { i
     const docs = await castMembers().find({ campaignId, sessionId, listed: true, busy: false }).toArray()
     const cast = docs.flatMap((doc) => {
         const item = items.find((row) => row.key === `cast:${doc._id}`)
-        if (!item || !inScenes(item, scope.scenes) || (scope.only && !scope.only.includes(item.key)) || !byId.has(item.key)) return []
+        if (!item || !asked(item, scope) || !byId.has(item.key)) return []
         return planOf(doc, images) ? [{ ...step(item), ...(uncertain(doc) && !scope.only ? { state: "skipped" as const, note: "A imagem pode ter sido cobrada. Tente de novo neste participante se quiser gerar outra." } : {}) }] : []
     })
     const of = (kind: string) => found.filter((item) => item.kind === kind).map(step)
@@ -50,7 +50,7 @@ export async function selectSteps({ campaignId }: Master, sessionId: string, { i
     // À espera do mestre ou em geração: nada a pedir agora, só continuar acompanhando.
     const waiting = items.flatMap((item): ReadyStep[] => {
         const open = item.kind === "place" && !item.canPrepare && !["ready", "adjust"].includes(item.state)
-        const draft = open && scope.level === "full" && inScenes(item, scope.scenes) && (!scope.only || scope.only.includes(item.key)) && held(item)
+        const draft = open && scope.level === "full" && asked(item, scope) && held(item)
         return draft ? [{ ...step(item), state: "waiting", ...draft }] : []
     })
     return { script: found.some((item) => item.key === SCRIPT_KEY) ? step({ key: SCRIPT_KEY, name: "Roteiro da sessão" }) : null, cast, places, waiting, documents: of("document"), images }

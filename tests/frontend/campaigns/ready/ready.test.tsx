@@ -23,7 +23,7 @@ const refused = (status: number, error: string, code: string) => Object.assign(n
 const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
 const path = "/campaigns/c1/ready/s1"
-const item = (key: string, kind: ReadyItemDto["kind"], name: string, state: ReadyItemDto["state"], over: Partial<ReadyItemDto> = {}): ReadyItemDto => ({ key, kind, name, sceneIds: [], state, detail: "", stamp: `v-${key}`, canCheck: false, canPrepare: false, target: null, draft: null, ...over })
+const item = (key: string, kind: ReadyItemDto["kind"], name: string, state: ReadyItemDto["state"], over: Partial<ReadyItemDto> = {}): ReadyItemDto => ({ key, kind, name, sceneIds: [], state, detail: "", stamp: `v-${key}`, canCheck: false, canPrepare: false, target: null, draft: null, out: false, ...over })
 
 let dto: ReadyDto
 let estimate: ReadyEstimateDto
@@ -44,7 +44,8 @@ beforeEach(() => {
         title: "Descida",
         canEdit: true,
         lived: false,
-        scenes: [{ id: "c-1", title: "Portão", played: false }, { id: "c-2", title: "Altar", played: false }],
+        route: null,
+        scenes: [{ id: "c-1", title: "Portão", played: false, out: false }, { id: "c-2", title: "Altar", played: false, out: false }],
         items: [
             item("script", "script", "Roteiro", "ready"),
             item("cast:1", "cast", "Mira", "failed", { canPrepare: true, detail: "A imagem falhou.", target: "1" }),
@@ -160,6 +161,16 @@ describe("conferência da sessão", () => {
         http.get.mockRejectedValue(refused(404, "Não encontrada.", "NOT_FOUND"))
         renderWithQueryClient(<ReadyPage campaign={campaign} navigation={{ go, windowed: false } as unknown as PreparationNavigation} sessionId="s2" />)
         expect(await screen.findByText("Sessão não encontrada")).toBeTruthy()
+    })
+    it("o que é só de cenas fora do caminho fica à parte, sem contar como pendência (DND-175)", async () => {
+        dto.route = "essential"
+        dto.scenes[1]!.out = true
+        dto.items = [item("script", "script", "Roteiro", "ready"), item("place:2", "place", "Altar", "failed", { sceneIds: ["c-2"], target: "c-2", out: true })]
+        await show()
+        const outside = screen.getByTestId("ready-outside")
+        expect(outside.textContent).toContain("Fora do caminho Essencial (1)")
+        expect(within(outside).getByText("Altar")).toBeTruthy()
+        expect(screen.getAllByText("Altar")).toHaveLength(1)
     })
     it("tem endereço próprio na preparação", () => {
         const location = parsePreparation(new URLSearchParams("area=sessoes&roteiro=11111111-1111-4111-8111-111111111111"))

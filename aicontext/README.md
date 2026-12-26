@@ -15,6 +15,7 @@
 - [Final da história](modules/campaign-conclusion.md): continuar, concluir ou virar campanha, textos do final com sugestão da IA, publicação por destinatário e a Recordação no Diário (DND-173).
 - [Preparação de capítulos](modules/campaign-chapters.md): um capítulo aprofundado por vez ou em lote, revisão, sessões, impactos e aplicação só no próprio capítulo (DND-129).
 - [Preparação de sessões](modules/campaign-sessions.md): roteiro de cada sessão com começo, cenas e fim, preparo em lote, edição e reordenação, trechos refeitos ou travados, recursos da mesa e versões (DND-130).
+- [Caminhos de duração](modules/campaign-routes.md): Essencial, Planejado e Estendido da mesma sessão, comparação, pistas que mudam de lugar, proposta da IA e escolha antes de jogar. **Leia ao usar as cenas do roteiro em outra tela** (DND-175).
 - [Elenco da sessão](modules/campaign-cast.md): fichas, retratos e tokens de quem o roteiro cita, grupos com PV próprio, NPCs recorrentes, custo antes e retomada (DND-135).
 - [Personagens preparados com IA](modules/campaign-pregens-ai.md): fichas jogáveis do catálogo ligadas à aventura, guia separado por quem lê, revisão, refazer uma parte e aprovação. **Leia ao mexer na ficha ou na escolha de um preparado** (DND-170).
 - [Elenco nas cenas](modules/campaign-cast-distribution.md): cada participante no rascunho da cena certa, sem IA ou com posicionamento por IA autorizado, sem desfazer o que o mestre ajustou (DND-157).

@@ -79,11 +79,11 @@ function applied(state: PlayState, command: PlayCommand, at: number): PlayState 
     }
 }
 
-/** A próxima cena que ainda não foi marcada, depois da que está em jogo ou da última marcada; senão, a primeira que falta. */
-export function nextScene(state: PlayState, order: readonly string[]): string | null {
+/** A próxima cena que ainda não foi marcada, depois da que está em jogo ou da última marcada; senão, a primeira que falta. `out`: as que o caminho da noite deixou de fora (DND-175). */
+export function nextScene(state: PlayState, order: readonly string[], out?: ReadonlySet<string>): string | null {
     const last = state.current.sceneId ?? order.filter((id) => state.scenes[id]?.mark).sort((a, b) => state.scenes[a]!.at - state.scenes[b]!.at).at(-1)
     const at = last ? order.indexOf(last) : -1
-    return [...order.slice(at + 1), ...order.slice(0, at + 1)].find((id) => id !== state.current.sceneId && !state.scenes[id]?.mark) ?? null
+    return [...order.slice(at + 1), ...order.slice(0, at + 1)].find((id) => id !== state.current.sceneId && !out?.has(id) && !state.scenes[id]?.mark) ?? null
 }
 
 interface Script {

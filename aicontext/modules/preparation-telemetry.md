@@ -55,6 +55,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `history.run` | A reconstrução do histórico | — | DND-145 |
 | `story.propose` | As sugestões do [final da história](campaign-conclusion.md) | — | DND-173 |
 | `encounter.run` | As [saídas de um encontro](campaign-encounters.md#duração-e-saídas-dnd-177) | Uma chamada por pedido. Os outros sinais dela são de Campanhas | DND-177 |
+| `route.run` | Uma proposta de [caminho de duração](campaign-routes.md), ou as saídas para uma pista | Uma chamada por pedido, sem retomada | DND-175 |
 | `adventure.run` | A cópia de uma aventura ou campanha | — | DND-146 |
 | `ready.run` | **Preparar tudo para jogar** | Sem duração: passa por outras filas e pela espera do mestre. O resultado sai das etapas, porque a rodada termina mesmo com falha nelas | DND-138 |
 | `oneshot.prepare` | **Preparar one-shot** | Sem duração própria: o tempo até a mesa é `oneshot_ready_seconds`. Termina em parte quando a Conferência ainda mostra algo ausente, bloqueado, com falha ou a ajustar, ou quando um recurso falhou ou ficou de fora. **Continuar** é a mesma operação: cada resultado conta uma vez por ela, e cada tentativa que falha entra em `failures_total` | DND-174 |
@@ -79,6 +80,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `adventure.save`, `adventure.start` | Guardar uma aventura; começar por uma. Trazer trechos para outra campanha conta só em `adventure.run` | DND-146 |
 | `improvise.incorporate` | Incorporar um improviso ao plano | DND-144 |
 | `presentation.publish` | A apresentação chegou ao convite e ao lobby. Publicar sem mudança não conta. A pergunta sobre nomes ocultos conta como `conflict` | DND-171 |
+| `route.choose` | Escolher o caminho de uma sessão. Escolher o que já está em uso não conta | DND-175 |
 
 ## Séries do servidor
 
@@ -95,6 +97,8 @@ Prefixo `dndicas_preparation_`. Tempo em segundos, sem amostragem. O denominador
 | `items_total{area,kind}` | `created`, `reused`, `deduplicated` (repetição evitada), `preserved` (travado ou protegido), `new` (divergência inédita), `kept` (ficou ao desfazer ou retirar) |
 | `suggestions_total{area,decision}` | Sugestão da IA `accepted`, `adjusted` ou `discarded`. A que ficou parada não conta |
 | `duration_fit_total{area,fit}` | One-shot preparada, por como coube no tempo previsto: `fits`, `over`, `spare`, `incomplete`, `unknown`. Áreas `structure` e `chapters`. Uma vez por rodada concluída: refazer um item, editar ou mudar o tempo não conta (DND-169) |
+| `route_choices_total{path}` | Caminhos escolhidos: `essential`, `planned` ou `extended` (DND-175) |
+| `route_issues_total{kind}` | O que cada proposta da IA deixou em aberto, uma vez por tipo e proposta. O ajuste à mão não conta (DND-175) |
 | `materials_total{type,size}` | Materiais recebidos, por tipo e faixa (`1mb`, `10mb`, `50mb`, `200mb`) |
 | `material_extraction_total{type,result}` | Extração do conteúdo, por tipo |
 | `material_classification_total{type,result}` | Classificação pela IA, por tipo. A que falha não derruba a leitura |
@@ -137,8 +141,10 @@ duas, e mora em `CampaignScope`: a remontagem da página não a reinicia. O temp
 | `preparation.atlas.open` | → atlas à vista, com a imagem do mapa desenhada | — | DND-140 |
 | `preparation.calendar.open` | → calendário à vista | A outra aba dessa área | DND-141 |
 | `preparation.scene.return` | Pedido de voltar, vindo de outra área → a mesma cena à vista | Ir a outra cena | DND-124, DND-131 |
+| `preparation.route.compare` | Pedido de abrir os caminhos de uma sessão → comparação à vista | Trocar de caminho dentro dela; sair durante a espera | DND-175 |
 | `preparation.<área>.interact_<faixa>` | Clique, tecla ou roda → quadro seguinte. Só a mais lenta de cada minuto e área | Arrastar; gesto com a página oculta | a mesma da área |
 
+- **Escolhas por comparação** é `route.choose` sobre `preparation.route.compare`. A segunda é amostrada: corrija pela fração de amostragem.
 - Passados 60 s à vista, a abertura vira `error` com `timeout`. **Sair antes não é falha nem abandono**: não gera desfecho.
 - Faixas de elementos carregados: `small` até 50, `medium` até 200, `large` acima. O número exato fica no navegador.
 - A interação mede o pior caso: serve para comparar versões e faixas, não como média.

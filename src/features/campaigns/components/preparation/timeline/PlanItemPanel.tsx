@@ -28,6 +28,7 @@ import { usePreparationNavigation } from "../preparation-navigation"
 import { EntryField, MilestoneField, RequirementsField } from "./plan-fields"
 import { ItemDivergences } from "./compare/DivergenceList"
 import { useComparison } from "./compare/useTimelineComparison"
+import { RouteMark, RoutesSection } from "./RouteMarks"
 import { useTimeline, useTimelineActions, type TimelineDraft } from "./timeline-context"
 import { NowBadge, PLAN_ICONS, Section, StageBadge } from "./timeline-ui"
 
@@ -106,6 +107,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         {(frame ? frame.nowId === node.id : current) && <NowBadge />}
                         <StageBadge stage={stages.get(node.id)!} />
+                        <RouteMark id={node.id} />
                         <ChapterBadge node={node} />
                     </div>
                 </div>
@@ -158,6 +160,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                                 <OpenScript sessionId={script} />
                             </Section>
                         )}
+                        {script && <RoutesSection />}
                         <Section title="Intenção">
                             <GlassSelector size="sm" value={value.status} disabled={!editable} layoutId={id("status")} options={PLAN_STATUSES.map((status) => ({ value: status, label: PLAN_STATUS_LABELS[status] }))} onChange={(status) => onChange({ status: status as PlanStatus })} />
                         </Section>

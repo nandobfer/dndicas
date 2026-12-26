@@ -135,6 +135,7 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 - Os textos aceitam imagem, galeria, cartões e ficha do diário (`entryBlocks="images"`), sem os blocos "Só para o mestre" e "Revelar depois":
   o roteiro inteiro já é só do mestre. O servidor recusa imagem de fora da campanha.
 - Quando o trecho inteiro veio do mesmo lugar, a origem aparece uma vez no fim (`sharedOrigin`), não em cada campo.
+- **Caminhos** abre, no lugar do roteiro, a comparação entre Essencial, Planejado e Estendido ([caminhos de duração](campaign-routes.md), DND-175).
 - A linha do tempo, o painel do capítulo e "Próxima sessão", na visão geral, abrem o roteiro.
 
 ## Edição dentro de outra transação

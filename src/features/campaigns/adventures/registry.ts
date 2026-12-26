@@ -25,6 +25,9 @@ export const COPY_RULES = {
     campaign_encounters: "copy",
     // Só o andamento da IA: as saídas escritas estão no encontro.
     campaign_encounter_runs: "reset",
+    // Caminhos de duração (DND-175): a escolha é deste grupo
+    campaign_session_routes: "reset",
+    campaign_session_route_runs: "reset",
     campaign_cast_members: "copy",
     campaign_cast_occurrences: "copy",
     campaign_distributions: "reset",

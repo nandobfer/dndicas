@@ -33,7 +33,7 @@ export function oneShotTab(location: PreparationLocation): OneShotTab {
     }
 }
 
-const SESSION = { area: "sessoes", cast: false, castScenes: false, ready: false, part: null, encounter: null } as const
+const SESSION = { area: "sessoes", cast: false, castScenes: false, ready: false, part: null, routes: null, encounter: null } as const
 /** Trocar de aba mantém a sessão escolhida. */
 export const ONE_SHOT_PLACES: Record<OneShotTab, Partial<PreparationLocation>> = {
     overview: { area: "visao-geral" },

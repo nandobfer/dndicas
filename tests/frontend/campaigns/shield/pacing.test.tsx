@@ -42,6 +42,7 @@ const paceBlock = (name: string, minutes: number, required = true): PrepBlockDto
 const script: PlayScriptDto = {
     session: { id: P("Noite"), title: "Noite", summary: "", chapter: "" },
     scenes: ["Chegada", "Taverna", "Cripta", "Ritual"].map(scene),
+    route: null,
     before: {},
     previous: null,
     blocks: [paceBlock("Chegada", 60), paceBlock("Taverna", 45, false), paceBlock("Cripta", 60), paceBlock("Ritual", 60)],

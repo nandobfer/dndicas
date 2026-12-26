@@ -8,6 +8,7 @@ import type { StructureFailure, StructureFreedom, StructureState } from "../stru
 import type { Budget } from "../server/structure/capacity"
 import type { ChapterContext, ChapterScope } from "./chapters"
 import type { Metered } from "../preparation-telemetry-catalog"
+import type { Route } from "../session-routes/types"
 
 /**
  * Preparação de sessões (DND-130), só do mestre: uma por sessão do plano, com andamento, gasto e erro próprios. As cenas são itens
@@ -105,6 +106,8 @@ export type SessionVersionDoc = {
     /** `sceneId` e `imageId`: a cena da mesa e a imagem ligadas. As cópias mais antigas não os têm. */
     scenes: { id: string; title: string; summary: string; involved: string[]; sceneId?: string | null; imageId?: string | null }[]
     blocks: PrepBlock[]
+    /** Só nas de uma partida: o caminho em que ela começou (DND-175). Ausente: o roteiro como ele é. */
+    route?: Route
     createdAt: number
 }
 

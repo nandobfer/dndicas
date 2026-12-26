@@ -31,6 +31,7 @@ import { ShieldLog } from "./ShieldLog"
 import { ShieldPacing } from "./ShieldPacing"
 import { ShieldProvider, type Shield } from "./shield-context"
 import { ShieldResume } from "./ShieldResume"
+import { ShieldRoute } from "./ShieldRoute"
 import { ShieldScenes } from "./ShieldScenes"
 
 interface Props {
@@ -139,6 +140,7 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, openScenes
             ) : (
                 <p className="text-xs text-white/60">{script.session.chapter && `${script.session.chapter} · `}Só consulta: nada é salvo até você começar a partida.</p>
             )}
+            {tab(<ShieldRoute />)}
             {tab(<ShieldPacing />)}
             {running && dto.changed && view.tab !== "log" && (
                 <p className="flex flex-wrap items-center gap-2 rounded-lg border border-white/15 px-3 py-1.5 text-xs text-white/70">

@@ -98,6 +98,7 @@ toda escrita devolve o plano inteiro.
   faz arrastando existe no menu do item. No toque, arrastar só move a câmera.
 - O menu prende o foco enquanto está aberto: ação que leva o foco a outro lugar passa por `later` em `PlanItemMenu`.
 - URL: `item`, `entidade`, `visao`, `comparar` e `desvio` (`world/links.ts`). O texto por salvar segura o fechamento da janela (`PreparationCloseGuard`).
+- Com uma sessão ou uma cena dela aberta, o painel mostra os [caminhos de duração](campaign-routes.md) e marca as cenas nas três visões (`RouteMarks.tsx`, DND-175).
 - "Preparar capítulos" liga a escolha em lote no mapa, na linha e na lista; o selo do capítulo mostra o andamento e "Aprofundado" (DND-129).
 - "Próxima sessão" na visão geral vem de `nextSession` (`plan/view.ts`).
 

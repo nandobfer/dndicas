@@ -6,8 +6,10 @@ import type { PrepBlockDto, PrepEstimateDto, PrepRunDto, PrepVersionDetailDto, P
 import { PREP_FAILURES, PREP_STAGES } from "../../session-prep/constants"
 import type { PrepRef, PrepStartInput } from "../../session-prep/schema"
 import { resourcesOf, type TableStock } from "../../session-prep/resources"
-import { placeOf, timingOf } from "../../session-prep/timing"
+import { placeOf } from "../../session-prep/timing"
 import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
+import { routeTiming } from "../../session-routes/effective"
+import { PLANNED } from "../../session-routes/types"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { materials, versions } from "../../models/materials"
 import { Assets } from "../../models/media"
@@ -42,6 +44,7 @@ import { TEXTS } from "./stages"
 import { listPrepVersions, loadPrepVersion, readScript } from "./versions"
 import { hasHappened } from "../../plan/view"
 import { livedEntries } from "../plan/facts"
+import { briefOf, routeOf, routesIn } from "../session-routes/access"
 
 /** Leituras da preparação de sessões (DND-130), montadas campo a campo; posse, contexto e estado interno não saem do servidor. */
 const ORIGIN = "campaign-sessions"
@@ -68,7 +71,7 @@ const runningIn = (docs: readonly Pick<SessionPrepDoc, "_id" | "state" | "batch"
 export const blockDto = ({ sessionId: _session, home: _home, removed: _removed, ...block }: PrepBlock): PrepBlockDto => block
 
 /** A duração escolhida ao preparar a sessão vale mesmo quando é "Não sei". Sem preparo, ou no roteiro à mão que nasceu sem uma, vale a do plano ou a prevista. */
-const minutesOf = (config: PrepConfig | undefined, pacing: PlanPacing | null) => config?.minutes ?? (config && !config.manual ? null : (pacing?.minutes ?? null))
+export const minutesOf = (config: PrepConfig | undefined, pacing: PlanPacing | null) => config?.minutes ?? (config && !config.manual ? null : (pacing?.minutes ?? null))
 
 export async function readPreps(master: Master): Promise<SessionPrepsDto> {
     const { campaignId } = master
@@ -81,10 +84,11 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
         partyDto(campaignId),
         recentOf(campaignId),
         houseRulesOf(campaignId),
-        sessionBlocks().find({ campaignId, removed: false }, { projection: { sessionId: 1, sceneId: 1, "content.kind": 1, "content.required": 1, "content.minutes": 1 } }).toArray(),
+        sessionBlocks().find({ campaignId, removed: false }, { projection: { sessionId: 1, sceneId: 1, order: 1, locked: 1, "content.kind": 1, "content.required": 1, "content.minutes": 1, "content.ways.sceneId": 1 } }).toArray(),
     ])
     const { pacing, planned } = await pacingOf(campaignId, plan?.pacing)
     const { format } = await loadPlanning(campaignId)
+    const routes = await routesIn(campaignId)
     const content = contentOf(plan)
     const tree = planTree(content)
     const lived = await livedEntries(campaignId, content)
@@ -107,8 +111,11 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
             const chapter = tree.byId.get(node.parentId ?? "")
             if (node.kind !== "session" || !chapter) return []
             const doc = byId.get(node.id)
-            const scenes = scenesOf(content, node.id).map((scene) => scene.id)
-            const own = blocks.filter((block) => (block.sceneId ? scenes.includes(block.sceneId) : block.sessionId === node.id))
+            const scenes = scenesOf(content, node.id)
+            const own = blocks.filter((block) => (block.sceneId ? scenes.some((scene) => scene.id === block.sceneId) : block.sessionId === node.id))
+            const script = { scenes: scenes.map((scene) => ({ ...scene, played: isPlayed(content, scene.id, lived) })), blocks: own.map(({ _id: id, ...block }) => ({ id, ...block })) as unknown as PrepBlock[] }
+            const route = routes.get(node.id) ?? PLANNED
+            const minutes = minutesOf(doc?.config, pacing)
             const waiting = doc && !started.has(doc._id) ? runningIn(docs, doc.batch) : new Set<string>()
             const last = doc && !doc.config.manual ? doc.config.scopes.map(({ materialId, versionId, version, from, to }) => ({ materialId: library.get(versionId)?.material ?? materialId, version: library.get(versionId)?.version ?? version, from, to, lost: !library.has(versionId) })) : null
             return [{
@@ -119,7 +126,8 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
                 lived: isLived(content, node.id, lived),
                 scenes: scenes.length,
                 blocks: own.length,
-                timing: timingOf(scenes, own as unknown as PrepBlock[], { minutes: minutesOf(doc?.config, pacing) }, format === "one_shot"),
+                timing: routeTiming(script, route, { minutes }, format === "one_shot"),
+                route: briefOf(route, script, minutes),
                 scopes: last?.map(({ lost: _lost, ...scope }) => scope) ?? null,
                 lost: (last ?? []).flatMap(({ materialId, version, lost }) => (lost ? [{ materialId, version }] : [])),
                 run: doc ? runDto({ ...doc, context: null }, paid, waiting) : null,
@@ -176,6 +184,8 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
     const { pacing } = await pacingOf(campaignId, plan?.pacing)
     const { format, defaults } = await loadPlanning(campaignId)
     const config = { ...(doc?.config ?? { pace: pacing?.pace ?? "normal", freedom: "balanced" as const, guidance: "", scopes: [] }), minutes: minutesOf(doc?.config, pacing) }
+    const route = await routeOf(campaignId, sessionId)
+    const script = { scenes: scenes.map((scene) => ({ ...scene, played: isPlayed(content, scene.id, lived) })), blocks }
     const traces = blocks.flatMap((block) => [...block.trace, ...(block.suggestion ? [block.suggestion, ...(block.suggestion.more ?? [])].flatMap((row) => row.trace) : [])])
     return {
         campaignId,
@@ -186,9 +196,10 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
         config: { minutes: config.minutes, pace: config.pace, freedom: config.freedom, guidance: config.guidance, scopes: await scopeDtos(campaignId, config.scopes) },
         gaps: gaps.map((gap) => ({ ...gap, title: titles.get(gap.materialId) ?? "Material excluído" })),
         trimmed: doc?.trimmed ?? 0,
-        scenes: scenes.map((scene) => ({ id: scene.id, title: scene.title, summary: scene.summary, involved: scene.involved, played: isPlayed(content, scene.id, lived), resources: resourcesOf(scene, blocks, stock) })),
+        scenes: script.scenes.map((scene) => ({ id: scene.id, title: scene.title, summary: scene.summary, involved: scene.involved, played: scene.played, resources: resourcesOf(scene, blocks, stock) })),
         blocks: blocks.map(blockDto),
-        timing: timingOf(scenes.map((scene) => scene.id), blocks, config, format === "one_shot"),
+        timing: routeTiming(script, route, config, format === "one_shot"),
+        route: briefOf(route, script, config.minutes),
         place: format === "one_shot" ? placeOf(content, sessionId, defaults.sessions) : null,
         entries: cited.entries,
         catalog: cited.catalog,

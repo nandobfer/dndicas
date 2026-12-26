@@ -322,3 +322,29 @@ describe("quem recusa a coleta no navegador", () => {
         expect(uses()).toEqual(["preparacao_escudo_aberto"])
     })
 })
+
+describe("caminhos de duração (DND-175)", () => {
+    const compare = (session: string | null): PreparationPlace => ({ ...at("sessoes"), comparing: session })
+    it("mede da abertura até poder comparar, uma vez por abertura", () => {
+        visit.enter(false)
+        go(compare("s1"))
+        later(300)
+        visit.compared("s1")
+        // Trocar de caminho ou reler não é outra abertura, e a resposta de outra sessão não conta.
+        go(compare("s1"))
+        visit.compared("s1")
+        visit.compared("s2")
+        expect(recorded()).toEqual([["preparation.route.compare", "ok", 310]])
+        go(script("s1"))
+        go(compare("s1"))
+        visit.compared("s1", new Error("caiu"))
+        expect(recorded().at(-1)!.slice(0, 2)).toEqual(["preparation.route.compare", "error"])
+    })
+    it("sair antes de abrir não gera medida", () => {
+        visit.enter(false)
+        go(compare("s1"))
+        go(home)
+        visit.compared("s1")
+        expect(recorded()).toEqual([])
+    })
+})

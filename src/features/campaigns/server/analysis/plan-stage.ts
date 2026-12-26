@@ -7,7 +7,7 @@ import type { SceneMark } from "../../play/constants"
 import { withoutJournalLinks } from "../journal/markdown"
 import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
-import { usedScript } from "../plays/access"
+import { routeIn, usedScript } from "../plays/access"
 import type { Draft } from "./items"
 import { planPrompt } from "./prompts"
 import type { AnalysisSource } from "./source"
@@ -32,6 +32,8 @@ interface Target {
 export async function planTargets({ id: analysisId, campaignId, play }: Pick<AnalysisSource, "id" | "campaignId" | "play">): Promise<Target[]> {
     if (!play) return []
     const [script, doc, reviewed] = await Promise.all([usedScript(play), CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(), items().find({ session: analysisId, stage: "plan", marked: { $exists: true } }).toArray()])
+    // O que o caminho da partida deixou de fora não estava previsto (DND-175): só entra se alguém o citar.
+    const out = new Set(routeIn(script)?.flatMap((scene) => (scene.out ? [scene.id] : [])))
     // A marca que veio desta revisão não é do Escudo: o item que a pôs continua respondendo por ela.
     const own = new Map(reviewed.map((item) => [String(item.machine.nodeId), item.marked!.after]))
     const content = contentOf(doc)
@@ -42,7 +44,7 @@ export async function planTargets({ id: analysisId, campaignId, play }: Pick<Ana
     return [
         // Só o mestre diz que a sessão terminou; a que continua outra noite não é dada como vivida.
         ...(planned && play.closing?.finished && !(planned.entryId && lived.has(planned.entryId)) ? [{ id: planned.id, kind: planned.kind, title: planned.title, summary: "", mark: "done" as const, expected: true }] : []),
-        ...script.scenes.map(({ id, title, summary }): Target => ({ id, kind: "scene", title, summary, mark: own.get(id) === play.scenes[id]?.mark ? null : (play.scenes[id]?.mark ?? null), expected: true })),
+        ...script.scenes.map(({ id, title, summary }): Target => ({ id, kind: "scene", title, summary, mark: own.get(id) === play.scenes[id]?.mark ? null : (play.scenes[id]?.mark ?? null), expected: !out.has(id) })),
         ...milestones
             .sort((a, b) => Number(expected(b.parentId)) - Number(expected(a.parentId)))
             .slice(0, MILESTONES)
