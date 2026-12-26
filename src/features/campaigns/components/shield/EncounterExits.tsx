@@ -38,8 +38,8 @@ export function EncounterExits({ dto, actions, blocked, use }: { dto: EncounterD
     const { duration, left } = useMemo(() => {
         const input = { units, heroes: countedHeroes(heroes, expected ?? null), waves, terrain, experience }
         const whole = estimateDuration(input)
-        return { duration: whole, left: running ? remainingDuration(input, { measured: measuredRound(clock, combat.round, pace), fighters: combat.fighters }) : { ...whole, over: false, measured: false } }
-    }, [units, heroes, expected, waves, terrain, experience, clock, combat.round, combat.fighters, pace, running])
+        return { duration: whole, left: running ? remainingDuration(input, { measured: measuredRound(clock, combat.round, pace), fighters: combat.fighters, lines: combat.lines }) : { ...whole, over: false, measured: false } }
+    }, [units, heroes, expected, waves, terrain, experience, clock, combat.round, combat.fighters, combat.lines, pace, running])
     const scene = dto.place?.id ?? null
     const fit = fitOf(left, pacing, pace?.settings ?? null, scene)
     const alert = left.over ? null : fitAlert(fit)

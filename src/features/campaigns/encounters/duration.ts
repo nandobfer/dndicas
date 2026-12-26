@@ -5,7 +5,7 @@ import type { PlayPace } from "../play/types"
 import type { Rating, Terrain } from "./constants"
 import { assess, type Gap } from "./difficulty"
 import { downed, entered, fights, formation } from "./lineup"
-import type { Hero, Unit, Wave } from "./types"
+import type { EnteredLine, Hero, Unit, Wave } from "./types"
 
 /**
  * Quanto a luta deve durar (DND-177), sempre em faixa e com o que falta à vista. Os números são premissas nossas, não regra de D&D, e
@@ -100,8 +100,8 @@ export interface Remaining extends Pick<Duration, "range" | "atLeast" | "missing
     over: boolean
 }
 /**
- * A linha do roteiro que vale para cada ficha da iniciativa, pela chave. A mesma ficha pode ter outra linha, de um reforço por chamar e até
- * de outro lado: vale a que entrou na mesa. Quem o mestre pôs na ordem por fora do plano usa a do momento que já chegou ou, sem ela, a primeira.
+ * Sem a linha guardada na entrada (encontro antigo ou quem o mestre pôs na ordem à mão), a que vale para cada ficha, pela chave. A mesma
+ * ficha pode ter outra linha, de um reforço por chamar e até de outro lado: vale a que o plano põe na mesa. Quem o mestre pôs na ordem por fora do plano usa a do momento que já chegou ou, sem ela, a primeira.
  */
 function linesOf(units: readonly Unit[], waves: DurationInput["waves"], here: (unit: Unit) => boolean): ReadonlySet<string> {
     const loose = units.map((unit) => ({ ...unit, listed: true, out: false }))
@@ -111,18 +111,24 @@ function linesOf(units: readonly Unit[], waves: DurationInput["waves"], here: (u
 }
 /**
  * O que ainda falta da luta em andamento: a parte das rodadas previstas que os PV dos inimigos em jogo dizem que resta. `fighters`: quem
- * está na iniciativa. Ela manda, e não o plano: quem foi para a cena mas ficou fora dela não luta.
+ * está na iniciativa. Ela manda, e não o plano: quem foi para a cena mas ficou fora dela não luta. `lines`: por onde cada ficha entrou;
+ * mudar o plano no meio da luta não a troca pela outra linha da mesma ficha.
  */
-export function remainingDuration(input: DurationInput, { measured, fighters }: { measured: number | null; fighters: readonly string[] }): Remaining {
+export function remainingDuration(input: DurationInput, { measured, fighters, lines }: { measured: number | null; fighters: readonly string[]; lines: readonly EnteredLine[] }): Remaining {
     const inside = new Set(fighters)
     const called = calledOf(input.waves)
     const here = (unit: Unit) => unit.waveId === null || called.has(unit.waveId)
     const fighting = (unit: Unit) => !!unit.npcId && inside.has(`npc:${unit.npcId}`)
-    const lines = linesOf(input.units.filter(fighting), input.waves, here)
+    const known = new Map(lines.map((line) => [line.npcId, line]))
+    const kept = new Set(input.units.flatMap((unit) => (unit.npcId && known.get(unit.npcId)?.key === unit.key ? [unit.npcId] : [])))
+    const guessed = linesOf(input.units.filter(fighting), input.waves, here)
     const units = input.units.flatMap((unit) => {
-        if (fighting(unit)) return lines.has(unit.key) ? [{ ...unit, listed: true, out: false, waveId: null }] : []
+        const line = unit.npcId ? known.get(unit.npcId) : undefined
+        const own = unit.npcId && kept.has(unit.npcId) ? line!.key === unit.key : null
+        // A linha da entrada saiu do roteiro: a ficha segue por outra, no lado em que entrou.
+        if (fighting(unit)) return (own ?? guessed.has(unit.key)) ? [{ ...unit, listed: true, out: false, waveId: null, side: own === null && line ? line.side : unit.side }] : []
         // Quem caiu e saiu da ordem conta como a parte da luta que já passou.
-        return unit.npcId && downed(unit) && here(unit) ? [unit] : []
+        return unit.npcId && own !== false && downed(unit) && here(unit) ? [unit] : []
     })
     const heroes = input.heroes.flatMap((hero) => (isExpected(hero) ? [hero] : inside.has(`character:${hero.characterId}`) ? [{ ...hero, out: false }] : []))
     const { rounds, round, ...base } = partOf({ ...input, units, heroes }, called, (unit) => !downed(unit))

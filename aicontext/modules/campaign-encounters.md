@@ -93,7 +93,9 @@ e ficam todos nesse arquivo:
 Sem grupo, nível ou inimigo não há número, e a tela diz o que falta. Falta de ficha vira "pelo menos". O reforço ainda não chamado
 aparece à parte. Durante a luta, o que resta é a parte das rodadas previstas que os PV dos inimigos em jogo dizem que falta. Só conta quem está
 **na iniciativa** (`combat.fighters`, só no DTO do mestre): quem foi para a cena mas ficou fora dela não luta. Com a mesma
-ficha em duas linhas do roteiro, valem o lado e os dados da linha que entrou, e não os do reforço por chamar. Da terceira
+ficha em duas linhas do roteiro, valem o lado e os dados da linha que entrou. Ela fica guardada ao iniciar e ao chamar o reforço
+(`started.lines`, no DTO `combat.lines`): tirar essa linha do plano ou chamar o reforço da outra não troca o lado de quem já luta. Mudar o
+lado **da própria linha** continua valendo. Encontro antigo, ou quem o mestre pôs na ordem à mão, usa a linha que o plano põe na mesa. Da terceira
 rodada em diante vale o ritmo desta mesa (`clock`, tirado de `campaign_combat_facts`), sem as pausas da partida.
 
 **Cabe no horário?** (`fit.ts`). Compara com o [ritmo da partida](campaign-shield.md#ritmo-da-partida-dnd-172): o tempo que resta menos o

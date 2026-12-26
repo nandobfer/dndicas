@@ -52,7 +52,11 @@ export interface Started {
     at: Date
     /** Duração estimada na hora do início, em minutos (DND-177). Ausente ou nula: não havia como estimar. */
     estimate?: Range | null
+    /** Por qual linha do roteiro cada ficha entrou. O plano muda no meio da luta; isto não. Ausente nos encontros de antes da DND-177. */
+    lines?: EnteredLine[]
 }
+/** A linha do roteiro (`key`) com que uma ficha entrou, e o lado dela naquela hora. */
+export type EnteredLine = Pick<Unit, "key" | "side"> & { npcId: string }
 /** O token com que uma criatura entrou no encontro. */
 export interface EnteredToken {
     id: string

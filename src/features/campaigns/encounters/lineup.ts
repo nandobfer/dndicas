@@ -1,6 +1,6 @@
 import { ENCOUNTER_LIMITS as L } from "./constants"
 import type { AlternativeInput, EncounterCommand } from "./schema"
-import type { EncounterPlan, Hero, Unit, UnitPlan } from "./types"
+import type { EncounterPlan, EnteredLine, Hero, Unit, UnitPlan } from "./types"
 
 /** O plano do encontro: o que o mestre muda, quem entra em cada momento e o que ainda precisa ir para a mesa. Módulo puro. */
 
@@ -150,6 +150,12 @@ export function formation<T extends Pick<Unit, "npcId" | "listed" | "out" | "wav
 export const entered = (units: readonly Unit[], waves: readonly { id: string; appliedAt: unknown }[]) =>
     formation(units, waves).filter((unit) => unit.waveId === null || waves.some((wave) => wave.id === unit.waveId && wave.appliedAt))
 export const inWave = (units: readonly Unit[], waves: readonly { id: string }[], waveId: string) => formation(units, waves).filter((unit) => unit.waveId === waveId)
+/** As linhas por que as fichas entraram, com as que chegam agora. Quem já entrou fica com a sua, a não ser que só agora vá para a iniciativa. */
+export function joinLines(before: readonly EnteredLine[], units: readonly Unit[], added: readonly Unit[]): EnteredLine[] {
+    const lines = new Map(before.map((line) => [line.npcId, line]))
+    for (const unit of units) if (unit.npcId && (added.includes(unit) || !lines.has(unit.npcId))) lines.set(unit.npcId, { npcId: unit.npcId, key: unit.key, side: unit.side })
+    return [...lines.values()]
+}
 /** Quem disputa a iniciativa. O neutro entra na cena, mas não no combate; quem está a 0 PV só entra se o mestre marcar. */
 export const fights = (unit: Pick<Unit, "side">) => unit.side !== "neutral"
 export const downed = (row: Pick<Unit | Hero, "hp">) => !!row.hp && row.hp.current <= 0

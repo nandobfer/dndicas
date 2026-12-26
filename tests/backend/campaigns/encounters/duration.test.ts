@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest"
 import { exitsOf, gapsOf, usedBy, withSuggestions } from "@/features/campaigns/encounters/alternatives"
 import { estimateDuration, measuredRound, remainingDuration, type DurationInput } from "@/features/campaigns/encounters/duration"
 import { fitOf } from "@/features/campaigns/encounters/fit"
-import { editPlan, emptyPlan, PlanError, type EditContext } from "@/features/campaigns/encounters/lineup"
+import { editPlan, emptyPlan, joinLines, PlanError, type EditContext } from "@/features/campaigns/encounters/lineup"
 import { draftOutput, draftPrompt, suggestionsOf } from "@/features/campaigns/server/encounters/prompts"
 import type { AlternativeInput } from "@/features/campaigns/encounters/schema"
-import type { Alternative, Hero, Unit } from "@/features/campaigns/encounters/types"
+import type { Alternative, EnteredLine, Hero, Unit } from "@/features/campaigns/encounters/types"
 import { rescued, withUnsaved, type ExitDraft } from "@/features/campaigns/encounters/unsaved"
 import { fitAlert, unknownFit } from "@/features/campaigns/encounters/view"
 import { openingPace, readPacing, type PaceScene } from "@/features/campaigns/play/pacing"
@@ -51,7 +51,7 @@ describe("duração estimada", () => {
 
 describe("o que ainda falta da luta", () => {
     const inside = (input: DurationInput) => [...input.units.map((row) => `npc:${row.npcId}`), ...input.heroes.map((row) => `character:${row.characterId}`)]
-    const remaining = (input: DurationInput, measured: number | null = null, fighters = inside(input)) => remainingDuration(input, { measured, fighters })
+    const remaining = (input: DurationInput, measured: number | null = null, fighters = inside(input), lines: EnteredLine[] = []) => remainingDuration(input, { measured, fighters, lines })
     const hurt = (n: number) => fight({ units: [1, 2, 3, 4].map((slot) => unit(slot, slot <= n ? { hp: { current: 0, max: 7 } } : {})) })
     it("encolhe com os PV dos inimigos e acaba quando ninguém está de pé", () => {
         const left = [0, 2].map((n) => remaining(hurt(n)).range!)
@@ -92,6 +92,28 @@ describe("o que ainda falta da luta", () => {
         expect(remaining(fight({ units: swapped, waves: waves(null) }))).toMatchObject({ over: true, range: null })
         // Só com a linha do reforço, vale ela.
         expect(remaining(fight({ units: [{ ...later, side: "enemy" }], waves: waves("2026-12-26") }))).toEqual(alone)
+    })
+    it("mudar o plano no meio da luta não troca a linha por que a ficha entrou", () => {
+        const npcId = "c".repeat(24)
+        const now = unit(1, { npcId }), later = unit(2, { npcId, waveId: WAVE, side: "ally" }), out = { ...now, out: true }
+        const waves = [{ id: WAVE, appliedAt: "2026-12-26" }]
+        const alone = remaining(fight({ units: [now] }))
+        const lines = joinLines([], [now], [now])
+        for (const units of [[out, later], [later, out], [{ ...out, listed: false }, later]]) expect(remaining(fight({ units, waves }), null, undefined, lines)).toEqual(alone)
+        // A linha saiu do roteiro: a ficha segue pela outra, no lado em que entrou.
+        expect(remaining(fight({ units: [later], waves }), null, undefined, lines)).toEqual(alone)
+        // Quem entrou como aliado também não vira inimigo.
+        const friend = joinLines([], [{ ...now, side: "ally" }], [])
+        expect(remaining(fight({ units: [{ ...out, side: "ally" }, { ...later, side: "enemy" }], waves }), null, undefined, friend)).toMatchObject({ over: true, range: null })
+    })
+    it("a linha guardada é a que levou a ficha à iniciativa, e outra chamada não a troca", () => {
+        const npcId = "c".repeat(24)
+        const now = unit(1, { npcId }), later = unit(2, { npcId, waveId: WAVE, side: "ally" })
+        const first = joinLines([], [now], [now])
+        expect(first).toEqual([{ npcId, key: now.key, side: "enemy" }])
+        expect(joinLines(first, [later], [])).toEqual(first)
+        // Ficou fora da iniciativa no começo e só entrou nela pelo reforço.
+        expect(joinLines(joinLines([], [now], []), [later], [later])).toEqual([{ npcId, key: later.key, side: "ally" }])
     })
     it("só lê: nem os PV, nem quem está em jogo, nem o grupo mudam", () => {
         const input = hurt(2)

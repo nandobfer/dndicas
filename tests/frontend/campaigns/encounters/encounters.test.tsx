@@ -88,7 +88,7 @@ beforeEach(() => {
         lost: false,
         scenes: [{ id: "cena1", name: "Ponte", linked: true, open: true }],
         issues: [], problems: { start: [], waves: {} }, stamps: { start: SEEN, waves: { [W]: SEEN } },
-        combat: { status: "ended", mine: false, ends: false, round: 0, fighters: [] },
+        combat: { status: "ended", mine: false, ends: false, round: 0, fighters: [], lines: [] },
         started: null, outcome: null, estimate: null,
         alternatives: [], experience: null, clock: null, draft: { generating: false, operation: null, failure: null },
     }
@@ -259,7 +259,7 @@ describe("encontro no Escudo", () => {
         expect(second!.body.operation).toBe(first!.body.operation)
     })
     it("com outro combate aberto, só entra nele depois de confirmar", async () => {
-        dto.combat = { status: "running", mine: false, ends: false, round: 2, fighters: [] }
+        dto.combat = { status: "running", mine: false, ends: false, round: 2, fighters: [], lines: [] }
         await openShield()
         fireEvent.click(screen.getByRole("button", { name: "Iniciar encontro" }))
         const dialog = within(await screen.findByRole("alertdialog"))
@@ -282,7 +282,7 @@ describe("encontro no Escudo", () => {
         dto.units[3] = goblin(4, { waveId: W })
         dto.waves = [wave()]
         dto.started = "2026-12-23T18:00:00Z"
-        dto.combat = { status: "running", mine: true, ends: true, round: 3, fighters: everyone }
+        dto.combat = { status: "running", mine: true, ends: true, round: 3, fighters: everyone, lines: [] }
         await openShield()
         expect(screen.getByText("Está na hora")).toBeTruthy()
         expect(http.post).not.toHaveBeenCalled()
@@ -294,7 +294,7 @@ describe("encontro no Escudo", () => {
         dto.units = [goblin(1), goblin(2, { waveId: W }), goblin(3, { waveId: W, npcId: null, name: "Guarda" })]
         dto.waves = [wave()]
         dto.started = "2026-12-23T18:00:00Z"
-        dto.combat = { status: "running", mine: true, ends: true, round: 1, fighters: everyone }
+        dto.combat = { status: "running", mine: true, ends: true, round: 1, fighters: everyone, lines: [] }
         await openShield()
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Chamar Reforço 1" }).disabled).toBe(true)
         expect(screen.getByText(/Sem ficha: .*Prepare no Elenco/)).toBeTruthy()
@@ -319,7 +319,7 @@ describe("encontro no Escudo", () => {
     })
     it("não oferece encerrar a luta em que o encontro só entrou", async () => {
         dto.started = "2026-12-23T18:00:00Z"
-        dto.combat = { status: "running", mine: true, ends: false, round: 2, fighters: everyone }
+        dto.combat = { status: "running", mine: true, ends: false, round: 2, fighters: everyone, lines: [] }
         await openShield()
         fireEvent.click(screen.getByRole("button", { name: "Encerrar encontro" }))
         const dialog = within(await screen.findByRole("alertdialog"))
@@ -499,7 +499,7 @@ describe("duração e saídas no Escudo", () => {
     const exits = () => screen.getByRole("button", { name: /^Saídas/ })
     beforeEach(() => {
         dto.started = "2026-12-23T18:00:00Z"
-        dto.combat = { status: "running", mine: true, ends: true, round: 1, fighters: everyone }
+        dto.combat = { status: "running", mine: true, ends: true, round: 1, fighters: everyone, lines: [] }
         dto.alternatives = [exit()]
     })
 

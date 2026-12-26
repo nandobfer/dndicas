@@ -55,7 +55,7 @@ export async function readEncounter(master: Master, sessionId: string, blockId: 
         issues: issuesOf(formation(units, doc.waves), heroes, state),
         problems: { start: start.problems, waves: Object.fromEntries(waves.map(([id, { problems }]) => [id, problems])) },
         stamps: { start: start.stamp, waves: Object.fromEntries(waves.map(([id, { stamp }]) => [id, stamp])) },
-        combat: { status: fight.status, mine, ends: state.ends, round: fight.round, fighters: mine ? fight.slots.map((slot) => slot.key).filter((key) => own.has(key)) : [] },
+        combat: { status: fight.status, mine, ends: state.ends, round: fight.round, fighters: mine ? fight.slots.map((slot) => slot.key).filter((key) => own.has(key)) : [], lines: (mine && doc.started?.lines) || [] },
         started: doc.started?.at.toISOString() ?? null,
         estimate: doc.started?.estimate ?? null,
         outcome: doc.outcome && { kind: doc.outcome.kind, note: doc.outcome.note, at: doc.outcome.at.toISOString(), alternative: doc.outcome.alternative ?? null },
