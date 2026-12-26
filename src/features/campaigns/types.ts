@@ -1,7 +1,9 @@
 import type { AdventureInfo } from "./adventures/types"
+import type { CharacterOptions } from "./character-options"
 import type { CampaignKind } from "./adventures/constants"
 import type { CampaignFormat } from "./format/constants"
 import type { CampaignDefaults } from "./format/schema"
+import type { InviteCharacters, PublicPresentation } from "./presentation/types"
 
 export interface CampaignMember {
     id: string
@@ -23,11 +25,15 @@ export interface Campaign {
     members: CampaignMember[]
     me: CampaignMember
     accessVersion: number
+    /** O que os jogadores podem fazer com personagens. Leia com `characterOptionsOf`. */
+    characterOptions?: CharacterOptions
     updatedAt: string
     /** Ausente: campanha. Uma aventura só aparece para o dono e nunca vai à mesa (DND-146). */
     kind?: CampaignKind
     /** Ausente nas aventuras (DND-167). */
     format?: CampaignFormat
+    /** O mestre concluiu a história (DND-173). Só para ele. */
+    concluded?: true
     /** O previsto para o jogo, só para o dono da campanha. */
     defaults?: CampaignDefaults
     /** Só nas aventuras, para o dono. */
@@ -42,4 +48,7 @@ export interface InvitePreview {
     ownerName: string
     memberCount: number
     alreadyMember: boolean
+    /** O que o mestre publicou; nulo: ainda nada. */
+    presentation: PublicPresentation | null
+    characters: InviteCharacters
 }

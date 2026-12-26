@@ -1,10 +1,10 @@
 "use client"
-import { useContext, useState, lazy, Suspense } from "react"
+import { useContext, useRef, useState, lazy, Suspense } from "react"
 import { CampaignScope, CampaignQuery } from "./call/CampaignCallProvider"
 import { isAxiosError } from "axios"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Archive, ArrowLeft, Compass, DoorOpen, Pencil, Swords, UserMinus } from "lucide-react"
+import { Archive, ArrowLeft, Compass, DoorOpen, Flag, Pencil, Swords, UserMinus } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -22,16 +22,23 @@ import { withBasePath } from "@/lib/base-path"
 import { useCampaignAction, useInviteLink, type Action } from "../hooks/useCampaigns"
 import { useTableOpening } from "../hooks/useTableTelemetry"
 import { useCampaignPresence, presenceLabel } from "../hooks/useCampaignRealtime"
+import { useCampaignReadiness } from "../hooks/useCampaignReadiness"
 import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
 import {CampaignCall} from './call/CampaignCall'
 import { History } from './recordings/History'
 import { CampaignJournalButton } from "./journal/JournalWindow"
 import { CampaignBadges } from "./CampaignCard"
+import { StoryDialog } from "./conclusion/StoryChoice"
 import { defaultsSummary } from "../format/view"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CopiesPanel } from "./adventures/CopyProgress"
 import { CopyWizard } from "./adventures/CopyWizard"
+import { askCharacter, askSheet, type CharacterRequest } from "./lobby/character-request"
+import { GroupReadiness } from "./lobby/GroupReadiness"
+import { LobbyPresentation } from "./lobby/LobbyPresentation"
+import { MemberSignals } from "./lobby/MemberSignals"
+import { PlayerNextStep } from "./lobby/PlayerNextStep"
 import { CampaignPreparation } from "./preparation/CampaignPreparation"
 import { PreparationSkeleton } from "./preparation/PreparationSkeletons"
 
@@ -51,8 +58,8 @@ function InvitePanel({ id }: { id: string }) {
 const confirmations = {
     archive: ["Arquivar campanha", "A campanha ficará disponível para consulta e não aceitará novos participantes."],
     archiveAdventure: ["Arquivar aventura", "Ela ficará disponível para consulta e ainda poderá ser usada em outras campanhas. As que já nasceram dela não mudam."],
-    leave: ["Sair da campanha", "Você perderá o acesso à campanha e precisará de um convite válido para retornar."],
-    remove: ["Remover jogador", "O jogador perderá o acesso e não poderá retornar por convite."],
+    leave: ["Sair da campanha", "Você perderá o acesso à campanha e precisará de um convite válido para retornar. Um personagem preparado pelo mestre volta a ficar livre para o grupo."],
+    remove: ["Remover jogador", "O jogador perderá o acesso e não poderá retornar por convite. O personagem preparado que estiver com ele volta a ficar livre."],
 }
 const Table = lazy(() => import("./table/CampaignTable"))
 export function CampaignPage({ campaignId, table = false }: { campaignId: string; table?: boolean }) {
@@ -70,8 +77,13 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
     const unavailable = !!query.error && (!campaign || (isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)))
     const signals = useTableOpening(table, { error: unavailable ? query.error : undefined, absent: !!campaign && (campaign.status !== "active" || campaign.kind === "adventure") })
     const [creating, setCreating] = useState(false)
+    const [ending, setEnding] = useState(false)
     const [editing, setEditing] = useState(false),
         [confirm, setConfirm] = useState<Exclude<Action, { kind: "color" }>>()
+    const lobby = !!campaign && !unavailable && !table && campaign.status === "active" && campaign.kind !== "adventure"
+    const readiness = useCampaignReadiness(campaign, lobby)
+    const [request, setRequest] = useState<CharacterRequest>()
+    const invite = useRef<HTMLDivElement>(null)
     const back = (
         <Button asChild variant="ghost">
             <Link href={campaignRoutes.list()}>
@@ -163,6 +175,20 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                             </Button>
                         )}
                         <CampaignJournalButton campaignId={id} size="default" />
+                        {owner && campaign.concluded && (
+                            <Button asChild variant="outline">
+                                <Link href={campaignRoutes.conclusion(id)}>
+                                    <Flag />
+                                    Final da história
+                                </Link>
+                            </Button>
+                        )}
+                        {owner && active && !adventure && !campaign.concluded && (
+                            <Button variant="outline" onClick={() => setEnding(true)}>
+                                <Flag />
+                                Concluir ou continuar
+                            </Button>
+                        )}
                         {active && owner && (
                             <>
                                 <Button variant="outline" onClick={() => setEditing(true)}>
@@ -210,19 +236,38 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                 </section>
             )}
             {adventure && <CopiesPanel campaignId={id} />}
+            {!adventure && <LobbyPresentation campaign={campaign} />}
+            {lobby && !owner && <PlayerNextStep campaign={campaign} readiness={readiness} go={(action) => setRequest(askCharacter(action))} />}
+            {lobby && owner && (
+                <GroupReadiness
+                    campaign={campaign}
+                    readiness={readiness}
+                    invite={() => {
+                        invite.current?.focus({ preventScroll: true })
+                        invite.current?.scrollIntoView({ block: "center" })
+                    }}
+                    prepare={() => setRequest(askCharacter("pregens"))}
+                />
+            )}
             {!adventure && <CampaignParticipants
                 count={campaign.members.length}
                 description={active ? "Mestre e jogadores desta campanha." : "Campanha arquivada. Disponível apenas para consulta."}
                 aside={
                     active && (
                         <div className="min-w-0 space-y-6">
-                            {owner && <InvitePanel id={id} />}
+                            {owner && (
+                                <div ref={invite} tabIndex={-1} aria-label="Convite da campanha" role="group" className="scroll-mt-24 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary/60">
+                                    <InvitePanel id={id} />
+                                </div>
+                            )}
                             <ParticipantColorPicker key={campaign.me.primaryColor} id={id} color={campaign.me.primaryColor} />
                         </div>
                     )
                 }
             >
-                {campaign.members.map((m) => (
+                {campaign.members.map((m) => {
+                    const signals = lobby ? readiness.data?.members.find((row) => row.memberId === m.id) : undefined
+                    return (
                     <CampaignParticipantRow key={m.id}>
                         <StaticMemberAvatar name={m.name} color={m.primaryColor} imageUrl={m.avatarUrl} className="size-11" />
                         <div className="min-w-0 flex-1">
@@ -237,6 +282,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                                     {presenceLabel(online, m.userId)}
                                 </span>
                             </p>
+                            {signals && <MemberSignals member={signals} openSheet={(sheet) => setRequest(askSheet(sheet))} />}
                         </div>
                         {owner && active && m.role === "player" && (
                             <Button
@@ -249,12 +295,14 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                             </Button>
                         )}
                     </CampaignParticipantRow>
-                ))}
+                    )
+                })}
             </CampaignParticipants>}
             {adventure ? null : active ? <CampaignCall /> : <History campaign={campaign} />}
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
-            {!adventure && <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} presence={online}/>}
+            {!adventure && <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} presence={online} request={request} />}
             {creating && <CopyWizard kind="campaign" source={{ id, name: campaign.name }} close={() => setCreating(false)} />}
+            {ending && <StoryDialog campaignId={id} onEdit={() => setEditing(true)} onClose={() => setEnding(false)} />}
             {editing && active && owner && (
                 <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />
             )}

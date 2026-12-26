@@ -6,6 +6,7 @@ import { CAMPAIGN_COLORS } from "../constants"
 import { CampaignModel, MemberModel } from "../models"
 import { requireCampaignOwner } from "./access"
 import { userLabels } from "./dto"
+import { invitedCharacters, readPublished } from "./presentation/queries"
 import { changed } from "./realtime"
 import { requirePlayable } from "./adventures/playable"
 import { measureCampaign } from "./telemetry"
@@ -51,6 +52,8 @@ export async function previewInvite(token: string, userId: string) {
         name: campaign.name,
         ownerName: owner?.name ?? "Mestre",
         alreadyMember: member?.status === "joined",
+        presentation: await readPublished(String(campaign._id)),
+        characters: await invitedCharacters(campaign),
         memberCount: await MemberModel.countDocuments({ campaignId: campaign._id, status: "joined" }),
     }
 }
@@ -71,6 +74,8 @@ async function persistJoin(token: string, userId: string) {
             member.status = "joined"
             member.joinedAt = new Date()
             member.leftAt = null
+            // Outra participação: o tempo até ficar pronto recomeça.
+            member.set({ readiness: undefined, readiedAt: undefined })
             await member.save({ session })
         } else {
             const rows = await MemberModel.find({ campaignId, status: "joined" }).select("primaryColor").session(session).lean()

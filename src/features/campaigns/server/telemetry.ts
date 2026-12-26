@@ -3,6 +3,7 @@ import { z } from "zod"
 import { DomainError } from "@/lib/api/route"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { MOVE_BLOCKED } from "../barriers/blocked"
+import { STORY_CHOICES, type StoryChoice } from "../conclusion/constants"
 import { CAMPAIGN_FORMATS, type CampaignFormat } from "../format/constants"
 import { countedOutcomes } from "../models/counted-outcomes"
 import { admissionProof, admittedUser } from "./admission-proof"
@@ -10,10 +11,16 @@ import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
     CAMPAIGN_FORMAT_CHANGES,
+    CAMPAIGN_LEFT_CHARACTERS,
+    CAMPAIGN_READINESS_ENDS,
+    CAMPAIGN_READY_BUCKETS,
+    CAMPAIGN_PACE_BUCKETS,
+    CAMPAIGN_PACE_RECOVERIES,
     CAMPAIGN_RECOVERIES,
     CAMPAIGN_ROOM_CLOSES,
     CAMPAIGN_SERVER_OPERATIONS,
     CAMPAIGN_STAGE_BUCKETS,
+    CAMPAIGN_STORY_REVIEW_BUCKETS,
     CAMPAIGN_TRANSPORTS,
     CAMPAIGN_UNTIMED,
     SYNC_PROOF_HEADER,
@@ -21,7 +28,10 @@ import {
     SYNC_RECHECK,
     syncReason,
     type CampaignFormatChange,
+    type CampaignLeftCharacter,
     type CampaignOperation,
+    type CampaignReadinessEnd,
+    type CampaignPaceRecovery,
     type CampaignRecovery,
     type CampaignResult,
     type CampaignRoomClose,
@@ -37,6 +47,11 @@ import {
 const operations = telemetry.counter("dndicas_campaign_operations_total", "Operações de Campanhas, por resultado")
 const durations = telemetry.histogram("dndicas_campaign_operation_duration_seconds", { help: "Tempo das operações de Campanhas no servidor" })
 const formats = telemetry.counter("dndicas_campaign_format_saves_total", "Campanhas criadas ou editadas com formato, por formato e mudança")
+const readinessEnds = telemetry.counter("dndicas_campaign_readiness_ended_total", "Jogadores que deixaram de estar prontos, por motivo")
+const leftBeforeReady = telemetry.counter("dndicas_campaign_left_before_ready_total", "Jogadores que saíram por conta própria sem nunca ficar prontos naquela participação, por terem tido ou não personagem")
+const firstReady = telemetry.histogram("dndicas_campaign_ready_seconds", { help: "Da entrada na campanha até a primeira prontidão", limits: CAMPAIGN_READY_BUCKETS })
+const choices = telemetry.counter("dndicas_campaign_story_choices_total", "Escolhas do mestre sobre a história: continuar, concluir ou virar campanha")
+const reviews = telemetry.histogram("dndicas_campaign_story_review_seconds", { help: "Do fim das sugestões do final até a primeira publicação delas", limits: CAMPAIGN_STORY_REVIEW_BUCKETS })
 const commands = telemetry.counter("dndicas_campaign_sync_commands_total", "Comandos da mesa confirmados, por transporte")
 const bytes = telemetry.counter("dndicas_campaign_sync_bytes_total", "Bytes trocados pela sala da mesa, por sentido")
 const recoveries = telemetry.counter("dndicas_campaign_sync_recoveries_total", "Comandos da mesa que ficaram sem resposta, por desfecho")
@@ -45,6 +60,8 @@ const unsettled = telemetry.counter("dndicas_campaign_sync_unsettled_total", "Co
 const opened = telemetry.counter("dndicas_campaign_rooms_opened_total", "Salas da mesa abertas")
 const closed = telemetry.counter("dndicas_campaign_rooms_closed_total", "Salas da mesa encerradas, por motivo")
 const stages = telemetry.histogram("dndicas_campaign_stage_seconds", { help: "Espera e processamento das etapas longas da sessão", limits: CAMPAIGN_STAGE_BUCKETS })
+const paceDifference = telemetry.histogram("dndicas_campaign_pacing_difference_minutes", { help: "Diferença entre o término combinado e o real da partida, em minutos", limits: CAMPAIGN_PACE_BUCKETS })
+const paceRecoveries = telemetry.counter("dndicas_campaign_pacing_recoveries_total", "Mudanças de ritmo que esperaram a conexão voltar, por desfecho")
 const aiCost = telemetry.counter("dndicas_campaign_ai_cost_usd_total", "Custo de IA das sessões, cobrado e estimado")
 const aiTokens = telemetry.counter("dndicas_campaign_ai_tokens_total", "Tokens das gerações de IA das sessões, de entrada e de saída")
 const aiUnknown = telemetry.counter("dndicas_campaign_ai_unknown_cost_total", "Gerações de IA das sessões sem custo cobrado conhecido")
@@ -65,12 +82,16 @@ export function seedCampaignSeries() {
     safely(() => {
         for (const [operation, results] of Object.entries(CAMPAIGN_SERVER_OPERATIONS)) for (const result of results) operations({ operation, result }, 0)
         for (const format of CAMPAIGN_FORMATS) for (const change of CAMPAIGN_FORMAT_CHANGES) formats({ format, change }, 0)
+        for (const reason of CAMPAIGN_READINESS_ENDS) readinessEnds({ reason }, 0)
+        for (const character of CAMPAIGN_LEFT_CHARACTERS) leftBeforeReady({ character }, 0)
+        for (const choice of STORY_CHOICES) choices({ choice }, 0)
         for (const transport of CAMPAIGN_TRANSPORTS) for (const kind of ["new", "repeated"]) commands({ transport, kind }, 0)
         for (const direction of ["in", "out"]) bytes({ direction }, 0)
         for (const outcome of CAMPAIGN_RECOVERIES) recoveries({ outcome }, 0)
         unsettled({}, 0)
         opened({}, 0)
         for (const reason of CAMPAIGN_ROOM_CLOSES) closed({ reason }, 0)
+        for (const outcome of CAMPAIGN_PACE_RECOVERIES) paceRecoveries({ outcome }, 0)
         for (const area of CAMPAIGN_AI_AREAS) {
             for (const kind of ["charged", "estimated"]) aiCost({ area, kind }, 0)
             for (const kind of ["input", "output"]) aiTokens({ area, kind }, 0)
@@ -138,7 +159,7 @@ export const measureCampaign = <T>(operation: CampaignOperation, run: () => Prom
  * Se este é o primeiro desfecho do pedido. A recusa e o cancelamento, ou o reenvio da mesma desistência, chegam em qualquer ordem e em
  * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha. Desligada, `false`.
  */
-export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed", campaignId: string, operation: string): Promise<boolean> {
+export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace", campaignId: string, operation: string): Promise<boolean> {
     if (!measuring()) return false
     if (mongoose.connection.readyState !== 1) return true
     const _id = `${scope}:${campaignId}:${operation}`.toLowerCase()
@@ -227,6 +248,21 @@ export const measureResend = <T>(req: Pick<Request, "headers">, campaignId: stri
     measureRecovery({ headers: req.headers, campaignId, operation: req.headers.get("X-Operation") ?? "" }, run)
 
 export const countFormat = (format: CampaignFormat, change: CampaignFormatChange) => safely(() => formats({ format, change }))
+export const countReadinessEnded = (reason: CampaignReadinessEnd) => safely(() => readinessEnds({ reason }))
+export const countLeftBeforeReady = (character: CampaignLeftCharacter) => safely(() => leftBeforeReady({ character }))
+/** Uma vez por participação. */
+export const observeFirstReady = (joinedAt: Date) => safely(() => firstReady({}, Math.max(0, (Date.now() - joinedAt.getTime()) / 1000)))
+export const countStoryChoice = (choice: StoryChoice) => safely(() => choices({ choice }))
+/** Tempo entre dois instantes: o servidor pode ter reiniciado no meio, e a espera continua valendo. */
+export const observeStoryReview = (from: number, to = Date.now()) => {
+    if (to >= from) safely(() => reviews({}, (to - from) / 1000))
+}
+/** Encerrou uma partida que acompanhava o ritmo. `left`: quanto faltava, em ms, para o término combinado; nulo, ele não foi combinado. */
+export function countPaceEnd(left: number | null) {
+    countCampaign("pacing.use", "ok")
+    if (left !== null) safely(() => paceDifference({ direction: left < 0 ? "late" : "early" }, Math.abs(left) / 60_000))
+}
+export const countPaceRecovery = (outcome: CampaignPaceRecovery) => safely(() => paceRecoveries({ outcome }))
 export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))
 export const countBytes = (direction: "in" | "out", amount: number) => safely(() => bytes({ direction }, amount))
 export const countRoomOpened = () => safely(() => opened({}))

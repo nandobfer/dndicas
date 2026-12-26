@@ -328,7 +328,7 @@ describe("condução", () => {
         expect((await send(`${play.id}/scenes/${P("Fuga")}`, as("done"), 0, 409)).code).toBe("PLAY_CLOSED")
         await send(`${play.id}/notes`, { id: op(), kind: "fact", text: "O duque fugiu.", sceneId: null })
         const next = await start()
-        expect(next.state).toEqual({ current: { sceneId: null, revision: 0 }, scenes: {}, clues: {}, notes: [] })
+        expect(next.state).toEqual({ current: { sceneId: null, revision: 0 }, scenes: {}, clues: {}, notes: [], pace: { track: [{ at: next.play.startedAt, sceneId: null, paused: false }], clockRevision: 0, settings: null, settingsRevision: 0, dismissed: [] } })
         expect(next.script).toMatchObject({ before: { [P("Portão")]: { mark: "done" }, [P("Altar")]: { mark: "postponed" } }, previous: { id: play.id, postponed: ["Altar"], facts: ["O duque fugiu."] } })
         expect(await list()).toMatchObject({ open: { id: next.play.id }, past: [{ id: play.id, status: "closed" }] })
     })

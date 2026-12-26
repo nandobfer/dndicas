@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { useState } from "react"
 import { renderWithQueryClient } from "../test-utils"
+import { emptyLobby } from "./lobby-api"
 import { CampaignPage } from "@/features/campaigns/components/CampaignPage"
 import { CampaignsPage } from "@/features/campaigns/components/CampaignsPage"
 import { PacingFields } from "@/features/campaigns/components/preparation/chapters/PacingFields"
@@ -28,8 +29,10 @@ beforeEach(() => {
     window.localStorage.clear()
     campaigns = []
     api.get.mockImplementation(async (path: string) => {
+        const lobby = emptyLobby(path)
+        if (lobby) return lobby
         if (path === "/campaigns") return ok(campaigns)
-        if (path.endsWith("/copies") || path.endsWith("/sources")) return ok([])
+        if (path.endsWith("/copies") || path.endsWith("/sources") || path.endsWith("/pregens")) return ok([])
         if (path.endsWith("/invite")) return ok({ token: "abc" })
         return ok(campaigns[0])
     })

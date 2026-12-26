@@ -6,6 +6,7 @@ import type { HistoryStartInput } from "../../history/schema"
 import type { HistorySource } from "../../history/types"
 import { locateQuote } from "../../materials/text"
 import { JournalEntries, JournalNotes, type JournalEntryDoc, type JournalNoteDoc } from "../../models/journal"
+import { conclusionEntryIds } from "../../models/conclusion"
 import type { HistoryConfig } from "../../models/history"
 import { materials, versions } from "../../models/materials"
 import { plays, type PlayDoc } from "../../models/plays"
@@ -132,7 +133,8 @@ async function readMaterials(campaignId: string, config: HistoryConfig) {
 
 /** Só o que o mestre marcou como acontecido: o que está preparado não é história. */
 async function readEntries(campaignId: string, known: readonly KnownPlay[]) {
-    const docs = await JournalEntries.find({ campaignId, deletedAt: null, happened: true, kind: { $ne: "encounter" } }).sort({ "draft.timeline.order": 1, _id: 1 }).limit(ENTRIES).lean<JournalEntryDoc[]>()
+    // Os textos do final já nascem destes fatos: citá-los de volta contaria a mesma coisa duas vezes.
+    const docs = await JournalEntries.find({ campaignId, deletedAt: null, happened: true, kind: { $ne: "encounter" }, _id: { $nin: await conclusionEntryIds(campaignId) } }).sort({ "draft.timeline.order": 1, _id: 1 }).limit(ENTRIES).lean<JournalEntryDoc[]>()
     const played = new Set(known.map((play) => play._id))
     const own = ownText(await loadItems(campaignId))
     return docs.flatMap((doc) => {

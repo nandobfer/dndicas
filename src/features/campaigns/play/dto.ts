@@ -3,7 +3,7 @@ import type { Summary } from "../recordings/types"
 import type { AnalysisStatus } from "../analysis/constants"
 import type { PlayClosing } from "./closing"
 import type { SceneMark } from "./constants"
-import type { PlayNote, PlayState } from "./types"
+import type { PaceSettings, PlayNote, PlayState } from "./types"
 import type { PlayWhen } from "./when"
 
 /** O que o Escudo do Mestre recebe (DND-131). Só o mestre lê. */
@@ -52,9 +52,13 @@ export interface PlayDto {
     canEdit: boolean
     /** Avança a cada mudança da partida: uma resposta atrasada não passa por cima de uma leitura mais nova. */
     revision: number
+    /** Hora do servidor nesta resposta: a tela desconta a diferença do relógio dela. */
+    now: number
     play: PlaySummaryDto
     state: PlayState
     script: PlayScriptDto
+    /** O ajuste de ritmo oferecido enquanto o mestre não escolheu o dele; `null`: partida encerrada. */
+    suggestedPace: PaceSettings | null
     /** Versões do roteiro usadas, com a hora; `null`: a sessão não tinha roteiro. */
     versions: { version: number | null; at: number }[]
     /** O roteiro mudou desde a versão usada. */
@@ -63,7 +67,7 @@ export interface PlayDto {
     linkable: PlayRecordingDto[]
 }
 /** Resposta de um comando: o que mudou, sem reler o roteiro. */
-export type PlayStateDto = Pick<PlayDto, "revision" | "play" | "state">
+export type PlayStateDto = Pick<PlayDto, "revision" | "now" | "play" | "state">
 
 /** O que o mestre confere antes de entregar a partida à revisão (DND-132). */
 export interface ClosingDto {

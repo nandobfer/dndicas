@@ -19,6 +19,8 @@ const campaign = new Schema(
         expectedParty: { type: Schema.Types.Mixed },
         /** Aventura ou campanha de onde a preparação veio: só para o mestre. */
         copiedFrom: { type: String },
+        /** O que os jogadores podem fazer com personagens (DND-168). Ausente: tudo ligado. */
+        characterOptions: { create: Boolean, link: Boolean, pregens: Boolean, swap: Boolean },
         status: { type: String, enum: ["active", "archived"] as const, default: "active" },
         coverKey: String,
         coverUrl: String,
@@ -45,6 +47,10 @@ const member = new Schema(
         invitedBy: String,
         joinedAt: { type: Date, default: Date.now },
         leftAt: Date,
+        /** "Estou pronto" (DND-171). Só vale com estas fichas ainda na mesa: quem lê usa `server/readiness.ts`. */
+        readiness: { type: Schema.Types.Mixed },
+        /** Primeira vez que ficou pronto nesta participação. */
+        readiedAt: Date,
         removedAt: Date,
     },
     { timestamps: true, collection: "campaign_members" },

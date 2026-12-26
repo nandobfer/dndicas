@@ -174,6 +174,8 @@ export const CAMPAIGN_DIVERGENCES_JOB_ID = "campaign-divergences-recovery"
 export const CAMPAIGN_ARCS_JOB_ID = "campaign-arcs-recovery"
 /** Coerência e simulação (DND-143): retoma as leituras que pararam no meio. */
 export const CAMPAIGN_COHERENCE_JOB_ID = "campaign-coherence-recovery"
+/** Sugestões do final da história (DND-173): retoma as que pararam no meio. */
+export const CAMPAIGN_CONCLUSION_JOB_ID = "campaign-conclusion-recovery"
 /** Ajustes da preparação futura (DND-134): retoma as rodadas que pararam no meio. */
 export const CAMPAIGN_RECONCILE_JOB_ID = "campaign-reconcile-recovery"
 /** Montagem do atlas pela IA (DND-155): retoma as que pararam e pede as que uma aprovação recente perdeu. */
@@ -297,6 +299,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: CAMPAIGN_COHERENCE_JOB_ID,
         label: "Retomar a leitura de coerência das campanhas",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_CONCLUSION_JOB_ID,
+        label: "Retomar as sugestões do final das campanhas",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,

@@ -12,20 +12,34 @@ import type { Campaign } from "../../types"
 import type { Card } from "./CampaignCharacters"
 
 import { ImageSourcePicker } from "../media/ImageSourcePicker"
+import { useExposure } from "./pregens/useExposure"
+
+type SheetKind = "characters" | "pregens"
 function Editor({
     id,
     editable,
     frame,
     campaign,
     applyPortrait,
+    kind,
+    opened,
 }: {
+    kind: SheetKind
+    opened?: (error?: unknown) => void
     id: string
     editable: boolean
     frame?: (sheet: ReactNode) => ReactNode
     campaign: Campaign
     applyPortrait: ReturnType<typeof campaignSheetClient>["applyPortrait"]
 }) {
-    const query = useSheet(id)
+    const query = useSheet(id),
+        { guard, dialog } = useExposure()
+    const shown = !!query.data,
+        { error } = query
+    useEffect(() => {
+        if (shown) opened?.()
+        else if (error) opened?.(error)
+    }, [shown, error, opened])
     if (!query.data) return <p data-sheet-aside>{query.isError ? "Não foi possível abrir a ficha." : "Carregando ficha…"}</p>
     const sheet = query.data as typeof query.data & { canEdit: boolean }
     const form = (
@@ -43,18 +57,19 @@ function Editor({
                     <ImageSourcePicker
                         campaign={campaign}
                         to={{
-                            kind: "characters",
+                            kind,
                             target: id,
                             current: sheet.photo,
                             description: [sheet.name, sheet.race, sheet.class, sheet.appearance, sheet.hair, sheet.eyes, sheet.skin]
                                 .filter(Boolean)
                                 .join(", "),
                             apply: async (choice) => {
-                                await applyPortrait(choice)
+                                await guard((confirmed) => applyPortrait(choice, confirmed))
                                 await query.refetch()
                             },
                         }}
                     />
+                    {dialog}
                 </div>
             )}
             {frame ? frame(form) : form}
@@ -71,7 +86,16 @@ export function CampaignSheetEditor({
     toolbar,
     hpBusy,
     frame,
+    kind = "characters",
+    description,
+    opened,
 }: {
+    /** `pregens`: a ficha é um modelo do banco de personagens preparados. */
+    kind?: SheetKind
+    /** Abaixo do nome, no lugar do vínculo com a campanha. */
+    description?: ReactNode
+    /** A ficha apareceu, ou não pôde ser aberta. */
+    opened?: (error?: unknown) => void
     campaign: Campaign
     card: Pick<Card, "name" | "_id" | "revision">
     apply?: StateWriter
@@ -98,8 +122,9 @@ export function CampaignSheetEditor({
             card._id,
             card.revision,
             report,
-            () => void client.invalidateQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, "characters"] }),
+            () => void client.invalidateQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, kind] }),
             apply ? (c, r) => writer.current!(c, r) : undefined,
+            kind,
         ),
     )
     useLayoutEffect(() => editor.pause(paused || discard, card.revision), [editor, paused, discard, card.revision])
@@ -145,7 +170,7 @@ export function CampaignSheetEditor({
             )}
             <div inert={paused}>
                 <CharacterSheetClientProvider config={hpBusy ? { ...editor.config, hpBusy } : editor.config}>
-                    <Editor id={card._id} editable={editable} frame={frame} campaign={campaign} applyPortrait={editor.applyPortrait} />
+                    <Editor id={card._id} editable={editable} frame={frame} campaign={campaign} applyPortrait={editor.applyPortrait} kind={kind} opened={opened} />
                 </CharacterSheetClientProvider>
             </div>
             <ConfirmDialog
@@ -168,7 +193,11 @@ export function CampaignSheetEditor({
             <GlassModalContent size="full" className="max-w-[96vw] space-y-4">
                 <GlassModalTitle>{card.name}</GlassModalTitle>
                 <GlassModalDescription>
-                    Ficha vinculada a {campaign.name} {editable ? "" : "· Somente leitura"}
+                    {description ?? (
+                        <>
+                            Ficha vinculada a {campaign.name} {editable ? "" : "· Somente leitura"}
+                        </>
+                    )}
                 </GlassModalDescription>
                 {form}
             </GlassModalContent>

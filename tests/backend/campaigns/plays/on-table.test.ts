@@ -68,6 +68,8 @@ it("alterna praça e escada em um passo, sempre com uma cena só na mesa", async
     await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": P("Conversa") }, { $set: { "nodes.$.sceneId": escada.id } })
     expect((await onTable("Conversa")).state.current.sceneId).toBe(P("Conversa"))
     expect(await version()).toBe(4)
+    // Cada troca pelo mapa também entra na linha do tempo do ritmo.
+    expect((await load()).state.pace!.track.map(({ sceneId }) => sceneId)).toEqual([null, ...["Mercado", "Torre", "Mercado", "Torre", "Conversa"].map(P)])
 })
 
 it("muda a partida e a mesa juntas, ou nenhuma das duas", async () => {

@@ -24,6 +24,7 @@ import { presentDocument, readReveal, reveal, withdraw } from "./reveal"
 import { publishState, readState, saveStateDraft } from "./state"
 import { requireOwnView, viewAs } from "./view-as"
 import { loadViewer } from "./visibility"
+import { readRecollection } from "../conclusion/recollection"
 import { measureCampaign } from "../telemetry"
 
 /**
@@ -64,6 +65,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
         if (first === "summary" && !second && method === "GET") return reply(await summary(viewer))
         if (first === "chronology" && !second && method === "GET") return reply(await chronology(viewer, query.get("cursor")))
         if (first === "gallery" && !second && method === "GET") return reply(await gallery(viewer))
+        // Recordação (DND-173): os textos do final que esta pessoa pode ler.
+        if (first === "recollection" && !second && method === "GET") return reply(await readRecollection(viewer))
         if (first === "subjects" && !second && method === "GET") return reply(await subjects(viewer))
         // O `@` do editor (DND-125): vazio traz as mais recentes.
         if (first === "mentions" && !second && method === "GET") return reply(await searchMentions(viewer, (query.get("q") ?? "").slice(0, JOURNAL_LIMITS.queryMax), kinds()))

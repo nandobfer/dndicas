@@ -38,34 +38,42 @@ export async function createCampaign(input: CampaignInput, userId: string) {
     return getCampaignDetail(id, userId)
 }
 
+/** Muda o formato e o previsto para o jogo no documento aberto na transação, sem gravar. Virar campanha (DND-173) usa a mesma regra. */
+export function setPlanning(campaign: InstanceType<typeof CampaignModel>, input: Pick<CampaignEdit, "format" | "defaults">) {
+    if (campaign.kind === "adventure") throw new DomainError(400, "Uma aventura da biblioteca não tem formato: ele é escolhido na campanha que nasce dela.", "ADVENTURE_FORMAT")
+    const before = planningOf(campaign)
+    if (input.format !== undefined) campaign.format = input.format
+    if (input.defaults !== undefined) campaign.defaults = { ...before.defaults, ...input.defaults }
+    const { format, defaults } = planningOf(campaign)
+    const moved = format !== before.format
+    return { format, moved, same: !moved && sameDefaults(defaults, before.defaults) }
+}
+
 export async function updateCampaign(id: string, userId: string, input: CampaignEdit) {
     await dbConnect()
     const planning = input.format !== undefined || input.defaults !== undefined
     const save = () => mongoose.connection.transaction(async (session) => {
         const c = await requireCampaignOwner(id, userId, session)
-        if (planning && c.kind === "adventure") throw new DomainError(400, "Uma aventura da biblioteca não tem formato: ele é escolhido na campanha que nasce dela.", "ADVENTURE_FORMAT")
-        const before = planningOf(c)
+        const { format, moved, same } = planning ? setPlanning(c, input) : { format: planningOf(c).format, moved: false, same: true }
         if (input.name !== undefined) c.name = input.name
         if (input.description !== undefined) c.description = input.description
-        if (input.format !== undefined) c.format = input.format
-        if (input.defaults !== undefined) c.defaults = { ...before.defaults, ...input.defaults }
-        const { format, defaults } = planningOf(c)
-        const moved = format !== before.format
-        const done = { format, moved, repeated: !moved && sameDefaults(defaults, before.defaults), shown: c.isModified("name") || c.isModified("description") }
+        for (const [option, on] of Object.entries(input.characterOptions ?? {})) c.set(`characterOptions.${option}`, on)
+        const done = { format, moved, repeated: same, shown: c.isModified("name") || c.isModified("description") }
         await c.save({ session })
         return done
     })
     // Reenviar o que já está salvo não é uso.
     const { format, moved, repeated, shown } = await (planning ? measureCampaign("format.save", save, { skip: (done) => done.repeated }) : save())
     if (planning && !repeated) countFormat(format, moved ? "changed" : "kept")
-    // A sala não usa o formato nem o previsto: a mesa continua aberta quando só eles mudam.
+    // A sala não usa o formato, o previsto nem as opções de personagem: a mesa continua aberta quando só eles mudam.
     await changed(id, userId, "ATUALIZAR", input, "changed", undefined, shown)
     return getCampaignDetail(id, userId)
 }
 
 export async function archiveCampaign(id: string, userId: string) {
     await dbConnect()
-    await mongoose.connection.transaction(async (session) => {
+    const { interruptConclusion, conclusionArchived } = await import("./conclusion/queue")
+    const interrupted = await mongoose.connection.transaction(async (session) => {
         const c = await requireCampaignOwner(id, userId, session)
         const {sessions}=await import('../models/recordings')
         const {deployment}=await import('@/lib/integrations/deployment')
@@ -76,7 +84,9 @@ export async function archiveCampaign(id: string, userId: string) {
         c.status = "archived"
         c.archivedAt = new Date()
         await c.save({ session })
+        return interruptConclusion(String(c._id), session)
     })
+    if (interrupted) await conclusionArchived(id.toLowerCase(), userId)
     clearTokenGestures(id.toLowerCase())
     clearTools(id.toLowerCase())
     ;(await import('@/features/livekit/server/events')).scheduleReview(id.toLowerCase())

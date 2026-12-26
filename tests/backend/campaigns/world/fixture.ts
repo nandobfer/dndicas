@@ -53,6 +53,8 @@ interface Options {
     rev?: number | null
     operation?: string
     campaign?: string
+    /** Há quanto tempo, em ms, o comando foi dado (`X-Operation-Age`). */
+    age?: number
 }
 export type Handler = (req: NextRequest, context: { params: Promise<{ id: string }> }) => Promise<Response>
 export const caller =
@@ -63,7 +65,7 @@ export const caller =
         const req = new NextRequest(`http://localhost/api/campaigns/${id}/${section}/${path}`, {
             method,
             body: body === undefined ? undefined : JSON.stringify(body),
-            headers: { "Content-Type": "application/json", ...(options.rev === null ? {} : { "If-Match": String(options.rev ?? 1) }), "X-Operation": options.operation ?? op() },
+            headers: { "Content-Type": "application/json", ...(options.rev === null ? {} : { "If-Match": String(options.rev ?? 1) }), "X-Operation": options.operation ?? op(), ...(options.age === undefined ? {} : { "X-Operation-Age": String(options.age) }) },
         })
         return handler(req, { params: Promise.resolve({ id, path: path.split("?")[0]!.split("/").filter(Boolean) }) as Promise<{ id: string }> })
     }

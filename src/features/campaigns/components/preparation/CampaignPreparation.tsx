@@ -8,6 +8,7 @@ import { usePreparationPlace } from "../../hooks/usePreparationTelemetry"
 import { useMarkedPlace } from "../../hooks/useMarkedPlace"
 import type { Campaign } from "../../types"
 import type { PreparationArea } from "../../world/constants"
+import type { CharacterRequest } from "../lobby/character-request"
 import { CampaignCharacters } from "./CampaignCharacters"
 import { CampaignNpcs } from "./CampaignNpcs"
 import { Library } from "../media/ImageSourcePicker"
@@ -84,17 +85,25 @@ export function CampaignPreparation({
     start,
     presence,
     navigation,
+    request,
 }: {
     campaign: Campaign
     paused?: boolean
     start?: "scenes" | "create"
     presence?: ReturnType<typeof import("../../hooks/useCampaignRealtime").useCampaignPresence>
     navigation?: PreparationNavigation
+    /** Atalho do lobby: abre a aba Personagens na ação pedida. */
+    request?: CharacterRequest
 }) {
     const owner = campaign.me.role === "owner"
     const central = owner ? navigation : undefined
     const initial: PreparationTab = start && owner ? "scenes" : "characters"
     const [local, setLocal] = useState<PreparationTab>(initial)
+    const [asked, answer] = useState(request)
+    if (request !== asked) {
+        answer(request)
+        setLocal("characters")
+    }
     // Uma aventura (DND-146) é só preparação: não tem jogadores nem história vivida.
     const adventure = campaign.kind === "adventure"
     const wanted = central ? AREA_TABS[central.location.area] : local
@@ -242,7 +251,7 @@ export function CampaignPreparation({
                 )}
                 {mounted("characters") && (
                     <PreparationPanel scope={scope} id="characters" active={tab === "characters"}>
-                        <CampaignCharacters campaign={campaign} paused={paused} active={tab === "characters"} />
+                        <CampaignCharacters campaign={campaign} paused={paused} active={tab === "characters"} request={request} />
                     </PreparationPanel>
                 )}
                 {mounted("npcs") && (

@@ -43,6 +43,12 @@ export function commandText(command: PlayCommand, { scenes, blocks }: Pick<PlayS
         }
         case "note-remove":
             return "Excluir um registro"
+        case "pace-clock":
+            return command.paused ? "Pausar o ritmo" : "Retomar o ritmo"
+        case "pace-set":
+            return command.settings.on ? "Ajustar o ritmo da partida" : "Parar de acompanhar o ritmo"
+        case "pace-dismiss":
+            return "Dispensar um aviso do ritmo"
         default:
             return `${NOTE_KIND_LABELS[command.kind]}: ${command.text}`
     }

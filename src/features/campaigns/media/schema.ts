@@ -7,7 +7,7 @@ export const id = z.string().regex(/^[a-f0-9]{24}$/)
 export const title = z.string().trim().min(1).max(120)
 export const selection = z.strictObject({ assetId: id, framing })
 export const requestImage = z.strictObject({
-    kind: z.enum(["characters", "npcs", "token"]),
+    kind: z.enum(["characters", "pregens", "npcs", "token"]),
     target: id.optional(),
     description: z.string().trim().min(1).max(4000),
     references: z.array(z.union([id, z.literal("current")])).max(6),

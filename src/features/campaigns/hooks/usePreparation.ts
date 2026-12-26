@@ -6,6 +6,8 @@ import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign } from "../types"
 import { campaignJournalKey } from "./useCampaignJournal"
+import { campaignPregensKey } from "./usePregens"
+import { campaignReadinessKey } from "./useCampaignReadiness"
 import { useRefreshOnShow } from "./useRefreshOnShow"
 
 /** `active: false` (aba oculta da Preparação) desliga o polling; ao voltar, a consulta atualiza em segundo plano. */
@@ -59,6 +61,11 @@ export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs
         // Os registros do mundo e o diário mostram nome, retrato e vínculo das fichas.
         onSettled: () => {
             void client.invalidateQueries({ queryKey: campaignJournalKey(campaign.me.userId, campaign.id) })
+            // Devolver um personagem preparado solta a vaga no banco.
+            if (kind === "characters") {
+                void client.invalidateQueries({ queryKey: campaignPregensKey(campaign.me.userId, campaign.id) })
+                void client.invalidateQueries({ queryKey: campaignReadinessKey(campaign.me.userId, campaign.id) })
+            }
             return client.invalidateQueries({ queryKey })
         },
     })
