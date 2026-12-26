@@ -97,6 +97,8 @@ export const PREPARATION_COMMANDS = {
     "adventure.start": master,
     /** "Jogar novamente com outro grupo" (DND-179): da confirmação até a campanha pronta, uma vez por operação. `partial`: concluiu com perda. */
     "adventure.replay": parts,
+    /** Comparar o previsto com o tempo de mesa (DND-180), uma vez por abertura. `partial`: há cena jogada sem medição. */
+    "adventure.timing": ["ok", "partial", "refused", "error"],
     "improvise.incorporate": master,
     /** A apresentação da aventura chegou ao convite e ao lobby. */
     "presentation.publish": master,
@@ -205,6 +207,7 @@ export const preparationFailure = (code: string | null | undefined): { category:
  * O que cada área conta além do resultado. `created` e `reused`: recursos que a rodada criou ou aproveitou. `deduplicated`: repetição
  * evitada. `preserved`: item travado ou protegido que ficou como estava. `new`: divergência que a análise anterior não tinha.
  * `kept`: o que continuou como estava ao desfazer ou restaurar. `taken` e `left`: da versão escolhida ao jogar novamente, o que foi e o que ficou.
+ * `measured` e `unmeasured`: cenas jogadas, com e sem duração comparável, numa abertura da comparação de durações.
  */
 export const PREPARATION_ITEMS = {
     materials: ["created", "reused", "deduplicated"],
@@ -220,6 +223,7 @@ export const PREPARATION_ITEMS = {
     conclusion: ["created"],
     adventure: ["created"],
     replay: ["taken", "left"],
+    timing: ["measured", "unmeasured"],
 } as const
 export type PreparationArea = keyof typeof PREPARATION_ITEMS
 export type PreparationItem<A extends PreparationArea = PreparationArea> = (typeof PREPARATION_ITEMS)[A][number]
@@ -227,8 +231,12 @@ export type PreparationItem<A extends PreparationArea = PreparationArea> = (type
 /** O que o mestre fez com uma sugestão. Só a decisão explícita conta: a que ficou parada não vira descarte. */
 export const PREPARATION_DECISIONS = ["accepted", "adjusted", "discarded"] as const
 export type PreparationDecision = (typeof PREPARATION_DECISIONS)[number]
-export const PREPARATION_SUGGESTIONS = ["structure", "chapters", "sessions", "cast", "pregens", "divergence", "reconcile", "history", "conclusion"] as const satisfies readonly PreparationArea[]
+export const PREPARATION_SUGGESTIONS = ["structure", "chapters", "sessions", "cast", "pregens", "divergence", "reconcile", "history", "conclusion", "timing"] as const satisfies readonly PreparationArea[]
 export type SuggestionArea = (typeof PREPARATION_SUGGESTIONS)[number]
+
+/** Depois de rever a duração de uma cena (DND-180), a vez seguinte ficou mais perto da estimativa nova, na mesma distância ou mais longe do que da antiga. */
+export const PREPARATION_TIMING_OUTCOMES = ["closer", "same", "farther"] as const
+export type TimingOutcome = (typeof PREPARATION_TIMING_OUTCOMES)[number]
 
 /** Como a one-shot coube no tempo previsto ao fim de cada rodada (DND-169). As situações são as de `format/budget.ts`. */
 export const PREPARATION_FIT_AREAS = ["structure", "chapters"] as const satisfies readonly PreparationArea[]

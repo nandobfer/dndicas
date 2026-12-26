@@ -10,6 +10,7 @@ import type { PreparationNavigation } from "../preparation/preparation-navigatio
 import { CopyWizard } from "./CopyWizard"
 import { PartyDialog } from "./PartyPanel"
 import { ReplayButton } from "./ReplayButton"
+import { TimingSummary } from "./timing/TimingSummary"
 
 /** Reaproveitar a preparação (DND-146), na Visão geral: guardar, trazer e ajustar para o grupo. */
 export function ReuseBlock({ campaign, navigation }: { campaign: Campaign; navigation: PreparationNavigation }) {
@@ -51,6 +52,7 @@ export function ReuseBlock({ campaign, navigation }: { campaign: Campaign; navig
                     </Button>
                 )}
             </div>
+            <TimingSummary campaignId={campaign.id} />
             {created.length > 0 && (
                 <p className="text-sm text-white/70">
                     Campanhas criadas:{" "}

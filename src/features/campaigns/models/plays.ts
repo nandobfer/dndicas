@@ -7,9 +7,10 @@ import type { PlayWhen } from "../play/when"
 
 /**
  * `plan`: a versão do plano inteiro naquele momento (DND-133). Ausente nas partidas de antes dela; `null`, o plano estava vazio.
+ * `sessionId`: a sessão do plano a que a versão pertence, guardada quando a partida encerrada é ligada a outra (DND-180). Ausente: a da partida.
  * `adapted`: o ajuste que criou esta versão (DND-178); `undone`: ele já foi desfeito.
  */
-export type PlayVersion = { version: number | null; at: number; summary: string; plan?: number | null; adapted?: AdaptRecord; undone?: true }
+export type PlayVersion = { version: number | null; at: number; summary: string; plan?: number | null; sessionId?: string | null; adapted?: AdaptRecord; undone?: true }
 
 /** Sessões jogadas, conduzidas pelo Escudo do Mestre (DND-131), registradas depois (DND-132) ou reconstruídas do histórico (DND-145). Só do mestre. Uma aberta por campanha. */
 export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues" | "pace"> & {

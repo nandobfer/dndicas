@@ -43,6 +43,7 @@ import { activationMeter } from "../attempt-meter"
 import { campaignFailure, countPaceEnd, countPaceRecovery, firstOutcome, measureCampaign } from "../telemetry"
 import { holdPlan } from "../cast/distribution/hold"
 import { activationCounted, runSceneCommand } from "../scenes"
+import { measureRevised } from "../timing/outcome"
 
 /**
  * Comandos da partida (DND-131). Nenhum muda o plano, o diário ou a gravação, e só `playOnTable` muda a cena da mesa. Cada um lembra a sua
@@ -68,7 +69,10 @@ async function announceChange(master: Master, id: string, audit: Record<string, 
     await notifyPlay(viewer.campaignId, viewer.ownerId)
     await handOver(id)
     // Durante o jogo o mestre ainda está marcando: só a partida encerrada conta para a comparação com o plano.
-    if (closed) await factsChanged(viewer.campaignId, viewer.ownerId)
+    if (closed) {
+        await factsChanged(viewer.campaignId, viewer.ownerId)
+        void measureRevised(viewer.campaignId)
+    }
     return true
 }
 /** Entrega à análise o que ficou pendente. Se falhar, a rotina de retomada repete: a pendência está gravada na partida. */

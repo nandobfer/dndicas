@@ -115,6 +115,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - `records.ts` cria no diário, como "Só mestre", o que só existe no roteiro. Quem já tem registro de mesmo nome é ligado em vez de repetido,
   menos nos documentos: cada linha ganha o seu ([recompensas e documentos](campaign-rewards.md)).
 
+A [comparação de durações](campaign-timing.md) (DND-180) também grava aqui: só o trecho `pace`, de várias sessões de uma vez, com a cópia de antes nas versões.
+
 ## API (`/api/campaigns/[id]/session-prep/[[...path]]` → `server/session-prep/route.ts`)
 
 `GET /`, `GET :id`, `GET :id/versions[/:n]`, `POST estimate`, `start`, `house-rules`, `:id/retry`, `:id/cancel`, `:id/rewrite`, `:id/blocks`,

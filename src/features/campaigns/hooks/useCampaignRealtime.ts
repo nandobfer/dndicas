@@ -26,6 +26,7 @@ import { campaignReadyKey } from "./useCampaignReady"
 import { campaignOneShotKey } from "./useCampaignOneShot"
 import { campaignRewardsKey } from "./useCampaignRewards"
 import { campaignCopiesKey } from "./useAdventures"
+import { campaignTimingKey } from "./useAdventureTiming"
 import { campaignImprovisationsKey } from "./useImprovisations"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
@@ -37,6 +38,8 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         (campaignId: string) => {
             client.removeQueries({ queryKey: ["campaigns", userId, campaignId] })
             client.removeQueries({ queryKey: ["campaigns", userId, "list"], type: "inactive" })
+            // As execuções dela não podem continuar na tela.
+            void client.resetQueries({ queryKey: campaignTimingKey(userId) })
             client.setQueryData<Campaign[]>(["campaigns", userId, "list"], (list) => list?.filter((item) => item.id !== campaignId))
             if (id === campaignId) {
                 setRevokedId(campaignId)
@@ -232,6 +235,10 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         oneShotEvents.forEach((event) => channel.bind(event, oneShot))
         const copies = () => void client.invalidateQueries({ queryKey: campaignCopiesKey(userId) })
         channel.bind(CAMPAIGN_EVENTS.copies, copies)
+        // A comparação de durações junta as partidas de várias campanhas: qualquer uma delas pode mudá-la.
+        const timingEvents = [CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.sessionPrep]
+        const timing = () => void client.invalidateQueries({ queryKey: campaignTimingKey(userId) })
+        timingEvents.forEach((event) => channel.bind(event, timing))
         const rewardEvents = [CAMPAIGN_EVENTS.rewards, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.characters]
         const rewards = ({ campaignId }: { campaignId: string }) => {
             void client.invalidateQueries({ queryKey: campaignRewardsKey(userId, campaignId) })
@@ -315,6 +322,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.received, received)
             channel.unbind(CAMPAIGN_EVENTS.battlemaps, battlemaps)
             channel.unbind(CAMPAIGN_EVENTS.copies, copies)
+            timingEvents.forEach((event) => channel.unbind(event, timing))
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))
             events.forEach((event) => channel.unbind(event, refresh))
