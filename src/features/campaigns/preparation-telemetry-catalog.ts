@@ -95,6 +95,8 @@ export const PREPARATION_COMMANDS = {
     "history.withdraw": master,
     "adventure.save": master,
     "adventure.start": master,
+    /** "Jogar novamente com outro grupo" (DND-179): da confirmação até a campanha pronta, uma vez por operação. `partial`: concluiu com perda. */
+    "adventure.replay": parts,
     "improvise.incorporate": master,
     /** A apresentação da aventura chegou ao convite e ao lobby. */
     "presentation.publish": master,
@@ -186,6 +188,8 @@ const CODES: Record<string, { category: PreparationFailure; refused?: true }> = 
     "link-blocked": { category: "invalid", refused: true },
     source: { category: "invalid", refused: true },
     missing: { category: "invalid", refused: true },
+    /** Espera o mestre conferir textos. */
+    review: { category: "invalid", refused: true },
     model: { category: "invalid", refused: true },
     /** O que o pedido usava mudou enquanto ele rodava. */
     changed: { category: "invalid", refused: true },
@@ -200,7 +204,7 @@ export const preparationFailure = (code: string | null | undefined): { category:
 /**
  * O que cada área conta além do resultado. `created` e `reused`: recursos que a rodada criou ou aproveitou. `deduplicated`: repetição
  * evitada. `preserved`: item travado ou protegido que ficou como estava. `new`: divergência que a análise anterior não tinha.
- * `kept`: o que continuou como estava ao desfazer ou restaurar.
+ * `kept`: o que continuou como estava ao desfazer ou restaurar. `taken` e `left`: da versão escolhida ao jogar novamente, o que foi e o que ficou.
  */
 export const PREPARATION_ITEMS = {
     materials: ["created", "reused", "deduplicated"],
@@ -215,6 +219,7 @@ export const PREPARATION_ITEMS = {
     history: ["created", "kept"],
     conclusion: ["created"],
     adventure: ["created"],
+    replay: ["taken", "left"],
 } as const
 export type PreparationArea = keyof typeof PREPARATION_ITEMS
 export type PreparationItem<A extends PreparationArea = PreparationArea> = (typeof PREPARATION_ITEMS)[A][number]

@@ -35,11 +35,12 @@ export function copyTree(items: readonly CopyItemDto[]): CheckBranch[] {
     add("cenas", "Cenas da mesa", items.filter((item) => item.type === "scene"))
     add("mapas", "Mapas", items.filter((item) => item.type === "map"))
     add("materiais", "Livros e materiais", items.filter((item) => item.type === "material"))
+    add("personagens", "Personagens preparados", items.filter((item) => item.type === "pregen"))
     return groups
 }
 
-const FIELDS: Record<PickableType, keyof Pick<CopySelection, "nodes" | "entries" | "scenes" | "maps" | "materials">> = { node: "nodes", encounter: "nodes", entry: "entries", scene: "scenes", map: "maps", material: "materials" }
-export const emptySelection = (): CopySelection => ({ all: false, nodes: [], entries: [], scenes: [], maps: [], materials: [], without: [] })
+const FIELDS: Record<PickableType, keyof Pick<CopySelection, "nodes" | "entries" | "scenes" | "maps" | "materials" | "pregens">> = { node: "nodes", encounter: "nodes", entry: "entries", scene: "scenes", map: "maps", material: "materials", pregen: "pregens" }
+export const emptySelection = (): CopySelection => ({ all: false, nodes: [], entries: [], scenes: [], maps: [], materials: [], pregens: [], without: [] })
 
 /** O que foi marcado vira pedido: um capítulo inteiro vai pelo id dele, com o que há dentro. */
 export function selectionOf(tree: readonly CheckBranch[], items: readonly CopyItemDto[], marked: ReadonlySet<string>): CopySelection {
@@ -47,7 +48,7 @@ export function selectionOf(tree: readonly CheckBranch[], items: readonly CopyIt
     const selection = emptySelection()
     const take = (id: string) => {
         const type = types.get(id)
-        if (type) selection[FIELDS[type]].push(id)
+        if (type) (selection[FIELDS[type]] ??= []).push(id)
     }
     const walk = (node: CheckNode) => {
         if (isCheckLeaf(node)) {
@@ -67,7 +68,8 @@ export function withExtras(selection: CopySelection, items: readonly { id: strin
     const next = { ...selection }
     for (const item of items) {
         const field = FIELDS[item.type]
-        if (extras.has(item.id) && !next[field].includes(item.id)) next[field] = [...next[field], item.id]
+        const held = next[field] ?? []
+        if (extras.has(item.id) && !held.includes(item.id)) next[field] = [...held, item.id]
     }
     return next
 }

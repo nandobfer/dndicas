@@ -25,16 +25,16 @@ export const COPY_RULES = {
     campaign_encounters: "copy",
     // Só o andamento da IA: as saídas escritas estão no encontro.
     campaign_encounter_runs: "reset",
-    // Caminhos de duração (DND-175): a escolha é deste grupo
-    campaign_session_routes: "reset",
+    // Caminhos de duração (DND-175): os caminhos vão, e a escolha do grupo volta ao Previsto (DND-179)
+    campaign_session_routes: "copy",
     campaign_session_route_runs: "reset",
     campaign_cast_members: "copy",
     campaign_cast_occurrences: "copy",
     campaign_distributions: "reset",
     campaign_npcs: "copy",
     campaign_characters: "never",
-    // Personagens preparados (DND-168): as vagas e as cópias são deste grupo
-    campaign_pregens: "never",
+    // Personagens preparados (DND-168): o modelo vai com a vaga livre; quem o ocupou e a cópia jogada, não (DND-179)
+    campaign_pregens: "copy",
     campaign_pregen_batches: "never",
     campaign_pregen_drafts: "never",
     // Apresentação do lobby (DND-171): foi escrita para aquele grupo
@@ -161,6 +161,8 @@ export const COPY_RULES = {
     campaign_copies: "never",
     campaign_copy_docs: "never",
     campaign_copy_origins: "never",
+    // Nomes do primeiro grupo e trechos que mudaram com o jogo: a cópia grava os do destino, com os ids dele (DND-179)
+    campaign_copy_groups: "never",
 } as const satisfies Record<`campaign_${string}`, "copy" | "reset" | "never">
 
 export type CampaignCollection = keyof typeof COPY_RULES

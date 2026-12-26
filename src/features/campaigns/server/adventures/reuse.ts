@@ -18,6 +18,7 @@ import type { Source } from "./read"
 const LASTING = {
     campaign_journal_entries: { deletedAt: null },
     campaign_npcs: { active: true },
+    campaign_pregens: { active: true },
     campaign_session_blocks: { removed: { $ne: true } },
     campaign_scenes: {},
     campaign_places: {},
@@ -160,7 +161,7 @@ export const EMPTY_TARGET: TargetState = { prepared: new Set(), mapVersions: new
 export const creatureOf = (row: { sourceKind?: unknown; sourceId?: unknown }) => `${String(row.sourceKind)}:${String(row.sourceId ?? "")}`
 
 /** Documentos que usam o próprio id do item do plano: num item que o destino já tinha, podem já existir lá, com o que o mestre escreveu. */
-const SIDECARS = ["campaign_session_preps", "campaign_scene_preps", "campaign_scene_descriptions"] as const
+const SIDECARS = ["campaign_session_preps", "campaign_session_routes", "campaign_scene_preps", "campaign_scene_descriptions"] as const
 export const isSidecar = (name: string): name is (typeof SIDECARS)[number] => (SIDECARS as readonly string[]).includes(name)
 export async function presentSidecars(targetId: string, wanted: readonly { collection: string; ids: readonly string[] }[], session?: ClientSession) {
     const found: { collection: string; id: string }[] = []

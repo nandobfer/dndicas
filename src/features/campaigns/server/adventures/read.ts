@@ -3,6 +3,7 @@ import { idsOf } from "../../adventures/refs"
 import type { CopiedCollection } from "../../adventures/registry"
 import { MemberModel } from "../../models"
 import type { AtlasMarkDoc, AtlasNodeDoc } from "../../models/atlas"
+import type { CopyGroupDoc, GroupTrail } from "../../models/adventures"
 import type { BarrierRow } from "../../models/barriers"
 import type { CastMemberDoc } from "../../models/cast"
 import type { OccurrenceDoc } from "../../models/cast-distribution"
@@ -13,6 +14,7 @@ import type { JournalEntryDoc, JournalVersionDoc } from "../../models/journal"
 import type { ConflictDoc, MaterialDoc, VersionDoc } from "../../models/materials"
 import type { CampaignPlanDoc, CampaignPlanVersionDoc } from "../../models/plan"
 import type { PlayDoc } from "../../models/plays"
+import type { SessionRoutesDoc } from "../../models/session-routes"
 import type { RewardDoc } from "../../models/rewards"
 import type { SceneDescriptionDoc } from "../../models/scene-description"
 import type { ScenePrepDoc } from "../../models/scene-prep"
@@ -25,6 +27,7 @@ import type { BattlemapRow, MapAssetRow, MapRow, MapVersionRow, SceneRow, TokenA
 import type { NpcRow } from "./clean/cast"
 import type { HolderBefore } from "./clean/journal"
 import type { MediaRow, TrackRow } from "./clean/library"
+import { sheetIds, type PregenRow } from "./clean/pregens"
 
 /**
  * Leitura de uma preparação inteira (DND-146), num retrato consistente do banco. Do que o grupo viveu, só entra o necessário para tirar o
@@ -39,9 +42,11 @@ interface Rows extends Record<Light, readonly { _id: unknown }[]> {
     campaign_session_preps: SessionPrepDoc[]
     campaign_session_blocks: SessionBlockDoc[]
     campaign_encounters: EncounterDoc[]
+    campaign_session_routes: SessionRoutesDoc[]
     campaign_cast_members: CastMemberDoc[]
     campaign_cast_occurrences: OccurrenceDoc[]
     campaign_npcs: NpcRow[]
+    campaign_pregens: PregenRow[]
     campaign_scene_descriptions: SceneDescriptionDoc[]
     campaign_scene_preps: ScenePrepDoc[]
     campaign_maps: MapRow[]
@@ -67,9 +72,11 @@ const LIGHT = [
     "campaign_session_preps",
     "campaign_session_blocks",
     "campaign_encounters",
+    "campaign_session_routes",
     "campaign_cast_members",
     "campaign_cast_occurrences",
     "campaign_npcs",
+    "campaign_pregens",
     "campaign_scene_descriptions",
     "campaign_scene_preps",
     "campaign_maps",
@@ -91,7 +98,7 @@ const LIGHT = [
     "campaign_sound_tracks",
 ] as const satisfies readonly Light[]
 
-export type PlayFact = Pick<PlayDoc, "_id" | "sessionId" | "startedAt" | "versions">
+export type PlayFact = Pick<PlayDoc, "_id" | "sessionId" | "startedAt" | "versions" | "origin" | "when">
 export interface Source {
     campaignId: string
     ownerId: string
@@ -108,6 +115,10 @@ export interface Source {
     lived: boolean
     /** Personagens de jogadores: para apontar as entradas que ainda falam deles. */
     characters: ReadonlySet<string>
+    /** Os nomes deles, para achar os textos que os citam. O de um personagem preparado é do modelo, e não do grupo. */
+    heroes: readonly string[]
+    /** Textos já apontados quando esta preparação foi copiada de outra: aqui não há mais a partida nem as fichas que os explicariam. */
+    marks: ReadonlyMap<string, GroupTrail["marks"][number]["reason"]>
     entryVersions: ReadonlyMap<string, JournalVersionDoc[]>
     /** O roteiro que cada sessão tinha quando a primeira partida dela começou. */
     scripts: ReadonlyMap<string, SessionVersionDoc>
@@ -156,13 +167,14 @@ async function readAll(campaignId: string, session: ClientSession): Promise<Sour
 
     const [plan = null] = await all<CampaignPlanDoc>("campaign_plans")
     const [original = null] = plan?.originalVersion ? await all<CampaignPlanVersionDoc>("campaign_plan_versions", { version: plan.originalVersion }) : []
-    const plays = (await all<PlayFact>("campaign_plays", {}, { sessionId: 1, startedAt: 1, versions: 1 })).sort((a, b) => a.startedAt - b.startedAt)
+    const plays = (await all<PlayFact>("campaign_plays", {}, { sessionId: 1, startedAt: 1, versions: 1, origin: 1, when: 1 })).sort((a, b) => a.startedAt - b.startedAt)
 
     const own = new Set<string>()
     for (const name of LIGHT) for (const row of read[name]) for (const id of idsOf(row._id)) own.add(id)
     for (const map of read.campaign_battlemap_versions) for (const id of idsOf(map.id)) own.add(id)
     for (const token of read.campaign_scene_tokens) for (const id of idsOf(token.id)) own.add(id)
     for (const id of idsOf([plan?.nodes, original?.content.nodes].map((nodes) => nodes?.map((node) => node.id)))) own.add(id)
+    for (const pregen of read.campaign_pregens) for (const id of sheetIds(pregen)) own.add(id)
     for (const name of LIVED) for (const row of await all<{ _id: unknown }>(name, {}, { _id: 1 })) for (const id of idsOf(row._id)) own.add(id)
     const members = await MemberModel.find({ campaignId }).select({ role: 1, userId: 1 }).session(session).lean()
     for (const member of members) own.add(hexOf(member._id))
@@ -171,7 +183,10 @@ async function readAll(campaignId: string, session: ClientSession): Promise<Sour
     // O final é deste grupo, mesmo sem partida nem personagem ligados a ele.
     const ending = new Set(await conclusionEntryIds(campaignId, session))
     read.campaign_journal_entries = read.campaign_journal_entries.filter((row) => !ending.has(String(row._id)))
-    const characters = new Set((await all<{ _id: unknown }>("campaign_characters", {}, { _id: 1 })).map((row) => hexOf(row._id)))
+    const sheets = await all<{ _id: unknown; pregenId?: string; sheet?: { name?: string } }>("campaign_characters", {}, { pregenId: 1, "sheet.name": 1 })
+    const characters = new Set(sheets.map((row) => hexOf(row._id)))
+    const [group = null] = await all<CopyGroupDoc>("campaign_copy_groups", { _id: campaignId })
+    const templates = new Map(read.campaign_pregens.map((row) => [hexOf(row._id), row.sheet.name]))
 
     return {
         campaignId,
@@ -185,6 +200,8 @@ async function readAll(campaignId: string, session: ClientSession): Promise<Sour
         plays,
         lived: plays.length > 0 || characters.size > 0,
         characters,
+        heroes: [...new Set([...sheets.flatMap(({ pregenId, sheet }) => (sheet?.name?.trim() && templates.get(pregenId ?? "") !== sheet.name ? [sheet.name.trim()] : [])), ...(group?.names ?? [])])],
+        marks: new Map(group?.marks.map(({ key, reason }) => [key, reason])),
         entryVersions: groupBy(await all<JournalVersionDoc>("campaign_journal_entry_versions"), (row) => row.entryId),
         scripts: await readScripts(campaignId, plays, session),
         holders: holdersOf(await all<Pick<RewardDoc, "lines">>("campaign_rewards", {}, { lines: 1 })),

@@ -13,7 +13,7 @@ import type { ExpectedParty } from "../../adventures/schema"
 import type { CopyPreviewDto } from "../../adventures/types"
 import { DIFFICULTIES, RATING_LABELS } from "../../encounters/constants"
 import { draftGroup, type FormatDraft, type FormatErrors } from "../../format/view"
-import { FormatFields } from "../FormatFields"
+import { FormatFields, FormatSelector } from "../FormatFields"
 
 const OWN = "de-cada-encontro"
 const DIFFICULTY_OPTIONS = [{ value: OWN as string, label: "A de cada encontro" }, ...DIFFICULTIES.map((value) => ({ value: value as string, label: RATING_LABELS[value] }))]
@@ -33,6 +33,8 @@ export function FinishStep({
     onFormat,
     formatErrors,
     inherited,
+    base,
+    askFormat,
 }: {
     kind: CopyTargetKind
     preview: CopyPreviewDto | null
@@ -48,8 +50,12 @@ export function FinishStep({
     format: FormatDraft
     onFormat: (format: FormatDraft) => void
     formatErrors: FormatErrors | null
-    /** A duração na tela é a da origem. */
-    inherited: boolean
+    /** O que está preenchido e veio da origem. */
+    inherited: "all" | "minutes" | null
+    /** Nível previsto na origem. */
+    base: number | null
+    /** A origem não diz o formato: o mestre escolhe antes de criar. */
+    askFormat: boolean
 }) {
     const chapters = (preview?.levels ?? []).map((row) => ({ ...row, levels: row.from }))
     const first = firstLevel(chapters)
@@ -63,7 +69,15 @@ export function FinishStep({
                     <Input id="copy-name" required maxLength={COPY_LIMITS.name} value={name} onChange={(event) => onName(event.target.value)} />
                 </Field>
             )}
-            {kind === "campaign" && <FormatFields expanded value={format} errors={formatErrors} onChange={onFormat} hint={inherited ? `A duração veio de “${source}”: confirme ou troque.` : undefined} />}
+            {askFormat && (
+                <div className="space-y-2 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3">
+                    <p role="status" className="text-sm text-amber-100">
+                        “{source}” foi guardada sem dizer se era uma campanha ou uma one-shot. Escolha para continuar.
+                    </p>
+                    <FormatSelector value={null} onChange={(value) => onFormat({ ...format, format: value })} />
+                </div>
+            )}
+            {kind === "campaign" && !askFormat && <FormatFields expanded value={format} errors={formatErrors} onChange={onFormat} hint={inherited ? (inherited === "all" ? `O que está preenchido veio de “${source}”: confirme ou troque.` : `A duração veio de “${source}”: confirme ou troque.`) : undefined} />}
             {kind === "campaign" && (
                 <section aria-label="Grupo previsto" className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
                     <div>
@@ -88,6 +102,7 @@ export function FinishStep({
                             </Button>
                         </p>
                     )}
+                    {!!preview?.counts.pregens && level !== null && level !== (base ?? first ?? level) && <p className="text-xs text-amber-100">As fichas dos personagens preparados continuam no nível em que estão. Confira-as antes de disponibilizá-las.</p>}
                     {by !== 0 && (
                         <div className="space-y-1">
                             <p className="text-xs font-semibold text-white/80">Níveis dos capítulos</p>

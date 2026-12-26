@@ -1,4 +1,4 @@
-# Biblioteca de aventuras e reutilização entre campanhas (DND-146)
+# Biblioteca de aventuras e reutilização entre campanhas (DND-146, DND-179)
 
 O mestre guarda a preparação de uma campanha como **aventura** e a usa para começar outras, ou leva só alguns capítulos, cenas, encontros
 e registros a uma campanha que já existe. Vai **só a preparação**: nada do que um grupo viveu passa a outro. Depois da cópia não há
@@ -14,6 +14,56 @@ sincronização; cada lado segue sozinho.
 
 **Arcos e tempo (DND-141).** A intenção do arco vai com o plano: dono e envolvidos só quando vão junto, e o marco perde a entrada em que foi
 alcançado. Calendário, datas, relógios, tempo passado e decisões não são copiados.
+
+- Guarda o `format`, o previsto (`defaults`) e o grupo esperado (`expectedParty`, com a dificuldade) da campanha. Uma aventura salva antes da DND-179 não diz o formato: a tela pede a escolha.
+- Tem a aba **Personagens**, só com os preparados. Lá não há "Disponível para os jogadores" nem criação com IA: isso é de cada campanha.
+
+## Jogar novamente com outro grupo (DND-179)
+
+O mesmo motor, com `replay: true` e sempre para uma campanha nova. O botão (`ReplayButton`) aparece só para o dono, na campanha com a história
+concluída (cartão, página e final) e na aventura que veio de uma campanha já jogada ou já deu origem a outra (`adventure.played`). Nela, ele
+substitui "Criar campanha". Três passos: **Versão**, **O que vai junto** e **Nova campanha**, com nome, formato e previsto da origem.
+
+- **Versão.** A tela compara a original e a revisada (`compareVersions`). A aventura guarda uma versão só: a tela diz qual (`origin`) e deixa
+  partir da campanha de origem.
+- **Textos para revisar** (`review.ts`). Lista o que mudou depois que o jogo começou e o que cita um personagem do primeiro grupo, em todo texto
+  que vai. O mestre leva como está, usa o de antes do jogo ou deixa de fora, e precisa confirmar que conferiu. A passada que lista é a que aplica:
+  **um texto novo do mestre numa coleção copiada precisa entrar em `eachText`**, e o nome do campo, em `FIELDS`.
+  - A decisão leva a impressão do texto e do de antes do jogo que a tela ofereceu (`print`). Se um deles mudou na origem antes da cópia, ou se há um texto sem decisão, a cópia para com
+    `review` **antes de gravar qualquer coisa**. O andamento mostra só esses (`GET copies/:id/texts`, lidos na hora: nenhum trecho fica
+    guardado), e a decisão entra em `retry` (`review`), somada às que já valiam, no mesmo destino. O omitido continua de fora mesmo se mudar,
+    e a troca pelo de antes também para a cópia se o texto deixar de ser apontado.
+  - **O caminho pela biblioteca não perde a marca.** A aventura não recebe as fichas nem as partidas, então toda cópia grava em
+    `campaign_copy_groups`, com os ids do destino, os nomes ainda citados e os textos que mudaram com o jogo. `readSource` soma isso ao que a
+    própria campanha diz. Guardar uma aventura continua sem pedir revisão. A coleção é só do servidor.
+  - **Cópia de antes da DND-179** (sem `traced` em `campaign_copies`): não guardou as marcas. `past.ts` as lê na campanha de onde ela saiu, que
+    precisa ser do mesmo mestre, refaz os ids pela própria cópia e segue a cadeia se houver outra antes. Um texto que não bate com a origem, ou
+    cuja origem não abre, é apontado como `unknown` e pede revisão. O que foi jogado só depois da cópia não conta. Nada é gravado na aventura.
+    - Um texto anterior da origem só prova que o da aventura é limpo se foi **gravado antes da primeira partida** (`dated`). Vale
+      também o roteiro guardado no instante em que ela começou.
+    - Uma sessão reconstruída com data aproximada ou desconhecida não serve de marco: todos os textos que vieram da origem pedem revisão.
+    - Se uma sessão importada foi retirada da origem, a data do primeiro jogo se perdeu: a primeira partida de hoje pode ter sido a segunda. Aí
+      nada da origem prova que um texto é limpo, e todos os que vieram dela pedem revisão. O sinal é a auditoria da retirada
+      (`sessionWithdrawn`), que entra na mesma transação que apaga a partida: **não a apague nem mude o formato dela sem trocar essa consulta**.
+      Ela usa o índice parcial `campaign_session_withdrawn`, criado por `historyIndexes()` na migração `ensure-campaign-indexes`.
+  - A busca por nome não é uma garantia, e a tela diz isso. A campanha nova nasce só para o mestre.
+- **Referência.** `copiedVersion` guarda a versão, a revisão do plano da origem e quando ela foi lida, só para comparar depois. Não há
+  sincronização.
+
+## Arquivo que não existe mais (DND-179)
+
+Vale para toda cópia, não só ao jogar novamente.
+
+- `POST files` confere os arquivos do pedido **antes** de copiar, à parte da prévia. Só "não existe" conta como ausente (`missing.ts`). Sem resposta
+  do armazenamento, a tela avisa, oferece repetir e não prende o mestre.
+- Se algum sumir durante a cópia, os outros continuam, e a cópia para com `missing` e a lista do que falta. **Tentar de novo** confere outra vez;
+  **Continuar sem estes** separa de novo com o mesmo destino e aproveita os arquivos que chegaram.
+- O aceite (`accepted`) leva os ids dos arquivos que o mestre viu e vale **só para eles**, no passo 2 e na retomada. Outro que falte para a
+  cópia de novo, com a perda nova na lista. O id é um resumo da chave, que não sai do servidor.
+- A tela só deixa continuar e criar com a conferência terminada, e com o aceite do que falta.
+- O que sai junto está em `MISSING_FILES`. Miniatura, vídeo, retrato e capa são acessórios: o item vai sem eles. Sem a imagem do mapa, ele não vai, e
+  as cenas que o usavam ficam por preparar.
+- **Arquivo novo na montagem passa por `file(chave, tipo, nome)`**: é o que permite dizer ao mestre o que faltou.
 
 ## Coleção nova nas campanhas
 
@@ -33,11 +83,13 @@ trocada ali. Os relógios (DND-141) entram por este caminho.
 | Cenas | fora da mesa, sem névoa explorada nem desenhos; na cena que já foi à mesa, todas as portas voltam fechadas |
 | Tokens | só na preparação, como estavam antes da primeira mudança ao vivo (`tokenBefore`). Se o histórico não guarda mais, o token fica fora e conta em `lost`. Personagem de jogador nunca vai |
 | Atlas | lugares e marcas só para o mestre, sem jornadas |
+| [Caminhos de duração](campaign-routes.md) | Essencial e Estendido com transições, pistas, cenas extras e travas, e a escolha de volta ao Previsto. A impressão de cada cena é refeita com os ids novos, senão tudo apareceria como "o roteiro mudou". Cena do Estendido que entrou no plano e foi tirada dele não volta como proposta |
+| [Personagens preparados](campaign-pregens-ai.md) | ficha, guia e retrato, com a vaga livre e ocultos dos jogadores. Quem ocupou, a cópia jogada, os rascunhos e os que estão em revisão nunca vão. Sem a imagem de onde o retrato saiu, ele também não vai: não há como saber se era "Só mestre" |
 
 A descrição da campanha não passa de uma campanha para outra, porque o grupo a lê.
 
 **Texto livre não tem detecção segura.** Se o mestre escreveu à mão o que o grupo fez, a tela só aponta os registros que citam personagens
-dos jogadores.
+dos jogadores. Ao jogar novamente, cada texto encontrado pede uma decisão.
 
 ## Versão
 
@@ -104,8 +156,9 @@ copiados outra vez. Por isso, use sempre a chave gravada no documento, nunca uma
 
 - Dono da origem **e** do destino, conferido ao abrir, em cada etapa e na conclusão.
 - `X-Operation` é única por pessoa: repetir o pedido devolve a mesma cópia.
-- Parar ou falhar apaga só os arquivos e documentos daquela cópia. Falha do armazenamento guarda o que já foi feito por
-  24 h, para "Tentar de novo"; as de `FINAL_COPY_FAILURES` limpam na hora, e tentar de novo separa outra vez.
+- Parar ou falhar apaga só os arquivos e documentos daquela cópia. Falha do armazenamento, arquivo que não existe mais e qualquer falha ao jogar
+  novamente guardam o que já foi feito por 24 h, para "Tentar de novo"; as outras de `FINAL_COPY_FAILURES` limpam na hora, e tentar de novo
+  separa outra vez.
 - A limpeza nunca corre com um arquivo em trânsito: a primeira falha não começa outros e espera os que já iam, e "Parar" não tira a posse de
   quem está copiando.
 - Retomada na subida do servidor, na leitura da tela (a cada 15 s, no máximo) e na rotina `campaign-copies-recovery` (1 min).
@@ -129,15 +182,17 @@ copiados outra vez. Por isso, use sempre a chave gravada no documento, nunca uma
 
 ## API e acesso
 
-`/api/campaigns/adventures/[[...path]]`: `GET sources`, `GET sources/:id?version=`, `POST preview`, `GET|POST copies`, `GET copies/:id`,
-`POST copies/:id/{cancel,retry}`, `GET|PUT party/:campaignId`. Sem chave nova no [Perfix](perfix.md): `campaigns.play` e propriedade.
+`/api/campaigns/adventures/[[...path]]`: `GET sources`, `GET sources/:id?version=`, `POST preview`, `POST files`, `GET|POST copies`, `GET copies/:id`,
+`GET copies/:id/texts`, `POST copies/:id/{cancel,retry}`, `GET|PUT party/:campaignId`. Sem chave nova no [Perfix](perfix.md): `campaigns.play` e propriedade.
 Jogador e simulação de usuário recebem recusa sem nome nem contagem. `campaigns.copies.changed` vai só ao mestre, com o id da cópia.
-Auditoria (`CopiaPreparacao`) e logs levam ids, contagens, versão e código do erro.
+Auditoria (`CopiaPreparacao`) e logs levam ids, contagens, versão e código do erro, nunca texto nem nome de arquivo.
+Coleta: `adventure.run`, `adventure.save`, `adventure.start` e `adventure.replay`, em [telemetria da preparação](preparation-telemetry.md).
 
 ## Telas (`components/adventures/`)
 
 `CopyWizard` (origem e versão, conteúdo, dependências, confirmação) abre em "Nova campanha" e na Visão geral (`ReuseBlock`). `CopiesPanel`
-mostra o andamento em `/campanhas` e na Preparação. `PartyDialog` é o "Ajustar para este grupo".
+mostra o andamento em `/campanhas` e na Preparação, com o que foi sem arquivo, o que ficou por preparar e o que falta conferir. `ReviewList` e
+`MissingFiles` são os textos e os arquivos do passo 2; `PendingReview` é a mesma lista quando a cópia para por textos sem conferir. `PartyDialog` é o "Ajustar para este grupo".
 
 ## Testes
 

@@ -1,10 +1,11 @@
 import mongoose from "mongoose"
-import type { CopyFailure, CopyStage, CopyState } from "../adventures/constants"
+import type { CopyFailure, CopyStage, CopyState, MissingKind } from "../adventures/constants"
 import type { CopiedCollection } from "../adventures/registry"
 import type { PlanContent, PlanNode } from "../plan/types"
 import type { Metered } from "../preparation-telemetry-catalog"
 import type { CastMemberDoc } from "./cast"
 import type { CopyRequest } from "../adventures/schema"
+import type { CopyTextDto } from "../adventures/types"
 
 /**
  * Cópia de preparação entre campanhas (DND-146). A própria cópia é o item da fila: enquanto não conclui, tudo o que ela separou fica em
@@ -38,6 +39,21 @@ export type CopyDoc = {
     cover?: { key: string; url: string } | null
     /** Sobe quando a cópia manda apagar arquivos: o que for copiado depois ganha outra chave, e uma exclusão atrasada não o alcança. */
     fileRound?: number
+    /** Arquivos que pararam a cópia, à espera do mestre (DND-179). Os nomes são só para ele, como em `detail`. */
+    missing?: MissingFile[]
+    /** Arquivos sem os quais o mestre mandou seguir: a separação os deixa de fora. */
+    absent?: MissingFile[]
+    /** Cenas do plano e encontros que entram sem a cena da mesa ou o mapa. */
+    unplaced?: number
+    /** O que ainda fala do primeiro grupo no que vai, com os ids do destino. */
+    group?: GroupTrail
+    /** Guardou no destino o que ainda fala do primeiro grupo. Ausente nas cópias de antes da DND-179: ali, isso é lido na origem (`past.ts`). */
+    traced?: true
+    /** Revisão do plano da origem e quando ela foi lida. */
+    from?: { revision: number; at: number }
+    /** Jogar novamente: quanto da versão escolhida vai, e se o desfecho já foi contado. Só para a coleta. */
+    replay?: { taken: number; left: number }
+    outcome?: true
     /** Tokens que ficaram de fora porque a posição de antes do jogo se perdeu. */
     lost?: number
     /** Terminou, e ainda há o que apagar: o que ela separou e, se não concluiu, o que já tinha gravado. */
@@ -54,6 +70,10 @@ export type CopyDoc = {
     metered?: Metered
 }
 
+/** O que conferir antes de jogar de novo: nomes citados e textos que mudaram com o jogo, apontavam para alguém do grupo ou não têm como ser conferidos. `key`: a de `CopyTextDto`. */
+export type GroupTrail = { names: string[]; marks: { key: string; reason: CopyTextDto["reason"] }[] }
+/** `key`: a chave na origem. */
+export type MissingFile = { key: string; kind: MissingKind; title: string }
 /** `requires`: os pré-requisitos, com os ids do destino, que um item parcial trouxe. Os outros ainda faltam, e não foi o mestre quem os tirou. */
 export type PlanOrigin = { itemId: string; identity: string; partial?: true; requires?: string[] }
 /** Item do plano que só tinha vindo como lugar de outro e agora recebe o que falta. `whole`: a origem o tem por inteiro. */
@@ -68,7 +88,7 @@ export type CopyPieceDoc = {
 } & (
     /** `from`: o id na origem. `identity`: o do item na primeira campanha em que existiu. */
     | { type: "doc"; collection: CopiedCollection; doc: Record<string, unknown>; from: string; identity: string | null }
-    | { type: "file"; from: string; to: string; done: boolean; /** Entregue à limpeza: esta chave não volta a ser usada. */ dropped?: true }
+    | { type: "file"; from: string; to: string; done: boolean; /** O que ele é. Ausente numa cópia separada antes da DND-179. */ kind?: MissingKind; title?: string; /** Não existe mais na origem. */ gone?: true; /** Entregue à limpeza: esta chave não volta a ser usada. */ dropped?: true }
 )
 
 /** De onde veio cada item da campanha. Atravessa a aventura: trazer outro capítulo depois reaproveita quem já veio. */
@@ -88,10 +108,17 @@ export type CopyOriginDoc = {
     requires?: string[]
 }
 
+/**
+ * O que a preparação de uma campanha ou aventura ainda guarda do grupo que a jogou (DND-179). As fichas e as partidas não vão na cópia: sem
+ * isto, jogar de novo a partir dela não teria como apontar esses textos. Só o servidor lê.
+ */
+export type CopyGroupDoc = GroupTrail & { /** A própria campanha. */ _id: string; campaignId: string }
+
 const collection = <T extends { _id: string }>(name: string) => mongoose.connection.collection<T>(name)
 export const copies = () => collection<CopyDoc>("campaign_copies"),
     copyPieces = () => collection<CopyPieceDoc>("campaign_copy_docs"),
-    copyOrigins = () => collection<CopyOriginDoc>("campaign_copy_origins")
+    copyOrigins = () => collection<CopyOriginDoc>("campaign_copy_origins"),
+    copyGroups = () => collection<CopyGroupDoc>("campaign_copy_groups")
 
 export async function adventureIndexes() {
     await Promise.all([

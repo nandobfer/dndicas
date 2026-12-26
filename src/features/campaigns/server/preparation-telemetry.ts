@@ -208,6 +208,12 @@ export const countFit = (area: FitArea, fit: Fit) => safely(() => fits({ area, f
 export const countRouteChoice = (path: RouteKey) => safely(() => routeChoices({ path }))
 /** Uma vez por proposta gravada, e uma vez por tipo: dez cenas sem mapa são uma inconsistência só. */
 export const countRouteIssues = (issues: readonly { kind: RouteIssueKind }[]) => safely(() => new Set(issues.map(({ kind }) => kind)).forEach((kind) => routeIssues({ kind })))
+/** O desfecho de "Jogar novamente" (DND-179). O tempo e o reaproveitamento só existem na que terminou; as tentativas ficam em `adventure.run`. */
+export function replayEnded(result: "ok" | "partial" | "error" | "cancelled", { seconds, taken = 0, left = 0, code }: { seconds?: number; taken?: number; left?: number; code?: string } = {}) {
+    countPreparation("adventure.replay", result === "error" && preparationFailure(code).refused ? "refused" : result, seconds)
+    countItems("replay", "taken", taken)
+    countItems("replay", "left", left)
+}
 /** O que o mestre aprovou: como a IA escreveu ou depois de mudar. */
 export function countApproved(area: SuggestionArea, items: readonly { edit: unknown }[]) {
     const adjusted = items.filter((item) => item.edit).length

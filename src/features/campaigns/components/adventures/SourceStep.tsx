@@ -2,15 +2,18 @@
 
 import { useId } from "react"
 import { BookCopy } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { COPY_VERSION_LABELS, COPY_VERSIONS, type CopyVersion } from "../../adventures/constants"
+import type { CopyCompareDto } from "../../adventures/types"
 import type { useCopyContent, useCopySources } from "../../hooks/useAdventures"
 import type { CampaignFormat } from "../../format/constants"
 import { FormatSelector } from "../FormatFields"
+import { PlainRow, RefList } from "./copy-ui"
 import { NewCampaignStart } from "./NewCampaignStart"
 
 const VERSION_TEXTS: Record<CopyVersion, string> = {
@@ -30,6 +33,7 @@ export function SourceStep({
     blank,
     format,
     onFormat,
+    replay = false,
 }: {
     fixed?: { id: string; name: string }
     sources: ReturnType<typeof useCopySources>
@@ -43,19 +47,29 @@ export function SourceStep({
     /** Só ao criar pela lista: o formato fica ao lado de como começar. */
     format?: CampaignFormat
     onFormat: (format: CampaignFormat) => void
+    /** Jogar novamente (DND-179): mostra o que mudou entre as versões e de onde a aventura veio. */
+    replay?: boolean
 }) {
     const id = useId()
     const rows = (sources.data ?? []).filter((row) => row.id !== exclude)
     // As aventuras primeiro: foram guardadas para isto.
     const options = [...rows.filter((row) => row.kind === "adventure"), ...rows.filter((row) => row.kind !== "adventure")]
     const missing = content.data?.originalMissing
+    const origin = replay ? content.data?.origin : null
+    /** O mestre foi da aventura para a campanha de onde ela veio. */
+    const moved = fixed && sourceId !== fixed.id
     return (
         <div className="space-y-4">
             {blank && <NewCampaignStart value="copy" onChange={(value) => value === "blank" && blank()} />}
             {format && <FormatSelector value={format} onChange={onFormat} />}
             {fixed ? (
                 <p className="text-sm text-white/80">
-                    A partir de <strong className="text-white">{fixed.name}</strong>.
+                    A partir de <strong className="text-white">{moved ? (content.data?.source.name ?? "…") : fixed.name}</strong>.
+                    {moved && (
+                        <Button type="button" size="sm" variant="ghost" className="ml-1 h-7 px-2 text-xs" onClick={() => onSource(fixed.id)}>
+                            Voltar para “{fixed.name}”
+                        </Button>
+                    )}
                 </p>
             ) : sources.isPending ? (
                 <Skeleton className="h-10 w-full rounded-xl" />
@@ -100,8 +114,42 @@ export function SourceStep({
                     ) : (
                         !content.data.items.length && <p className="text-sm text-amber-200">Não há nada preparado para copiar aqui.</p>
                     )}
+                    {origin && (
+                        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white/80">
+                            <p className="min-w-0 flex-1 basis-56">
+                                Esta aventura foi guardada de “{origin.name}”{origin.version && `, na versão ${COPY_VERSION_LABELS[origin.version].toLowerCase()}`}. Para escolher entre as duas versões dela, parta da campanha.
+                            </p>
+                            <Button type="button" size="sm" variant="outline" onClick={() => onSource(origin.id)}>
+                                Partir da campanha
+                            </Button>
+                        </div>
+                    )}
+                    {replay && content.data?.compare && <Compare changes={content.data.compare} />}
                 </div>
             )}
+        </div>
+    )
+}
+
+/** O que as correções do mestre mudaram, da versão original para a revisada. */
+function Compare({ changes }: { changes: CopyCompareDto }) {
+    const lists = [
+        { title: "Entraram depois", rows: changes.added },
+        { title: "Saíram", rows: changes.removed },
+        { title: "Mudaram no plano e no roteiro", rows: changes.changed },
+        { title: "Mudaram no Diário", rows: changes.entries },
+    ].filter(({ rows }) => rows.length)
+    if (!lists.length) return <p className="text-sm text-white/70">As duas versões têm o mesmo conteúdo.</p>
+    return (
+        <div className="space-y-2">
+            <p className="text-xs font-semibold">O que mudou da original para a revisada</p>
+            {lists.map(({ title, rows }) => (
+                <RefList key={title} title={title}>
+                    {rows.map((name, i) => (
+                        <PlainRow key={i} label={name || "Sem título"} note="" />
+                    ))}
+                </RefList>
+            ))}
         </div>
     )
 }

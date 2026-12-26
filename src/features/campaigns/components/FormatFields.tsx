@@ -17,17 +17,17 @@ const USUAL = ["1", "2", "3", "4"]
 const [OTHER, UNKNOWN] = ["outra", "nao-sei"]
 const EXPERIENCES = [...GROUP_EXPERIENCES.map((value) => ({ value: value as string, label: GROUP_EXPERIENCE_LABELS[value] })), { value: UNKNOWN, label: "Não sei" }]
 
-/** Campanha ou One-shot (DND-167). `note` diz o que a troca faz com o que já existe. */
-export function FormatSelector({ value, onChange, note }: { value: CampaignFormat; onChange: (value: CampaignFormat) => void; note?: string }) {
+/** Campanha ou One-shot (DND-167). Nulo: ainda por escolher. `note` diz o que a troca faz com o que já existe. */
+export function FormatSelector({ value, onChange, note }: { value: CampaignFormat | null; onChange: (value: CampaignFormat) => void; note?: string }) {
     const id = useId()
     return (
         <div className="space-y-1.5">
             <p id={id} className="text-xs font-semibold">
                 Formato
             </p>
-            <OptionTabs aria-labelledby={id} options={FORMATS} value={value} onChange={onChange} />
+            <OptionTabs aria-labelledby={id} options={FORMATS} value={value ?? ("" as CampaignFormat)} onChange={onChange} />
             <p className="text-xs text-muted-foreground">
-                {CAMPAIGN_FORMAT_HINTS[value]}
+                {value && CAMPAIGN_FORMAT_HINTS[value]}
                 {note && ` ${note}`}
             </p>
         </div>

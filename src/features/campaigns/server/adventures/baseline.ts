@@ -14,6 +14,8 @@ export interface EntryBaseline {
     change: EntryChange
     /** O texto de antes do jogo; em `lost`, o único que existe é o de agora. */
     before: EntryText
+    /** Há prova de que `before` é de antes da primeira partida. Sem ela, é só o texto mais antigo que restou. */
+    dated?: true
 }
 
 const now = (doc: JournalEntryDoc): EntryText => ({ kind: doc.kind, content: doc.draft })
@@ -30,7 +32,7 @@ export function entryBaseline(doc: JournalEntryDoc, versions: readonly JournalVe
     // Sem partida ou sem nenhum texto trocado desde a criação, o de agora é o original.
     if (firstPlay === null || !rows.length || doc.updatedAt.getTime() <= firstPlay) return same
     const known = rows.filter((row) => row.publishedAt.getTime() <= firstPlay).at(-1)
-    if (known) return { change: "play", before: past(doc, known) }
+    if (known) return { change: "play", before: past(doc, known), dated: true }
     return rows[0]!.version === 1 ? { change: "play", before: past(doc, rows[0]!) } : { change: "lost", before: now(doc) }
 }
 

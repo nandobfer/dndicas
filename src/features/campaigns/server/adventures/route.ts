@@ -5,13 +5,13 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { dbConnect } from "@/lib/db"
 import { logger } from "@/lib/logger"
 import { COPY_VERSIONS } from "../../adventures/constants"
-import { copyRequestSchema, expectedPartySchema } from "../../adventures/schema"
+import { copyRequestSchema, copyRetrySchema, expectedPartySchema } from "../../adventures/schema"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { missing } from "../access"
 import { loadMaster } from "../materials/access"
 import { cancelCopy, retryCopy, saveExpectedParty, startCopy } from "./commands"
 import { readParty } from "./party"
-import { listCopies, listSources, previewCopy, readContent, readCopy } from "./queries"
+import { checkFiles, listCopies, listSources, previewCopy, readContent, readCopy, readPending } from "./queries"
 import { resumeCopies } from "./recovery"
 
 /**
@@ -35,6 +35,7 @@ export const adventureRoute = withRoute<{ path?: string[] }>(async ({ req, param
     if (!area || path.length > 3) throw missing()
     try {
         if (req.method === "GET") {
+            if (area === "copies" && id && action === "texts") return reply(await readPending(account.id, uuid.parse(id)))
             if (action) throw missing()
             if (area === "sources") return reply(id ? await readContent(account.id, objectId.parse(id), z.enum(COPY_VERSIONS).parse(query.get("version") ?? "prepared")) : await listSources(account.id))
             if (area === "party" && id) return reply(await readParty(await loadMaster(objectId.parse(id), account.id), z.coerce.number().int().min(0).parse(query.get("skip") ?? 0)))
@@ -49,11 +50,12 @@ export const adventureRoute = withRoute<{ path?: string[] }>(async ({ req, param
         }
         if (req.method !== "POST") throw missing()
         if (area === "preview" && !id) return reply(await previewCopy(account.id, copyRequestSchema.parse(await body())))
+        if (area === "files" && !id) return reply(await checkFiles(account.id, copyRequestSchema.parse(await body())))
         if (area !== "copies") throw missing()
         if (!id) return reply(await readCopy(account.id, (await startCopy(account.id, uuid.parse(req.headers.get("X-Operation")), copyRequestSchema.parse(await body())))._id), 202)
         const copyId = uuid.parse(id)
         if (action === "cancel") await cancelCopy(account.id, copyId)
-        else if (action === "retry") await retryCopy(account.id, copyId)
+        else if (action === "retry") await retryCopy(account.id, copyId, copyRetrySchema.parse((await body()) ?? {}))
         else throw missing()
         return reply(await readCopy(account.id, copyId))
     } catch (error) {

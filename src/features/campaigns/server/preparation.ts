@@ -140,7 +140,8 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
             }
             if (write) {
                 requireActiveCampaign(campaign.status)
-                if (kind !== "npcs") requirePlayable(campaign)
+                // Uma aventura guarda e edita personagens preparados (DND-179); oferecê-los a jogadores é da campanha.
+                if (kind === "characters" || (kind === "pregens" && action === "available")) requirePlayable(campaign)
                 if (!preflight) {
                     campaign.revision++
                     await campaign.save({ session })

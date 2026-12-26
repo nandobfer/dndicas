@@ -16,6 +16,7 @@ import { useConclusion, useConclusionActions, type ConclusionAction } from "../.
 import { campaignRoutes } from "../../routes"
 import type { Campaign } from "../../types"
 import { CampaignQuery } from "../call/CampaignCallProvider"
+import { ReplayButton } from "../adventures/ReplayButton"
 import { CampaignJournalButton } from "../journal/JournalWindow"
 import { costText } from "../preparation/materials/materials-ui"
 import { ConclusionItem } from "./ConclusionItem"
@@ -74,7 +75,7 @@ function Ending({ campaign, back }: { campaign: Campaign; back: React.ReactNode 
                             Não foi possível atualizar o final. O que está na tela pode ter mudado.
                         </p>
                     )}
-                    <Texts campaignId={campaign.id} data={data} />
+                    <Texts campaign={campaign} data={data} />
                 </>
             ) : isError ? (
                 <ErrorState title="Não foi possível carregar o final da história" description={apiErrorMessage(error, "Tente de novo.")} onRetry={() => void refetch()} />
@@ -85,7 +86,8 @@ function Ending({ campaign, back }: { campaign: Campaign; back: React.ReactNode 
     )
 }
 
-function Texts({ campaignId, data }: { campaignId: string; data: ConclusionDto }) {
+function Texts({ campaign, data }: { campaign: Campaign; data: ConclusionDto }) {
+    const campaignId = campaign.id
     const { story, run, items, characters, npcs, players, unreviewed } = data
     const quick = useConclusionActions(campaignId)
     const dialog = useConclusionActions(campaignId)
@@ -144,6 +146,7 @@ function Texts({ campaignId, data }: { campaignId: string; data: ConclusionDto }
                     <p className="mr-auto min-w-0">
                         História concluída{story.decidedAt ? ` em ${new Date(story.decidedAt).toLocaleDateString("pt-BR")}` : ""}. Os textos são opcionais: publique os que quiser, para quem quiser.
                     </p>
+                    <ReplayButton source={campaign} size="sm" variant="outline" />
                     {story.canEdit && (
                         <Button size="sm" variant="ghost" onClick={() => decide(true)}>
                             Mudar de ideia

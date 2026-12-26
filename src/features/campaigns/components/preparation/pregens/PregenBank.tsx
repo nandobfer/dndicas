@@ -39,7 +39,9 @@ export function PregenBank({
     release: (characterId: string) => (() => void) | undefined
 }) {
     const { query, rows, save, pending } = usePregens(campaign, { active, paused })
-    const drafts = usePregenDrafts(campaign, { active, paused })
+    /** Uma aventura guarda os personagens para as campanhas que nascem dela: ninguém os escolhe ali, e a IA cria nas campanhas (DND-179). */
+    const adventure = campaign.kind === "adventure"
+    const drafts = usePregenDrafts(campaign, { active: active && !adventure, paused })
     const { guard, dialog } = useExposure()
     const [redoing, redo] = useState<{ id: string; part: PregenPart }>()
     const [modal, setModal] = useState<"create" | "pick" | "generate">(),
@@ -74,7 +76,7 @@ export function PregenBank({
                 title="Personagens preparados"
                 count={status === "ready" ? rows.length : undefined}
                 refreshing={query.isFetching && !query.isLoading}
-                filters={status === "ready" && <span className="text-sm tabular-nums text-white/70">{offered} {offered === 1 ? "disponível" : "disponíveis"} para os jogadores</span>}
+                filters={!adventure && status === "ready" && <span className="text-sm tabular-nums text-white/70">{offered} {offered === 1 ? "disponível" : "disponíveis"} para os jogadores</span>}
                 actions={
                     editable && (
                         <GlassDropdownMenu>
@@ -86,7 +88,7 @@ export function PregenBank({
                                 </GlassButton>
                             </GlassDropdownMenuTrigger>
                             <GlassDropdownMenuContent align="end">
-                                <GlassDropdownMenuItem disabled={!made} onSelect={() => setModal("generate")}>Criar com IA</GlassDropdownMenuItem>
+                                {!adventure && <GlassDropdownMenuItem disabled={!made} onSelect={() => setModal("generate")}>Criar com IA</GlassDropdownMenuItem>}
                                 <GlassDropdownMenuItem onSelect={() => begin("create")}>Criar para o banco</GlassDropdownMenuItem>
                                 <GlassDropdownMenuItem onSelect={() => begin("pick")}>Copiar uma ficha minha</GlassDropdownMenuItem>
                             </GlassDropdownMenuContent>
@@ -94,19 +96,19 @@ export function PregenBank({
                     )
                 }
             />
-            {editable && <CharacterOptions campaign={campaign} disabled={paused} />}
-            {rows.length > 0 && (
+            {adventure ? <p className="text-sm text-white/60">Vão junto com a aventura, com a vaga livre. Em cada campanha, você decide quais os jogadores veem.</p> : editable && <CharacterOptions campaign={campaign} disabled={paused} />}
+            {!adventure && rows.length > 0 && (
                 <p className="text-sm text-white/60">
                     Ao disponibilizar, os jogadores veem a ficha inteira, inclusive a história e as anotações. O guia em “Só quem jogar” chega a quem escolher, e “Só você” não chega a ninguém. Rascunhos
                     só aparecem para você.
                 </p>
             )}
-            {offered > 0 && !characterOptionsOf(campaign.characterOptions).pregens && (
+            {!adventure && offered > 0 && !characterOptionsOf(campaign.characterOptions).pregens && (
                 <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-100">
                     Os jogadores não veem estes personagens: ligue “Escolher um personagem preparado”.
                 </p>
             )}
-            <PregenDrafts state={drafts} paused={paused} open={(id) => (rows.some((p) => p._id === id) ? () => setOpen(id) : undefined)} />
+            {!adventure && <PregenDrafts state={drafts} paused={paused} open={(id) => (rows.some((p) => p._id === id) ? () => setOpen(id) : undefined)} />}
             {(listed.length > 0 || status !== "ready") && !(reviewing && status === "empty") && <PreparationState
                 status={status}
                 loading={<CharactersSkeleton />}
@@ -121,9 +123,9 @@ export function PregenBank({
                     title: "Nenhum personagem preparado.",
                     description: editable
                         ? "Deixe personagens prontos para os jogadores escolherem. Cada um só pode ficar com uma pessoa."
-                        : "A campanha está encerrada: não é possível preparar personagens.",
+                        : adventure ? "A aventura está arquivada: não é possível preparar personagens." : "A campanha está encerrada: não é possível preparar personagens.",
                     action: editable ? { label: "Preparar o primeiro", onClick: () => begin("create") } : undefined,
-                    secondaryAction: editable && made ? { label: "Criar com IA", onClick: () => setModal("generate") } : undefined,
+                    secondaryAction: editable && made && !adventure ? { label: "Criar com IA", onClick: () => setModal("generate") } : undefined,
                 }}
             >
                 <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -138,17 +140,17 @@ export function PregenBank({
                                     onOpen={() => setOpen(p._id)}
                                     footer={
                                         <>
-                                            <span
+                                            {!adventure && <span
                                                 className={cn(
                                                     "rounded-full px-2 py-0.5 text-xs font-semibold",
                                                     p.claimedBy ? "bg-primary/25 text-white" : p.available ? "bg-emerald-500/15 text-emerald-300" : "bg-white/10 text-white/70",
                                                 )}
                                             >
                                                 {p.claimedBy ? `Escolhido por ${holder(p)}` : p.available ? "Disponível" : "Rascunho"}
-                                            </span>
+                                            </span>}
                                             {editable && (
                                                 <>
-                                                    <CheckboxField
+                                                    {!adventure && <CheckboxField
                                                         className="min-h-9 basis-full"
                                                         labelClassName="text-white/80"
                                                         label={`Disponível para os jogadores: ${p.name}`}
@@ -157,7 +159,7 @@ export function PregenBank({
                                                         onChange={(on) => offer(p, on)}
                                                     >
                                                         Disponível para os jogadores
-                                                    </CheckboxField>
+                                                    </CheckboxField>}
                                                     <GlassButton size="sm" variant="secondary" className="min-h-9 gap-1.5" aria-label={`Editar ${p.name}`} onClick={() => setOpen(p._id)}>
                                                         <Pencil className="size-4" aria-hidden />
                                                         Editar
@@ -243,7 +245,7 @@ export function PregenBank({
                     kind="pregens"
                     paused={paused || query.isError}
                     description={
-                        current.available
+                        adventure ? "Personagem da aventura. As campanhas já criadas não mudam." : current.available
                             ? "Personagem do banco. Quem já o escolheu não recebe as mudanças."
                             : current.review
                               ? "Personagem em revisão: só você vê."

@@ -62,6 +62,7 @@
       {"value": "history.withdraw", "label": "Retirar o histórico aplicado", "feature": "Preparação"},
       {"value": "adventure.save", "label": "Guardar uma aventura", "feature": "Preparação"},
       {"value": "adventure.start", "label": "Começar por uma aventura", "feature": "Preparação"},
+      {"value": "adventure.replay", "label": "Jogar novamente com outro grupo", "feature": "Preparação"},
       {"value": "improvise.incorporate", "label": "Incorporar um improviso", "feature": "Preparação"},
       {"value": "presentation.publish", "label": "Publicar a apresentação da aventura", "feature": "Preparação"},
       {"value": "route.choose", "label": "Escolher o caminho de uma sessão", "feature": "Preparação"}
@@ -185,6 +186,7 @@
     "history.withdraw": ["DND-145"],
     "adventure.save": ["DND-146"],
     "adventure.start": ["DND-146"],
+    "adventure.replay": ["DND-179"],
     "improvise.incorporate": ["DND-144"],
     "presentation.publish": ["DND-171"],
     "route.choose": ["DND-175"],
@@ -227,6 +229,7 @@
     "encounters": ["DND-177"],
     "routes": ["DND-175"],
     "adventure": ["DND-146"],
+    "replay": ["DND-179"],
     "presentation": ["DND-171"]
   },
   "series": {
@@ -297,6 +300,7 @@
     "DND-173": {"issue": 543, "epic": "DND-166"},
     "DND-174": {"issue": 544, "epic": "DND-166"},
     "DND-175": {"issue": 545, "epic": "DND-166"},
-    "DND-177": {"issue": 547, "epic": "DND-166"}
+    "DND-177": {"issue": 547, "epic": "DND-166"},
+    "DND-179": {"issue": 549, "epic": "DND-166"}
   }
 }

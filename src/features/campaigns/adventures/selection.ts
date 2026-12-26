@@ -4,9 +4,9 @@ import type { CopySelection } from "./schema"
  * O que vai numa cópia de preparação (DND-146): do que o mestre escolheu, tudo o que é preciso para funcionar vai junto; o que só é citado
  * aparece como recomendado ou vira texto. Módulo puro.
  */
-export type CopyItemType = "node" | "encounter" | "entry" | "npc" | "scene" | "place" | "map" | "map-version" | "map-asset" | "battlemap" | "media" | "token-asset" | "material" | "sound"
+export type CopyItemType = "node" | "encounter" | "entry" | "npc" | "scene" | "place" | "map" | "map-version" | "map-asset" | "battlemap" | "media" | "token-asset" | "material" | "sound" | "pregen"
 /** O mestre escolhe e dispensa estes. Os outros só existem por causa deles. */
-export const PICKABLE = ["node", "encounter", "entry", "scene", "map", "material"] as const satisfies readonly CopyItemType[]
+export const PICKABLE = ["node", "encounter", "entry", "scene", "map", "material", "pregen"] as const satisfies readonly CopyItemType[]
 export type PickableType = (typeof PICKABLE)[number]
 const pickable: ReadonlySet<CopyItemType> = new Set(PICKABLE)
 
@@ -40,7 +40,7 @@ const isPlan = (item: CopyItem) => item.type === "node" || item.type === "encoun
 
 export function chooseItems(items: ReadonlyMap<string, CopyItem>, selection: CopySelection): CopyChoice {
     const without = new Set(selection.without)
-    const picked = new Set([...selection.nodes, ...selection.entries, ...selection.scenes, ...selection.maps, ...selection.materials].filter((id) => items.has(id) && !without.has(id)))
+    const picked = new Set([...selection.nodes, ...selection.entries, ...selection.scenes, ...selection.maps, ...selection.materials, ...(selection.pregens ?? [])].filter((id) => items.has(id) && !without.has(id)))
     const inside = new Map<string, CopyItem[]>()
     for (const item of items.values()) if (isPlan(item) && item.parentId) inside.set(item.parentId, [...(inside.get(item.parentId) ?? []), item])
 
