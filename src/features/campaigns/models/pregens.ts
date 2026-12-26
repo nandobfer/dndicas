@@ -8,6 +8,8 @@ import { sheetFields, type SheetAggregate } from "./preparation"
 export interface PregenAggregate extends SheetAggregate {
     /** Os jogadores só veem os disponíveis. */
     available: boolean
+    /** Escrito pela IA e ainda não aprovado (DND-170): não pode ser disponibilizado. */
+    review?: boolean
     /** Participante que ocupa a vaga e a cópia que ele joga. */
     claimedBy?: string
     characterId?: string
@@ -17,6 +19,7 @@ const pregen = new Schema<PregenAggregate>(
     {
         ...sheetFields(),
         available: { type: Boolean, default: false },
+        review: Boolean,
         claimedBy: String,
         characterId: String,
         claimedAt: Date,

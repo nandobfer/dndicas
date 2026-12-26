@@ -78,6 +78,11 @@ export async function register() {
             .then(({ recoverCast }) => recoverCast())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar o preparo do elenco"))
 
+        // DND-170: personagens preparados que o reinício interrompeu.
+        void import("@/features/campaigns/server/pregen-drafts/recovery")
+            .then(({ recoverPregenDrafts }) => recoverPregenDrafts())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a criação de personagens preparados"))
+
         // DND-157: distribuições do elenco nas cenas que o reinício interrompeu.
         void import("@/features/campaigns/server/cast/distribution/recovery")
             .then(({ recoverDistributions }) => recoverDistributions())

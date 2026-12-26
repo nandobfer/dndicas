@@ -1,0 +1,81 @@
+# Módulo: Personagens preparados com IA (DND-170)
+
+"Criar com IA", no banco de [personagens preparados](campaigns.md#personagens-preparados-dnd-168). O mestre diz quantos, o nível e a ideia; a IA
+monta o grupo a partir da aventura preparada. Usa a fila, o gasto e o agente ("Estruturador de campanhas") da [estruturação](campaign-structure.md).
+
+**A IA escolhe, o servidor calcula.** Raça, classe, magias e equipamento vêm só do catálogo, e a validação é a mesma da entrevista do Maddox
+(`maddox/server/character-build.ts`). Nenhum número da ficha sai do modelo.
+
+**Nada aparece aos jogadores sem aprovação.** O personagem nasce no banco com `review: true`, e `PATCH .../available` recusa esse estado.
+
+## Quem lê o quê
+
+O guia fica em `brief`, na ficha do banco, em três blocos. As respostas saem por lista fechada (`server/pregen-brief.ts`).
+
+| Bloco | Conteúdo | Quem recebe |
+|---|---|---|
+| `public` | Conceito, função, gancho, relações | Quem vê o personagem no banco |
+| `holder` | Motivação, conhecimentos, segredos, como interpretar e lutar | O mestre e quem escolheu. Copiado para a ficha do jogador na escolha |
+| `master` | Ligação com a trama, anotações | Só o mestre. **Nunca é copiado** |
+
+- Quem ainda não escolheu não recebe nem a indicação de que existe guia privado. Colega de grupo que abre a ficha de outro também não.
+- A história e as anotações da ficha são públicas: a etapa que as escreve **não recebe os segredos da aventura**.
+- O que o mestre muda no guia depois da escolha não chega ao jogador.
+- Campo novo no guia: decida o bloco pelo leitor e acrescente na lista fechada. Não devolva `brief` inteiro.
+
+## Dados
+
+| Onde | O que é |
+|---|---|
+| `campaign_pregen_batches` (`models/pregen-drafts.ts`) | Um pedido: quantidade, nível, ideias, estado do grupo e custo |
+| `campaign_pregen_drafts` | Um por personagem: estado, falha e rodada de cada parte, o que a IA escreveu, posse na fila e `revision` |
+| `campaign_pregens` | A ficha, com `review` e `brief` |
+
+As duas primeiras são deste grupo e não entram na [cópia de aventura](campaign-adventures.md).
+
+## Etapas (`server/pregen-drafts/`)
+
+1. **Grupo**, uma chamada por pedido: conceito, função e relações de todos juntos.
+2. **Ficha:** a IA recebe as opções reais. Escolha recusada volta com o motivo e as opções, até duas vezes; depois disso a ficha fica com pendência.
+3. **História**, só com o que é público.
+4. **Guia**, com o contexto privado da aventura.
+5. **Retrato**, só com a aparência pública. Falhar aqui não mexe no resto. O custo tem origem própria (`campaign-pregen-image`).
+
+- Cada personagem anda, falha e é retomado sozinho. Um pedido repetido com a mesma `operation` devolve o mesmo lote.
+- **Refazer** troca só a parte pedida. Exige o personagem fora da lista dos jogadores e sem dono; um aprovado volta para a revisão.
+- O que o mestre escreve enquanto a IA trabalha fica: a parte termina com a falha `changed`, sem sobrescrever.
+- Cada chamada é paga uma vez por rodada. Retomar depois de uma queda reaproveita a resposta guardada.
+- `recovery.ts` retoma na subida do servidor, na leitura da tela e na rotina `campaign-pregens-recovery`, de 1 minuto.
+
+## Aprovação (`approve.ts`, `check.ts`)
+
+- Aprovar confere a ficha de novo no servidor e já a disponibiliza. No lote, cada personagem tem o próprio resultado.
+- **Impedem:** referência que não está mais no catálogo, escolha obrigatória faltando, texto que não ficou pronto e retrato ausente sem "Usar sem retrato".
+- **Só avisam:** equilíbrio do grupo e proficiência que o catálogo não permite confirmar.
+- `pregens/balance.ts` calcula o equilíbrio das fichas, sem IA.
+- Retrato "Só mestre" pede confirmação, como no resto do banco.
+
+## Regras de ficha que valem para o app todo
+
+- Arma com a propriedade Munição usa Destreza no ataque e no dano (`buildWeaponAttackAutofill`).
+- Classe com a lista de perícias vazia no catálogo escolhe entre todas (`classSkillOptions`): é o caso do Bardo.
+- A magia de círculo com dado vira rolagem pronta só nas fichas criadas aqui (`rollSpells`). O bônus aparece apenas nas que pedem jogada de ataque.
+
+## API `/api/campaigns/[id]/pregen-drafts`
+
+Só o mestre. A campanha arquivada só lê. `campaigns.play` mais vínculo e papel, sem chave nova no Perfix.
+
+| Caminho | Operação |
+|---|---|
+| raiz | GET revisão, pedidos, custo e equilíbrio |
+| `estimate`, `generate`, `approve` | POST custo antes, criar o grupo, aprovar |
+| `batches/[id]/{stop,retry,dismiss}` | POST sobre o pedido |
+| `[draftId]/{redo,resume,stop,discard}` | POST sobre um personagem, com `If-Match` ao refazer, continuar e descartar |
+
+O guia é editado por `PATCH .../brief` na ficha do banco, na mesma revisão dela.
+
+## Tela e testes
+
+- `components/preparation/pregens/`: `PregenGenerateDialog`, `PregenDrafts`, `PregenDraftCard`, `PregenBalance` e `PregenBrief`. `CampaignSheetEditor` separa "Todos veem", "Só quem jogar" e "Só você".
+- `tests/backend/campaigns/pregen-drafts/`, `tests/frontend/campaigns/pregens.test.tsx` e `tests/frontend/character-sheets/sheet-rules.test.ts`.
+- Sinais em [Telemetria da preparação](preparation-telemetry.md).

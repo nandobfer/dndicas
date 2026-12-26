@@ -187,6 +187,16 @@ export function hasFinesseProperty(propertiesHtml: string[]): boolean {
     return propertiesHtml.some((value) => /acuidade|finesse/i.test(stripTags(value)))
 }
 
+/** Arma que dispara munição (arcos, bestas, funda): o ataque e o dano usam Destreza. */
+export function hasAmmunitionProperty(propertiesHtml: string[]): boolean {
+    return propertiesHtml.some((value) => /muni[cç][aã]o|ammunition/i.test(stripTags(value)))
+}
+
+/** A magia pede uma jogada de ataque de quem a conjura (o catálogo só diz isso no texto). */
+export function isSpellAttack(description: string | null | undefined): boolean {
+    return /ataques? (corpo a corpo |à dist[âa]ncia )?(m[áa]gicos?|de magia|com magia)/i.test(stripTags(String(description ?? "")))
+}
+
 export function resolveCatalogItemType(item: { type?: string | null; itemType?: string | null }): ItemType | null {
     const rawType = item.itemType ?? item.type
     if (rawType === "arma" || rawType === "armadura" || rawType === "escudo" || rawType === "ferramenta" || rawType === "consumível" || rawType === "munição" || rawType === "qualquer") return rawType
@@ -205,7 +215,8 @@ export function buildWeaponAttackAutofill(
 ): Pick<CharacterAttack, "attackBonus" | "damageType"> {
     const propertiesHtml = (catalogItem.properties ?? []).map((property) => `${property.name ?? ""} ${property.description ?? ""}`)
     const hasFinesse = hasFinesseProperty(propertiesHtml)
-    const attrMod = hasFinesse ? Math.max(calc.attrMods.dexterity.value, calc.attrMods.strength.value) : calc.attrMods.strength.value
+    const { strength, dexterity } = calc.attrMods
+    const attrMod = hasFinesse ? Math.max(dexterity.value, strength.value) : hasAmmunitionProperty(propertiesHtml) ? dexterity.value : strength.value
     const attackBonusValue = calc.profBonus.value + attrMod
     let damageText = ""
     if (catalogItem.damageDice) {

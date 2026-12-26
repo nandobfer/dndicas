@@ -24,7 +24,7 @@ import { characterOptionsOf, type CharacterOptions } from "../character-options"
 type Kind = "characters" | "npcs" | "pregens"
 const ENTITIES = { characters: "PersonagemCampanha", npcs: "NpcCampanha", pregens: "PersonagemPreparado" } as const
 /** O banco mudou. O aviso não diz o quê: cada pessoa relê o que pode ver. */
-async function notifyPregens(id: string, ownerId: string, audience: "all" | "owner") {
+export async function notifyPregens(id: string, ownerId: string, audience: "all" | "owner") {
     try {
         const users = audience === "all" ? await MemberModel.distinct("userId", { campaignId: id, status: "joined" }) : [ownerId]
         await publishToChannels(users.map(campaignsUserChannel), CAMPAIGN_EVENTS.pregens, { campaignId: id })

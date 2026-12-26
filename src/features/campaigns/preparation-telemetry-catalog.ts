@@ -47,6 +47,9 @@ export const PREPARATION_RUNS = {
     "session.run": run,
     "session.redo": run,
     "cast.run": parts,
+    /** Personagens preparados (DND-170): um por lote, e um por personagem. */
+    "pregen.compose": run,
+    "pregen.generate": parts,
     "placement.run": parts,
     "scene.prepare": run,
     "battlemap.run": unstoppable,
@@ -67,6 +70,7 @@ export const PREPARATION_COMMANDS = {
     "structure.approve": master,
     "chapter.apply": master,
     "cast.approve": master,
+    "pregen.approve": master,
     "divergence.review": master,
     "reconcile.decide": master,
     /** Só parte do que podia ser aplicado naqueles lugares. O pedido recusado também conta aqui: ele não chega a dizer se era tudo. */
@@ -104,6 +108,8 @@ export const PREPARATION_REQUESTS = {
     "session.run": ["one", "batch"],
     "session.redo": ["one"],
     "cast.run": ["one", "batch"],
+    "pregen.compose": ["one"],
+    "pregen.generate": ["one", "batch"],
     "placement.run": ["one", "batch", "auto"],
     "scene.prepare": ["one", "batch"],
     "battlemap.run": ["one"],
@@ -177,6 +183,7 @@ export const PREPARATION_ITEMS = {
     chapters: ["created", "reused"],
     sessions: ["created", "reused"],
     cast: ["created", "reused"],
+    pregens: ["created"],
     scenes: ["created", "reused"],
     divergence: ["new"],
     reconcile: ["preserved", "kept"],
@@ -189,7 +196,7 @@ export type PreparationItem<A extends PreparationArea = PreparationArea> = (type
 /** O que o mestre fez com uma sugestão. Só a decisão explícita conta: a que ficou parada não vira descarte. */
 export const PREPARATION_DECISIONS = ["accepted", "adjusted", "discarded"] as const
 export type PreparationDecision = (typeof PREPARATION_DECISIONS)[number]
-export const PREPARATION_SUGGESTIONS = ["structure", "chapters", "sessions", "cast", "divergence", "reconcile", "history"] as const satisfies readonly PreparationArea[]
+export const PREPARATION_SUGGESTIONS = ["structure", "chapters", "sessions", "cast", "pregens", "divergence", "reconcile", "history"] as const satisfies readonly PreparationArea[]
 export type SuggestionArea = (typeof PREPARATION_SUGGESTIONS)[number]
 
 /** Como terminou a extração do conteúdo e a classificação pela IA, por tipo de material. A desistência não tem tipo: fica só em `material.import`. */
@@ -200,7 +207,7 @@ export const MATERIAL_SIZES = ["1mb", "10mb", "50mb", "200mb"] as const
 /** Faixa fixa que contém o arquivo. O tamanho exato não é publicado. */
 export const materialSize = (bytes: number): (typeof MATERIAL_SIZES)[number] => (bytes <= MB ? "1mb" : bytes <= 10 * MB ? "10mb" : bytes <= 50 * MB ? "50mb" : "200mb")
 
-export const PREPARATION_AI_AREAS = ["materials", "structure", "chapters", "sessions", "cast", "placement", "divergence", "arcs", "coherence", "reconcile", "atlas", "history", "scenes", "battlemaps"] as const
+export const PREPARATION_AI_AREAS = ["materials", "structure", "chapters", "sessions", "cast", "pregens", "placement", "divergence", "arcs", "coherence", "reconcile", "atlas", "history", "scenes", "battlemaps"] as const
 /** Origem gravada em `ai_consumption_logs` → área publicada. `campaign-image` já é contada em Campanhas e não entra aqui. */
 export const PREPARATION_AI_ORIGINS: Partial<Record<string, (typeof PREPARATION_AI_AREAS)[number]>> = {
     "campaign-material-reading": "materials",
@@ -211,6 +218,8 @@ export const PREPARATION_AI_ORIGINS: Partial<Record<string, (typeof PREPARATION_
     "campaign-chapters": "chapters",
     "campaign-sessions": "sessions",
     "campaign-cast": "cast",
+    "campaign-pregens": "pregens",
+    "campaign-pregen-image": "pregens",
     "campaign-cast-placement": "placement",
     "campaign-divergences": "divergence",
     "campaign-arcs": "arcs",

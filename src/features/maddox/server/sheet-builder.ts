@@ -12,6 +12,7 @@ import {
     escapeHtmlText,
     getAutoSpellAttackNotes,
     getLevelOneHpMax,
+    isSpellAttack,
     mapCatalogAttributeToSheetAttribute,
     mapHitDiceToSheetHitDice,
     mapSpellSlotsForLevel,
@@ -28,8 +29,7 @@ import { ABILITY_KEYS, type AbilityScores } from "../interview-scores"
 import { abilityModifier, hitPointsTotal } from "../character-build-rules"
 import type { CharacterSheetSeed } from "../interview-schemas"
 import type { IMaddoxCharacterBuild, IMaddoxInterview } from "../models"
-import { buildFinalScores, effectiveLevel, emptyBuild, loadBuildCatalog, spellSource, subclassRefId, type BuildCatalog, type BuildContext, type CatalogItem, type CatalogSpell } from "./character-build"
-import { submittedHitPointsCard } from "./interview-cards"
+import { answersOf, buildFinalScores, effectiveLevel, emptyBuild, loadBuildCatalog, spellSource, subclassRefId, type BuildCatalog, type BuildContext, type BuildSource, type CatalogItem, type CatalogSpell } from "./character-build"
 import { linkCatalogMentions } from "./catalog-mentions"
 import { itemMastery } from "./catalog-references"
 import { isWeaponMasteryFeature, masteryLimit, type MaddoxMasteryKey } from "../weapon-mastery"
@@ -193,10 +193,12 @@ export interface BuildSheetInput {
     sheetId: Types.ObjectId
     name: string
     portraitUrl: string | null
-    doc: Pick<IMaddoxInterview, "messages" | "build" | "hitPointRolls">
+    doc: BuildSource & Partial<Pick<IMaddoxInterview, "hitPointRolls">>
     seed: CharacterSheetSeed | null
     ctx: BuildContext
     reserved: string[]
+    /** Magias de círculo com dado no catálogo também ganham rolagem, e o bônus só entra nas que usam jogada de ataque. */
+    rollSpells?: boolean
 }
 
 /** Ficha que a entrevista gera (campos + itens, ataques e magias), sem gravar: a conclusão grava; o reinício (DND-50) compara. */
@@ -214,7 +216,7 @@ export async function computeCharacterSheet(input: BuildSheetInput): Promise<Com
     const level = effectiveLevel(build, input.ctx) ?? 1
     const scores = buildFinalScores(input.doc)
     if (!scores) throw new Error("Atributos não enviados")
-    const hpCard = submittedHitPointsCard(input.doc.messages)
+    const hpCard = answersOf(input.doc).hitPoints
     const { set, mods, prof, featMentions } = deriveSheetFields(build, catalog, scores, level, { choices: hpCard?.choices ?? null, rolls: input.doc.hitPointRolls ?? [] })
     set.name = input.name
     if (input.portraitUrl) set.photo = input.portraitUrl
@@ -269,10 +271,12 @@ export async function computeCharacterSheet(input: BuildSheetInput): Promise<Com
         const spell = ref.id ? (catalog.spells.get(ref.id) ?? null) : null
         return catalogSpellDoc(input.sheetId, ref.name, spell)
     })
-    for (const ref of [...build.cantrips, ...extraSpells]) {
-        const spell = ref.id ? (catalog.spells.get(ref.id) as (CatalogSpell & { baseDice?: { quantidade: number; tipo: string } }) | undefined) : undefined
-        if (!spell || spell.circle !== 0 || !spell.baseDice) continue
-        attacks.push({ sheetId: input.sheetId, name: paragraph({ id: String(spell._id), entityType: "Magia", label: spell.name }), ...buildSpellAttackAutofill(spell as never, { spellAttackBonus: { value: prof + spellMod } }, level), notes: getAutoSpellAttackNotes(String(spell._id)) })
+    for (const ref of [...build.cantrips, ...(input.rollSpells ? build.spells : []), ...extraSpells]) {
+        const spell = ref.id ? (catalog.spells.get(ref.id) as (CatalogSpell & { baseDice?: { quantidade: number; tipo: string }; description?: string }) | undefined) : undefined
+        if (!spell?.baseDice || (spell.circle !== 0 && !input.rollSpells)) continue
+        const autofill = buildSpellAttackAutofill(spell as never, { spellAttackBonus: { value: prof + spellMod } }, level)
+        if (input.rollSpells && !isSpellAttack(spell.description)) autofill.attackBonus = ""
+        attacks.push({ sheetId: input.sheetId, name: paragraph({ id: String(spell._id), entityType: "Magia", label: spell.name }), ...autofill, notes: getAutoSpellAttackNotes(String(spell._id)) })
     }
     return { set, items: itemDocs, attacks, spells: spellDocs }
 }

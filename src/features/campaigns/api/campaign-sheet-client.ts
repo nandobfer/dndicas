@@ -145,6 +145,9 @@ export function campaignSheetClient(
                 headers: { "Content-Type": "application/json", ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}) },
                 body: JSON.stringify(choice),
             }),
+        /** O guia entra na mesma fila da ficha: as duas escritas dividem a revisão. */
+        saveBrief: (patch: import("../pregens/schema").BriefPatch) =>
+            transport(`${apiBase}/${id}/brief`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }),
         scope,
         stop: () => {
             stopped = true

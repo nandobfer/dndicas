@@ -9,7 +9,9 @@ import { GlassSheetCard } from "@/components/ui/glass-sheet-card"
 import { cn } from "@/core/utils"
 import { AssistedSheetCreationModal } from "@/features/character-sheets/components/assisted-sheet-creation-modal"
 import { characterOptionsOf } from "../../../character-options"
+import { usePregenDrafts } from "../../../hooks/usePregenDrafts"
 import { usePregens, type Pregen } from "../../../hooks/usePregens"
+import type { PregenPart } from "../../../pregens/constants"
 import type { Campaign } from "../../../types"
 import { CheckboxField } from "../../CheckboxField"
 import { CampaignSheetEditor } from "../CampaignSheetEditor"
@@ -18,6 +20,9 @@ import { PreparationState, preparationStatus } from "../PreparationState"
 import { PreparationToolbar } from "../PreparationToolbar"
 import { SheetSourcePicker } from "../SheetSourcePicker"
 import { CharacterOptions } from "./CharacterOptions"
+import { RedoMenu } from "./PregenDraftCard"
+import { PregenDrafts, RedoDialog } from "./PregenDrafts"
+import { PregenGenerateDialog } from "./PregenGenerateDialog"
 import { useExposure } from "./useExposure"
 
 /** O banco do mestre: cria ou copia personagens, edita e decide quais os jogadores veem. */
@@ -34,14 +39,22 @@ export function PregenBank({
     release: (characterId: string) => (() => void) | undefined
 }) {
     const { query, rows, save, pending } = usePregens(campaign, { active, paused })
+    const drafts = usePregenDrafts(campaign, { active, paused })
     const { guard, dialog } = useExposure()
-    const [modal, setModal] = useState<"create" | "pick">(),
+    const [redoing, redo] = useState<{ id: string; part: PregenPart }>()
+    const [modal, setModal] = useState<"create" | "pick" | "generate">(),
         [operation, setOperation] = useState(""),
         [open, setOpen] = useState<string>(),
         [removing, remove] = useState<Pregen>()
     const editable = campaign.status === "active",
         current = rows.find((p) => p._id === open)
     const offered = rows.filter((p) => p.available).length
+    // O que a IA criou e ainda não foi aprovado aparece na revisão.
+    const listed = rows.filter((p) => !p.review)
+    const made = drafts.query.data
+    const reviewing = !!made && (made.batches.length > 0 || made.drafts.some((draft) => !draft.approved))
+    const draftOf = (p: Pregen) => made?.drafts.find((draft) => draft.pregenId === p._id && draft.approved && !draft.busy)
+    const redone = made?.drafts.find((draft) => draft.id === redoing?.id)
     const status = preparationStatus({ loading: query.isLoading, error: query.isError, count: rows.length, filtered: false })
     const begin = (mode: "create" | "pick") => {
         setOperation(randomId())
@@ -73,6 +86,7 @@ export function PregenBank({
                                 </GlassButton>
                             </GlassDropdownMenuTrigger>
                             <GlassDropdownMenuContent align="end">
+                                <GlassDropdownMenuItem disabled={!made} onSelect={() => setModal("generate")}>Criar com IA</GlassDropdownMenuItem>
                                 <GlassDropdownMenuItem onSelect={() => begin("create")}>Criar para o banco</GlassDropdownMenuItem>
                                 <GlassDropdownMenuItem onSelect={() => begin("pick")}>Copiar uma ficha minha</GlassDropdownMenuItem>
                             </GlassDropdownMenuContent>
@@ -83,7 +97,8 @@ export function PregenBank({
             {editable && <CharacterOptions campaign={campaign} disabled={paused} />}
             {rows.length > 0 && (
                 <p className="text-sm text-white/60">
-                    Ao disponibilizar, os jogadores veem a ficha inteira, inclusive a história e as anotações. Rascunhos só aparecem para você.
+                    Ao disponibilizar, os jogadores veem a ficha inteira, inclusive a história e as anotações. O guia em “Só quem jogar” chega a quem escolher, e “Só você” não chega a ninguém. Rascunhos
+                    só aparecem para você.
                 </p>
             )}
             {offered > 0 && !characterOptionsOf(campaign.characterOptions).pregens && (
@@ -91,7 +106,8 @@ export function PregenBank({
                     Os jogadores não veem estes personagens: ligue “Escolher um personagem preparado”.
                 </p>
             )}
-            <PreparationState
+            <PregenDrafts state={drafts} paused={paused} open={(id) => (rows.some((p) => p._id === id) ? () => setOpen(id) : undefined)} />
+            {(listed.length > 0 || status !== "ready") && !(reviewing && status === "empty") && <PreparationState
                 status={status}
                 loading={<CharactersSkeleton />}
                 error={{
@@ -107,12 +123,13 @@ export function PregenBank({
                         ? "Deixe personagens prontos para os jogadores escolherem. Cada um só pode ficar com uma pessoa."
                         : "A campanha está encerrada: não é possível preparar personagens.",
                     action: editable ? { label: "Preparar o primeiro", onClick: () => begin("create") } : undefined,
-                    secondaryAction: editable ? { label: "Copiar uma ficha minha", onClick: () => begin("pick") } : undefined,
+                    secondaryAction: editable && made ? { label: "Criar com IA", onClick: () => setModal("generate") } : undefined,
                 }}
             >
                 <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {rows.map((p) => {
-                        const free = p.claimedBy && p.characterId ? release(p.characterId) : undefined
+                    {listed.map((p) => {
+                        const free = p.claimedBy && p.characterId ? release(p.characterId) : undefined,
+                            draft = draftOf(p)
                         return (
                             <li key={p._id} aria-label={p.name} className="min-w-0">
                                 <GlassSheetCard
@@ -145,6 +162,7 @@ export function PregenBank({
                                                         <Pencil className="size-4" aria-hidden />
                                                         Editar
                                                     </GlassButton>
+                                                    {draft && !draft.locked && <RedoMenu draft={draft} images={made!.images} disabled={paused || drafts.busy} onRedo={(part) => redo({ id: draft.id, part })} />}
                                                     {p.claimedBy ? (
                                                         <GlassButton size="sm" variant="secondary" className="min-h-9 gap-1.5" aria-label={`Liberar a vaga de ${p.name}`} disabled={paused || !free} onClick={free}>
                                                             <Undo2 className="size-4" aria-hidden />
@@ -165,7 +183,17 @@ export function PregenBank({
                         )
                     })}
                 </ul>
-            </PreparationState>
+            </PreparationState>}
+            {modal === "generate" && made && <PregenGenerateDialog campaign={campaign} dto={made} generate={drafts.generate} busy={drafts.busy} onClose={() => setModal(undefined)} />}
+            {redoing && redone && (
+                <RedoDialog
+                    draft={redone}
+                    part={redoing.part}
+                    pending={drafts.busy}
+                    onClose={() => redo(undefined)}
+                    onConfirm={(guidance) => void drafts.redo(redone, redoing.part, guidance).then((saved) => saved && redo(undefined))}
+                />
+            )}
             {modal === "create" && (
                 <AssistedSheetCreationModal
                     open
@@ -216,8 +244,10 @@ export function PregenBank({
                     paused={paused || query.isError}
                     description={
                         current.available
-                            ? "Personagem do banco. Os jogadores veem esta ficha inteira, inclusive a história e as anotações. Quem já o escolheu não recebe as mudanças."
-                            : "Personagem do banco, em rascunho: só você vê."
+                            ? "Personagem do banco. Quem já o escolheu não recebe as mudanças."
+                            : current.review
+                              ? "Personagem em revisão: só você vê."
+                              : "Personagem do banco, em rascunho: só você vê."
                     }
                     close={() => setOpen(undefined)}
                 />

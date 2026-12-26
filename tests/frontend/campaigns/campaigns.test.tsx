@@ -25,7 +25,8 @@ vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u1" }) }))
 const silence = () => ({ data: { success: true, data: { now: Date.now(), channels: initialChannels() } } })
 // O banco de personagens preparados tem os próprios testes: aqui fica vazio.
 // A lista também pergunta pelas cópias de preparação (DND-146): aqui não há nenhuma.
-const get = async (path: string, ...rest: unknown[]) => (path.endsWith("/sound") ? silence() : path === "/campaigns/adventures/copies" || path.endsWith("/pregens") ? { data: { success: true, data: [] } } : api.get(path, ...rest))
+const noDrafts = { canEdit: false, ai: { available: false, reason: null }, images: false, defaults: { count: 1, level: 1 }, batches: [], drafts: [], balance: null }
+const get = async (path: string, ...rest: unknown[]) => (path.endsWith("/sound") ? silence() : path.endsWith("/pregen-drafts") ? ok(noDrafts) : path === "/campaigns/adventures/copies" || path.endsWith("/pregens") ? { data: { success: true, data: [] } } : api.get(path, ...rest))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { ...api, get: (path: string, ...rest: unknown[]) => get(path, ...rest) } }))
 class Channel extends EventEmitter {
     bind = this.on

@@ -9,6 +9,7 @@ import { cn } from "@/core/utils"
 import type { CharacterSheet } from "@/features/character-sheets/types/character-sheet.types"
 import { characterOptionsOf } from "../../../character-options"
 import { usePregens, type Claim, type Pregen } from "../../../hooks/usePregens"
+import { PREGEN_ROLE_LABELS } from "../../../pregens/constants"
 import type { Campaign } from "../../../types"
 import { CampaignSheetEditor } from "../CampaignSheetEditor"
 import { CharactersSkeleton } from "../PreparationSkeletons"
@@ -141,6 +142,13 @@ export function PregenPicker({
                                 onOpen={() => view(p._id)}
                                 footer={
                                     <>
+                                        {(p.role || p.concept) && (
+                                            <p className="basis-full text-sm text-white/80">
+                                                {p.role && <strong>{PREGEN_ROLE_LABELS[p.role]}</strong>}
+                                                {p.role && p.concept && " · "}
+                                                {p.concept}
+                                            </p>
+                                        )}
                                         {mine ? (
                                             <span className={cn(badge, "bg-primary/25 text-white")}>
                                                 <UserCheck className="size-3.5" aria-hidden />

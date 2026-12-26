@@ -36,13 +36,14 @@ nem outra instância: a chave do SDK é uma só por processo.
 
 ## Limites
 
-- **1.329 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
+- **1.368 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
   `telemetry_series_limited_total`. Até a DND-147 eram 500, o padrão do SDK.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
 - Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 497 séries, com as do próprio SDK; Preparação, 832. A DND-165 passou 16 da Preparação para Campanhas, e a DND-167, 12.
+- Cotas: Campanhas, 497 séries, com as do próprio SDK; Preparação, 871. A DND-165 passou 16 da Preparação para Campanhas, e a DND-167, 12.
   A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
+  A DND-170 pediu 39 na Preparação (personagens criados com IA), pelo mesmo motivo: 3.923 amostras com tudo publicado.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
