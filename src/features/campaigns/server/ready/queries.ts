@@ -6,7 +6,7 @@ import type { ReadyScope } from "../../ready/schema"
 import { estimateCast } from "../cast/queries"
 import type { Master } from "../materials/access"
 import { estimatePreps } from "../session-prep/queries"
-import { prepInput, selectSteps } from "./plan"
+import { prepInput, selectSteps, type Scope } from "./plan"
 import { loadReady } from "./sources"
 
 /** Leituras da conferência (DND-138), só para o mestre. */
@@ -43,10 +43,11 @@ export async function readReady(master: Master, sessionId: string): Promise<Read
 }
 
 /** O que uma rodada faria agora, com o preço do que tem preço. O resto aparece como "sem estimativa", nunca como zero. */
-export async function estimateReady(master: Master, sessionId: string, scope: ReadyScope): Promise<ReadyEstimateDto> {
+export async function estimateReady(master: Master, sessionId: string, scope: ReadyScope & Pick<Scope, "coordinated">): Promise<ReadyEstimateDto> {
     const state = await loadReady(master, sessionId)
-    const { script, cast: people, places, waiting, documents, images } = await selectSteps(master, sessionId, state, scope)
+    const { script, cast: people, places: lots, waiting, documents, images } = await selectSteps(master, sessionId, state, scope)
     const cast = people.filter((step) => step.state === "pending")
+    const places = lots.filter((step) => step.state === "pending")
     const steps = script ? [script] : [...cast, ...documents, ...places]
     const members = cast.length ? await castMembers().find({ campaignId: master.campaignId, _id: { $in: cast.map((step) => step.key.slice("cast:".length)) } }, { projection: { revision: 1 } }).toArray() : []
     const [text, sheets] = await Promise.all([

@@ -54,6 +54,7 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
 - Imagem que pode ter sido cobrada só se repete com o clique do mestre naquele item.
 - **Parar** não pede mais nada; o que já foi enviado termina na fila do próprio recurso.
 - Retomada na subida do servidor, na leitura da tela (a cada 15 s, no máximo) e na rotina `campaign-ready-recovery` (1 min).
+- Na one-shot, [Preparar one-shot](campaign-oneshot.md) começa esta rodada em cada sessão, com o que resta do teto (DND-174).
 
 ## Abrir a mesa
 

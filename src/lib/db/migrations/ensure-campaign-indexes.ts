@@ -24,6 +24,7 @@ import { sessionRouteIndexes } from "@/features/campaigns/models/session-routes"
 import { encounterIndexes } from "@/features/campaigns/models/encounters"
 import { rewardIndexes } from "@/features/campaigns/models/rewards"
 import { readyIndexes } from "@/features/campaigns/models/ready"
+import { oneShotIndexes } from "@/features/campaigns/models/oneshot"
 import { castIndexes } from "@/features/campaigns/models/cast"
 import { pregenDraftIndexes } from "@/features/campaigns/models/pregen-drafts"
 import { distributionIndexes } from "@/features/campaigns/models/cast-distribution"
@@ -79,7 +80,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         MapPlaybacks.createIndexes(),
         Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(), countedOutcomeIndexes(),
-        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), pregenDraftIndexes(), distributionIndexes(), encounterIndexes(), encounterRunIndexes(), sessionRouteIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), presentationIndexes(), wallReviewIndexes(), playIndexes(), improvisationIndexes(), rewardIndexes(), readyIndexes(), atlasIndexes(), divergenceIndexes(), arcIndexes(), reconcileIndexes(), coherenceIndexes(), conclusionIndexes(), assemblyIndexes(), adventureIndexes(),
+        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), pregenDraftIndexes(), distributionIndexes(), encounterIndexes(), encounterRunIndexes(), sessionRouteIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), presentationIndexes(), wallReviewIndexes(), playIndexes(), improvisationIndexes(), rewardIndexes(), readyIndexes(), oneShotIndexes(), atlasIndexes(), divergenceIndexes(), arcIndexes(), reconcileIndexes(), coherenceIndexes(), conclusionIndexes(), assemblyIndexes(), adventureIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

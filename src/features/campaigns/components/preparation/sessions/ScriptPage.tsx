@@ -61,6 +61,10 @@ export interface ScriptPageProps {
     onPrepare: (before?: SessionPrepDto["config"]) => void
     /** O caminho em que ficou a cena aberta na comparação; nulo, sem cena aberta ou se ela saiu do roteiro. */
     comparedIn: (scenes: SessionPrepDto["scenes"]) => RouteKey | null
+    /** Na central da one-shot (DND-174) a aba e o seletor de sessão fazem o papel da lista. */
+    tabbed?: boolean
+    /** Com um capítulo só, o nome dele não aparece. */
+    unnamed?: boolean
 }
 
 /** O roteiro de uma sessão (DND-130): a página que o mestre lê, muda e usa para conduzir. */
@@ -73,9 +77,11 @@ export function ScriptPage(props: ScriptPageProps) {
     useSceneShown(query.data && !gone && navigation.location.area === "sessoes" ? sessionId : null)
     return (
         <section aria-label="Roteiro da sessão" data-testid="script-page" className="space-y-4">
-            <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ script: null, cast: false, ready: false, routes: null, encounter: null })}>
-                <ArrowLeft aria-hidden /> Todas as sessões
-            </Button>
+            {!props.tabbed && (
+                <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ script: null, cast: false, ready: false, routes: null, encounter: null })}>
+                    <ArrowLeft aria-hidden /> Todas as sessões
+                </Button>
+            )}
             {query.data && !gone ? (
                 <Script {...props} dto={query.data} refreshing={query.isFetching} stale={query.isError} onRetry={() => void query.refetch()} />
             ) : gone ? (
@@ -89,7 +95,7 @@ export function ScriptPage(props: ScriptPageProps) {
     )
 }
 
-function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved, onPrepare, comparedIn, dto, refreshing, stale, onRetry }: ScriptPageProps & { dto: SessionPrepDto; refreshing: boolean; stale: boolean; onRetry: () => void }) {
+function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved, onPrepare, unnamed, comparedIn, dto, refreshing, stale, onRetry }: ScriptPageProps & { dto: SessionPrepDto; refreshing: boolean; stale: boolean; onRetry: () => void }) {
     const { go } = navigation
     const { session, run, scenes, blocks, timing } = dto
     const running = run?.state === "running"
@@ -250,7 +256,7 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                         }
                     />
                     <div className="space-y-1 text-sm text-white/70">
-                        <p className="text-xs text-white/50">{session.chapter.title}</p>
+                        {!unnamed && <p className="text-xs text-white/50">{session.chapter.title}</p>}
                         {session.summary && <p className="whitespace-pre-line break-words">{session.summary}</p>}
                         {session.lived && <p className="text-xs text-emerald-200">{session.happened ? "Esta sessão já aconteceu: o roteiro fica para consulta." : "Esta sessão está acontecendo: a IA não muda mais o roteiro, mas você pode."}</p>}
                     </div>

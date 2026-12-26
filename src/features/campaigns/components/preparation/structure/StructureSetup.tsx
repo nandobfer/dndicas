@@ -34,7 +34,7 @@ const FREEDOM_HINTS: Record<StructureFreedom, string> = {
 }
 
 /** O que a IA vai usar (DND-128). Basta um material lido ou uma ideia; nada muda na campanha até o mestre aprovar. */
-export function StructureSetup({ campaignId, format, level, data, actions, onMaterials, onClose, onDirty }: { campaignId: string; format?: CampaignFormat; level?: number | null; data: StructureDto; actions: StructureActions; onMaterials: () => void; onClose?: () => void; onDirty: (dirty: boolean) => void }) {
+export function StructureSetup({ campaignId, format, level, data, actions, onMaterials, onClose, onDirty, submit }: { campaignId: string; format?: CampaignFormat; level?: number | null; data: StructureDto; actions: StructureActions; onMaterials: () => void; onClose?: () => void; onDirty: (dirty: boolean) => void; /** A one-shot só recolhe as escolhas aqui (DND-174): ela mesma lê os materiais e mostra o custo. */ submit?: (input: StructureStartInput) => void }) {
     const scope = useId()
     const before = data.run?.config
     const library = useMaterials(campaignId, true)
@@ -55,7 +55,7 @@ export function StructureSetup({ campaignId, format, level, data, actions, onMat
     const [error, setError] = useState<string | null>(null)
     const [checking, setChecking] = useState<StructureStartInput | null>(null)
 
-    const readable = (library.data?.items ?? []).filter(({ current }) => current.counts.done > 0)
+    const readable = (library.data?.items ?? []).filter(({ current }) => current.counts.done > 0 || (submit && current.state !== "failed" && current.state !== "removing"))
     const reading = (library.data?.items.length ?? 0) - readable.length
     const chosen = readable.filter(({ id }, i) => (picked ? picked.includes(id) : i < L.materials)).map(({ id }) => id)
     // Sem material não há a que ser fiel.
@@ -78,6 +78,7 @@ export function StructureSetup({ campaignId, format, level, data, actions, onMat
         const parsed = structureStartSchema.safeParse({ materials: chosen, idea, houseRules, freedom, levels, chapters: chapters ? Number(chapters) : null, ...(oneShot ? { time } : {}) })
         if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Confira os dados.")
         setError(null)
+        if (submit) return submit(parsed.data)
         setChecking(parsed.data)
     }
     const start = async () => {
@@ -269,7 +270,7 @@ export function StructureSetup({ campaignId, format, level, data, actions, onMat
                     </Button>
                 )}
                 <Button onClick={check} disabled={!data.ai.available || library.isPending || (!chosen.length && !idea.trim())}>
-                    <Sparkles aria-hidden /> {before ? "Atualizar" : "Estruturar"}
+                    <Sparkles aria-hidden /> {submit ? "Continuar" : before ? "Atualizar" : "Estruturar"}
                 </Button>
             </div>
             {checking && <EstimateDialog campaignId={campaignId} input={checking} pending={actions.busy} onConfirm={() => void start()} onClose={() => setChecking(null)} />}

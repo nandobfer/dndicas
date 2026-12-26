@@ -19,6 +19,7 @@ import { COPY_FAILURES } from "@/features/campaigns/adventures/constants"
 import { ANALYSIS_FAILURES } from "@/features/campaigns/cast/distribution/constants"
 import { FITS } from "@/features/campaigns/format/budget"
 import { FAILURE_LABELS, MATERIAL_KINDS } from "@/features/campaigns/materials/constants"
+import { ONE_SHOT_STEPS } from "@/features/campaigns/oneshot/constants"
 import { STRUCTURE_FAILURES } from "@/features/campaigns/structure/constants"
 import { claimed, countPreparation, countPreparationAi, measurePreparation, runEnded, runStarted, runsCancelled } from "@/features/campaigns/server/preparation-telemetry"
 import { AI_CONSUMPTION_ORIGIN_LABELS } from "@/features/ai/origins"
@@ -59,7 +60,7 @@ describe("o catálogo da Preparação", () => {
         countPreparationAi("aventura-secreta", { charged: 9, estimated: 9, input: 9 })
         const allowed = new Set<string>([
             ...operations, ...CAMPAIGN_RESULTS, ...PREPARATION_FAILURES, ...PREPARATION_SCOPES, ...PREPARATION_RESUMES, ...Object.keys(PREPARATION_ITEMS), ...Object.values(PREPARATION_ITEMS).flat(),
-            ...PREPARATION_DECISIONS, ...PREPARATION_ROUTES, ...PREPARATION_ROUTE_ISSUES, ...MATERIAL_KINDS, ...MATERIAL_SIZES, ...PREPARATION_AI_AREAS, ...FITS, "charged", "estimated", "input", "output", "new", "reused",
+            ...PREPARATION_DECISIONS, ...PREPARATION_ROUTES, ...PREPARATION_ROUTE_ISSUES, ...MATERIAL_KINDS, ...MATERIAL_SIZES, ...PREPARATION_AI_AREAS, ...FITS, ...ONE_SHOT_STEPS, "charged", "estimated", "input", "output", "new", "reused",
         ])
         const lines = telemetry.render().split("\n").filter((line) => line.startsWith("dndicas_preparation_"))
         const values = lines.flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value!))

@@ -15,7 +15,7 @@ import { useCampaignReady, useReadyActions, type ReadyActions } from "../../../h
 import { lostAccess } from "../../../hooks/useCampaignWorld"
 import { rememberShield } from "../../../hooks/useShieldState"
 import { requestOpenShield } from "../../../play/open-shield"
-import { READY_KIND_LABELS, READY_KINDS, READY_STATE_LABELS, type ReadyState } from "../../../ready/constants"
+import { READY_KIND_LABELS, READY_KINDS, READY_STATE_LABELS, type ReadyKind, type ReadyState } from "../../../ready/constants"
 import type { ReadyDto, ReadyItemDto } from "../../../ready/dto"
 import { countStates, isAttention, pendingOf } from "../../../ready/rules"
 import { campaignRoutes } from "../../../routes"
@@ -42,19 +42,27 @@ const LOOKS: Record<ReadyState, { Icon: LucideIcon; tone: string }> = {
     ready: { Icon: Check, tone: "border-emerald-400/40 text-emerald-300" },
 }
 
-/** O que falta para jogar esta sessão, num lugar só (DND-138). A mesa só abre quando o mestre pede. */
-export function ReadyPage({ campaign, navigation, sessionId }: { campaign: Campaign; navigation: PreparationNavigation; sessionId: string }) {
+/** As listas próprias da one-shot (DND-174): só os lugares ou só os encontros. */
+const LISTS: Partial<Record<ReadyKind, { title: string; empty: string }>> = {
+    place: { title: "Lugares", empty: "Os lugares saem das cenas do roteiro. Prepare ou escreva o roteiro primeiro." },
+    encounter: { title: "Encontros", empty: "Os encontros saem do roteiro. Prepare ou escreva o roteiro primeiro." },
+}
+
+/** O que falta para jogar esta sessão, num lugar só (DND-138). A mesa só abre quando o mestre pede. `tabbed`: a aba já é o caminho de volta. */
+export function ReadyPage({ campaign, navigation, sessionId, kind, tabbed }: { campaign: Campaign; navigation: PreparationNavigation; sessionId: string; kind?: ReadyKind; tabbed?: boolean }) {
     const query = useCampaignReady(campaign.id, sessionId)
     const gone = query.isError && lostAccess(query.error)
     return (
-        <section aria-label="Conferência da sessão" data-testid="ready-page" className="space-y-4">
-            <Button size="sm" variant="ghost" onClick={() => navigation.go({ ready: false })}>
-                <ArrowLeft aria-hidden /> Voltar ao roteiro
-            </Button>
+        <section aria-label={(kind && LISTS[kind]?.title) ?? "Conferência da sessão"} data-testid="ready-page" className="space-y-4">
+            {!tabbed && (
+                <Button size="sm" variant="ghost" onClick={() => navigation.go({ ready: false })}>
+                    <ArrowLeft aria-hidden /> Voltar ao roteiro
+                </Button>
+            )}
             {gone ? (
                 <EmptyState card size="sm" title="Sessão não encontrada" description="Ela pode ter saído do plano ou sido unida a outra." />
             ) : query.data ? (
-                <Ready campaign={campaign} navigation={navigation} dto={query.data} refreshing={query.isFetching} stale={query.isError} />
+                <Ready campaign={campaign} navigation={navigation} dto={query.data} kind={kind} refreshing={query.isFetching} stale={query.isError} />
             ) : query.isError ? (
                 <ErrorState card size="sm" title="Não foi possível abrir a conferência." description={apiErrorMessage(query.error, "Verifique a conexão e tente de novo.")} onRetry={() => void query.refetch()} isRetrying={query.isFetching} />
             ) : (
@@ -67,7 +75,7 @@ export function ReadyPage({ campaign, navigation, sessionId }: { campaign: Campa
     )
 }
 
-function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Campaign; navigation: PreparationNavigation; dto: ReadyDto; refreshing: boolean; stale: boolean }) {
+function Ready({ campaign, navigation, dto, kind: only, refreshing, stale }: { campaign: Campaign; navigation: PreparationNavigation; dto: ReadyDto; kind?: ReadyKind; refreshing: boolean; stale: boolean }) {
     const actions = useReadyActions(campaign.id, dto.sessionId)
     const router = useRouter()
     const [filter, setFilter] = useState<"all" | "pending">("all")
@@ -75,11 +83,13 @@ function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Cam
     const [opening, setOpening] = useState(false)
     const [editor, edit] = useState<{ type: "place"; id: string } | { type: "map"; draft: string; scene: string | undefined } | null>(null)
     const editable = dto.canEdit && !dto.lived
-    const pending = pendingOf(dto.items)
+    const all = only ? dto.items.filter((item) => item.kind === only) : dto.items
+    const list = only ? LISTS[only] : undefined
+    const pending = pendingOf(all)
     const attention = pending.filter((item) => isAttention(item.state))
     const running = dto.run?.state === "running"
-    const items = filter === "all" ? dto.items.filter((item) => !item.out) : pending
-    const outside = dto.items.filter((item) => item.out)
+    const items = filter === "all" ? all.filter((item) => !item.out) : pending
+    const outside = all.filter((item) => item.out)
     const titles = new Map(dto.scenes.map((scene, i) => [scene.id, `Cena ${i + 1}`]))
     const openTable = () => {
         setOpening(false)
@@ -88,7 +98,7 @@ function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Cam
         router.push(campaignRoutes.table(campaign.id))
     }
     const open = (item: ReadyItemDto) => {
-        if (item.kind === "script" || (item.kind === "document" && !item.target)) navigation.go({ ready: false })
+        if (item.kind === "script" || (item.kind === "document" && !item.target)) navigation.go({ ready: false, part: null })
         else if (item.kind === "cast") navigation.go({ cast: true })
         else if (item.kind === "encounter") navigation.go({ encounter: item.target })
         else if (item.kind === "document") navigation.go({ area: "mundo", record: item.target })
@@ -111,11 +121,11 @@ function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Cam
         <>
             <PreparationToolbar
                 icon={ClipboardCheck}
-                title={`Conferência: ${dto.title}`}
+                title={`${list?.title ?? "Conferência"}: ${dto.title}`}
                 refreshing={refreshing && !running}
                 filters={
                     <ul aria-label="Situação dos recursos" className="flex flex-wrap gap-1.5">
-                        {countStates(dto.items).map(({ state, count }) => (
+                        {countStates(all).map(({ state, count }) => (
                             <li key={state} className={cn("rounded-full border px-2 py-0.5 text-xs", LOOKS[state].tone)}>
                                 {READY_STATE_LABELS[state]}: {count}
                             </li>
@@ -123,31 +133,34 @@ function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Cam
                     </ul>
                 }
                 actions={
-                    <>
-                        {editable && (
-                            <Button size="sm" disabled={actions.busy || running} onClick={() => prepare("all")}>
-                                <Sparkles aria-hidden /> Preparar tudo para jogar
-                            </Button>
-                        )}
-                        {campaign.status === "active" && campaign.kind !== "adventure" && (
-                            <Button size="sm" variant="outline" onClick={() => setOpening(true)}>
-                                <DoorOpen aria-hidden /> Abrir a mesa
-                            </Button>
-                        )}
-                    </>
+                    !only && (
+                        <>
+                            {editable && (
+                                <Button size="sm" disabled={actions.busy || running} onClick={() => prepare("all")}>
+                                    <Sparkles aria-hidden /> Preparar tudo para jogar
+                                </Button>
+                            )}
+                            {campaign.status === "active" && campaign.kind !== "adventure" && (
+                                <Button size="sm" variant="outline" onClick={() => setOpening(true)}>
+                                    <DoorOpen aria-hidden /> Abrir a mesa
+                                </Button>
+                            )}
+                        </>
+                    )
                 }
             />
             {stale && <p className="text-xs text-amber-200">Sem atualização do servidor. O que está na tela pode ser antigo.</p>}
             {dto.lived && <p className="text-sm text-white/70">Esta sessão já foi jogada ou está em andamento: a conferência fica para consulta.</p>}
-            {dto.run && <ReadyRun run={dto.run} editable={dto.canEdit} actions={actions} />}
-            {dto.items.length > 0 && pending.length > 0 && <OptionTabs aria-label="Mostrar" className="max-w-sm" value={filter} options={[{ value: "all", label: "Tudo" }, { value: "pending", label: `Só o que falta (${pending.length})` }]} onChange={setFilter} />}
-            {!pending.length && dto.items.length > 0 && <p className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">Tudo pronto para jogar.</p>}
+            {dto.run && !only && <ReadyRun run={dto.run} editable={dto.canEdit} actions={actions} />}
+            {list && !all.length && <EmptyState card icon={ClipboardCheck} title="Nada por aqui ainda" description={list.empty} action={{ label: "Abrir o roteiro", onClick: () => navigation.go({ part: null }) }} />}
+            {all.length > 0 && pending.length > 0 && <OptionTabs aria-label="Mostrar" className="max-w-sm" value={filter} options={[{ value: "all", label: "Tudo" }, { value: "pending", label: `Só o que falta (${pending.length})` }]} onChange={setFilter} />}
+            {!pending.length && all.length > 0 && <p className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">{list ? "Tudo pronto aqui." : "Tudo pronto para jogar."}</p>}
             {READY_KINDS.map((kind) => {
                 const rows = items.filter((item) => item.kind === kind)
                 if (!rows.length) return null
                 return (
                     <section key={kind} aria-label={READY_KIND_LABELS[kind]} className="space-y-2">
-                        <h4 className="text-xs font-semibold text-white/60">{READY_KIND_LABELS[kind]}</h4>
+                        {!only && <h4 className="text-xs font-semibold text-white/60">{READY_KIND_LABELS[kind]}</h4>}
                         <ul className="space-y-2">
                             {rows.map(row)}
                         </ul>

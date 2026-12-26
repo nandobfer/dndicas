@@ -8,6 +8,7 @@ import { usePreparationPlace } from "../../hooks/usePreparationTelemetry"
 import { useMarkedPlace } from "../../hooks/useMarkedPlace"
 import type { Campaign } from "../../types"
 import type { PreparationArea } from "../../world/constants"
+import { isOneShot } from "../../oneshot/rules"
 import type { CharacterRequest } from "../lobby/character-request"
 import { CampaignCharacters } from "./CampaignCharacters"
 import { CampaignNpcs } from "./CampaignNpcs"
@@ -17,6 +18,8 @@ import { PreparationPanel, type PreparationTab } from "./PreparationPanel"
 import { LibrarySkeleton, ScenesSkeleton } from "./PreparationSkeletons"
 import { PreparationNavigationProvider, type PreparationNavigation } from "./preparation-navigation"
 import { PreparationOverview } from "./overview/PreparationOverview"
+import { BackToMore, MoreResources } from "./oneshot/MoreResources"
+import { isSessionTab, ONE_SHOT_PLACES, ONE_SHOT_TABS, oneShotTab, type OneShotTab } from "./oneshot/one-shot-tabs"
 import { PreparationLinks } from "./world/PreparationLinks"
 import { WorldView } from "./world/WorldView"
 import { TimelineSkeleton } from "./timeline/TimelineSkeleton"
@@ -68,6 +71,7 @@ const AREA_TABS: Record<PreparationArea, PreparationTab> = {
     mapas: "maps",
     cenas: "scenes",
     biblioteca: "media",
+    "mais-recursos": "more",
 }
 const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab]) => [tab, area])) as Record<PreparationTab, PreparationArea>
 
@@ -77,7 +81,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
  * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Arcos e tempo", "Coerência", "Sessões", "Mundo", "Atlas", "Rede", "Materiais", "Estruturar" e "Histórico", e a posição
- * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
+ * vem de fora. Numa one-shot (DND-174), a central tem barra própria: só o que leva à mesa fica em destaque e o resto abre por "Mais recursos". Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
     campaign,
@@ -107,7 +111,12 @@ export function CampaignPreparation({
     // Uma aventura (DND-146) é só preparação: não tem jogadores nem história vivida.
     const adventure = campaign.kind === "adventure"
     const wanted = central ? AREA_TABS[central.location.area] : local
-    const tab = adventure && (wanted === "history" || wanted === "characters") ? (central ? "overview" : "npcs") : wanted
+    const shot = central && isOneShot(campaign) ? oneShotTab(central.location) : null
+    // Só a one-shot tem "Mais recursos".
+    const tab = !shot && wanted === "more" ? "overview" : adventure && (wanted === "history" || wanted === "characters") ? (central ? "overview" : "npcs") : wanted
+    // Na one-shot várias abas usam o mesmo painel: ele responde pela aba ativa.
+    const labelled = (id: PreparationTab) => (!shot || id === "overview" || id === "characters" ? id : id === "sessions" ? (isSessionTab(shot) ? shot : "script") : "more")
+    const panelOf = (id: string) => (!shot ? id : id === "more" ? (shot === "more" ? tab : "more") : isSessionTab(id as OneShotTab) ? "sessions" : id)
     const [visited, setVisited] = useState<ReadonlySet<PreparationTab>>(() => new Set([tab]))
     if (!visited.has(tab)) setVisited(new Set(visited).add(tab))
     const show = (next: PreparationTab) => (central ? central.go({ area: TAB_AREAS[next], fromNetwork: false }) : setLocal(next))
@@ -125,7 +134,7 @@ export function CampaignPreparation({
             const id = el.dataset.preparationTab ?? el.id.replace(/^integration-tab-/, "")
             el.dataset.preparationTab = id
             el.id = `${scope}-tab-${id}`
-            const panel = `${scope}-panel-${id}`
+            const panel = `${scope}-panel-${panelOf(id)}`
             if (root.current?.querySelector(`[id="${panel}"]`)) el.setAttribute("aria-controls", panel)
             else el.removeAttribute("aria-controls")
         })
@@ -134,60 +143,72 @@ export function CampaignPreparation({
         <MotionConfig reducedMotion="user">
             <section ref={root} className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-4">
                 <div className="[&>div>[role=tabpanel]]:hidden">
-                    <IntegrationTabs
-                        tabs={[
-                            ...(central
-                                ? [
-                                      { id: "overview" as const, label: "Visão geral", icon: Compass },
-                                      { id: "timeline" as const, label: "Linha do tempo", icon: Route },
-                                      { id: "arcs" as const, label: "Arcos e tempo", icon: Hourglass },
-                                      { id: "coherence" as const, label: "Coerência", icon: ScanSearch },
-                                      { id: "sessions" as const, label: "Sessões", icon: ClipboardList },
-                                      { id: "world" as const, label: "Mundo", icon: Globe2 },
-                                      { id: "atlas" as const, label: "Atlas", icon: MapPinned },
-                                      { id: "network" as const, label: "Rede", icon: Waypoints },
-                                      { id: "materials" as const, label: "Materiais", icon: FileStack },
-                                      { id: "structure" as const, label: "Estruturar", icon: Sparkles },
-                                      ...(adventure ? [] : [{ id: "history" as const, label: "Histórico", icon: Past }]),
-                                  ]
-                                : []),
-                            ...(adventure ? [] : [{ id: "characters" as const, label: "Personagens", icon: Users }]),
-                            { id: "npcs", label: "NPCs", icon: Shield },
-                            ...(owner ? [{ id: "maps" as const, label: "Mapas", icon: MapIcon }] : []),
-                            ...(owner ? [{ id: "scenes" as const, label: "Cenas", icon: Layers }] : []),
-                            { id: "media", label: "Biblioteca", icon: Books },
-                        ]}
-                        label="Preparação da campanha"
-                        active={tab}
-                        onSelect={show}
-                        pendingTab={null}
-                        onConfirmDiscard={() => undefined}
-                        onCancelDiscard={() => undefined}
-                    >
-                        {null}
-                    </IntegrationTabs>
+                    {central && shot ? (
+                        <IntegrationTabs<OneShotTab> tabs={[...ONE_SHOT_TABS]} label="Preparação da one-shot" active={shot} onSelect={(next) => central.go({ ...ONE_SHOT_PLACES[next], fromNetwork: false })} pendingTab={null} onConfirmDiscard={() => undefined} onCancelDiscard={() => undefined}>
+                            {null}
+                        </IntegrationTabs>
+                    ) : (
+                        <IntegrationTabs
+                            tabs={[
+                                ...(central
+                                    ? [
+                                          { id: "overview" as const, label: "Visão geral", icon: Compass },
+                                          { id: "timeline" as const, label: "Linha do tempo", icon: Route },
+                                          { id: "arcs" as const, label: "Arcos e tempo", icon: Hourglass },
+                                          { id: "coherence" as const, label: "Coerência", icon: ScanSearch },
+                                          { id: "sessions" as const, label: "Sessões", icon: ClipboardList },
+                                          { id: "world" as const, label: "Mundo", icon: Globe2 },
+                                          { id: "atlas" as const, label: "Atlas", icon: MapPinned },
+                                          { id: "network" as const, label: "Rede", icon: Waypoints },
+                                          { id: "materials" as const, label: "Materiais", icon: FileStack },
+                                          { id: "structure" as const, label: "Estruturar", icon: Sparkles },
+                                          ...(adventure ? [] : [{ id: "history" as const, label: "Histórico", icon: Past }]),
+                                      ]
+                                    : []),
+                                ...(adventure ? [] : [{ id: "characters" as const, label: "Personagens", icon: Users }]),
+                                { id: "npcs", label: "NPCs", icon: Shield },
+                                ...(owner ? [{ id: "maps" as const, label: "Mapas", icon: MapIcon }] : []),
+                                ...(owner ? [{ id: "scenes" as const, label: "Cenas", icon: Layers }] : []),
+                                { id: "media", label: "Biblioteca", icon: Books },
+                            ]}
+                            label="Preparação da campanha"
+                            active={tab}
+                            onSelect={show}
+                            pendingTab={null}
+                            onConfirmDiscard={() => undefined}
+                            onCancelDiscard={() => undefined}
+                        >
+                            {null}
+                        </IntegrationTabs>
+                    )}
                 </div>
+                {central && shot === "more" && tab !== "more" && <BackToMore navigation={central} />}
+                {central && shot && mounted("more") && (
+                    <PreparationPanel scope={scope} id="more" active={tab === "more"}>
+                        <MoreResources navigation={central} />
+                    </PreparationPanel>
+                )}
                 {central && mounted("overview") && (
                     <PreparationPanel scope={scope} id="overview" active={tab === "overview"}>
                         <PreparationOverview campaign={campaign} navigation={central} active={tab === "overview"} />
                     </PreparationPanel>
                 )}
                 {central && mounted("timeline") && (
-                    <PreparationPanel scope={scope} id="timeline" active={tab === "timeline"}>
+                    <PreparationPanel scope={scope} id="timeline" tab={labelled("timeline")} active={tab === "timeline"}>
                         <Suspense fallback={<TimelineSkeleton />}>
                             <Timeline campaign={campaign} navigation={central} active={tab === "timeline"} />
                         </Suspense>
                     </PreparationPanel>
                 )}
                 {central && mounted("arcs") && (
-                    <PreparationPanel scope={scope} id="arcs" active={tab === "arcs"}>
+                    <PreparationPanel scope={scope} id="arcs" tab={labelled("arcs")} active={tab === "arcs"}>
                         <Suspense fallback={<ArcsSkeleton />}>
                             <Arcs campaign={campaign} navigation={central} active={tab === "arcs"} />
                         </Suspense>
                     </PreparationPanel>
                 )}
                 {central && mounted("coherence") && (
-                    <PreparationPanel scope={scope} id="coherence" active={tab === "coherence"}>
+                    <PreparationPanel scope={scope} id="coherence" tab={labelled("coherence")} active={tab === "coherence"}>
                         <Suspense fallback={<CoherenceSkeleton />}>
                             <Coherence campaign={campaign} navigation={central} active={tab === "coherence"} />
                         </Suspense>
@@ -199,19 +220,19 @@ export function CampaignPreparation({
                     </Suspense>
                 )}
                 {central && mounted("sessions") && (
-                    <PreparationPanel scope={scope} id="sessions" active={tab === "sessions"}>
+                    <PreparationPanel scope={scope} id="sessions" tab={labelled("sessions")} active={tab === "sessions"}>
                         <Suspense fallback={<SessionsSkeleton />}>
                             <Sessions campaign={campaign} navigation={central} active={tab === "sessions"} />
                         </Suspense>
                     </PreparationPanel>
                 )}
                 {central && mounted("world") && (
-                    <PreparationPanel scope={scope} id="world" active={tab === "world"}>
+                    <PreparationPanel scope={scope} id="world" tab={labelled("world")} active={tab === "world"}>
                         <WorldView campaign={campaign} navigation={central} active={tab === "world"} />
                     </PreparationPanel>
                 )}
                 {central && mounted("atlas") && (
-                    <PreparationPanel scope={scope} id="atlas" active={tab === "atlas"}>
+                    <PreparationPanel scope={scope} id="atlas" tab={labelled("atlas")} active={tab === "atlas"}>
                         <div className="pt-4">
                             <Suspense fallback={<AtlasSkeleton />}>
                                 <Atlas campaign={campaign} navigation={central} active={tab === "atlas"} />
@@ -220,7 +241,7 @@ export function CampaignPreparation({
                     </PreparationPanel>
                 )}
                 {central && mounted("network") && (
-                    <PreparationPanel scope={scope} id="network" active={tab === "network"}>
+                    <PreparationPanel scope={scope} id="network" tab={labelled("network")} active={tab === "network"}>
                         <div className="pt-4">
                             <Suspense fallback={<NetworkSkeleton />}>
                                 <Network campaign={campaign} navigation={central} active={tab === "network"} />
@@ -229,21 +250,21 @@ export function CampaignPreparation({
                     </PreparationPanel>
                 )}
                 {central && mounted("materials") && (
-                    <PreparationPanel scope={scope} id="materials" active={tab === "materials"}>
+                    <PreparationPanel scope={scope} id="materials" tab={labelled("materials")} active={tab === "materials"}>
                         <Suspense fallback={<MaterialsSkeleton />}>
                             <Materials campaign={campaign} navigation={central} active={tab === "materials"} />
                         </Suspense>
                     </PreparationPanel>
                 )}
                 {central && mounted("structure") && (
-                    <PreparationPanel scope={scope} id="structure" active={tab === "structure"}>
+                    <PreparationPanel scope={scope} id="structure" tab={labelled("structure")} active={tab === "structure"}>
                         <Suspense fallback={<StructureSkeleton />}>
                             <Structure campaign={campaign} navigation={central} active={tab === "structure"} />
                         </Suspense>
                     </PreparationPanel>
                 )}
                 {central && mounted("history") && (
-                    <PreparationPanel scope={scope} id="history" active={tab === "history"}>
+                    <PreparationPanel scope={scope} id="history" tab={labelled("history")} active={tab === "history"}>
                         <Suspense fallback={<HistorySkeleton />}>
                             <History campaign={campaign} navigation={central} active={tab === "history"} />
                         </Suspense>
@@ -255,17 +276,17 @@ export function CampaignPreparation({
                     </PreparationPanel>
                 )}
                 {mounted("npcs") && (
-                    <PreparationPanel scope={scope} id="npcs" active={tab === "npcs"}>
+                    <PreparationPanel scope={scope} id="npcs" tab={labelled("npcs")} active={tab === "npcs"}>
                         <CampaignNpcs campaign={campaign} paused={paused} active={tab === "npcs"} />
                     </PreparationPanel>
                 )}
                 {owner && mounted("maps") && (
-                    <PreparationPanel scope={scope} id="maps" active={tab === "maps"}>
+                    <PreparationPanel scope={scope} id="maps" tab={labelled("maps")} active={tab === "maps"}>
                         <CampaignMaps campaign={campaign} paused={!!paused} visible={tab === "maps"} />
                     </PreparationPanel>
                 )}
                 {owner && mounted("scenes") && (
-                    <PreparationPanel scope={scope} id="scenes" active={tab === "scenes"}>
+                    <PreparationPanel scope={scope} id="scenes" tab={labelled("scenes")} active={tab === "scenes"}>
                         <Suspense fallback={<ScenesSkeleton withToolbar />}>
                             <Scenes
                                 campaign={campaign}
@@ -278,7 +299,7 @@ export function CampaignPreparation({
                     </PreparationPanel>
                 )}
                 {mounted("media") && (
-                    <PreparationPanel scope={scope} id="media" active={tab === "media"}>
+                    <PreparationPanel scope={scope} id="media" tab={labelled("media")} active={tab === "media"}>
                         <div className="pt-4">
                             <Suspense fallback={<LibrarySkeleton withToolbar />}>
                                 <Library campaign={campaign} presence={presence} visible={tab === "media"} />

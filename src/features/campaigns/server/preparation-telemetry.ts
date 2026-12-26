@@ -19,6 +19,7 @@ import {
     PREPARATION_RUNS,
     PREPARATION_SERVER_OPERATIONS,
     PREPARATION_SUGGESTIONS,
+    ONE_SHOT_BUCKETS,
     preparationFailure,
     RECONCILE_CYCLE_BUCKETS,
     type FitArea,
@@ -35,6 +36,7 @@ import {
 import type { RouteIssueKind, RouteKey } from "../session-routes/constants"
 import { type AiUsage, measured, type MeasureOptions, measuring, safely } from "./telemetry"
 import type { CampaignResult } from "../telemetry-catalog"
+import { ONE_SHOT_STEPS, type OneShotStep } from "../oneshot/constants"
 
 /**
  * Sinais do servidor da Preparação (DND-147), no exportador único do app. Conte sempre depois do commit e fora do callback da
@@ -65,6 +67,11 @@ const aiTokens = telemetry.counter("dndicas_preparation_ai_tokens_total", "Token
 const aiUnknown = telemetry.counter("dndicas_preparation_ai_unknown_cost_total", "Respostas de IA da Preparação sem custo cobrado conhecido")
 const aiAnswers = telemetry.counter("dndicas_preparation_ai_answers_total", "Respostas de IA da Preparação, novas e reaproveitadas sem nova chamada")
 
+const oneShots = telemetry.histogram("dndicas_preparation_oneshot_ready_seconds", { help: "Do pedido de preparar a one-shot até a Conferência utilizável, com a espera do mestre", limits: ONE_SHOT_BUCKETS })
+const oneShotPauses = telemetry.counter("dndicas_preparation_oneshot_pauses_total", "Paradas da preparação da one-shot à espera do mestre, por etapa")
+const oneShotCost = telemetry.counter("dndicas_preparation_oneshot_cost_usd_total", "Custo de IA por one-shot preparada, cobrado e estimado")
+const oneShotUnknown = telemetry.counter("dndicas_preparation_oneshot_unknown_cost_total", "Respostas de IA de one-shots preparadas sem custo cobrado conhecido")
+
 const each = <K extends string, V>(map: Record<K, V>) => Object.entries(map) as [K, V][]
 
 /** Publica em zero o que é contado: sem isso, o primeiro uso depois de um deploy não aparece como aumento. */
@@ -83,6 +90,9 @@ export function seedPreparationSeries() {
         for (const kind of PREPARATION_ROUTE_ISSUES) routeIssues({ kind }, 0)
         for (const type of MATERIAL_KINDS) for (const size of MATERIAL_SIZES) materials({ type, size }, 0)
         for (const type of MATERIAL_KINDS) for (const [stage, results] of each(MATERIAL_STAGES)) for (const result of results) stages[stage]({ type, result }, 0)
+        for (const step of ONE_SHOT_STEPS) oneShotPauses({ step }, 0)
+        for (const kind of ["charged", "estimated"]) oneShotCost({ kind }, 0)
+        oneShotUnknown({}, 0)
         for (const area of PREPARATION_AI_AREAS) {
             for (const kind of ["charged", "estimated"]) aiCost({ area, kind }, 0)
             for (const kind of ["input", "output"]) aiTokens({ area, kind }, 0)
@@ -151,6 +161,23 @@ export function runEnded(operation: PreparationRun, doc: { metered?: Metered }, 
     countPreparation(operation, result, seconds)
     return result
 }
+/**
+ * Um desfecho de "Preparar one-shot" (DND-174). Continuar mantém a operação: cada resultado dela conta uma vez, e o motivo da falha (`code`), a
+ * cada tentativa. `set` é gravado junto com o estado, e `count` vem depois da gravação.
+ */
+export function oneShotEnding({ counted = [] }: { counted?: CampaignResult[] }, result: CampaignResult, code?: string): { set: { counted?: CampaignResult[] }; count: () => void } {
+    if (!measuring()) return { set: {}, count: () => undefined }
+    const { category, refused } = preparationFailure(code)
+    const final = result === "error" && refused ? "refused" : result
+    const known = counted.includes(final)
+    return {
+        set: known ? {} : { counted: [...counted, final] },
+        count: () => {
+            if (result === "error" || (result === "partial" && code)) safely(() => failures({ operation: "oneshot.prepare", code: category }))
+            if (!known) countPreparation("oneshot.prepare", final)
+        },
+    }
+}
 /** A leitura de um material terminou. O desfecho dela é o da extração: a revisão com IA que falha não derruba o que foi lido. */
 export function materialEnded(type: MaterialKind, doc: { metered?: Metered }, result: "ok" | "partial" | "error", code?: string | null) {
     const counted = runEnded("material.import", doc, result, code)
@@ -191,6 +218,19 @@ export const countMaterial = (type: MaterialKind, bytes: number) => safely(() =>
 export const observeCycle = (from: number, to = Date.now()) => {
     if (to >= from) safely(() => cycles({}, (to - from) / 1000))
 }
+
+export const observeOneShot = (from: number, to = Date.now()) => {
+    if (to >= from) safely(() => oneShots({}, (to - from) / 1000))
+}
+/** Uma vez por espera: olhar de novo a mesma parada não conta outra. */
+export const countOneShotPause = (step: OneShotStep) => safely(() => oneShotPauses({ step }))
+/** O que a one-shot gastou desde a última conta. O mesmo gasto também está nas áreas dele: os dois sinais não se somam. */
+export const countOneShotCost = ({ charged, estimated, unknown }: { charged: number; estimated: number; unknown: number }) =>
+    safely(() => {
+        if (charged > 0) oneShotCost({ kind: "charged" }, charged)
+        if (estimated > 0) oneShotCost({ kind: "estimated" }, estimated)
+        if (unknown > 0) oneShotUnknown({}, unknown)
+    })
 
 /** Consumo recém-registrado de uma resposta. O custo desconhecido é contado à parte e nunca vira zero. */
 export function countPreparationAi(origin: string, { charged, estimated, input, output }: AiUsage) {

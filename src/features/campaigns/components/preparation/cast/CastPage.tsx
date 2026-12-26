@@ -41,19 +41,23 @@ interface PageProps {
     navigation: PreparationNavigation
     sessionId: string
     title: string | null
+    /** Na central da one-shot (DND-174) a aba já é o caminho de volta. */
+    tabbed?: boolean
 }
 
 /** Elenco da mesa (DND-135): quem o roteiro cita, com ficha, retrato e token. */
-export function CastPage({ campaign, navigation, sessionId, title }: PageProps) {
+export function CastPage({ campaign, navigation, sessionId, title, tabbed }: PageProps) {
     const query = useCampaignCast(campaign.id, sessionId)
     const back = useRef<HTMLButtonElement>(null)
     useEffect(() => back.current?.focus({ preventScroll: true }), [])
     const gone = query.isError && lostAccess(query.error)
     return (
         <section aria-label="Elenco da mesa" data-testid="cast-page" className="space-y-4">
-            <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ cast: false, castScenes: false })}>
-                <ArrowLeft aria-hidden /> Voltar ao roteiro
-            </Button>
+            {!tabbed && (
+                <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ cast: false, castScenes: false })}>
+                    <ArrowLeft aria-hidden /> Voltar ao roteiro
+                </Button>
+            )}
             {title && <p className="text-xs text-white/60">{title}</p>}
             {query.data && !gone ? (
                 <>

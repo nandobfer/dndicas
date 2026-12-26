@@ -20,6 +20,8 @@ export interface DraftState {
     /** A planta foi feita e espera o aceite do mestre. */
     phase: "working" | "plan" | "approved" | "art" | "saved" | "failed"
     note: string
+    /** A arte falhou depois de o pedido poder ter saído: só outro clique do mestre neste lugar a repete. */
+    charged?: true
 }
 export interface ReadySources {
     prep: SessionPrepDto

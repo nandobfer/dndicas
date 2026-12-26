@@ -81,6 +81,8 @@ export type SessionPrepDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Rodada de "Preparar one-shot" que pediu esta execução (DND-174). Nulo: foi o mestre. */
+    by?: string | null
     /** Só para a coleta (DND-147). */
     metered?: Metered
     /** Última mudança do mestre e a última versão guardada, para a cópia depois de um tempo parado. */

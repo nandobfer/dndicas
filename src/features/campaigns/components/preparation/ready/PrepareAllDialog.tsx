@@ -4,22 +4,15 @@ import { useId, useState } from "react"
 import { Loader2, Sparkles } from "lucide-react"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
 import { Button } from "@/components/ui/opex/button"
-import { Input } from "@/components/ui/opex/input"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Checkbox } from "@/core/ui/checkbox"
 import { useReadyEstimate, type ReadyActions } from "../../../hooks/useCampaignReady"
-import { READY_LEVEL_HINTS, READY_LEVEL_LABELS, READY_LEVELS, READY_LIMITS, type ReadyLevel } from "../../../ready/constants"
+import { READY_LEVEL_HINTS, READY_LEVEL_LABELS, READY_LEVELS, type ReadyLevel } from "../../../ready/constants"
 import type { ReadyDto, ReadyEstimateDto, ReadyItemDto } from "../../../ready/dto"
 import type { ReadyScope } from "../../../ready/schema"
 import { REPAIR_OPTION } from "../../battlemaps/battlemap-confirmations"
-import { SwitchRow } from "../../window"
 import { costText } from "../materials/materials-ui"
-
-/** Teto digitado, com vírgula ou ponto. Nulo: não é um valor aceito. */
-function parseLimit(text: string): number | null {
-    const usd = Number(text.trim().replace(",", "."))
-    return text.trim() && Number.isFinite(usd) && usd >= 0 && usd <= READY_LIMITS.maxUsd ? usd : null
-}
+import { LimitField, parseLimit } from "./LimitField"
 
 /** Sem preço conhecido nunca vira zero: a soma diz que está incompleta. */
 function Estimate({ data }: { data: ReadyEstimateDto }) {
@@ -113,16 +106,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
                             </label>
                         </div>
                     )}
-                    <SwitchRow label="Limitar o gasto" hint="Ao chegar no teto, nada novo começa. O que já começou termina e pode passar um pouco dele." value={limited} set={limit} />
-                    {limited && (
-                        <div className="space-y-1">
-                            <label htmlFor={`${id}-limit`} className="block text-xs font-semibold">
-                                Teto de gasto (US$)
-                            </label>
-                            <Input id={`${id}-limit`} inputMode="decimal" className="w-32" value={typed} aria-invalid={limitUsd === null || undefined} onChange={(event) => setTyped(event.target.value)} />
-                            {limitUsd === null && <p className="text-xs text-red-300">Informe um valor de 0 a {READY_LIMITS.maxUsd}.</p>}
-                        </div>
-                    )}
+                    <LimitField limited={limited} typed={typed} onLimited={limit} onTyped={setTyped} />
                 </div>
                 <GlassModalFooter>
                     <Button variant="ghost" disabled={actions.busy} onClick={onClose}>

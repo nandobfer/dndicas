@@ -81,6 +81,8 @@ export type StructureDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
+    /** Rodada de "Preparar one-shot" que pediu esta execução (DND-174). Nulo: foi o mestre. */
+    by?: string | null
     /** Só para a coleta (DND-147). */
     metered?: Metered
     /** O mestre concluiu a revisão. */

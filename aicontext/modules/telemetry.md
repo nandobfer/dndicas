@@ -41,7 +41,7 @@ nem outra instância: a chave do SDK é uma só por processo.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
 - Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Declare só os resultados que a medição pode dar. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 531 séries, com as do próprio SDK; Preparação, 1.025. A DND-165 passou 16 da Preparação para Campanhas, a DND-167, 12, e a DND-172, 5.
+- Cotas: Campanhas, 531 séries, com as do próprio SDK; Preparação, 1.051. A DND-165 passou 16 da Preparação para Campanhas, a DND-167, 12, e a DND-172, 5.
   A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
   A DND-173 tirou de `campaigns.table.command` e `campaigns.table.render` os resultados que nunca saem, e o espaço foi para as séries do final da
   história, com 16 devolvidas à Preparação. Junto com a DND-172 faltaram 3, e o limite subiu de 1.329 para 1.332.

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ClipboardList, Sparkles } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Button } from "@/components/ui/opex/button"
@@ -10,7 +10,9 @@ import { apiErrorMessage } from "@/lib/api"
 import { useAuth } from "@/core/hooks/useAuth"
 import { useRouteDrafts } from "../../../hooks/useRouteDrafts"
 import { useSessionPrepActions, useSessionPreps, type SessionPrepActions } from "../../../hooks/useCampaignSessionPrep"
+import { useCampaignOneShot } from "../../../hooks/useCampaignOneShot"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
+import { isOneShot, showsChapter } from "../../../oneshot/rules"
 import { PREP_LIMITS } from "../../../session-prep/constants"
 import type { PrepSessionDto, SessionPrepDto, SessionPrepsDto } from "../../../session-prep/dto"
 import { sameContent } from "../../../session-prep/merge"
@@ -26,6 +28,7 @@ import type { PreparationNavigation } from "../preparation-navigation"
 import { useUnsavedGuard } from "../useUnsavedGuard"
 import { CastPage } from "../cast/CastPage"
 import { EncounterPage } from "../encounters/EncounterPage"
+import { currentSession, SessionPicker } from "../oneshot/SessionPicker"
 import { ReadyPage } from "../ready/ReadyPage"
 import { RoutesPage } from "../routes/RoutesPage"
 import { LostDrafts } from "./LostDrafts"
@@ -81,7 +84,16 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
     )
     const data = query.isError && lostAccess(query.error) ? undefined : query.data
     const editable = Boolean(data?.canEdit) && campaign.status === "active"
-    const { script } = navigation.location
+    const { location, go } = navigation
+    const oneShot = isOneShot(campaign)
+    const shot = useCampaignOneShot(campaign.id, active && oneShot).data
+    // Na one-shot, as abas são partes de uma sessão: sem uma escolhida, vale a primeira por jogar.
+    const script = oneShot && data ? currentSession(data.sessions, location.script) : location.script
+    const { part } = location
+    useEffect(() => {
+        if (active && script && script !== location.script && !query.isFetching) go({ script, part, encounter: null }, { replace: true })
+    }, [active, script, location.script, part, query.isFetching, go])
+    const chapters = showsChapter(shot?.chapters ?? new Set(data?.sessions.map((session) => session.chapter.id)).size)
     const homeless = data ? [...drafts].filter(([, draft]) => !data.sessions.some((session) => session.id === draft.sessionId)) : []
     return (
         <div className="space-y-4 pt-4">
@@ -93,16 +105,21 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
                 {data && (
                     <div className="space-y-4">
                         <LostDrafts drafts={homeless} onDiscard={(id) => setDraft(id, null)} />
-                        {script && navigation.location.encounter ? (
-                            <EncounterPage key={navigation.location.encounter} campaign={campaign} navigation={navigation} sessionId={script} blockId={navigation.location.encounter} />
-                        ) : script && navigation.location.cast ? (
-                            <CastPage key={script} campaign={campaign} navigation={navigation} sessionId={script} title={data.sessions.find((session) => session.id === script)?.title ?? null} />
-                        ) : script && navigation.location.ready ? (
-                            <ReadyPage key={script} campaign={campaign} navigation={navigation} sessionId={script} />
-                        ) : script && navigation.location.routes ? (
-                            <RoutesPage key={script} campaign={campaign} navigation={navigation} sessionId={script} current={navigation.location.routes} texts={texts} selected={compared.get(script) ?? null} onSelect={(scene) => setCompared((before) => new Map(before).set(script, scene))} onShown={(key, extra) => void comparedIn.current.set(script, { key, extra })} />
+                        {oneShot && script && !location.encounter && <SessionPicker sessions={data.sessions} value={script} chapters={chapters} navigation={navigation} />}
+                        {oneShot && !script ? (
+                            <EmptyState card icon={ClipboardList} title="Nenhuma sessão ainda" description="A one-shot ganha sessões depois que você aprova a história e a divisão dela." action={{ label: "Ir para Preparar one-shot", onClick: () => go({ area: "visao-geral" }) }} />
+                        ) : script && location.encounter ? (
+                            <EncounterPage key={location.encounter} campaign={campaign} navigation={navigation} sessionId={script} blockId={location.encounter} />
+                        ) : script && location.cast ? (
+                            <CastPage key={script} campaign={campaign} navigation={navigation} sessionId={script} title={data.sessions.find((session) => session.id === script)?.title ?? null} tabbed={oneShot} />
+                        ) : script && oneShot && part ? (
+                            <ReadyPage key={`${script}-${part}`} campaign={campaign} navigation={navigation} sessionId={script} kind={part === "lugares" ? "place" : "encounter"} tabbed />
+                        ) : script && location.ready ? (
+                            <ReadyPage key={script} campaign={campaign} navigation={navigation} sessionId={script} tabbed={oneShot} />
+                        ) : script && location.routes ? (
+                            <RoutesPage key={script} campaign={campaign} navigation={navigation} sessionId={script} current={location.routes} texts={texts} selected={compared.get(script) ?? null} onSelect={(scene) => setCompared((before) => new Map(before).set(script, scene))} onShown={(key, extra) => void comparedIn.current.set(script, { key, extra })} />
                         ) : script ? (
-                            <ScriptPage key={script} campaign={campaign} navigation={navigation} sessionId={script} list={data} actions={actions} drafts={drafts} setDraft={setDraft} onSaved={onSaved} onPrepare={(before) => setSetup({ ids: [script], before })} comparedIn={(scenes) => routeOfCompared(script, scenes)} />
+                            <ScriptPage key={script} campaign={campaign} navigation={navigation} sessionId={script} list={data} actions={actions} drafts={drafts} setDraft={setDraft} onSaved={onSaved} onPrepare={(before) => setSetup({ ids: [script], before })} tabbed={oneShot} unnamed={oneShot && !chapters} comparedIn={(scenes) => routeOfCompared(script, scenes)} />
                         ) : (
                             <SessionList data={data} editable={editable} refreshing={query.isFetching} actions={actions} picking={picking} setPicking={setPicking} navigation={navigation} unsaved={new Set([...drafts.values(), ...texts.drafts.values()].map((draft) => draft.sessionId))} onPrepare={(ids) => setSetup({ ids })} />
                         )}

@@ -47,6 +47,8 @@ export interface ReadyRunDoc {
     limitUsd: number | null
     /** Cada planta pode ganhar uma correção automática (DND-158). */
     repair?: boolean
+    /** Pedida por "Preparar one-shot" (DND-174): ela não repete sozinha a arte de um mapa que pode ter sido cobrada. */
+    coordinated?: true
     state: RunState
     /** O roteiro já existe e os passos seguintes já foram listados. */
     expanded: boolean

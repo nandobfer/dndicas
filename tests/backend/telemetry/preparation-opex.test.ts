@@ -65,6 +65,7 @@ const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "story.propose": ["Sugerir o final da história", "DND-166 › DND-173 › 543"],
     "adventure.run": ["Copiar aventura ou campanha", "DND-123 › DND-146 › 459"],
     "ready.run": ["Preparar tudo para jogar", "DND-123 › DND-138 › 451"],
+    "oneshot.prepare": ["Preparar one-shot", "DND-166 › DND-174 › 544"],
     "encounter.run": ["Preparar saídas de um encontro", "DND-166 › DND-177 › 547"],
     "route.run": ["Propor um caminho de duração", "DND-166 › DND-175 › 545"],
     "material.open": ["Abrir um material", "DND-123 › DND-127 › 440"],
