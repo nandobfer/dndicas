@@ -18,7 +18,8 @@ interface SheetsListProps {
     fetchNextPage: () => void
     onSheetOpen?: (sheet: CharacterSheet) => void
     onRequestDelete?: (sheet: CharacterSheet) => void
-    showDelete?: boolean
+    /** Por ficha, quando só algumas podem ser removidas por aqui. */
+    showDelete?: boolean | ((sheet: CharacterSheet) => boolean)
     emptyMessage?: string
 }
 
@@ -101,7 +102,7 @@ export function SheetsList({
                                 sheet={sheet}
                                 onOpen={onSheetOpen}
                                 onRequestDelete={effectiveOnRequestDelete}
-                                showDelete={showDelete}
+                                showDelete={typeof showDelete === "function" ? showDelete(sheet) : showDelete}
                                 footer={footer?.(sheet)}
                             />
                         </motion.div>

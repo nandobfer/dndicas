@@ -7,6 +7,7 @@ import { withTimeout } from "@/features/ai/server/image-runtime"
 import { noLettering } from "@/features/ai/image-prompts"
 import { Jobs, Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
+import { Pregens } from "../../models/pregens"
 import { providerLimited } from "../../battlemaps/provider-limit"
 import { requestImage, requestScene, storedImageRequest, type Availability, type ImageRequest, type Job, type SceneRequest } from "../../media/schema"
 import { missing } from "../access"
@@ -65,9 +66,11 @@ async function resolve(a: Actor, r: ImageRequest | SceneRequest, s: ClientSessio
     const target =
         r.kind === "characters"
             ? await Characters.findOne({ ...filter, ...(!a.owner ? { memberId: a.memberId } : {}) }).session(s)
-            : r.kind === "npcs" && r.target
-              ? await Npcs.findOne(filter).session(s)
-              : null
+            : r.kind === "pregens"
+              ? await Pregens.findOne(filter).session(s)
+              : r.kind === "npcs" && r.target
+                ? await Npcs.findOne(filter).session(s)
+                : null
     const draftNpc = a.owner && r.kind === "npcs" && !r.target
     if (r.kind !== "token" && ((!target && !draftNpc) || r.ratio !== "1:1")) throw missing()
     const keys: string[] = []
@@ -236,7 +239,7 @@ async function run(j: Row) {
                                     headers: { "Content-Type": image.mimeType },
                                 }),
                                 `${input.kind === "scene" ? "Cena" : "Arte"} ${id.slice(-6)}`,
-                                input.kind === "characters" || input.kind === "npcs",
+                                input.kind !== "scene" && input.kind !== "token",
                                 id,
                             )
                             await Jobs.updateOne({ _id: id, status: "saving" }, { status: "done", assetId, completedAt: new Date() })

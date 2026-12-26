@@ -62,6 +62,7 @@ const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "member.remove": ["Remover participante", "DND-83 › DND-84 › 354"],
     "sheet.link": ["Vincular ficha", "DND-83 › DND-85 › 355"],
     "npc.save": ["Salvar NPC ou pet", "DND-83 › DND-85 › 355"],
+    "pregen.release": ["Liberar personagem preparado", "DND-166 › DND-168 › 538"],
     "table.join": ["Entrar na mesa", "DND-83 › DND-87 › 357", "DND-83 › DND-107 › 377", "DND-83 › DND-110 › 387"],
     "table.move": ["Mover tokens", "DND-83 › DND-88 › 358", "DND-83 › DND-95 › 365"],
     "table.draw": ["Desenhar na mesa", "DND-83 › DND-89 › 359", "DND-83 › DND-110 › 387"],
@@ -98,6 +99,7 @@ const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "campaigns.table.render": ["Desenhar a mesa", "DND-83 › DND-86 › 356", "DND-83 › DND-107 › 377"],
     "campaigns.call.join": ["Entrar na chamada", "DND-83 › DND-93 › 363", "DND-83 › DND-94 › 364"],
     "campaigns.call.reconnect": ["Reconectar a chamada", "DND-83 › DND-94 › 364"],
+    "campaigns.pregen.claim": ["Escolher um personagem preparado", "DND-166 › DND-168 › 538"],
     "campaigns.sheet.fit": ["Abrir a ficha na mesa", "DND-83 › DND-165 › 532"],
     "campaigns.sheet.zoom": ["Usar o zoom manual da ficha", "DND-83 › DND-165 › 532"],
 }

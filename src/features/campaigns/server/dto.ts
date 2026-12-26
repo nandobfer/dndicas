@@ -3,6 +3,7 @@ import { User } from "@/features/users/models/user"
 import { dbConnect } from "@/lib/db"
 import { CampaignModel, MemberModel } from "../models"
 import type { Campaign, CampaignMember } from "../types"
+import { characterOptionsOf } from "../character-options"
 import { missing, requireCampaignMember } from "./access"
 import { libraryInfo } from "./adventures/library"
 import { planningOf } from "./defaults"
@@ -55,6 +56,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
                 coverUrl: c.coverUrl ? withBasePath(c.coverUrl) : null,
                 status: c.status,
                 accessVersion: c.accessVersion,
+                characterOptions: characterOptionsOf(c.characterOptions),
                 updatedAt: c.updatedAt.toISOString(),
                 members,
                 me,

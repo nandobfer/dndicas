@@ -50,7 +50,11 @@ export function ImageSourceDialog({
         >
             <GlassModalContent className="max-h-[88dvh] overflow-auto" size="lg">
                 <GlassModalTitle>{label}</GlassModalTitle>
-                <GlassModalDescription>O retrato será atualizado na ficha e em todos os tokens vinculados.</GlassModalDescription>
+                <GlassModalDescription>
+                    {destination.kind === "pregens"
+                        ? "O retrato vale para as próximas escolhas. A cópia de quem já escolheu este personagem não muda."
+                        : "O retrato será atualizado na ficha e em todos os tokens vinculados."}
+                </GlassModalDescription>
                 {library}
             </GlassModalContent>
         </GlassModal>
