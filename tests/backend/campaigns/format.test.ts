@@ -199,6 +199,16 @@ describe("limites e acesso", () => {
         expect((await edit(world.id, { defaults: { minutes: null } })).defaults).toEqual({ ...NIGHTS, sessions: 3, minutes: null })
     })
 
+    it("um pedido sem nenhum campo é recusado, sem auditoria nem aviso; limpar com nulo continua valendo", async () => {
+        await edit(world.id, { defaults: NIGHTS })
+        vi.clearAllMocks()
+        for (const empty of [{}, { defaults: {} }]) await edit(world.id, empty, { status: 400 })
+        expect(audit).not.toHaveBeenCalled()
+        expect(publish).not.toHaveBeenCalled()
+        expect((await edit(world.id, { defaults: { minutes: null } })).defaults).toEqual({ ...NIGHTS, minutes: null })
+        expect(audit).toHaveBeenCalled()
+    })
+
     it("o jogador vê o formato, nunca o previsto, e só o mestre muda", async () => {
         await edit(world.id, { format: "one_shot", defaults: NIGHTS })
         const seen = await open(world.id, U.A)

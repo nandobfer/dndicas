@@ -112,7 +112,7 @@ outra coisa, o modelo privado da biblioteca, que não tem formato (`ADVENTURE_FO
 | Caminho relativo | Operações |
 |---|---|
 | raiz | GET minhas campanhas, POST `{name, description?, format?, defaults?}` |
-| `[id]` | GET lobby, PATCH `name`, `description`, `format` e/ou `defaults` (inteiro) |
+| `[id]` | GET lobby, PATCH `name`, `description`, `format` e/ou `defaults`. Em `defaults` vão só os campos alterados: o omitido fica como está e `null` limpa. Sem nenhum campo, inclusive com `defaults: {}`, 400 |
 | `[id]/presence` | GET presença da versão atual ou `null` se indisponível; exige permissão e vínculo ativo |
 | `[id]/archive` | POST arquivar |
 | `[id]/cover` | GET imagem privada sem cache, POST multipart `file` PNG/JPEG/WebP até 5 MB, DELETE remover |
