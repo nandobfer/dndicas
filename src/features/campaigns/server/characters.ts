@@ -8,6 +8,7 @@ import { missing } from "./access"
 import type { CharacterOption } from "../character-options"
 import { claimSlot, claimable, freeSlot, portraitSource, pregenRows, requireSwap, shelve } from "./pregens"
 import { type Context, type Result, checkVersion, invalid, objectId, operation, conflict, sourceKey } from "./preparation"
+import { endReadiness } from "./readiness"
 import { SUMMARY_FIELDS, changedFields, copyRows, editSheet, freshSheet, personalRows, sheetCreation, sheetDto, sheetOrigin, sheetSummary, type SheetDoc } from "./sheet-aggregate"
 
 type Character = InstanceType<typeof Characters>
@@ -84,11 +85,13 @@ async function createCharacter(ctx: Context): Promise<Result> {
     doc.updatedBy = ctx.userId
     const id = String(doc._id),
         left = claim?.current
+    let unready = false
     if (left) {
         // Na troca, o atual só sai se o novo entrar: a transação é uma só.
         await shelve(left, ctx.userId, ctx.session)
         left.revision++
         await left.save({ session: ctx.session })
+        unready = await endReadiness(ctx.memberId, ctx.session)
     }
     if (pregenId) await claimSlot(ctx, pregenId, id)
     await doc.save({ session: ctx.session })
@@ -100,6 +103,7 @@ async function createCharacter(ctx: Context): Promise<Result> {
             revision: doc.revision,
             after: { sourceSheetId, pregenId, active: true },
             ...(pregenId ? { pregens: "all" as const } : {}),
+            unready,
             ...(left ? { left: { id: String(left._id), revision: left.revision, pregenId: left.pregenId } } : {}),
         },
     }
@@ -141,6 +145,7 @@ export async function characters(ctx: Context): Promise<Result> {
         face = () => ({ name: doc.sheet.name ?? "", portraitKey: doc.portraitKey }),
         faceBefore = face()
     const unlink = method === "DELETE" && !action
+    let unready = false
     if (unlink) {
         if (doc.pregenId) {
             ctx.releasing()
@@ -149,6 +154,7 @@ export async function characters(ctx: Context): Promise<Result> {
         }
         doc.active = false
         doc.portraitAsset = undefined
+        unready = await endReadiness(doc.memberId, session)
     }
     const { data, source, recordId, previous } = unlink
         ? { data: { success: true }, source: "set" as const, recordId: row, previous: undefined }
@@ -171,6 +177,7 @@ export async function characters(ctx: Context): Promise<Result> {
             previous,
             before,
             after: { ...summary(), fields, recordId, ...(unlink && doc.pregenId ? { pregenId: doc.pregenId } : {}) },
+            unready,
             ...(unlink && doc.pregenId ? { pregens: "all" as const, released: true } : {}),
         },
     }

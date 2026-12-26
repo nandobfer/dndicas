@@ -7,7 +7,7 @@ import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { changed } from "./realtime"
 import { Npcs } from "../models/preparation"
 import { clearTools } from "./tool-realtime"
-import { countCampaign, measureCampaign } from "./telemetry"
+import { countCampaign, countReadinessEnded, measureCampaign } from "./telemetry"
 
 export async function setMyColor(id: string, userId: string, primaryColor: string) {
     await dbConnect()
@@ -58,7 +58,9 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             throw new DomainError(409, "O mestre não pode sair ou ser removido da campanha.")
         campaign.accessVersion++
         await campaign.save({ session })
+        const wasReady = !!target.readiness
         target.status = status
+        target.set({ readiness: undefined })
         if (status === "left") target.leftAt = new Date()
         else target.removedAt = new Date()
         await target.save({ session })
@@ -117,10 +119,11 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             { session },
         )
         await (await import("./exploration")).exploreFloors(campaign, session)
-        return { id, userId: target.userId, controls, released }
+        return { id, userId: target.userId, controls, released, wasReady }
     })
     const revoked = await measureCampaign(memberId === undefined ? "member.leave" : "member.remove", remove)
     if (revoked.released) countCampaign("pregen.release", "ok")
+    if (revoked.wasReady) countReadinessEnded("left")
     clearTools(revoked.id)
     scheduleReview(revoked.id)
     await abortJournalAgentTurns(revoked.id, revoked.userId)

@@ -4,6 +4,7 @@ import {
     CAMPAIGN_AI_ORIGINS,
     CAMPAIGN_BROWSER_OPERATIONS,
     CAMPAIGN_FORMAT_CHANGES,
+    CAMPAIGN_READINESS_ENDS,
     CAMPAIGN_RECOVERIES,
     CAMPAIGN_RESULTS,
     CAMPAIGN_ROOM_CLOSES,
@@ -14,7 +15,7 @@ import {
     type CampaignOperation,
 } from "@/features/campaigns/telemetry-catalog"
 import { CAMPAIGN_FORMATS } from "@/features/campaigns/format/constants"
-import { countAiUsage, countBytes, countCampaign, countCommand, countFormat, countLost, countRecovery, countRoomClosed, countRoomOpened, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
+import { countAiUsage, countBytes, countCampaign, countCommand, countFormat, countLost, countReadinessEnded, countRecovery, countRoomClosed, countRoomOpened, observeFirstReady, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
 import { CAMPAIGN_SERIES_QUOTA, PREPARATION_SERIES_QUOTA, TELEMETRY_SCRAPE_SAMPLES_BUDGET, TELEMETRY_SCRAPE_SAMPLES_LIMIT, TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
 import { TELEMETRY_CATALOG } from "@/features/telemetry/catalog"
 import { telemetry } from "@/features/telemetry/server/telemetry"
@@ -38,6 +39,8 @@ beforeAll(async () => {
     for (const operation of operations) for (const result of CAMPAIGN_RESULTS) countCampaign(operation, result, 0.2)
     for (const transport of CAMPAIGN_TRANSPORTS) for (const repeated of [true, false]) countCommand(transport, repeated)
     for (const format of CAMPAIGN_FORMATS) for (const change of CAMPAIGN_FORMAT_CHANGES) countFormat(format, change)
+    for (const reason of CAMPAIGN_READINESS_ENDS) countReadinessEnded(reason)
+    observeFirstReady(new Date())
     for (const direction of ["in", "out"] as const) countBytes(direction, 10)
     vi.stubEnv("AUTH_SECRET", "segredo-de-teste")
     const headers = new Headers(syncHeaders("fallback", recoveryProof("c", "p")))
@@ -85,11 +88,12 @@ it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
         "campaigns.call.join",
         "campaigns.call.reconnect",
         "campaigns.pregen.claim",
+        "campaigns.lobby.update",
         "campaigns.sheet.fit",
         "campaigns.sheet.zoom",
     ])
     expect(operations).toEqual([
-        "format.save", "invite.accept", "member.leave", "member.remove", "sheet.link", "npc.save", "pregen.release", "table.join", "table.move", "table.draw", "table.edit",
+        "format.save", "invite.accept", "lobby.ready", "member.leave", "member.remove", "sheet.link", "npc.save", "pregen.release", "table.join", "table.move", "table.draw", "table.edit",
         "table.history", "table.explore", "scene.activate", "scene.expose", "dice.roll", "dice.check", "combat.command", "call.admit", "recording.command",
         "recording.finish", "transcript.queue", "transcript.start", "transcript.retry", "transcript.finish", "analysis.queue", "analysis.start",
         "analysis.retry", "analysis.reprocess", "analysis.finish", "analysis.review", "analysis.publish", "journal.save", "journal.publish", "journal.consult",
@@ -107,7 +111,7 @@ it("só valores do catálogo viram rótulo", () => {
     const allowed = new Set<string>([
         ...operations, ...CAMPAIGN_RESULTS, ...TELEMETRY_CATALOG.names, ...CAMPAIGN_ROOM_CLOSES, ...CAMPAIGN_STAGES, ...CAMPAIGN_AI_AREAS,
         ...CAMPAIGN_TRANSPORTS, ...CAMPAIGN_RECOVERIES, "input", "output", "new", "repeated", "in", "out", "wait", "work", "charged", "estimated",
-        ...CAMPAIGN_FORMATS, ...CAMPAIGN_FORMAT_CHANGES, "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
+        ...CAMPAIGN_FORMATS, ...CAMPAIGN_FORMAT_CHANGES, ...CAMPAIGN_READINESS_ENDS, "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
         "0", "1", "2", "3", "4", "5", "other",
     ])
     const values = samples(telemetry.render()).filter((line) => !isPreparation(line)).flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value))

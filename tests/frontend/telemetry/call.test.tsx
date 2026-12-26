@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { AxiosError, AxiosHeaders } from "axios"
 import Layout from "@/app/(dashboard)/campanhas/[id]/layout"
 import { CampaignPage } from "@/features/campaigns/components/CampaignPage"
+import { emptyLobby } from "../campaigns/lobby-api"
 import { Collected, collected, connectCollector, leavePage } from "./collector"
 
 type Update = (snapshot: { reconnecting: boolean; peers: object[] }) => void
@@ -15,7 +16,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({}) }))
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
 vi.mock("@/features/campaigns/hooks/useCampaignRealtime", () => ({ useCampaignPresence: () => null, presenceLabel: () => "" }))
 vi.mock("@/features/campaigns/hooks/useCampaigns", () => ({ useCampaign: () => ({ data: campaign }), useCampaignAction: () => ({}) }))
-vi.mock("@/lib/api", () => ({ api: { get: async () => ({ data: {} }), post: mocks.access }, unwrapApi: (v: unknown) => v }))
+vi.mock("@/lib/api", () => ({ api: { get: async (path: string) => emptyLobby(path)?.data ?? { data: {} }, post: mocks.access }, unwrapApi: (v: unknown) => v }))
 let update: Update, ended: (reason: "lost" | "removed" | "duplicate") => void
 vi.mock("@/features/livekit/client/session", () => ({
     mediaError: () => "",

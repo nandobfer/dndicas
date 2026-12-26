@@ -47,6 +47,10 @@ const member = new Schema(
         invitedBy: String,
         joinedAt: { type: Date, default: Date.now },
         leftAt: Date,
+        /** "Estou pronto" (DND-171). Só vale com estas fichas ainda na mesa: quem lê usa `server/readiness.ts`. */
+        readiness: { type: Schema.Types.Mixed },
+        /** Primeira vez que ficou pronto nesta participação. */
+        readiedAt: Date,
         removedAt: Date,
     },
     { timestamps: true, collection: "campaign_members" },

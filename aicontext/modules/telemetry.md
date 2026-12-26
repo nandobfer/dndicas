@@ -36,13 +36,14 @@ nem outra instância: a chave do SDK é uma só por processo.
 
 ## Limites
 
-- **1.329 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
+- **1.361 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
   `telemetry_series_limited_total`. Até a DND-147 eram 500, o padrão do SDK.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
 - Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 497 séries, com as do próprio SDK; Preparação, 832. A DND-165 passou 16 da Preparação para Campanhas, e a DND-167, 12.
+- Cotas: Campanhas, 512 séries, com as do próprio SDK; Preparação, 849. A DND-165 passou 16 da Preparação para Campanhas, e a DND-167, 12.
   A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
+  A DND-171 pediu 32 (15 em Campanhas, 17 na Preparação), pelo mesmo motivo.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
@@ -69,6 +70,7 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 |---|---|---|---|---|
 | `format.save` | Salvar formato da campanha | Toda criação do zero, e a edição que traz formato ou o previsto para o jogo. Mudar só nome, descrição ou capa não conta, nem reenviar o que já está salvo | `campaigns.ts` | DND-167 |
 | `invite.accept` | Aceitar convite | Entrada nova. Voltar pelo convite estando dentro não conta | `invites.ts` | DND-84 |
+| `lobby.ready` | Ficar pronto para a partida | "Estou pronto" confirmado. Repetir não conta, nem voltar atrás | `readiness.ts` | DND-171 |
 | `member.leave` | Sair da campanha | Saída voluntária | `members.ts` | DND-84 |
 | `member.remove` | Remover participante | Remoção pelo mestre. É revogação esperada, não falta de acesso | `members.ts` | DND-84 |
 | `sheet.link` | Vincular ficha | Criar ou vincular ficha de jogador, inclusive a escolha de um personagem preparado. Repetir um pedido já atendido não conta, nem quando a ficha saiu depois e a resposta é 409 | `preparation.ts` | DND-85 |
@@ -116,6 +118,8 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | Série | O que mede |
 |---|---|
 | `dndicas_campaign_format_saves_total{format,change}` | Adoção de cada formato. `created`: campanha nova, do zero ou ao concluir a cópia da biblioteca. `changed`: trocou de formato. `kept`: mudou só o previsto para o jogo |
+| `dndicas_campaign_ready_seconds` | Da entrada na campanha até a primeira prontidão, uma vez por participação. Faixas de 1 minuto a 14 dias |
+| `dndicas_campaign_readiness_ended_total{reason}` | Quem deixou de estar pronto. `player`: voltou atrás. `character`: a ficha saiu da mesa. `left`: saiu ou foi removido. O fim da partida não conta |
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
 | `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |
 | `dndicas_campaign_sync_unsettled_total` | Comandos que o navegador desistiu de conferir. É diagnóstico: o servidor pode ter contado o desfecho e só a resposta ter se perdido. **Não some com os desfechos** |
@@ -172,6 +176,7 @@ Séries do SDK: `app_operation_duration_seconds{feature="campaigns",operation,si
 | `campaigns.call.join` | "Entrar" → conectado | Revalidação de acesso, que reabre a conexão |
 | `campaigns.call.reconnect` | Queda → recuperação | Sair de propósito; remoção pelo mestre |
 | `campaigns.pregen.claim` | Primeira confirmação → ficha aberta. Uma medição por operação: **Tentar de novo** continua a mesma espera, e a falha técnica só conta se a pessoa desistir. `conflict` = outra pessoa escolheu antes; `validation` = as demais recusas 409; `network` = sem resposta | Fechar a página antes da resposta |
+| `campaigns.lobby.update` | Aviso de prontidão recebido → estado novo no lobby. Vários avisos seguidos contam como um | Sair antes; mudança vista só pela consulta periódica |
 | `campaigns.sheet.fit` | Ficha aberta na mesa → primeira escala válida. A contagem é o total de aberturas | Celular (`isPhone`: tela pequena em que o dedo é o ponteiro principal); sair antes |
 | `campaigns.sheet.zoom` | Primeira escala → primeiro zoom manual | Celular; usos seguintes na mesma abertura |
 

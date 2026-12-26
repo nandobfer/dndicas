@@ -22,6 +22,7 @@
     "names": [
       {"value": "format.save", "label": "Salvar formato da campanha", "feature": "Campanhas"},
       {"value": "invite.accept", "label": "Aceitar convite", "feature": "Campanhas"},
+      {"value": "lobby.ready", "label": "Ficar pronto para a partida", "feature": "Campanhas"},
       {"value": "member.leave", "label": "Sair da campanha", "feature": "Campanhas"},
       {"value": "member.remove", "label": "Remover participante", "feature": "Campanhas"},
       {"value": "sheet.link", "label": "Vincular ficha", "feature": "Campanhas"},
@@ -66,12 +67,14 @@
     {"value": "campaigns.call.join", "label": "Entrar na chamada", "feature": "Campanhas"},
     {"value": "campaigns.call.reconnect", "label": "Reconectar a chamada", "feature": "Campanhas"},
     {"value": "campaigns.pregen.claim", "label": "Escolher um personagem preparado", "feature": "Campanhas"},
+    {"value": "campaigns.lobby.update", "label": "Mostrar no lobby quem está pronto", "feature": "Campanhas"},
     {"value": "campaigns.sheet.fit", "label": "Abrir a ficha na mesa", "feature": "Campanhas"},
     {"value": "campaigns.sheet.zoom", "label": "Usar o zoom manual da ficha", "feature": "Campanhas"}
   ],
   "deliveries": {
     "format.save": ["DND-167"],
     "invite.accept": ["DND-84"],
+    "lobby.ready": ["DND-171"],
     "member.leave": ["DND-84"],
     "member.remove": ["DND-84"],
     "sheet.link": ["DND-85"],
@@ -113,6 +116,7 @@
     "campaigns.call.join": ["DND-93", "DND-94"],
     "campaigns.call.reconnect": ["DND-94"],
     "campaigns.pregen.claim": ["DND-168"],
+    "campaigns.lobby.update": ["DND-171"],
     "campaigns.sheet.fit": ["DND-165"],
     "campaigns.sheet.zoom": ["DND-165"]
   },
@@ -144,6 +148,7 @@
     "DND-159": {"issue": 513, "epic": "DND-123"},
     "DND-165": {"issue": 532, "epic": "DND-83"},
     "DND-167": {"issue": 537, "epic": "DND-166"},
-    "DND-168": {"issue": 538, "epic": "DND-166"}
+    "DND-168": {"issue": 538, "epic": "DND-166"},
+    "DND-171": {"issue": 541, "epic": "DND-166"}
   }
 }

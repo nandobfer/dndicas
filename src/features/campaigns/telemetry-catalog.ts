@@ -15,6 +15,7 @@ export const CAMPAIGN_BROWSER_OPERATIONS = [
     { name: "campaigns.call.join", feature: "campaigns", side: "browser", label: "Entrar na chamada" },
     { name: "campaigns.call.reconnect", feature: "campaigns", side: "browser", label: "Reconectar a chamada" },
     { name: "campaigns.pregen.claim", feature: "campaigns", side: "browser", label: "Escolher um personagem preparado", outcomes: ["ok", "error"] },
+    { name: "campaigns.lobby.update", feature: "campaigns", side: "browser", label: "Mostrar no lobby quem está pronto", outcomes: ["ok"] },
     { name: "campaigns.sheet.fit", feature: "campaigns", side: "browser", label: "Abrir a ficha na mesa", outcomes: ["ok"] },
     { name: "campaigns.sheet.zoom", feature: "campaigns", side: "browser", label: "Usar o zoom manual da ficha", outcomes: ["ok"] },
 ] as const satisfies readonly TelemetryOperationDef[]
@@ -32,6 +33,8 @@ export const CAMPAIGN_SERVER_OPERATIONS = {
     /** Toda criação, e a edição que traz formato ou o previsto para o jogo: mudar só nome, descrição ou capa não conta (DND-167). */
     "format.save": ["ok", "refused", "error"],
     "invite.accept": ["ok", "refused", "denied", "error"],
+    /** "Estou pronto" confirmado (DND-171). Repetir não conta. */
+    "lobby.ready": ["ok", "refused", "denied", "error"],
     "member.leave": ["ok", "refused", "error"],
     "member.remove": ["ok", "refused", "error"],
     "sheet.link": write,
@@ -92,6 +95,12 @@ export const CAMPAIGN_UNTIMED: ReadonlySet<CampaignOperation> = new Set<Campaign
 /** O que o salvamento fez com o formato (DND-167). `kept`: mudou só o previsto para o jogo. */
 export const CAMPAIGN_FORMAT_CHANGES = ["created", "changed", "kept"] as const
 export type CampaignFormatChange = (typeof CAMPAIGN_FORMAT_CHANGES)[number]
+
+/** Por que alguém deixou de estar pronto (DND-171). O fim da partida não conta: ali a prontidão cumpriu o papel. */
+export const CAMPAIGN_READINESS_ENDS = ["player", "character", "left"] as const
+export type CampaignReadinessEnd = (typeof CAMPAIGN_READINESS_ENDS)[number]
+/** Da entrada até a primeira prontidão, em segundos: de um minuto a duas semanas. */
+export const CAMPAIGN_READY_BUCKETS = [60, 300, 900, 3_600, 21_600, 86_400, 604_800, 1_209_600] as const
 
 /** `oversize`: HTTP porque o comando não cabe na sala. `fallback`: HTTP porque a sala não respondeu. `http`: os demais. */
 export const CAMPAIGN_TRANSPORTS = ["ws", "http", "oversize", "fallback"] as const

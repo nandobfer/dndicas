@@ -45,6 +45,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `scene.prepare` | O lugar de uma cena, a conferência dele com a IA, ou a descrição | Cada novo pedido é outra medição. Ao preparar com conferência, ela só vira pedido quando há imagem para conferir | DND-136 |
 | `battlemap.run` | Cada etapa de um battlemap | Não há como parar | DND-136, DND-158 |
 | `atlas.build` | A montagem com IA | — | DND-140, DND-155 |
+| `presentation.suggest` | A sugestão de sinopse e estilo | Sem retomada: servidor que cai é `error` | DND-171 |
 | `arcs.run` | A análise dos arcos | Não há como parar | DND-141 |
 | `coherence.run`, `simulation.run` | A verificação; a hipótese "E se…" | O texto da hipótese nunca chega à coleta | DND-143 |
 | `divergence.run` | A análise depois que a história muda | Os 120 s de espera programada ficam fora. Rodada sem nada a analisar não conta | DND-133 |
@@ -71,6 +72,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `history.apply`, `history.withdraw` | Aplicar e retirar o histórico reconstruído | DND-145 |
 | `adventure.save`, `adventure.start` | Guardar uma aventura; começar por uma. Trazer trechos para outra campanha conta só em `adventure.run` | DND-146 |
 | `improvise.incorporate` | Incorporar um improviso ao plano | DND-144 |
+| `presentation.publish` | A apresentação chegou ao convite e ao lobby. Publicar sem mudança não conta. A pergunta sobre nomes ocultos conta como `conflict` | DND-171 |
 
 ## Séries do servidor
 

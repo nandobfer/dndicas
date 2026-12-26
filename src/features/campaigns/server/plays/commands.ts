@@ -27,6 +27,8 @@ import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScri
 import { auditPlay, notifyPlay } from "./realtime"
 import { openRecording, requireRecording } from "./recordings"
 import { requirePlayable } from "../adventures/playable"
+import { endGroupReadiness } from "../readiness"
+import { notifyReadiness } from "../realtime"
 import { Scenes } from "../../models/scenes"
 import { objectId } from "../../scenes/schema"
 import { activationMeter } from "../attempt-meter"
@@ -114,11 +116,14 @@ export async function startPlay(master: Master, sessionId: string, operation: st
 
 /** Encerra e deixa a partida pendente para a análise, que espera as transcrições. `closing`: o que o mestre preencheu ao encerrar. */
 export async function endPlay(master: Master, id: string, operation: string, closing?: ClosingInput) {
+    let unready = false
     await change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) => {
         if (play.status === "closed") return false
         if (closing?.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, closing.elapsed, closing.elapsedVersion ?? null, session)
+        unready = await endGroupReadiness(viewer.campaignId, session)
         return { status: "closed", endedAt: Date.now(), analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) }
     })
+    if (unready) await notifyReadiness(master.campaignId)
     if (closing?.elapsed !== undefined) await notifyArcs(master.campaignId, master.userId)
 }
 
