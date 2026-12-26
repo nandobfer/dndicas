@@ -24,11 +24,11 @@ function embedded<T>(schema: Schema<T>) {
     child.set("excludeIndexes", true)
     return child
 }
-interface CharacterAggregate {
+/** Uma ficha inteira num documento: a do personagem da campanha e a do banco de preparados. */
+export interface SheetAggregate {
     conditions: string[]
     focus?: string | null
     campaignId: string
-    memberId: string
     createdBy: string
     updatedBy: string
     revision: number
@@ -45,17 +45,30 @@ interface CharacterAggregate {
     traits: Types.DocumentArray<InstanceType<typeof CharacterTrait>>
     feats: Types.DocumentArray<InstanceType<typeof CharacterFeat>>
 }
+interface CharacterAggregate extends SheetAggregate {
+    memberId: string
+    /** Personagem preparado de onde esta cópia veio (DND-168). */
+    pregenId?: string
+    /** Pedidos que reabriram esta cópia. Com `operation`, impedem que a repetição de um pedido já atendido valha de novo. */
+    reopenedBy: string[]
+}
+/** Campos do Mongoose para um `SheetAggregate`. */
+export const sheetFields = () => ({
+    ...common,
+    sourceSheetId: String,
+    sheet: { type: embedded(CharacterSheet.schema), required: true },
+    items: [embedded(CharacterItem.schema)],
+    spells: [embedded(CharacterSpell.schema)],
+    attacks: [embedded(CharacterAttack.schema)],
+    traits: [embedded(CharacterTrait.schema)],
+    feats: [embedded(CharacterFeat.schema)],
+})
 const character = new Schema<CharacterAggregate>(
     {
-        ...common,
+        ...sheetFields(),
         memberId: { type: String, required: true },
-        sourceSheetId: String,
-        sheet: { type: embedded(CharacterSheet.schema), required: true },
-        items: [embedded(CharacterItem.schema)],
-        spells: [embedded(CharacterSpell.schema)],
-        attacks: [embedded(CharacterAttack.schema)],
-        traits: [embedded(CharacterTrait.schema)],
-        feats: [embedded(CharacterFeat.schema)],
+        pregenId: String,
+        reopenedBy: [String],
     },
     { timestamps: true, collection: "campaign_characters" },
 )
@@ -63,6 +76,8 @@ character.index(
     { campaignId: 1, memberId: 1, sourceSheetId: 1 },
     { unique: true, partialFilterExpression: { sourceSheetId: { $type: "string" } } },
 )
+// Uma cópia por jogador e preparado: escolher de novo o mesmo personagem reabre a dele, com a evolução.
+character.index({ campaignId: 1, memberId: 1, pregenId: 1 }, { unique: true, partialFilterExpression: { pregenId: { $type: "string" } } })
 const npc = new Schema(
     {
         ...common,

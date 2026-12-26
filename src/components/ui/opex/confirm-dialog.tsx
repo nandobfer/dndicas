@@ -30,6 +30,8 @@ interface ConfirmDialogProps {
     /** Falta algo para confirmar; "Voltar" continua valendo. */
     confirmDisabled?: boolean
     onConfirm: () => void
+    /** Para onde o foco vai ao fechar. Sem isto, volta para quem abriu. */
+    onCloseAutoFocus?: (event: Event) => void
     children?: ReactNode
 }
 
@@ -38,10 +40,10 @@ interface ConfirmDialogProps {
  * crm-marketing-campanhas): título, descrição, itens afetados, botão principal com carregamento e
  * "Voltar". Enquanto `pending`, nada fecha o diálogo.
  */
-export function ConfirmDialog({ open, onOpenChange, title, description, items, confirmLabel, cancelLabel = "Voltar", variant = "default", pending = false, confirmDisabled = false, onConfirm, children }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, onOpenChange, title, description, items, confirmLabel, cancelLabel = "Voltar", variant = "default", pending = false, confirmDisabled = false, onConfirm, onCloseAutoFocus, children }: ConfirmDialogProps) {
     return (
         <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-            <AlertDialogContent>
+            <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
                 <AlertDialogHeader>
                     <AlertDialogTitle>{title}</AlertDialogTitle>
                     {description && <AlertDialogDescription>{description}</AlertDialogDescription>}

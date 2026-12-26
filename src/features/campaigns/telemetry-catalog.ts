@@ -14,6 +14,7 @@ export const CAMPAIGN_BROWSER_OPERATIONS = [
     { name: "campaigns.table.render", feature: "campaigns", side: "browser", label: "Desenhar a mesa", outcomes: ["ok"] },
     { name: "campaigns.call.join", feature: "campaigns", side: "browser", label: "Entrar na chamada" },
     { name: "campaigns.call.reconnect", feature: "campaigns", side: "browser", label: "Reconectar a chamada" },
+    { name: "campaigns.pregen.claim", feature: "campaigns", side: "browser", label: "Escolher um personagem preparado", outcomes: ["ok", "error"] },
     { name: "campaigns.sheet.fit", feature: "campaigns", side: "browser", label: "Abrir a ficha na mesa", outcomes: ["ok"] },
     { name: "campaigns.sheet.zoom", feature: "campaigns", side: "browser", label: "Usar o zoom manual da ficha", outcomes: ["ok"] },
 ] as const satisfies readonly TelemetryOperationDef[]
@@ -35,6 +36,8 @@ export const CAMPAIGN_SERVER_OPERATIONS = {
     "member.remove": ["ok", "refused", "error"],
     "sheet.link": write,
     "npc.save": write,
+    /** Vaga de personagem preparado devolvida, trocada ou liberada. A escolha conta em `sheet.link`. */
+    "pregen.release": write,
     "table.join": ["ok", "refused", "denied", "error"],
     "table.move": write,
     "table.draw": write,
@@ -76,6 +79,7 @@ export type CampaignOperation = keyof typeof CAMPAIGN_SERVER_OPERATIONS
 
 /** Só contadas: pôr um trabalho na fila não tem espera a medir, e o fim dele está nas etapas longas. */
 export const CAMPAIGN_UNTIMED: ReadonlySet<CampaignOperation> = new Set<CampaignOperation>([
+    "pregen.release",
     "scene.expose",
     "recording.finish",
     "transcript.queue",

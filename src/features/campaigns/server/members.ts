@@ -7,7 +7,7 @@ import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { changed } from "./realtime"
 import { Npcs } from "../models/preparation"
 import { clearTools } from "./tool-realtime"
-import { measureCampaign } from "./telemetry"
+import { countCampaign, measureCampaign } from "./telemetry"
 
 export async function setMyColor(id: string, userId: string, primaryColor: string) {
     await dbConnect()
@@ -103,6 +103,8 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             { $set: { status: "cancelled", closedBy: userId, closedAt: new Date() } },
             { session },
         )
+        // Personagem preparado (DND-168): a cópia fica guardada para ele, e a vaga volta ao grupo.
+        const released = await (await import("./pregens")).releaseMember(id, gone, userId, session)
         const filter = { campaignId: id, controllerMemberId: String(target._id) }
         const controls = await Npcs.distinct("_id", filter).session(session)
         await Npcs.updateMany(
@@ -115,9 +117,10 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             { session },
         )
         await (await import("./exploration")).exploreFloors(campaign, session)
-        return { id, userId: target.userId, controls }
+        return { id, userId: target.userId, controls, released }
     })
     const revoked = await measureCampaign(memberId === undefined ? "member.leave" : "member.remove", remove)
+    if (revoked.released) countCampaign("pregen.release", "ok")
     clearTools(revoked.id)
     scheduleReview(revoked.id)
     await abortJournalAgentTurns(revoked.id, revoked.userId)
@@ -125,7 +128,7 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         revoked.id,
         userId,
         "ATUALIZAR",
-        { member: revoked.userId, status, revokedControls: revoked.controls },
+        { member: revoked.userId, status, revokedControls: revoked.controls, ...(revoked.released ? { releasedCharacter: revoked.released } : {}) },
         "members",
         revoked.userId,
     )

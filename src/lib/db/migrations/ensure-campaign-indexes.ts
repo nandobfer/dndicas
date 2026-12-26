@@ -8,6 +8,7 @@ import { Tokens, TokenOps, TokenAssets } from "@/features/campaigns/models/token
 import { Scenes, SceneOperations } from "@/features/campaigns/models/scenes"
 import { Maps, MapVersions, MapAssets } from "@/features/campaigns/models/maps"
 import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/preparation"
+import { Pregens } from "@/features/campaigns/models/pregens"
 import { countedOutcomeIndexes } from "@/features/campaigns/models/counted-outcomes"
 import { CombatFacts } from "@/features/campaigns/models/combat-facts"
 import { FloorSeats, Passages, Places, Transitions } from "@/features/campaigns/models/floors"
@@ -65,6 +66,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         MapAssets.createIndexes(),
         MemberModel.createIndexes(),
         Characters.createIndexes(),
+        Pregens.createIndexes(),
         Npcs.createIndexes(),
         HpPreviews.createIndexes(),
         JournalEntries.createIndexes(), JournalVersions.createIndexes(), JournalStates.createIndexes(), JournalNotes.createIndexes(), JournalMoments.createIndexes(), JournalKnowledge.createIndexes(),

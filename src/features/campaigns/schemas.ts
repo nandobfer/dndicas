@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { characterOptionsSchema } from "./character-options"
 import { campaignDefaultsSchema, campaignFormatSchema } from "./format/schema"
 
 export const campaignSchema = z
@@ -9,8 +10,14 @@ export const campaignSchema = z
         defaults: campaignDefaultsSchema.optional(),
     })
     .strict()
-/** Na edição, `defaults` traz só os campos mudados: os outros ficam como estão agora, e não como estavam ao abrir o formulário. */
-export const editCampaignSchema = campaignSchema.partial().extend({ defaults: campaignDefaultsSchema.partial().optional() }).refine(({ defaults, ...rest }) => Object.keys({ ...rest, ...defaults }).length > 0, "Informe os dados a alterar.")
+/**
+ * Na edição, `defaults` traz só os campos mudados: os outros ficam como estão agora, e não como estavam ao abrir o formulário.
+ * `characterOptions` segue a mesma regra, opção por opção.
+ */
+export const editCampaignSchema = campaignSchema
+    .partial()
+    .extend({ defaults: campaignDefaultsSchema.partial().optional(), characterOptions: characterOptionsSchema.optional() })
+    .refine(({ defaults, ...rest }) => Object.keys({ ...rest, ...defaults }).length > 0, "Informe os dados a alterar.")
 export const colorSchema = z
     .object({
         primaryColor: z

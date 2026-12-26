@@ -53,6 +53,8 @@ export const CAMPAIGN_EVENTS = {
     maps: 'campaigns.maps.changed',
     characters: 'campaigns.characters.changed',
     npcs: 'campaigns.npcs.changed',
+    /** Banco de personagens preparados. Mudança em rascunho avisa só o mestre. */
+    pregens: 'campaigns.pregens.changed',
     control: 'campaigns.control.changed',
     changed: "campaigns.campaign.changed",
     members: "campaigns.members.changed",

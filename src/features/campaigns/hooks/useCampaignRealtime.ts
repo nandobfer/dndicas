@@ -77,6 +77,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             maps = invalidate("maps"),
             editor = invalidate("editor"),
             npcs = invalidate("npcs"),
+            pregens = invalidate("pregens"),
             analysis = invalidate("analysis"),
             // A linha do tempo traz resumos e links das análises e das gravações. Quem pode ter perdido um deles descarta o que tinha antes de reler.
             chronology = ({ campaignId }: { campaignId: string }, lost: boolean) => {
@@ -123,6 +124,9 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.maps, maps)
         channel.bind(CAMPAIGN_EVENTS.characters, editor)
         channel.bind(CAMPAIGN_EVENTS.npcs, npcs)
+        // A ficha aberta para comparar também segue o que o mestre muda.
+        channel.bind(CAMPAIGN_EVENTS.pregens, pregens)
+        channel.bind(CAMPAIGN_EVENTS.pregens, editor)
         channel.bind(CAMPAIGN_EVENTS.characters, world)
         channel.bind(CAMPAIGN_EVENTS.npcs, world)
         channel.bind(CAMPAIGN_EVENTS.control, control)
@@ -302,6 +306,8 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.maps, maps)
             channel.unbind(CAMPAIGN_EVENTS.characters, editor)
             channel.unbind(CAMPAIGN_EVENTS.npcs, npcs)
+            channel.unbind(CAMPAIGN_EVENTS.pregens, pregens)
+            channel.unbind(CAMPAIGN_EVENTS.pregens, editor)
             channel.unbind(CAMPAIGN_EVENTS.characters, world)
             channel.unbind(CAMPAIGN_EVENTS.npcs, world)
             channel.unbind(CAMPAIGN_EVENTS.control, control)

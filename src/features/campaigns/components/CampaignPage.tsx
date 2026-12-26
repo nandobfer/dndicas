@@ -52,8 +52,8 @@ function InvitePanel({ id }: { id: string }) {
 const confirmations = {
     archive: ["Arquivar campanha", "A campanha ficará disponível para consulta e não aceitará novos participantes."],
     archiveAdventure: ["Arquivar aventura", "Ela ficará disponível para consulta e ainda poderá ser usada em outras campanhas. As que já nasceram dela não mudam."],
-    leave: ["Sair da campanha", "Você perderá o acesso à campanha e precisará de um convite válido para retornar."],
-    remove: ["Remover jogador", "O jogador perderá o acesso e não poderá retornar por convite."],
+    leave: ["Sair da campanha", "Você perderá o acesso à campanha e precisará de um convite válido para retornar. Um personagem preparado pelo mestre volta a ficar livre para o grupo."],
+    remove: ["Remover jogador", "O jogador perderá o acesso e não poderá retornar por convite. O personagem preparado que estiver com ele volta a ficar livre."],
 }
 const Table = lazy(() => import("./table/CampaignTable"))
 export function CampaignPage({ campaignId, table = false }: { campaignId: string; table?: boolean }) {
