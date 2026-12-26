@@ -1,4 +1,5 @@
 import type { TelemetryOperationDef } from "@nandobfer/integracoes/telemetria"
+import { ROUTE_ISSUES, ROUTE_KEYS } from "./session-routes/constants"
 import type { CampaignResult } from "./telemetry-catalog"
 
 /**
@@ -20,9 +21,11 @@ type OpenName = `preparation.${PreparationView}.open`
 type InteractName = `preparation.${PreparationView}.interact_${PreparationSize}`
 
 /** Espera percebida no navegador. A abertura pode falhar; a volta e a interação só existem quando terminam. */
-export const PREPARATION_BROWSER_OPERATIONS: readonly (TelemetryOperationDef & { name: OpenName | InteractName | "preparation.scene.return" })[] = [
+export const PREPARATION_BROWSER_OPERATIONS: readonly (TelemetryOperationDef & { name: OpenName | InteractName | "preparation.scene.return" | "preparation.route.compare" })[] = [
     ...PREPARATION_VIEWS.map((view) => ({ name: `preparation.${view}.open` as const, feature: "preparation", side: "browser" as const, label: `Abrir a preparação: ${VIEW_LABELS[view]}`, outcomes: ["ok", "error"] as const })),
     { name: "preparation.scene.return", feature: "preparation", side: "browser", label: "Voltar à cena que estava aberta", outcomes: ["ok"] },
+    /** Do clique até a comparação utilizável, uma vez por abertura (DND-175). */
+    { name: "preparation.route.compare", feature: "preparation", side: "browser", label: "Comparar os caminhos de uma sessão", outcomes: ["ok", "error"] },
     ...PREPARATION_VIEWS.flatMap((view) =>
         PREPARATION_SIZES.map((size) => ({ name: `preparation.${view}.interact_${size}` as const, feature: "preparation", side: "browser" as const, label: `Interação mais lenta: ${VIEW_LABELS[view]}, ${SIZE_LABELS[size]}`, outcomes: ["ok"] as const })),
     ),
@@ -68,6 +71,8 @@ export const PREPARATION_RUNS = {
     "ready.run": parts,
     /** As saídas de um encontro (DND-177). */
     "encounter.run": run,
+    /** Um caminho de duração, ou as saídas de uma pista dele (DND-175). */
+    "route.run": run,
 } as const satisfies Record<string, readonly CampaignResult[]>
 export type PreparationRun = keyof typeof PREPARATION_RUNS
 
@@ -91,6 +96,8 @@ export const PREPARATION_COMMANDS = {
     "improvise.incorporate": master,
     /** A apresentação da aventura chegou ao convite e ao lobby. */
     "presentation.publish": master,
+    /** O mestre escolheu o caminho de uma sessão. Escolher de novo o mesmo não conta. */
+    "route.choose": master,
 } as const satisfies Record<string, readonly CampaignResult[]>
 
 /** Resultados publicados por operação: cada par é uma série. */
@@ -133,6 +140,7 @@ export const PREPARATION_REQUESTS = {
     "ready.run": ["one"],
     "presentation.suggest": ["one"],
     "encounter.run": ["one"],
+    "route.run": ["one"],
 } as const satisfies Record<PreparationRun, readonly PreparationScope[]>
 /**
  * Por que um trabalho voltou a andar. `interrupted`: o servidor caiu, e outro assumiu. `automatic`: a tentativa falhou e outra foi marcada,
@@ -215,6 +223,10 @@ export type SuggestionArea = (typeof PREPARATION_SUGGESTIONS)[number]
 export const PREPARATION_FIT_AREAS = ["structure", "chapters"] as const satisfies readonly PreparationArea[]
 export type FitArea = (typeof PREPARATION_FIT_AREAS)[number]
 
+/** Caminhos de duração (DND-175): qual foi escolhido, e o que cada proposta gravada da IA deixou em aberto. */
+export const PREPARATION_ROUTES = ROUTE_KEYS
+export const PREPARATION_ROUTE_ISSUES = ROUTE_ISSUES
+
 /** Como terminou a extração do conteúdo e a classificação pela IA, por tipo de material. A desistência não tem tipo: fica só em `material.import`. */
 export const MATERIAL_STAGES = { extraction: ["ok", "partial", "refused", "error"], classification: ["ok", "error"] } as const satisfies Record<string, readonly CampaignResult[]>
 
@@ -223,7 +235,7 @@ export const MATERIAL_SIZES = ["1mb", "10mb", "50mb", "200mb"] as const
 /** Faixa fixa que contém o arquivo. O tamanho exato não é publicado. */
 export const materialSize = (bytes: number): (typeof MATERIAL_SIZES)[number] => (bytes <= MB ? "1mb" : bytes <= 10 * MB ? "10mb" : bytes <= 50 * MB ? "50mb" : "200mb")
 
-export const PREPARATION_AI_AREAS = ["materials", "structure", "chapters", "sessions", "cast", "pregens", "placement", "divergence", "arcs", "coherence", "reconcile", "atlas", "history", "conclusion", "scenes", "battlemaps", "presentation", "encounters"] as const
+export const PREPARATION_AI_AREAS = ["materials", "structure", "chapters", "sessions", "cast", "pregens", "placement", "divergence", "arcs", "coherence", "reconcile", "atlas", "history", "conclusion", "scenes", "battlemaps", "presentation", "encounters", "routes"] as const
 /** Origem gravada em `ai_consumption_logs` → área publicada. `campaign-image` já é contada em Campanhas e não entra aqui. */
 export const PREPARATION_AI_ORIGINS: Partial<Record<string, (typeof PREPARATION_AI_AREAS)[number]>> = {
     "campaign-material-reading": "materials",
@@ -248,6 +260,7 @@ export const PREPARATION_AI_ORIGINS: Partial<Record<string, (typeof PREPARATION_
     "campaign-scene-description": "scenes",
     "campaign-presentation": "presentation",
     "campaign-encounters": "encounters",
+    "campaign-routes": "routes",
     "campaign-battlemap-plan": "battlemaps",
     "campaign-battlemap-repair": "battlemaps",
     "campaign-battlemap-image": "battlemaps",

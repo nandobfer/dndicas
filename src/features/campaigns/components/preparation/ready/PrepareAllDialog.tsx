@@ -86,6 +86,7 @@ export function PrepareAllDialog({ dto, item, actions, onClose }: { dto: ReadyDt
                                         <Checkbox id={`${id}-${scene.id}`} checked={scenes.includes(scene.id)} onCheckedChange={(on) => setScenes(on ? [...scenes, scene.id] : scenes.filter((other) => other !== scene.id))} />
                                         <label htmlFor={`${id}-${scene.id}`} className="cursor-pointer break-words">
                                             {scene.title}
+                                            {scene.out && <span className="text-white/60"> (fora do caminho em uso)</span>}
                                         </label>
                                     </div>
                                 ))}

@@ -172,8 +172,8 @@ async function changed(editing: Editing, block: PrepBlock, command: BlockCommand
     }
 }
 
-/** Grava no plano uma mudança feita na página do roteiro. A linha do tempo mostra o mesmo. */
-async function changePlan({ viewer, session, plan, content }: Editing, revision: number, commands: PlanCommand[], made?: MadePlace) {
+/** Grava no plano uma mudança feita na página do roteiro. A linha do tempo mostra o mesmo. `keep`: guarda uma cópia do plano antes, mesmo sem remover nada. */
+export async function changePlan({ viewer, session, plan, content }: Editing, revision: number, commands: PlanCommand[], made?: MadePlace, keep = false) {
     if (plan.revision !== revision) throw planConflict()
     const after = (() => {
         try {
@@ -183,7 +183,7 @@ async function changePlan({ viewer, session, plan, content }: Editing, revision:
         }
     })()
     await checkReferences(viewer.campaignId, content, after, session)
-    const removes = commands.some((command) => command.type === "remove")
+    const removes = keep || commands.some((command) => command.type === "remove")
     const lastVersion = removes ? await snapshot(viewer, plan.lastVersion + 1, "auto", content, session) : plan.lastVersion
     await storePlan(viewer, plan, after, { operation: `session:${randomUUID()}`, lastVersion, originalVersion: plan.originalVersion }, session)
     if (linksPlace(commands)) await (await import("../scene-prep/ground")).markLinked(viewer.campaignId, content, after, session, made)

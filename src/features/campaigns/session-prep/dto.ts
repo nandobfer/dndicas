@@ -4,6 +4,7 @@ import type { PlanPacing } from "../chapters/types"
 import type { JournalAttachmentDto, JournalMentionDto } from "../journal/types"
 import type { StructureFreedom, StructureState } from "../structure/constants"
 import type { CostDto, StructureDto } from "../structure/dto"
+import type { RouteBrief } from "../session-routes/dto"
 import type { PrepStage, PrepVersionKind } from "./constants"
 import type { PrepResource } from "./resources"
 import type { PrepBlock } from "./types"
@@ -40,7 +41,10 @@ export interface PrepSessionDto {
     scenes: number
     /** Trechos escritos. */
     blocks: number
+    /** No caminho em uso. */
     timing: PrepTiming
+    /** Nulo: a sessão segue o roteiro como ele é (DND-175). */
+    route: RouteBrief | null
     /** Trechos das fontes que valeram na última preparação; vazio também é escolha. Nulo: nunca foi preparada. */
     scopes: ScopeInput[] | null
     /** Destes trechos, os de uma versão que não está mais na campanha: o mestre escolhe de novo antes de preparar. */
@@ -73,7 +77,10 @@ export interface SessionPrepDto {
     trimmed: number
     scenes: PrepSceneDto[]
     blocks: PrepBlockDto[]
+    /** No caminho em uso. */
     timing: PrepTiming
+    /** Nulo: a sessão segue o roteiro como ele é (DND-175). */
+    route: RouteBrief | null
     /** O lugar da sessão na one-shot; nulo na campanha convencional. */
     place: SessionPlace | null
     /** Registros da campanha citados e nomes do catálogo (`tipo:id`). O que foi excluído não vem. */

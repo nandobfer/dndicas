@@ -2,6 +2,7 @@ import { CHAPTER_LIMITS } from "../chapters/constants"
 import type { CampaignFormat } from "../format/constants"
 import type { PrepBlock } from "../session-prep/types"
 import { timeText } from "../session-prep/timing"
+import type { RouteSceneView } from "../session-routes/types"
 import type { PaceMoment, PaceSettings, PlayPace, PlayState } from "./types"
 
 /** Ritmo da partida (DND-172): tempo jogado, projeção do término e a hora de guardar tempo para o clímax. Módulo puro. */
@@ -46,10 +47,14 @@ export interface PaceScene {
     minutes: number | null
     required: boolean
 }
-/** As cenas do roteiro com a estimativa de cada uma. Sem ela, a cena conta como obrigatória e sem tempo previsto. */
-export function paceScenes(scenes: readonly { id: string; title: string }[], blocks: readonly (Pick<PrepBlock, "sceneId" | "content"> & { removed?: boolean })[]): PaceScene[] {
+/** As cenas do roteiro com a estimativa de cada uma. Sem ela, a cena conta como obrigatória e sem tempo previsto. `route`: as do caminho da partida (DND-175); as que ficam de fora não contam. */
+export function paceScenes(scenes: readonly { id: string; title: string }[], blocks: readonly (Pick<PrepBlock, "sceneId" | "content"> & { removed?: boolean })[], route?: readonly Pick<RouteSceneView, "id" | "out" | "minutes">[]): PaceScene[] {
     const pace = new Map(blocks.flatMap(({ sceneId, content, removed }) => (sceneId && !removed && content.kind === "pace" ? [[sceneId, content] as const] : [])))
-    return scenes.map(({ id, title }) => ({ id, title, minutes: pace.get(id)?.minutes || null, required: pace.get(id)?.required ?? true }))
+    const planned = new Map(route?.map((scene) => [scene.id, scene]))
+    return scenes.flatMap(({ id, title }) => {
+        const scene = planned.get(id)
+        return scene?.out ? [] : [{ id, title, minutes: (scene ? scene.minutes : pace.get(id)?.minutes) || null, required: pace.get(id)?.required ?? true }]
+    })
 }
 
 /** O ajuste oferecido ao mestre. O clímax só é sugerido no fim de uma one-shot. */

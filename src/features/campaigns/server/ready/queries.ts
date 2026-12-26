@@ -35,7 +35,8 @@ export async function readReady(master: Master, sessionId: string): Promise<Read
         title: prep.session.title,
         canEdit: prep.canEdit,
         lived: prep.session.lived,
-        scenes: prep.scenes.map(({ id, title, played }) => ({ id, title, played })),
+        route: prep.route?.key ?? null,
+        scenes: prep.scenes.map(({ id, title, played }) => ({ id, title, played, out: !!prep.route?.scenes.find((scene) => scene.id === id)?.out })),
         items,
         run: run && runDto(run),
     }

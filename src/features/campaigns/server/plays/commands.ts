@@ -24,6 +24,7 @@ import { contentOf } from "../plan/plan"
 import { keepPlayed } from "../plan/versions"
 import { blockMissing, requireSession } from "../session-prep/access"
 import { ensurePrep, readScript, snapshotPrep } from "../session-prep/versions"
+import { playRoute } from "../session-routes/access"
 import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScript } from "./access"
 import { checkedSettings, endDifference, initialPace, paceOf } from "./pacing"
 import { auditPlay, notifyPlay } from "./realtime"
@@ -75,7 +76,8 @@ export async function keepScript(viewer: JournalViewer, sessionId: string, sessi
     const planDoc = await planDocOf(viewer.campaignId, session)
     const content = contentOf(planDoc)
     const node = requireSession(content, sessionId)
-    const script = await readScript(viewer.campaignId, sessionId, content, session)
+    const route = await playRoute(viewer.campaignId, sessionId, content, session)
+    const script = { ...(await readScript(viewer.campaignId, sessionId, content, session)), ...(route ? { route } : {}) }
     const written = script.scenes.length > 0 || script.blocks.some((block) => !block.removed)
     return {
         node,
@@ -157,7 +159,7 @@ export async function closingOf(viewer: JournalViewer, { _id: playId, closing = 
     }
 }
 
-/** O roteiro de agora ao lado do que a partida usa. `same`: não há o que trocar. */
+/** O roteiro de agora ao lado do que a partida usa. `same`: não há o que trocar. O caminho não entra: com a partida aberta, ele não muda. */
 export async function compareScript(play: PlayDoc, viewer: JournalViewer, session: ClientSession) {
     // Só a partida registrada depois fica fora do plano, e ela já nasce encerrada.
     if (play.status === "closed" || play.sessionId === null) throw playClosed()

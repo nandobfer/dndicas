@@ -18,8 +18,10 @@ import { requireSession } from "../session-prep/access"
 import { scenesOf } from "../session-prep/blocks"
 import { blockDto, citedOf, stockOf } from "../session-prep/queries"
 import { readScript } from "../session-prep/versions"
-import { loadNotes, loadPlay, stateOf, usedScript, type UsedScript } from "./access"
-import { initialPace } from "./pacing"
+import { placedBlocks, targetOf } from "../../session-routes/effective"
+import { playRoute } from "../session-routes/access"
+import { loadNotes, loadPlay, routeIn, stateOf, usedScript, type UsedScript } from "./access"
+import { initialPace, plannedMinutes } from "./pacing"
 import { recordingsOf } from "./recordings"
 
 /** Leituras do Escudo do Mestre (DND-131). Nenhuma cria partida, versão ou qualquer outra coisa. */
@@ -54,9 +56,11 @@ export async function readPlays(master: Master): Promise<PlaysDto> {
 const summaryOf = (content: PlanContent, sessionId: string | null) => content.nodes.find((node) => node.id === sessionId && node.kind === "session")?.summary
 
 /** O texto vem do roteiro pedido; nomes, fichas e recursos ligados são os de agora. */
-async function scriptDto(master: Master, content: PlanContent, head: PlayScriptDto["session"], script: UsedScript, { play = null, texts = [] }: { play?: PlayDoc | null; texts?: string[] } = {}): Promise<PlayScriptDto> {
+async function scriptDto(master: Master, content: PlanContent, head: PlayScriptDto["session"], script: UsedScript, { play = null, texts = [], minutes = null }: { play?: PlayDoc | null; texts?: string[]; /** Duração da noite no roteiro. */ minutes?: number | null } = {}): Promise<PlayScriptDto> {
     const { campaignId } = master
-    const blocks = script.blocks.filter((block) => !block.removed)
+    const { route } = script
+    // Cada pista vem na cena em que o caminho da partida a deixa: todas as abas do Escudo leem o mesmo lugar.
+    const blocks = (route ? placedBlocks(script, route) : script.blocks).filter((block) => !block.removed)
     const last = await plays().find({ campaignId, status: "closed", ...(play ? { startedAt: { $lt: play.startedAt } } : {}) }).sort({ startedAt: -1 }).limit(1).next()
     const previous = last && (await previousDto(last))
     const mentioned = [...texts, ...(previous?.facts ?? [])].flatMap((text) => journalLinkTargets(text).flatMap((target) => ("entryId" in target ? [target.entryId] : [])))
@@ -80,6 +84,7 @@ async function scriptDto(master: Master, content: PlanContent, head: PlayScriptD
             return { id, title, summary, involved, resources: resourcesOf({ id, title, sceneId, imageId }, blocks, stock), sceneId: exists ? sceneId : null, imageId: alive(imageId, stock.images), link: exists ? "linked" : sceneId ? "lost" : "none" }
         }),
         blocks: blocks.map(blockDto),
+        route: route ? { key: route.key, target: targetOf(route, minutes), scenes: routeIn(script)! } : null,
         before: Object.fromEntries(past.flatMap((row) => Object.entries(row.scenes).flatMap(([id, { mark, at }]) => (mark ? [[id, { mark, at }]] : [])))),
         previous,
     }
@@ -96,8 +101,12 @@ const headOf = (content: PlanContent, id: string): PlayScriptDto["session"] => {
 
 /** O roteiro como está agora, para consultar sem partida. */
 export async function readCurrentScript(master: Master, sessionId: string): Promise<PlayScriptDto> {
-    const content = contentOf(await planDocOf(master.campaignId))
-    return scriptDto(master, content, headOf(content, sessionId), await readScript(master.campaignId, sessionId, content))
+    const { campaignId } = master
+    const plan = await planDocOf(campaignId)
+    const content = contentOf(plan)
+    const head = headOf(content, sessionId)
+    const [script, route, minutes] = await Promise.all([readScript(campaignId, sessionId, content), playRoute(campaignId, sessionId, content), plannedMinutes(campaignId, plan)])
+    return scriptDto(master, content, head, { ...script, ...(route ? { route } : {}) }, { minutes })
 }
 
 export async function readPlay(master: Master, id: string): Promise<PlayDto> {
@@ -118,7 +127,7 @@ export async function readPlay(master: Master, id: string): Promise<PlayDto> {
         play: summaryDto(play),
         state: stateOf(play, notes),
         suggestedPace: suggested && suggested.suggested,
-        script: await scriptDto(master, content, { id: play.sessionId, title: play.title, summary, chapter: play.chapter }, used, { play, texts: notes.map((note) => note.text) }),
+        script: await scriptDto(master, content, { id: play.sessionId, title: play.title, summary, chapter: play.chapter }, used, { play, texts: notes.map((note) => note.text), minutes: used.route ? await plannedMinutes(campaignId, plan) : null }),
         versions: play.versions.map(({ version, at }) => ({ version, at })),
         changed: play.status === "open" && now !== null && !sameScript({ ...used, summary }, { ...now, summary: planned! }),
         ...recordings,

@@ -19,6 +19,7 @@ import { READY_KIND_LABELS, READY_KINDS, READY_STATE_LABELS, type ReadyState } f
 import type { ReadyDto, ReadyItemDto } from "../../../ready/dto"
 import { countStates, isAttention, pendingOf } from "../../../ready/rules"
 import { campaignRoutes } from "../../../routes"
+import { ROUTE_LABELS } from "../../../session-routes/constants"
 import type { Campaign } from "../../../types"
 import { OpeningStatus } from "../../maps/CampaignMaps"
 import { plural } from "../materials/materials-ui"
@@ -77,7 +78,8 @@ function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Cam
     const pending = pendingOf(dto.items)
     const attention = pending.filter((item) => isAttention(item.state))
     const running = dto.run?.state === "running"
-    const items = filter === "all" ? dto.items : pending
+    const items = filter === "all" ? dto.items.filter((item) => !item.out) : pending
+    const outside = dto.items.filter((item) => item.out)
     const titles = new Map(dto.scenes.map((scene, i) => [scene.id, `Cena ${i + 1}`]))
     const openTable = () => {
         setOpening(false)
@@ -92,6 +94,19 @@ function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Cam
         else if (item.kind === "document") navigation.go({ area: "mundo", record: item.target })
         else if (item.target) edit({ type: "place", id: item.target })
     }
+    const row = (item: ReadyItemDto) => (
+        <ReadyRow
+            key={item.key}
+            item={item}
+            scenes={item.sceneIds.flatMap((id) => titles.get(id) ?? [])}
+            editable={editable}
+            running={running}
+            actions={actions}
+            onOpen={() => open(item)}
+            onMap={item.draft ? () => edit({ type: "map", draft: item.draft!, scene: item.target ?? undefined }) : null}
+            onPrepare={() => prepare(item)}
+        />
+    )
     return (
         <>
             <PreparationToolbar
@@ -134,23 +149,20 @@ function Ready({ campaign, navigation, dto, refreshing, stale }: { campaign: Cam
                     <section key={kind} aria-label={READY_KIND_LABELS[kind]} className="space-y-2">
                         <h4 className="text-xs font-semibold text-white/60">{READY_KIND_LABELS[kind]}</h4>
                         <ul className="space-y-2">
-                            {rows.map((item) => (
-                                <ReadyRow
-                                    key={item.key}
-                                    item={item}
-                                    scenes={item.sceneIds.flatMap((id) => titles.get(id) ?? [])}
-                                    editable={editable}
-                                    running={running}
-                                    actions={actions}
-                                    onOpen={() => open(item)}
-                                    onMap={item.draft ? () => edit({ type: "map", draft: item.draft!, scene: item.target ?? undefined }) : null}
-                                    onPrepare={() => prepare(item)}
-                                />
-                            ))}
+                            {rows.map(row)}
                         </ul>
                     </section>
                 )
             })}
+            {outside.length > 0 && (
+                <details data-testid="ready-outside" className="rounded-xl border border-white/10 p-3">
+                    <summary className="cursor-pointer text-sm text-white/70">
+                        Fora do caminho {ROUTE_LABELS[dto.route ?? "planned"]} ({outside.length})
+                    </summary>
+                    <p className="my-2 text-xs text-white/60">Só aparece em cenas que este caminho não usa. Não conta como pendência nem entra em “Preparar tudo para jogar”.</p>
+                    <ul className="space-y-2">{outside.map(row)}</ul>
+                </details>
+            )}
             {preparing && <PrepareAllDialog dto={dto} item={preparing === "all" ? null : preparing} actions={actions} onClose={() => prepare(null)} />}
             <ConfirmDialog
                 open={opening}

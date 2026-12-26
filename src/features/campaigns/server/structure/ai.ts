@@ -17,7 +17,7 @@ export interface Ask {
     settings: CampaignStructurerSettings
     userId: string
     /** Identificar nomes e preparar capítulos, sessões ou elenco têm as suas: o gasto da proposta soma só `campaign-structure`. */
-    origin: "campaign-structure" | "campaign-pregens" | "campaign-entity-linking" | "campaign-chapters" | "campaign-sessions" | "campaign-cast" | "campaign-divergences" | "campaign-arcs" | "campaign-reconcile" | "campaign-atlas" | "campaign-history" | "campaign-cast-placement" | "campaign-coherence" | "campaign-conclusion" | "campaign-presentation" | "campaign-encounters"
+    origin: "campaign-structure" | "campaign-pregens" | "campaign-entity-linking" | "campaign-chapters" | "campaign-sessions" | "campaign-cast" | "campaign-divergences" | "campaign-arcs" | "campaign-reconcile" | "campaign-atlas" | "campaign-history" | "campaign-cast-placement" | "campaign-coherence" | "campaign-conclusion" | "campaign-presentation" | "campaign-encounters" | "campaign-routes"
     subject: string
     key: string
     signal: AbortSignal

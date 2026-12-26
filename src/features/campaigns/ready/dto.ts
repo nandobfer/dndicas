@@ -1,3 +1,4 @@
+import type { RouteKey } from "../session-routes/constants"
 import type { ReadyKind, ReadyLevel, ReadyState, RunState, StepState } from "./constants"
 
 /** O que a conferência mostra (DND-138). Só o mestre lê. */
@@ -19,6 +20,8 @@ export interface ReadyItemDto {
     target: string | null
     /** Rascunho do Battlemaps que espera a aprovação do mestre. */
     draft: string | null
+    /** Só aparece em cenas que o caminho em uso não tem (DND-175): não é pendência. */
+    out: boolean
 }
 export interface ReadyStepDto {
     key: string
@@ -43,7 +46,9 @@ export interface ReadyDto {
     canEdit: boolean
     /** A sessão já aconteceu ou está acontecendo: só leitura. */
     lived: boolean
-    scenes: { id: string; title: string; played: boolean }[]
+    /** O caminho de duração em uso; nulo, o roteiro como ele é. */
+    route: RouteKey | null
+    scenes: { id: string; title: string; played: boolean; out: boolean }[]
     items: ReadyItemDto[]
     run: ReadyRunDto | null
 }

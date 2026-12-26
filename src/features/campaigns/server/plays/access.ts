@@ -4,6 +4,8 @@ import { playNotes, plays, type PlayDoc, type PlayNoteDoc } from "../../models/p
 import type { PlayNote, PlayState } from "../../play/types"
 import type { SessionVersionDoc } from "../../models/session-prep"
 import type { PrepBlock } from "../../session-prep/types"
+import { routeScenes } from "../../session-routes/effective"
+import type { Route } from "../../session-routes/types"
 import { loadPrepVersion } from "../session-prep/versions"
 import { paceOf } from "./pacing"
 
@@ -20,7 +22,11 @@ export async function loadPlay(campaignId: string, id: string, session?: ClientS
 export interface UsedScript {
     scenes: SessionVersionDoc["scenes"]
     blocks: readonly PrepBlock[]
+    /** O caminho da partida (DND-175). Ausente: o roteiro como ele é. */
+    route?: Route
 }
+/** Cada cena como o caminho a deixa. */
+export const routeIn = (script: UsedScript) => script.route && routeScenes(script, script.route)
 /** O roteiro que a partida usou por último; vazio quando não havia roteiro ou a sessão não estava no plano. */
 export async function usedScript(play: Pick<PlayDoc, "campaignId" | "sessionId" | "versions">, session?: ClientSession): Promise<UsedScript> {
     const version = play.versions.at(-1)?.version ?? null

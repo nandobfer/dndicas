@@ -202,7 +202,7 @@ const contextTool = defineTool({
             grupo: partyView(situation.members),
             cenas: scenes.map((scene) => {
                 const mark = mine?.scenes[scene.id]?.mark
-                return { cena: scene.id, titulo: scene.title, resumo: scene.summary, ...(mark ? { marca: SCENE_MARK_LABELS[mark] } : {}), ...(situation.estimates.get(scene.id)?.minutes ? { minutos: situation.estimates.get(scene.id)!.minutes } : {}), ...(situation.estimates.get(scene.id)?.required === false ? { opcional: true } : {}), ...(hasHappened(content.nodes.find((node) => node.id === scene.id), lived) ? { jaAconteceu: true } : {}) }
+                return { cena: scene.id, titulo: scene.title, resumo: scene.summary, ...(mark ? { marca: SCENE_MARK_LABELS[mark] } : {}), ...(situation.estimates.get(scene.id)?.minutes ? { minutos: situation.estimates.get(scene.id)!.minutes } : {}), ...(situation.estimates.get(scene.id)?.required === false ? { opcional: true } : {}), ...(situation.out.has(scene.id) ? { foraDoCaminho: true } : {}), ...(hasHappened(content.nodes.find((node) => node.id === scene.id), lived) ? { jaAconteceu: true } : {}) }
             }),
             pistas: (script?.blocks ?? []).flatMap((block) => (block.removed || block.content.kind !== "clue" ? [] : [{ bloco: block.id, titulo: block.content.title, importante: block.content.important, cena: titleOf(block.sceneId), descoberta: !!mine?.clues[block.id]?.found }])),
             anotacoes: notes.slice(-NOTES).map((note) => ({ tipo: NOTE_KIND_LABELS[note.kind], texto: note.text, cena: titleOf(note.sceneId) })),

@@ -7,10 +7,11 @@ import { planTree, type PlanTree } from "./tree"
  * e voltas a um ponto anterior são escolhas da mesa, não impossibilidades.
  */
 
-export function impossibleNodes(content: Pick<PlanContent, "nodes">): Set<string> {
+/** `gone`: itens que não vão acontecer, como as cenas puladas de um caminho (DND-175). */
+export function impossibleNodes(content: Pick<PlanContent, "nodes">, gone: ReadonlySet<string> = new Set()): Set<string> {
     const reached = new Set<string>()
     const satisfied = (node: PlanNode) =>
-        (!node.parentId || reached.has(node.parentId)) && node.requires.every((group) => (group.mode === "all" ? group.nodeIds.every((id) => reached.has(id)) : group.nodeIds.some((id) => reached.has(id))))
+        !gone.has(node.id) && (!node.parentId || reached.has(node.parentId)) && node.requires.every((group) => (group.mode === "all" ? group.nodeIds.every((id) => reached.has(id)) : group.nodeIds.some((id) => reached.has(id))))
     let pending = content.nodes
     for (let before = -1; before !== pending.length; ) {
         before = pending.length
