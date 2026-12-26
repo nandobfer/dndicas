@@ -96,11 +96,12 @@ function DurationPanel({ dto, duration }: { dto: PanelProps["dto"]; duration: Du
 function AlternativeRow({ row, gone, drafts, dto, duration, actions, editable, removed }: { row: Alternative; /** A IA a trocou, ou outra janela a apagou, com texto ainda por gravar. */ gone: boolean; drafts: ExitDrafts; dto: PanelProps["dto"]; duration: Duration; removed: () => void } & Pick<PanelProps, "actions" | "editable">) {
     const save = (patch: Partial<Omit<AlternativeInput, "id">>) => actions.edit({ type: "alternative-edit", id: row.id, patch })
     const gaps = gapsOf(row, { units: dto.units, waves: dto.waves, extra: duration.waves })
+    const keeping = drafts.keeping === row.id
     /** O texto só deixa de estar guardado quando a gravação vale. A saída que sumiu não tem onde gravar: espera o mestre decidir. */
     const wired = (name: ExitField, value: string, patchOf: (text: string) => Partial<Omit<AlternativeInput, "id">>) => ({
         value,
         unsaved: drafts.textOf(row.id, name),
-        disabled: !editable,
+        disabled: !editable || keeping,
         onWrite: (text: string) => drafts.write(row, name, text, value),
         onSave: async (text: string) => {
             if (gone) return false
@@ -112,8 +113,7 @@ function AlternativeRow({ row, gone, drafts, dto, duration, actions, editable, r
     const field = (name: "condition" | "how" | "consequences") => ({ ...wired(name, row[name], (text) => ({ [name]: text })), max: L.text, multiline: true })
     const full = dto.alternatives.length >= L.alternatives
     const keep = async () => {
-        const alternative = drafts.rescue(row.id, randomId(), dto.waves)
-        if (alternative && (await actions.edit({ type: "alternative", alternative }))) leave()
+        if (await drafts.keep(row.id, randomId(), dto.waves, (alternative) => actions.edit({ type: "alternative", alternative }))) removed()
     }
     const leave = () => {
         drafts.forget(row.id)

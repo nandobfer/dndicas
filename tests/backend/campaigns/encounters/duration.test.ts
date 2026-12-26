@@ -74,6 +74,25 @@ describe("o que ainda falta da luta", () => {
         expect(remaining(fight(), null, inside(fight()).slice(0, 6)).atLeast).toBe(false)
         expect(remaining(fight({ heroes: [hero(1), hero(2)] }))).toEqual(remaining(fight(), null, inside(fight()).slice(0, 6)))
     })
+    it("a ficha repetida vale pela linha que entrou, e não pela do reforço por chamar, mesmo que ela venha antes no roteiro", () => {
+        const npcId = "c".repeat(24)
+        const later = unit(1, { npcId, waveId: WAVE, side: "ally" }), now = unit(2, { npcId })
+        const waves = (appliedAt: string | null) => [{ id: WAVE, appliedAt }]
+        const alone = remaining(fight({ units: [now] }))
+        expect(alone).toMatchObject({ over: false, missing: null })
+        expect(alone.range).not.toBeNull()
+        for (const units of [[later, now], [now, later]]) {
+            expect(remaining(fight({ units, waves: waves(null) }))).toEqual(alone)
+            // Chamar o reforço não troca o lado de quem já lutava, nem tirá-lo do plano no meio da luta.
+            expect(remaining(fight({ units, waves: waves("2026-12-26") }))).toEqual(alone)
+            expect(remaining(fight({ units: units.map((row) => (row === now ? { ...row, out: true } : row)), waves: waves(null) }))).toEqual(alone)
+        }
+        // O contrário também: quem entrou como aliado não vira inimigo pela linha do reforço.
+        const swapped = [{ ...later, side: "enemy" as const }, { ...now, side: "ally" as const }]
+        expect(remaining(fight({ units: swapped, waves: waves(null) }))).toMatchObject({ over: true, range: null })
+        // Só com a linha do reforço, vale ela.
+        expect(remaining(fight({ units: [{ ...later, side: "enemy" }], waves: waves("2026-12-26") }))).toEqual(alone)
+    })
     it("só lê: nem os PV, nem quem está em jogo, nem o grupo mudam", () => {
         const input = hurt(2)
         const copy = structuredClone(input)

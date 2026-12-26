@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { rescued, withUnsaved, type ExitDraft, type ExitField } from "../encounters/unsaved"
+import type { AlternativeInput } from "../encounters/schema"
 import type { Alternative } from "../encounters/types"
 
 /**
@@ -8,6 +9,7 @@ import type { Alternative } from "../encounters/types"
  */
 export function useExitDrafts(alternatives: readonly Alternative[]) {
     const [drafts, change] = useState<ReadonlyMap<string, ExitDraft>>(new Map())
+    const [keeping, hold] = useState<string | null>(null)
     const without = (all: ReadonlyMap<string, ExitDraft>, id: string) => new Map([...all].filter(([key]) => key !== id))
     return {
         rows: withUnsaved(alternatives, drafts),
@@ -32,10 +34,20 @@ export function useExitDrafts(alternatives: readonly Alternative[]) {
                 const { [field]: _, ...rest } = now.text
                 return Object.keys(rest).length ? new Map(all).set(id, { ...now, text: rest }) : without(all, id)
             }),
-        /** A saída que sumiu, com o texto digitado, como uma nova. */
-        rescue: (id: string, as: string, waves: readonly { id: string }[]) => {
+        /** A saída que está sendo gravada como nova. O texto dela não muda até a resposta: o que viesse depois do envio se perderia. */
+        keeping,
+        /** Grava a saída que sumiu, com o texto digitado, como uma nova. Se a gravação falhar, o texto continua guardado. */
+        keep: async (id: string, as: string, waves: readonly { id: string }[], save: (alternative: AlternativeInput) => Promise<boolean>) => {
             const draft = drafts.get(id)
-            return draft ? rescued(draft, as, waves) : null
+            if (!draft || keeping) return false
+            hold(id)
+            try {
+                const ok = await save(rescued(draft, as, waves))
+                if (ok) change((all) => without(all, id))
+                return ok
+            } finally {
+                hold(null)
+            }
         },
         forget: (id: string) => change((all) => (all.has(id) ? without(all, id) : all)),
     }

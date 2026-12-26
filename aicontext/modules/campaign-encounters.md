@@ -92,7 +92,8 @@ e ficam todos nesse arquivo:
 
 Sem grupo, nível ou inimigo não há número, e a tela diz o que falta. Falta de ficha vira "pelo menos". O reforço ainda não chamado
 aparece à parte. Durante a luta, o que resta é a parte das rodadas previstas que os PV dos inimigos em jogo dizem que falta. Só conta quem está
-**na iniciativa** (`combat.fighters`, só no DTO do mestre): quem foi para a cena mas ficou fora dela não luta. Da terceira
+**na iniciativa** (`combat.fighters`, só no DTO do mestre): quem foi para a cena mas ficou fora dela não luta. Com a mesma
+ficha em duas linhas do roteiro, valem o lado e os dados da linha que entrou, e não os do reforço por chamar. Da terceira
 rodada em diante vale o ritmo desta mesa (`clock`, tirado de `campaign_combat_facts`), sem as pausas da partida.
 
 **Cabe no horário?** (`fit.ts`). Compara com o [ritmo da partida](campaign-shield.md#ritmo-da-partida-dnd-172): o tempo que resta menos o
@@ -114,6 +115,7 @@ tela diz por quê.
 - A edição vai por campo (`alternative-edit`): dois campos salvos em seguida não desfazem um ao outro.
 - O texto ainda não gravado vive na tela do encontro (`useExitDrafts`, `unsaved.ts`), fora da linha e da aba. Se a IA troca a sugestão
   no meio da digitação, a linha continua no lugar, com o campo e o foco, e o mestre a mantém como saída própria ou descarta.
+  Enquanto essa gravação não responde, os campos dela ficam bloqueados; se falhar, o texto continua lá e volta a ser editável.
 - No Escudo, primeiro as que cabem no tempo que resta; as outras continuam à vista. A linha muda de cor perto da hora, mas nada abre
   sozinho nem toma o foco. Consultar e fechar não envia nada.
 

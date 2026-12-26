@@ -446,6 +446,38 @@ describe("a IA responde enquanto o mestre escreve", () => {
         expect(sent("edit")[1]!.body).toMatchObject({ type: "alternative", alternative: { title: "Rendem-se", kind: "surrender", how: "Largam as armas e pedem trégua." } })
         expect(alternative.id).not.toBe(OLD)
     })
+    it("enquanto a gravação não responde, o texto não muda, nem ao trocar de aba: nada digitado se perde", async () => {
+        await replaced()
+        const fields = () => within(screen.getByRole("listitem", { name: "Rendem-se" })).getAllByRole<HTMLInputElement>("textbox")
+        const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
+        const post = http.post.getMockImplementation()!
+        let fail = (_: Error) => {}
+        http.post.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+        expect(fields().map((field) => field.disabled)).toEqual(fields().map(() => false))
+        fireEvent.click(button("Manter como minha saída"))
+        await waitFor(() => expect(sent("edit")).toHaveLength(1))
+        const locked = () => {
+            expect(fields()).toHaveLength(5)
+            expect(fields().every((field) => field.disabled)).toBe(true)
+            expect([button("Manter como minha saída").disabled, button("Descartar texto").disabled]).toEqual([true, true])
+        }
+        locked()
+        // As outras saídas continuam editáveis.
+        expect(within(screen.getByRole("listitem", { name: "Negociam" })).getByLabelText<HTMLTextAreaElement>("Quando oferecer").disabled).toBe(false)
+        fireEvent.click(screen.getByRole("tab", { name: /Dificuldade/ }))
+        fireEvent.click(screen.getByRole("tab", { name: /Duração e saídas/ }))
+        locked()
+        await act(async () => fail(new Error("Network Error")))
+        await waitFor(() => expect(fields().every((field) => !field.disabled)).toBe(true))
+        // Sem gravar, o mestre continua de onde parou, e o que ele acrescenta vai junto.
+        expect(how().value).toBe("Largam as armas e pedem trégua.")
+        fireEvent.change(within(screen.getByRole("listitem", { name: "Rendem-se" })).getByLabelText("Quando oferecer"), { target: { value: "Quando o chefe cair" } })
+        http.post.mockImplementation(post)
+        await waitFor(() => expect(button("Manter como minha saída").disabled).toBe(false))
+        fireEvent.click(button("Manter como minha saída"))
+        await waitFor(() => expect(screen.queryByRole("listitem", { name: "Rendem-se" })).toBeNull())
+        expect(sent("edit")[1]!.body).toMatchObject({ alternative: { condition: "Quando o chefe cair", how: "Largam as armas e pedem trégua." } })
+    })
     it("descartar tira a linha sem gravar", async () => {
         await replaced()
         fireEvent.click(screen.getByRole("button", { name: "Descartar texto" }))

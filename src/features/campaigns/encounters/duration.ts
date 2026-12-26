@@ -4,7 +4,7 @@ import { timeOf } from "../play/pacing"
 import type { PlayPace } from "../play/types"
 import type { Rating, Terrain } from "./constants"
 import { assess, type Gap } from "./difficulty"
-import { downed, fights, formation } from "./lineup"
+import { downed, entered, fights, formation } from "./lineup"
 import type { Hero, Unit, Wave } from "./types"
 
 /**
@@ -100,17 +100,29 @@ export interface Remaining extends Pick<Duration, "range" | "atLeast" | "missing
     over: boolean
 }
 /**
+ * A linha do roteiro que vale para cada ficha da iniciativa, pela chave. A mesma ficha pode ter outra linha, de um reforço por chamar e até
+ * de outro lado: vale a que entrou na mesa. Quem o mestre pôs na ordem por fora do plano usa a do momento que já chegou ou, sem ela, a primeira.
+ */
+function linesOf(units: readonly Unit[], waves: DurationInput["waves"], here: (unit: Unit) => boolean): ReadonlySet<string> {
+    const loose = units.map((unit) => ({ ...unit, listed: true, out: false }))
+    const lines = new Map<string | null, string>()
+    for (const { npcId, key } of [...entered(units, waves), ...formation(loose.filter(here), waves), ...formation(loose, waves)]) if (!lines.has(npcId)) lines.set(npcId, key)
+    return new Set(lines.values())
+}
+/**
  * O que ainda falta da luta em andamento: a parte das rodadas previstas que os PV dos inimigos em jogo dizem que resta. `fighters`: quem
  * está na iniciativa. Ela manda, e não o plano: quem foi para a cena mas ficou fora dela não luta.
  */
 export function remainingDuration(input: DurationInput, { measured, fighters }: { measured: number | null; fighters: readonly string[] }): Remaining {
     const inside = new Set(fighters)
     const called = calledOf(input.waves)
+    const here = (unit: Unit) => unit.waveId === null || called.has(unit.waveId)
+    const fighting = (unit: Unit) => !!unit.npcId && inside.has(`npc:${unit.npcId}`)
+    const lines = linesOf(input.units.filter(fighting), input.waves, here)
     const units = input.units.flatMap((unit) => {
-        if (!unit.npcId) return []
-        if (inside.has(`npc:${unit.npcId}`)) return [{ ...unit, listed: true, out: false, waveId: null }]
+        if (fighting(unit)) return lines.has(unit.key) ? [{ ...unit, listed: true, out: false, waveId: null }] : []
         // Quem caiu e saiu da ordem conta como a parte da luta que já passou.
-        return downed(unit) && (unit.waveId === null || called.has(unit.waveId)) ? [unit] : []
+        return unit.npcId && downed(unit) && here(unit) ? [unit] : []
     })
     const heroes = input.heroes.flatMap((hero) => (isExpected(hero) ? [hero] : inside.has(`character:${hero.characterId}`) ? [{ ...hero, out: false }] : []))
     const { rounds, round, ...base } = partOf({ ...input, units, heroes }, called, (unit) => !downed(unit))
