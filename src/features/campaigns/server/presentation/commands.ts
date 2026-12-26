@@ -10,24 +10,27 @@ import { auditPresentation, notifyPresentation } from "./realtime"
 
 /** Rascunho e publicação da apresentação (DND-171). Salvar nunca publica, e publicar copia o que o mestre está vendo. */
 
-export async function savePresentation(master: Master, revision: number, draft: PresentationDraft) {
+/** Devolve a revisão deste salvamento. Outra janela pode gravar logo em seguida: reler o rascunho traria a revisão dela. */
+export async function savePresentation(master: Master, revision: number, draft: PresentationDraft): Promise<number> {
     const { campaignId, userId } = master
     const saved = await withCampaign(master, async (_, session) => {
         const doc = await presentations().findOne({ _id: campaignId }, { session })
         if (!doc) {
             if (revision !== 0) throw presentationConflict()
-            await presentations().insertOne(freshPresentation(campaignId, userId, draft), { session })
-            return true
+            const first = freshPresentation(campaignId, userId, draft)
+            await presentations().insertOne(first, { session })
+            return { revision: first.revision, changed: true }
         }
         // A IA preencheu enquanto o mestre digitava sobre a revisão anterior: vale o que ele escreveu.
         if (doc.revision !== revision && doc.filled !== revision) throw presentationConflict()
-        if (sameDraft(doc.draft, draft)) return false
+        if (sameDraft(doc.draft, draft)) return { revision: doc.revision, changed: false }
         await presentations().updateOne({ _id: campaignId }, { $set: { draft, failure: null, updatedAt: Date.now() }, $inc: { revision: 1 }, $unset: { filled: 1 } }, { session })
-        return true
+        return { revision: doc.revision + 1, changed: true }
     }).catch(raced)
-    if (!saved) return
+    if (!saved.changed) return saved.revision
     await auditPresentation(userId, campaignId, { action: "salvar", chars: draft.synopsis.length })
     await notifyPresentation(campaignId, userId, "owner")
+    return saved.revision
 }
 
 /** `confirmed`: a marca dos nomes ocultos que o mestre leu e aceitou mostrar. */

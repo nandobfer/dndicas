@@ -209,7 +209,7 @@ describe("apresentação pelo mestre", () => {
 
     it("escreve, vê como o jogador verá e publica", async () => {
         show()
-        api.put.mockImplementation(async (_path: string, body: typeof draft) => ok(show({ revision: 1, draft: body, pending: true })))
+        api.put.mockImplementation(async (_path: string, body: typeof draft) => ok({ ...show({ revision: 1, draft: body, pending: true }), saved: 1 }))
         api.post.mockImplementation(async () => ok(show({ revision: 1, draft: { ...draft, synopsis: "A ilha some." } }, { ...published, synopsis: "A ilha some." })))
         const view = await dialog()
         expect(view.getByRole<HTMLButtonElement>("button", { name: "Publicar" }).disabled).toBe(true)
@@ -241,7 +241,7 @@ describe("apresentação pelo mestre", () => {
         api.put.mockImplementationOnce(() => {
             show({ revision: 2, draft: { ...draft, synopsis: "Da outra janela" } })
             return refuse(409, "REVISION_CONFLICT")
-        }).mockImplementationOnce(async (_path: string, body: typeof draft) => ok(show({ revision: 3, draft: body })))
+        }).mockImplementationOnce(async (_path: string, body: typeof draft) => ok({ ...show({ revision: 3, draft: body }), saved: 3 }))
         const view = await dialog()
         type(view, "O meu")
         fireEvent.click(view.getByRole("button", { name: "Salvar rascunho" }))
@@ -256,8 +256,8 @@ describe("apresentação pelo mestre", () => {
     it("o que é escrito enquanto o pedido anda continua na tela e é salvo depois", async () => {
         show()
         let answer = () => {}
-        api.put.mockImplementationOnce((_path: string, body: typeof draft) => new Promise((resolve) => (answer = () => resolve(ok(show({ revision: 1, draft: body }))))))
-        api.put.mockImplementationOnce(async (_path: string, body: typeof draft) => ok(show({ revision: 2, draft: body })))
+        api.put.mockImplementationOnce((_path: string, body: typeof draft) => new Promise((resolve) => (answer = () => resolve(ok({ ...show({ revision: 1, draft: body }), saved: 1 })))))
+        api.put.mockImplementationOnce(async (_path: string, body: typeof draft) => ok({ ...show({ revision: 2, draft: body }), saved: 2 }))
         const view = await dialog()
         const text = () => view.getByLabelText<HTMLTextAreaElement>("Sinopse").value
         const saveButton = () => view.getByRole<HTMLButtonElement>("button", { name: "Salvar rascunho" })
@@ -272,6 +272,38 @@ describe("apresentação pelo mestre", () => {
         await waitFor(() => expect(api.put).toHaveBeenLastCalledWith("/campaigns/c1/presentation", expect.objectContaining({ synopsis: "Uma frase. Outra frase." }), { headers: { "If-Match": 1 } }))
         await waitFor(() => expect(saveButton().disabled).toBe(true))
         expect(text()).toBe("Uma frase. Outra frase.")
+    })
+    it("a gravação de outra janela durante o pedido vira conflito, e não é apagada pelo próximo salvamento", async () => {
+        show()
+        let answer = () => {}
+        const other = { ...draft, synopsis: "Uma frase.", style: "Da outra janela" }
+        api.put.mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve(ok({ ...show({ revision: 2, draft: other }), saved: 1 })))))
+        api.put.mockImplementationOnce(() => refuse(409, "REVISION_CONFLICT"))
+        const view = await dialog()
+        const saveButton = () => view.getByRole<HTMLButtonElement>("button", { name: "Salvar rascunho" })
+        type(view, "Uma frase.")
+        fireEvent.click(saveButton())
+        await waitFor(() => expect(saveButton().disabled).toBe(true))
+        type(view, "Uma frase. Outra frase.")
+        await act(async () => answer())
+        await waitFor(() => expect(saveButton().disabled).toBe(false))
+        fireEvent.click(saveButton())
+        await view.findByText(/O seu texto continua aqui, sem salvar/)
+        expect(api.put).toHaveBeenLastCalledWith("/campaigns/c1/presentation", expect.anything(), { headers: { "If-Match": 1 } })
+        expect(view.getByLabelText<HTMLTextAreaElement>("Sinopse").value).toBe("Uma frase. Outra frase.")
+    })
+    it("publicar depois de salvar não leva ao grupo o texto que outra janela gravou no meio", async () => {
+        show()
+        api.put.mockImplementationOnce(async () => ok({ ...show({ revision: 2, draft: { ...draft, synopsis: "Da outra janela" }, pending: true }), saved: 1 }))
+        api.post.mockImplementationOnce(() => refuse(409, "REVISION_CONFLICT"))
+        const view = await dialog()
+        type(view, "O meu")
+        fireEvent.click(view.getByRole("button", { name: "Publicar" }))
+        await view.findByText(/Confira o texto atual antes de publicar/)
+        expect(api.post).toHaveBeenCalledWith("/campaigns/c1/presentation/publish", {}, { headers: { "If-Match": 1 } })
+        expect(view.getByLabelText<HTMLTextAreaElement>("Sinopse").value).toBe("Da outra janela")
+        fireEvent.click(view.getByRole("button", { name: "Usar o texto salvo" }))
+        await waitFor(() => expect(view.getByRole<HTMLButtonElement>("button", { name: "Publicar" }).disabled).toBe(false))
     })
     it("publicar não fecha a janela por cima do que foi escrito durante o pedido", async () => {
         const saved = { ...draft, synopsis: "A ilha some." }

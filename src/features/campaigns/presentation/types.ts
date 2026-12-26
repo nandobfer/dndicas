@@ -32,6 +32,8 @@ export interface PresentationDto {
     published: PublicPresentation | null
     /** Só para o mestre. */
     master?: MasterPresentation
+    /** Só na resposta de salvar: a revisão gravada por aquele pedido. `master.revision` já pode ser de outra janela. */
+    saved?: number
 }
 /** Quem foi convidado sabe como poderá ter um personagem, sem ver o banco. */
 export interface InviteCharacters {

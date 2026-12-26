@@ -2,6 +2,7 @@ import mongoose, { type ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { dbConnect } from "@/lib/db"
 import { CampaignModel, MemberModel } from "../models"
+import { DiceRolls } from "../models/dice-rolls"
 import { plays } from "../models/plays"
 import { Characters } from "../models/preparation"
 import type { ReadinessCharacter, ReadinessDto } from "../readiness/types"
@@ -82,6 +83,27 @@ export async function setReady(campaignId: string, userId: string, ready: boolea
         await changed(done.id, userId, "ATUALIZAR", { ready }, "readiness", undefined, false)
     }
     return readReadiness(done.id, userId)
+}
+
+/**
+ * A pessoa já jogou nesta participação? Não depende de ela ter confirmado prontidão, que é opcional. Vale uma rolagem dela na mesa ou
+ * uma partida conduzida ou registrada pelo mestre enquanto ela tinha ficha na campanha. O histórico importado não conta.
+ */
+export async function hasPlayed(campaignId: string, member: { _id: unknown; joinedAt: Date }, session: ClientSession): Promise<boolean> {
+    const memberId = String(member._id)
+    if (await DiceRolls.exists({ campaignId, memberId, createdAt: { $gte: member.joinedAt } }).session(session)) return true
+    const sheets = await Characters.find({ campaignId, memberId }).select("active createdAt updatedAt").session(session).lean<{ active: boolean; createdAt: Date; updatedAt: Date }[]>()
+    if (!sheets.length) return false
+    const during = sheets.map(({ active, createdAt, updatedAt }) => {
+        const since = Math.max(+member.joinedAt, +createdAt)
+        return {
+            // A partida registrada depois pode não ter a hora do fim: sem ela, vale o começo.
+            $or: [{ status: "open" as const }, { endedAt: { $gt: since } }, { startedAt: { $gt: since } }],
+            // Fora da mesa: a última mudança da ficha foi a retirada.
+            ...(active ? {} : { startedAt: { $lte: +updatedAt } }),
+        }
+    })
+    return !!(await plays().findOne({ campaignId, origin: { $ne: "import" }, $or: during }, { session, projection: { _id: 1 } }))
 }
 
 /** A ficha saiu da mesa: na mesma transação, a pessoa deixa de estar pronta. Reabrir a ficha não devolve. `true`: ela estava. */

@@ -34,7 +34,8 @@ export const presentationRoute = withRoute<{ id: string; path?: string[] }>(asyn
         const revision = () => revisionSchema.parse(req.headers.get("If-Match") ?? undefined)
         if (!action) {
             if (req.method !== "PUT") throw missing()
-            await savePresentation(viewer, revision(), presentationDraftSchema.parse(await body()))
+            const saved = await savePresentation(viewer, revision(), presentationDraftSchema.parse(await body()))
+            return reply({ ...(await readPresentation(viewer)), saved })
         } else if (action === "publish") {
             if (req.method === "POST") await publishPresentation(viewer, revision(), req.headers.get(CONFIRM_EXPOSURE_HEADER))
             else if (req.method === "DELETE") await withdrawPresentation(viewer)

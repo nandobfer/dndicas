@@ -59,7 +59,7 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         campaign.accessVersion++
         await campaign.save({ session })
         const wasReady = !!target.readiness,
-            gaveUp = status === "left" && !target.readiedAt
+            gaveUp = status === "left" && !target.readiedAt && !(await (await import("./readiness")).hasPlayed(id, target, session))
         target.status = status
         target.set({ readiness: undefined })
         if (status === "left") target.leftAt = new Date()

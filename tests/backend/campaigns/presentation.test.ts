@@ -99,6 +99,18 @@ describe("rascunho e publicação", () => {
         expect(results("presentation.publish")).toEqual({ ok: 1 })
     })
 
+    it("salvar devolve a própria revisão, mesmo com outra janela gravando antes da resposta", async () => {
+        // O aviso sai depois da gravação e antes da leitura que monta a resposta.
+        publish.mockImplementationOnce(async () => void (await save({ style: "Da outra janela" }, 1)))
+        const first = await save()
+        expect(first).toMatchObject({ saved: 1, master: { revision: 2, draft: { style: "Da outra janela" } } })
+        // Continuar da revisão própria acusa o conflito em vez de apagar o estilo novo.
+        expect((await save({ synopsis: "Mais uma frase." }, first.saved, 409)).code).toBe("REVISION_CONFLICT")
+        expect((await load()).draft.style).toBe("Da outra janela")
+        // Repetir o que já está salvo não cria revisão.
+        expect((await save({ style: "Da outra janela" }, 2)).saved).toBe(2)
+    })
+
     it("avisa só o mestre do rascunho e todos da publicação, sem o texto", async () => {
         await save()
         const events = () => publish.mock.calls.filter(([, name]) => name === "campaigns.presentation.changed")

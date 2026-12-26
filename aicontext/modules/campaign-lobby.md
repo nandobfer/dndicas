@@ -75,7 +75,7 @@ está pronta quando tem ficha ativa, as fichas confirmadas continuam na mesa e `
 | Rota em `/api/campaigns/[id]` | Uso |
 |---|---|
 | `GET presentation` | Publicada; para o mestre, também o rascunho e a sugestão |
-| `PUT presentation` | Salvar o rascunho (`If-Match`) |
+| `PUT presentation` | Salvar o rascunho (`If-Match`). `saved` é a revisão gravada por este pedido; `master.revision` já pode ser de outra janela |
 | `POST`, `DELETE presentation/publish` | Publicar (`If-Match`) e retirar |
 | `POST`, `DELETE presentation/suggest` | Pedir e parar a sugestão (`X-Operation`) |
 | `GET readiness` | Prontidão do grupo |

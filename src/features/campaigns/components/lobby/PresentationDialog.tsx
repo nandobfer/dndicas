@@ -59,9 +59,11 @@ export function PresentationDialog({ state, master, close }: { state: Presentati
     async function save(base?: number): Promise<number | null> {
         tell(null)
         if (!edit || !dirty) return master.revision
-        const outcome = await state.save(edit.draft, base ?? edit.base)
+        const from = base ?? edit.base
+        const outcome = await state.save(edit.draft, from)
         if (!settle(outcome)) return null
-        const revision = (outcome.ok && outcome.master?.revision) || 0
+        // A revisão deste salvamento, e não a da leitura que veio junto: ela já pode ser de outra janela, que a pessoa ainda não viu.
+        const revision = (outcome.ok && outcome.saved) || from
         setConflict(false)
         // O que foi escrito depois do envio continua na tela, sobre a revisão recém-salva.
         write(latest.current && latest.current !== edit ? { draft: latest.current.draft, base: revision } : null)
@@ -168,11 +170,13 @@ export function PresentationDialog({ state, master, close }: { state: Presentati
                         {master.outdated && !dirty && !master.pending && <p className={notice}>O previsto da campanha mudou depois da publicação. Publique de novo para o grupo ver os dados atuais.</p>}
                         {conflict && (
                             <div role="alert" className={`${notice} space-y-2`}>
-                                <p>A apresentação mudou em outra janela. O seu texto continua aqui, sem salvar.</p>
-                                <details>
-                                    <summary className="cursor-pointer text-xs font-semibold">Ver o texto salvo</summary>
-                                    <p className="mt-2 whitespace-pre-wrap break-words">{master.draft.synopsis || "Sem sinopse."}</p>
-                                </details>
+                                <p>A apresentação mudou em outra janela. {dirty ? "O seu texto continua aqui, sem salvar." : "Confira o texto atual antes de publicar."}</p>
+                                {dirty && (
+                                    <details>
+                                        <summary className="cursor-pointer text-xs font-semibold">Ver o texto salvo</summary>
+                                        <p className="mt-2 whitespace-pre-wrap break-words">{master.draft.synopsis || "Sem sinopse."}</p>
+                                    </details>
+                                )}
                                 <div className="flex flex-wrap justify-end gap-2">
                                     <Button
                                         size="sm"
@@ -185,9 +189,11 @@ export function PresentationDialog({ state, master, close }: { state: Presentati
                                     >
                                         Usar o texto salvo
                                     </Button>
-                                    <Button size="sm" variant="outline" disabled={busy} onClick={() => void save(master.revision)}>
-                                        Manter o meu texto
-                                    </Button>
+                                    {dirty && (
+                                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void save(master.revision)}>
+                                            Manter o meu texto
+                                        </Button>
+                                    )}
                                 </div>
                             </div>
                         )}

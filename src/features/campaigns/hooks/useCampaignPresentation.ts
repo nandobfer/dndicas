@@ -21,7 +21,7 @@ export interface Refusal {
     /** Nomes que o grupo ainda não vê; `stamp` é a confirmação só deles. */
     exposure?: { names: string[]; stamp: string }
 }
-export type Outcome = { ok: true; master?: MasterPresentation } | { ok: false; refusal: Refusal }
+export type Outcome = { ok: true; master?: MasterPresentation; saved?: number } | { ok: false; refusal: Refusal }
 
 function refusalOf(error: unknown): Refusal {
     const code = apiErrorCode(error)
@@ -51,11 +51,11 @@ export function useCampaignPresentation(campaign: Campaign) {
 
     async function attempt(run: () => Promise<{ data: ApiResponse<PresentationDto> }>): Promise<Outcome> {
         try {
-            const data = await mutateAsync(run)
+            const { saved, ...data } = await mutateAsync(run)
             // Uma leitura antiga em curso não pode voltar por cima da resposta.
             await client.cancelQueries({ queryKey })
             client.setQueryData(queryKey, data)
-            return { ok: true, master: data.master }
+            return { ok: true, master: data.master, saved }
         } catch (error) {
             const refusal = refusalOf(error)
             if (!refusal.exposure) await client.invalidateQueries({ queryKey })
