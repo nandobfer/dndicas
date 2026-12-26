@@ -157,12 +157,16 @@ const FIGURES = `${DICE}(?:\\s*(?:maxim[oa]s?|total|no total|cada)(?![a-z]))*(?:
 const SECTION = "(?:(?:for|str)\\s+(?:des|dex|\\d)|(?:forca|strength|pericias|skills|sentidos|senses|idiomas|languages|salvaguardas|testes? de resistencia|saving throws|nivel de desafio|desafio|challenge(?: rating)?)(?=[\\s:]+(?!d[eoa]s?(?![a-z])|of(?![a-z]))))"
 /** Os campos que a afirmação traz antes e depois do PV: o 19 de "tem CA 19 e 19 PV" já tem dono. Fora dela, até um campo pode ser a errata ("a CA 19 foi copiada para o PV"). */
 const LEADING = new RegExp(`${ARMOR}${INITIATIVE}$`)
-const DECLARED = new RegExp(`^${FIGURES}`)
+const ABILITY = "(?:for(?:ca)?|str(?:ength)?|des(?:treza)?|dex(?:terity)?|con(?:stituicao|stitution)?|int(?:eligencia|elligence)?|sab(?:edoria)?|wis(?:dom)?|car(?:isma)?|cha(?:risma)?)"
+const SCORE = "\\d+(?!\\d)(?: ?\\([+−–-] ?\\d+\\))?"
+const PAIR = `${ABILITY}[\\s:]+${SCORE}`
+/** Os atributos, logo abaixo dos números: "FOR 10 (+0) DES 12 (+1)", ou os nomes numa linha e os valores na outra. Texto na mesma linha desfaz o bloco. */
+const ABILITIES = `(?:${PAIR}(?:[\\s,;|]+${PAIR}){0,5}|${[6, 5, 4, 3, 2].map((n) => `${ABILITY}(?:[ |]+${ABILITY}){${n - 1}}[\\s|]+${SCORE}(?:[\\s,|]+${SCORE}){${n - 1}}`).join("|")})(?=[ .;|]*(?:\\n|$))`
+/** Do PV em diante, o que é campo da própria ficha. */
+const DECLARED = new RegExp(`^${FIGURES}(?:[)|.;!\\s]*\\n *${ABILITIES})?`)
 const TAIL = `^${FIGURES}[)|.;!\\s]*`
 const ENDS = new RegExp(`${TAIL}$`)
 const PRINTED = new RegExp(`${TAIL}(?:$|(?<=\\n *)${SECTION})`)
-/** Um número solto no texto. Dado, bônus, distância e atributo com modificador ("10 (+0)") são outra coisa. */
-const LOOSE = /(?<![\d.,d+]|\+ |\d ?- ?)(\d+)(?!\d|[.,]\d| ?d ?\d| ?(?:m|metros?|pes|ft|feet)(?![a-z])| ?\([+−–-]\d+\))/g
 /** Do nome ao PV, numa ficha impressa, cabem só o tipo e a CA. */
 const BLOCK = 250
 
@@ -187,7 +191,7 @@ export function statedLife(passages: Iterable<{ text: string; master: boolean }>
                 // O nome sozinho na linha é o título da ficha.
                 return OPENING.test(before) || (/(?:^|\n) ?$/.test(before) && /^ ?\n/.test(lines.slice(end)))
             })
-        /** As afirmações, com os campos delas. Só ali um número igual ao PV não é contestação. */
+        /** As afirmações, com os campos delas. Só ali um número igual ao PV não é contestação: fora, até "CA 19 (+2)", "+19" ou "19 m" pode ser a errata. */
         const proof: [number, number][] = []
         for (const match of lines.matchAll(STATED)) {
             const before = lines.slice(0, match.index)
@@ -197,7 +201,7 @@ export function statedLife(passages: Iterable<{ text: string; master: boolean }>
             proof.push([LEADING.exec(before)!.index, match.index + match[0].length + (DECLARED.exec(after)?.[0].length ?? 0)])
         }
         if (master && !proof.length && lines.trim()) return []
-        for (const match of lines.matchAll(LOOSE)) if (!proof.some(([start, end]) => start <= match.index && match.index < end)) loose.add(Number(match[1]))
+        for (const match of lines.matchAll(/\d+/g)) if (!proof.some(([start, end]) => start <= match.index && match.index < end)) loose.add(Number(match[0]))
     }
     // Contestado um dos números, os outros também não provam nada.
     return [...out].some((value) => loose.has(value)) ? [] : [...out]

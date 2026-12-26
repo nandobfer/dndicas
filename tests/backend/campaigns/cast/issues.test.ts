@@ -178,7 +178,10 @@ describe("acertar sozinho", () => {
         // Com o campo dito ou não, a errata noutra fonte contesta o número.
         const same = "Mira\nCA 19\nPV 19 (3d8 + 6)\nFOR 10 (+0)"
         expect(of("", same)).toEqual([19])
-        for (const book of ["Errata: a CA 19 de Mira foi copiada por engano para o campo de PV.", "Mira: a iniciativa 19 virou PV por engano.", "Mira tem ND 19, e não PV."]) expect(of("", same, book), book).toEqual([])
+        for (const book of ["Errata: a CA 19 de Mira foi copiada por engano para o campo de PV.", "Mira: a iniciativa 19 virou PV por engano.", "Mira tem ND 19, e não PV.", "Errata: a CA 19 (+2) de Mira foi copiada por engano para o campo de PV.", "O FOR 19 (+4) de Mira foi copiado para o PV.", "O bônus +19 de Mira virou PV.", "Os 19 m de Mira viraram PV.", "O 1d19 de Mira virou PV.", "O 19,5 de Mira virou PV."]) expect(of("", same, book), book).toEqual([])
+        // Os atributos da própria ficha têm dono, com ou sem modificador; o que vem escrito junto deles, não.
+        for (const scores of ["FOR 19 (+4) DES 10 (+0)", "FOR DES CON INT SAB CAR\n19 (+4) 10 (+0) 12 (+1) 10 (+0) 10 (+0) 19 (+4)", "STR DEX CON\n10 12 19\nSkills Stealth", "Força 19\nDestreza 10"]) expect(of("", `Mira\nPV 19 (3d8 + 6)\n${scores}`), scores).toEqual([19])
+        for (const scores of ["FOR 10 (+0) CAR 19 (+4) foi copiado para o PV.", "FOR DES\n10 12 19", "FOR 10 (+0)\nCA 19 (+2) copiada para o PV."]) expect(of("", `Mira\nPV 19 (3d8 + 6)\n${scores}`), scores).toEqual([])
         const printed = "Mira\nPV 60 (8d8 + 24)\nDeslocamento 60 m\nFOR 60 (+0)"
         expect(of("", printed)).toEqual([60])
         // Colada no pedido, com mais do que o PV, a ficha é texto livre dele.

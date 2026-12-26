@@ -602,7 +602,7 @@ describe("a ficha com dois PV (DND-181)", () => {
         expect(await mira()).toMatchObject({ issues: [], sheets: [{ hp: { max: 19 } }] })
         expect(asked()).toBe(1)
     })
-    it.each([["sozinha, a ficha do livro prova o PV", [] as string[], 1], ["a errata em outra fonte mantém o conflito sem pedido à IA", ["Errata: a CA 19 de Mira foi copiada por engano para o campo de PV."], 0]])("PV igual à CA no livro: %s", async (_, others, paid) => {
+    it.each([["sozinha, a ficha do livro prova o PV", [] as string[], 1], ["a errata em outra fonte mantém o conflito sem pedido à IA", ["Errata: a CA 19 de Mira foi copiada por engano para o campo de PV."], 0], ["a errata com modificador também", ["Errata: a CA 19 (+2) de Mira foi copiada por engano para o campo de PV."], 0]])("PV igual à CA no livro: %s", async (_, others, paid) => {
         const { parts } = await import("@/features/campaigns/models/materials")
         const books = ["Mira\nCA 19\nPV 19 (3d8 + 6)\nFOR 10 (+0)", ...others]
         for (const [i, text] of books.entries()) await addMaterial(world.id, `Livro ${i + 1}`, text)
@@ -613,7 +613,7 @@ describe("a ficha com dois PV (DND-181)", () => {
         // As duas fontes chegaram à ficha.
         for (const text of books) expect(writer.generate.mock.calls[0]![0].prompt).toContain(text)
         expect(asked()).toBe(paid)
-        expect(await mira()).toMatchObject(paid ? { issues: [], sheets: [{ hp: { max: 19 } }] } : { issues: [{ kind: "life", written: 19 }], fix: { tried: true } })
+        expect(await mira()).toMatchObject(paid ? { issues: [], sheets: [{ hp: { max: 19 } }] } : { issues: [{ kind: "life", written: 19, computed: 11 }], fix: { tried: true } })
     })
     it("a IA que repete a fórmula não encerra o conflito, na ficha nova nem na pronta", async () => {
         answers("8d8 + 24")
