@@ -2,6 +2,7 @@ import type { Suggestion } from "../encounters/difficulty"
 import type { Difficulty, Rating } from "../encounters/constants"
 import type { PlanLevels } from "../plan/schema"
 import type { CampaignKind, CopyFailure, CopyStage, CopyState, CopyTargetKind, CopyVersion } from "./constants"
+import type { PlannedParty } from "../format/view"
 import type { ExpectedParty } from "./schema"
 import type { PickableType } from "./selection"
 
@@ -35,6 +36,8 @@ export interface CopyContentDto {
     items: CopyItemDto[]
     /** Nível do primeiro capítulo que diz o seu. */
     level: number | null
+    /** Duração por sessão que a origem usa. */
+    minutes: number | null
 }
 export interface CopyRefDto {
     id: string
@@ -106,6 +109,8 @@ export interface PartyEncounterDto {
 }
 export interface PartyDto {
     expected: ExpectedParty | null
+    /** Jogadores e nível previstos na campanha (DND-167): valem enquanto `expected` for nulo, com a dificuldade de cada encontro. */
+    planned: PlannedParty | null
     /** Já há fichas de jogadores: elas valem no lugar do grupo previsto. */
     heroes: { name: string; level: number | null }[]
     items: PartyEncounterDto[]

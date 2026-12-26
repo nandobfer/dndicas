@@ -28,6 +28,7 @@ import {CampaignCall} from './call/CampaignCall'
 import { History } from './recordings/History'
 import { CampaignJournalButton } from "./journal/JournalWindow"
 import { CampaignBadges } from "./CampaignCard"
+import { defaultsSummary } from "../format/view"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CopiesPanel } from "./adventures/CopyProgress"
 import { CopyWizard } from "./adventures/CopyWizard"
@@ -184,6 +185,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                 }
             >
                 <p className="text-sm text-white/70">Mestre: {campaign.ownerName}</p>
+                {campaign.defaults && defaultsSummary(campaign.defaults) && <p className="text-sm text-white/70">{defaultsSummary(campaign.defaults)}</p>}
                 {campaign.description && <p className="whitespace-pre-wrap break-words text-sm">{campaign.description}</p>}
                 {campaign.coverUrl && (
                     <img className="max-h-60 w-full rounded-lg object-cover" src={campaign.coverUrl} alt={`Capa de ${campaign.name}`} />

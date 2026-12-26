@@ -2,6 +2,8 @@ import mongoose, { type ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { CAMPAIGN_COLORS } from "../../constants"
 import { COPY_LIMITS as L } from "../../adventures/constants"
+import type { PlanPacing } from "../../chapters/types"
+import type { CampaignDefaults } from "../../format/schema"
 import { CampaignModel, MemberModel } from "../../models"
 import { copyOrigins, copyPieces, type CopyDoc, type CopyOriginDoc, type CopyPieceDoc, type PlanFill } from "../../models/adventures"
 import { castMembers } from "../../models/cast"
@@ -15,6 +17,7 @@ import { requireCampaignOwner } from "../access"
 import { lockAtlas } from "../atlas/realtime"
 import { contentOf, storePlan } from "../plan/plan"
 import { snapshot } from "../plan/versions"
+import { countFormat } from "../telemetry"
 import { mayCopy } from "./access"
 import { requiredBy } from "./assemble"
 import { alive, commit, CopyError, type CopyJob } from "./job"
@@ -52,6 +55,9 @@ export async function finishStage(job: CopyJob) {
     if (job.copy.request.target.kind === "existing") await finishExisting(job)
     else await finishNew(job)
 }
+
+/** A duração confirmada pelo mestre vale no lugar da que veio da origem, mesmo quando é "Não sei". Uma cópia de antes da DND-167 não a traz. */
+const confirmedPacing = (copied: PlanPacing | undefined, defaults: CampaignDefaults | undefined) => (copied && defaults ? { ...copied, minutes: defaults.minutes } : copied)
 
 async function finishNew(job: CopyJob) {
     const { copy } = job
@@ -94,12 +100,18 @@ async function finishNew(job: CopyJob) {
             copiedFrom: sourceId,
             ...(cover ? { coverKey: cover.key, coverUrl: cover.url } : {}),
             ...(target.kind === "campaign" && target.party ? { expectedParty: target.party } : {}),
+            ...(target.kind === "campaign" ? { format: target.format, defaults: target.defaults } : {}),
         }).save({ session })
         await new MemberModel({ _id: derive(copy._id, master), campaignId: targetId, userId: ownerId, role: "owner", primaryColor: CAMPAIGN_COLORS[0] }).save({ session })
+        const copied = (plan.pacing as PlanPacing | null | undefined) ?? undefined
+        const pacing = confirmedPacing(copied, target.kind === "campaign" ? target.defaults : undefined)
+        // `manual`: o roteiro escrito sem passar pela janela de preparar só herdou a duração, então segue a confirmada. Nos outros, ela foi escolha do mestre.
+        if (target.kind === "campaign" && target.defaults) await sessionPreps().updateMany({ campaignId: targetId, "config.manual": true }, { $set: { "config.minutes": target.defaults.minutes } }, { session })
         await CampaignPlans.deleteOne({ campaignId: targetId }, { session })
-        if (plan.content.nodes.length || plan.content.story || plan.houseRules) await CampaignPlans.create([{ campaignId: targetId, ...plan.content, pacing: plan.pacing ?? undefined, houseRules: plan.houseRules, revision: 1, lastVersion: 0, originalVersion: null, lastOperation: copy._id, editedAt: new Date(), updatedBy: ownerId }], { session })
+        if (plan.content.nodes.length || plan.content.story || plan.houseRules) await CampaignPlans.create([{ campaignId: targetId, ...plan.content, pacing, houseRules: plan.houseRules, revision: 1, lastVersion: 0, originalVersion: null, lastOperation: copy._id, editedAt: new Date(), updatedBy: ownerId }], { session })
     })
     Object.assign(copy, finished(copy))
+    if (target.kind === "campaign") countFormat(target.format ?? "campaign", "created")
 }
 
 const joinBy = <T>(mine: readonly T[], theirs: readonly T[], id: (row: T) => string): T[] => {

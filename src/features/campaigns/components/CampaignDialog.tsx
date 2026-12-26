@@ -7,11 +7,14 @@ import { Field } from "@/components/ui/opex/field"
 import { Input } from "@/components/ui/opex/input"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { useSaveCampaign } from "../hooks/useCampaigns"
-import { campaignSchema } from "../schemas"
+import { EMPTY_DEFAULTS } from "../format/schema"
+import { changedDefaults, draftOf, readDraft, sameDefaults, type FormatDraft, type FormatErrors } from "../format/view"
+import { campaignSchema, type CampaignEdit, type CampaignInput } from "../schemas"
 import type { Campaign } from "../types"
 import { NewCampaignStart } from "./adventures/NewCampaignStart"
+import { FormatFields } from "./FormatFields"
 
-export function CampaignDialog({ campaign, close, saved, copy }: { campaign?: Campaign; close: () => void; saved: (id: string) => void; copy?: () => void }) {
+export function CampaignDialog({ campaign, start, close, saved, copy }: { campaign?: Campaign; start?: FormatDraft; close: () => void; saved: (id: string) => void; copy?: (draft: FormatDraft) => void }) {
     const [name, setName] = useState(campaign?.name ?? ""),
         [description, setDescription] = useState(campaign?.description ?? "")
     const [file, setFile] = useState<File | null>(),
@@ -19,6 +22,10 @@ export function CampaignDialog({ campaign, close, saved, copy }: { campaign?: Ca
     const [nameError, setNameError] = useState<string>(),
         [fileError, setFileError] = useState<string>()
     const adventure = campaign?.kind === "adventure"
+    /** Como estava ao abrir: só vai no pedido o que o mestre mudou aqui. */
+    const [before] = useState(() => draftOf(campaign))
+    const [format, setFormat] = useState(start ?? before)
+    const [formatErrors, setFormatErrors] = useState<FormatErrors | null>(null)
     const save = useSaveCampaign(campaign?.id)
     useEffect(() => {
         if (file === undefined) return
@@ -51,10 +58,33 @@ export function CampaignDialog({ campaign, close, saved, copy }: { campaign?: Ca
                     setNameError(parsed.error.issues[0].message)
                     return
                 }
-                save.mutate({ input: parsed.data, file }, { onSuccess: saved })
+                const input: CampaignInput | CampaignEdit = { ...parsed.data }
+                if (!adventure) {
+                    const { value, errors } = readDraft(format)
+                    if (errors) {
+                        setFormatErrors(errors)
+                        return
+                    }
+                    const known = readDraft(before).value
+                    if (!campaign || value.format !== known?.format) input.format = value.format
+                    const planned = known?.defaults ?? EMPTY_DEFAULTS
+                    if (!sameDefaults(value.defaults, planned)) input.defaults = campaign ? changedDefaults(value.defaults, planned) : value.defaults
+                }
+                save.mutate({ input, file }, { onSuccess: saved })
             }}
         >
-            {copy && <NewCampaignStart value="blank" onChange={(value) => value === "copy" && copy()} />}
+            {copy && <NewCampaignStart value="blank" onChange={(value) => value === "copy" && copy(format)} />}
+            {!adventure && (
+                <FormatFields
+                    value={format}
+                    errors={formatErrors}
+                    note={campaign && "Mudar o formato não apaga nada."}
+                    onChange={(next) => {
+                        setFormat(next)
+                        setFormatErrors(null)
+                    }}
+                />
+            )}
             <CampaignNameField
                 id="campaign-name"
                 required

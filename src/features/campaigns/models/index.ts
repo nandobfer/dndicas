@@ -1,6 +1,7 @@
 import { Schema, model, models, type Model, type InferSchemaType } from "mongoose"
 
 import { CAMPAIGN_KINDS } from '../adventures/constants'
+import { CAMPAIGN_FORMATS } from '../format/constants'
 import { tableSchema } from './scenes'
 const campaign = new Schema(
     {
@@ -10,6 +11,10 @@ const campaign = new Schema(
         ownerId: { type: String, required: true, immutable: true },
         /** `adventure` guarda só a preparação e nunca vai à mesa (DND-146). Ausente nas de antes: são campanhas. */
         kind: { type: String, enum: CAMPAIGN_KINDS, immutable: true },
+        /** Campanha longa ou one-shot (DND-167). Ausente nas de antes: são campanhas. */
+        format: { type: String, enum: CAMPAIGN_FORMATS },
+        /** Sessões, duração, jogadores, nível e experiência previstos (DND-167): preenchem o que está vazio na preparação. Só para o mestre. */
+        defaults: { type: Schema.Types.Mixed },
         /** Grupo que o mestre espera, usado na dificuldade enquanto não há fichas de jogadores (DND-146). */
         expectedParty: { type: Schema.Types.Mixed },
         /** Aventura ou campanha de onde a preparação veio: só para o mestre. */

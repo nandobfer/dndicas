@@ -64,7 +64,7 @@ O seletor de PV envia `method: "roll", preview: true` no POST de NPCs. Só a rol
 - Eventos `campaigns.characters.changed`, `campaigns.npcs.changed` e `campaigns.control.changed` enviam só `{campaignId}` aos canais individuais, incluindo o antigo controlador na troca. O cliente invalida os dados e limpa a consulta de NPCs do jogador na troca de controle. Reconexão e polling recompõem o estado. Nada de snapshots das fichas no Pusher.
 - Testes: `tests/{backend,frontend}/campaigns/preparation.test.{ts,tsx}`. O backend usa replica set isolado. As capacidades de movimento serão consumidas pela T05; não há canvas ou iniciativa nesta etapa.
 
-`/campanhas` lista os vínculos ativos por atualização, com filtros Ativas e Arquivadas. Criar abre `/campanhas/[id]` diretamente. `/campanhas/convite/[token]` preserva o destino no login. Estas páginas não resolvem links antigos do Maddox. O Maddox usa exclusivamente `/campanhas-maddox` para navegação.
+`/campanhas` lista os vínculos ativos por atualização, com filtros Ativas e Arquivadas e, dentro deles, por formato. Criar abre `/campanhas/[id]` diretamente. `/campanhas/convite/[token]` preserva o destino no login. Estas páginas não resolvem links antigos do Maddox. O Maddox usa exclusivamente `/campanhas-maddox` para navegação.
 
 ## Personagens preparados (DND-168)
 
@@ -87,6 +87,34 @@ O mestre monta um banco de personagens e oferece os que quiser. O jogador compar
 
 Páginas, API e canais exigem a identidade efetiva do Perfix e `campaigns.play` (grupo Campanhas). `grant-campaigns-play` copia uma vez a concessão explícita de `maddox.play` e respeita revogações posteriores. Mesmo `*` não dá acesso a campanhas alheias. `requireCampaignMember` exige participação `joined`; `requireCampaignOwner` exige também `ownerId`, papel `owner` e campanha ativa. O registro de auditoria usa o contexto de simulação do Perfix.
 
+## Formato e previsto para o jogo (DND-167)
+
+Uma one-shot é a mesma campanha com `format: "one_shot"`. Sem o campo, é uma campanha convencional: não há migração. `kind: "adventure"` é
+outra coisa, o modelo privado da biblioteca, que não tem formato (`ADVENTURE_FORMAT`).
+
+- `defaults` guarda `{ sessions, minutes, players, level, experience }`, cada um com valor ou `null` ("Não sei"). Sessões não têm teto. O total
+  de horas só aparece quando sessões e duração são conhecidas (`playTimeText`).
+- **O previsto preenche o que está vazio e nunca sobrescreve.** É aplicado na leitura (`server/defaults.ts`) e não é gravado no plano nem no
+  grupo previsto:
+
+| Onde | Vale primeiro | Sem ele |
+|---|---|---|
+| Duração ao preparar capítulo e sessão (`pacingOf`) | `campaign_plans.pacing`, mesmo com "Não sei" | `defaults.minutes`, ritmo normal |
+| Dificuldade dos encontros (`groupOf`) | Fichas dos jogadores, depois `expectedParty` | `players` e `level`, se houver os dois, com a dificuldade de cada encontro |
+| "Quantos capítulos" na estruturação | A última estruturação | 1, só na one-shot |
+| Níveis na estruturação | A última estruturação | `level`, só na one-shot: numa campanha longa a IA entenderia que o grupo nunca evolui |
+
+- A duração escolhida ao preparar uma sessão vale no roteiro dela, mesmo com "Não sei". Sem preparo, a lista e o roteiro usam a do plano ou a
+  prevista.
+- Na edição, `defaults` leva só os campos mudados, aplicados ao que está salvo na hora: duas janelas não se desfazem.
+- Quando a escolha guardada difere do previsto, a tela mostra o previsto com um atalho para usá-lo.
+- Mudar o formato ou o previsto não toca em mais nada, não chama a IA e não fecha a mesa aberta. Mudar nome ou descrição fecha.
+- O formato vai para todos os participantes; `defaults`, só para o mestre. Sem chave nova no Perfix: `campaigns.play` e propriedade.
+- Regras puras em `format/`; campos em `components/FormatFields.tsx`, usados ao criar, ao editar e na cópia da biblioteca. A duração usa o
+  `DurationField` da preparação: um valor pela metade bloqueia o envio, em vez de salvar o anterior.
+- Confirmar "Outra" leva o foco ao campo (`use-other-focus.ts`, `onConfirm` do `OptionTabs`); as setas ficam no seletor.
+- Telemetria: `format.save` e `dndicas_campaign_format_saves_total` ([telemetria](telemetry.md)). Reenviar o que já está salvo não conta.
+
 ## Dados e concorrência
 
 - `campaigns`: D&D (`system: dnd`), nome, descrição, capa, mestre imutável, status `active` ou `archived`, convite, revisão de escrita e `accessVersion` (começa em 1). Arquivar mantém consulta para participantes e bloqueia edições e convites.
@@ -98,8 +126,8 @@ Páginas, API e canais exigem a identidade efetiva do Perfix e `campaigns.play` 
 
 | Caminho relativo | Operações |
 |---|---|
-| raiz | GET minhas campanhas, POST `{name, description?}` |
-| `[id]` | GET lobby, PATCH nome, descrição e/ou `characterOptions` |
+| raiz | GET minhas campanhas, POST `{name, description?, format?, defaults?}` |
+| `[id]` | GET lobby, PATCH `name`, `description`, `format`, `defaults` e/ou `characterOptions`. Em `defaults` vão só os campos alterados: o omitido fica como está e `null` limpa. `characterOptions` leva só as opções de personagem. Sem nenhum campo, inclusive com `defaults: {}`, 400 |
 | `[id]/pregens` | [Personagens preparados](#personagens-preparados-dnd-168) |
 | `[id]/presence` | GET presença da versão atual ou `null` se indisponível; exige permissão e vínculo ativo |
 | `[id]/archive` | POST arquivar |

@@ -180,7 +180,7 @@ function Review({ campaign, navigation, chapterId, chapters, actions, drafts, se
                     </div>
                 )
             })}
-            {dto.parts.length > 0 ? <Tabs tab={tab} navigation={navigation} recent={chapters.recent} focused={focused} /> : running && <ReviewSkeleton />}
+            {dto.parts.length > 0 ? <Tabs tab={tab} navigation={navigation} recent={chapters.recent} planned={chapters.planned} focused={focused} /> : running && <ReviewSkeleton />}
             {applying && (
                 <ApplyDialog
                     pending={actions.busy}
@@ -202,7 +202,7 @@ function Review({ campaign, navigation, chapterId, chapters, actions, drafts, se
     )
 }
 
-function Tabs({ tab, navigation: { location, go }, recent, focused }: { tab: ChapterTab; navigation: PreparationNavigation; recent: ChaptersDto["recent"]; focused: string | null }) {
+function Tabs({ tab, navigation: { location, go }, recent, planned, focused }: Pick<ChaptersDto, "recent" | "planned"> & { tab: ChapterTab; navigation: PreparationNavigation; focused: string | null }) {
     const { dto, parts, open } = useChapter()
     const [width, ref] = useWidth()
     const root = useRef<HTMLDivElement>(null)
@@ -227,7 +227,7 @@ function Tabs({ tab, navigation: { location, go }, recent, focused }: { tab: Cha
                     <div className="min-w-0" hidden={!wide && Boolean(part)}>
                         {tab === "situacoes" && <SituationsTab selected={part?.id ?? null} />}
                         {tab === "elenco" && <CastTab selected={part?.id ?? null} />}
-                        {tab === "sessoes" && <SessionsTab recent={recent} />}
+                        {tab === "sessoes" && <SessionsTab recent={recent} planned={planned} />}
                         {tab === "impactos" && <ImpactsTab />}
                     </div>
                     {part && <PartPanel key={part.id} part={part} focus={focused === part.id} onClose={close} className={wide ? "sticky top-[calc(var(--site-header-bottom,0px)_+_0.5rem)] max-h-[80dvh]" : ""} />}

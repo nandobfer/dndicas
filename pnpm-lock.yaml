@@ -80,8 +80,8 @@ importers:
         specifier: ^1.29.0
         version: 1.29.0(zod@4.4.3)
       '@nandobfer/integracoes':
-        specifier: github:nandobfer/integracoes#v0.37.0
-        version: https://codeload.github.com/nandobfer/integracoes/tar.gz/74ed4225c3bb78c876336dab99c45de262ccc4ec(0e2799fce12ac7f6925f7083da7ccc61)
+        specifier: github:nandobfer/integracoes#v0.37.1
+        version: https://codeload.github.com/nandobfer/integracoes/tar.gz/aef9342c3ce7a5f583237277b3d752cdc66f3823(0e2799fce12ac7f6925f7083da7ccc61)
       '@nandobfer/perfix':
         specifier: github:nandobfer/Perfix#2ceef0948fcbc99f6943589048b365665912def8
         version: https://codeload.github.com/nandobfer/Perfix/tar.gz/2ceef0948fcbc99f6943589048b365665912def8(react@19.2.3)
@@ -1367,9 +1367,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@nandobfer/integracoes@https://codeload.github.com/nandobfer/integracoes/tar.gz/74ed4225c3bb78c876336dab99c45de262ccc4ec':
-    resolution: {gitHosted: true, integrity: sha512-Wu5HMmumDwA08iPizZgFEdn9PB9rg9jkJ33JW2kFWrG5Y1EPeMhFfbUkCCWx8EzyKDo3ROtajBHQqYteTa3sOg==, tarball: https://codeload.github.com/nandobfer/integracoes/tar.gz/74ed4225c3bb78c876336dab99c45de262ccc4ec}
-    version: 0.37.0
+  '@nandobfer/integracoes@https://codeload.github.com/nandobfer/integracoes/tar.gz/aef9342c3ce7a5f583237277b3d752cdc66f3823':
+    resolution: {gitHosted: true, integrity: sha512-/R0BCI6dyxuxyXLIbW77ogMsRx9qQ6s6MwlmTsJcCc787PJLM8318dMaxDIfhSvBk0QnI56E0n/hiED1AJ39iw==, tarball: https://codeload.github.com/nandobfer/integracoes/tar.gz/aef9342c3ce7a5f583237277b3d752cdc66f3823}
+    version: 0.37.1
     engines: {node: '>=20'}
     peerDependencies:
       '@ai-sdk/anthropic': '>=4.0.115'
@@ -7907,7 +7907,7 @@ snapshots:
   '@msgpackr-extract/msgpackr-extract-win32-x64@3.0.4':
     optional: true
 
-  '@nandobfer/integracoes@https://codeload.github.com/nandobfer/integracoes/tar.gz/74ed4225c3bb78c876336dab99c45de262ccc4ec(0e2799fce12ac7f6925f7083da7ccc61)':
+  '@nandobfer/integracoes@https://codeload.github.com/nandobfer/integracoes/tar.gz/aef9342c3ce7a5f583237277b3d752cdc66f3823(0e2799fce12ac7f6925f7083da7ccc61)':
     dependencies:
       class-variance-authority: 0.7.1
       clsx: 2.1.1

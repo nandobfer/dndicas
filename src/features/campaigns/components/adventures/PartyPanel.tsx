@@ -10,18 +10,24 @@ import type { ExpectedParty } from "../../adventures/schema"
 import type { PartyEncounterDto } from "../../adventures/types"
 import { RATING_LABELS } from "../../encounters/constants"
 import { suggestionText, xpText } from "../../encounters/view"
+import type { PlannedParty } from "../../format/view"
 import { useParty, usePartyActions } from "../../hooks/useAdventures"
 import { DEFAULT_PARTY, PartyFields } from "./PartyFields"
+
+const partyText = ({ size, level }: PlannedParty) => `${size} ${size === 1 ? "personagem" : "personagens"} de nível ${level}`
 
 /** Ajustar para este grupo (DND-146): cada encontro lido para quem vai jogar. Nada muda sem o mestre aceitar. */
 export function PartyDialog({ campaignId, editable, open, close }: { campaignId: string; editable: boolean; open: (row: PartyEncounterDto) => void; close: () => void }) {
     const query = useParty(campaignId)
     const actions = usePartyActions(campaignId)
     const [draft, setDraft] = useState<ExpectedParty | null>(null)
+    const [taken, setTaken] = useState(0)
     const first = query.data?.pages[0]
     const items = query.data?.pages.flatMap((page) => page.items) ?? []
-    const party = draft ?? first?.expected ?? DEFAULT_PARTY
+    const party = draft ?? first?.expected ?? { ...DEFAULT_PARTY, ...first?.planned }
     const saved = JSON.stringify(first?.expected ?? null) === JSON.stringify(party)
+    const planned = first?.planned
+    const differs = planned && (planned.size !== party.size || planned.level !== party.level)
     return (
         <GlassModal open onOpenChange={(next) => !next && close()}>
             <GlassModalContent size="full">
@@ -51,7 +57,27 @@ export function PartyDialog({ campaignId, editable, open, close }: { campaignId:
                             ) : (
                                 <section aria-label="Grupo previsto" className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
                                     <p className="text-sm text-white/70">Ainda não há fichas de jogadores. Diga como o grupo deve ser.</p>
-                                    <PartyFields key={JSON.stringify(first.expected)} value={party} disabled={!editable || actions.busy} onChange={setDraft} />
+                                    <PartyFields key={JSON.stringify([first.expected, planned, taken])} value={party} disabled={!editable || actions.busy} onChange={setDraft} />
+                                    {planned && (
+                                        <p className="flex min-h-7 flex-wrap items-center gap-x-1 text-xs text-white/60">
+                                            Previsto na campanha: {partyText(planned)}.
+                                            {differs && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    className="h-7 px-2 text-xs"
+                                                    disabled={!editable || actions.busy}
+                                                    onClick={() => {
+                                                        setDraft({ ...party, ...planned })
+                                                        // Os campos guardam o que está sendo digitado: recomeçam com o valor novo.
+                                                        setTaken(taken + 1)
+                                                    }}
+                                                >
+                                                    Usar o previsto
+                                                </Button>
+                                            )}
+                                        </p>
+                                    )}
                                     <Button size="sm" disabled={!editable || actions.busy || saved} onClick={() => void actions.save(party).then((done) => done && setDraft(null))}>
                                         {actions.busy && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />} Usar este grupo
                                     </Button>

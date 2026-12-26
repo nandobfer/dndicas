@@ -29,6 +29,8 @@ const master = ["ok", "refused", "conflict", "error"] as const
 
 /** Resultados publicados por operação: cada par é uma série. O que não está na lista conta como `refused` ou, se nem ele estiver, não conta. */
 export const CAMPAIGN_SERVER_OPERATIONS = {
+    /** Toda criação, e a edição que traz formato ou o previsto para o jogo: mudar só nome, descrição ou capa não conta (DND-167). */
+    "format.save": ["ok", "refused", "error"],
     "invite.accept": ["ok", "refused", "denied", "error"],
     "member.leave": ["ok", "refused", "error"],
     "member.remove": ["ok", "refused", "error"],
@@ -86,6 +88,10 @@ export const CAMPAIGN_UNTIMED: ReadonlySet<CampaignOperation> = new Set<Campaign
     "analysis.reprocess",
     "analysis.finish",
 ])
+
+/** O que o salvamento fez com o formato (DND-167). `kept`: mudou só o previsto para o jogo. */
+export const CAMPAIGN_FORMAT_CHANGES = ["created", "changed", "kept"] as const
+export type CampaignFormatChange = (typeof CAMPAIGN_FORMAT_CHANGES)[number]
 
 /** `oversize`: HTTP porque o comando não cabe na sala. `fallback`: HTTP porque a sala não respondeu. `http`: os demais. */
 export const CAMPAIGN_TRANSPORTS = ["ws", "http", "oversize", "fallback"] as const

@@ -13,7 +13,8 @@ import { materials, versions } from "../../models/materials"
 import { Assets } from "../../models/media"
 import { Scenes } from "../../models/scenes"
 import { bodyImages } from "../../journal/blocks"
-import { sessionBlocks, sessionPreps, type SessionPrepDoc, type SessionVersionDoc } from "../../models/session-prep"
+import type { PlanPacing } from "../../chapters/types"
+import { sessionBlocks, sessionPreps, type PrepConfig, type SessionPrepDoc, type SessionVersionDoc } from "../../models/session-prep"
 import { planTree } from "../../plan/tree"
 import { contextRoom } from "../chapters/fit"
 import { partyDto, recentOf, scopeDtos, uncounted } from "../chapters/queries"
@@ -23,6 +24,7 @@ import { catalogImages, catalogNames } from "../journal/catalog"
 import { mentionDtos } from "../journal/dto"
 import { journalLinkTargets } from "../journal/markdown"
 import { loadViewer } from "../journal/visibility"
+import { pacingOf } from "../defaults"
 import type { Master } from "../materials/access"
 import { LISTED } from "../materials/queries"
 import { castPlaces } from "../cast/places"
@@ -65,6 +67,9 @@ function runDto(doc: SessionPrepDoc, paid: readonly PaidRow[], running: Readonly
 const runningIn = (docs: readonly Pick<SessionPrepDoc, "_id" | "state" | "batch">[], batch: string) => new Set(docs.filter((doc) => doc.state === "running" && doc.batch === batch).map((doc) => doc._id))
 export const blockDto = ({ sessionId: _session, home: _home, removed: _removed, ...block }: PrepBlock): PrepBlockDto => block
 
+/** A duração escolhida ao preparar a sessão vale mesmo quando é "Não sei". Sem preparo, ou no roteiro à mão que nasceu sem uma, vale a do plano ou a prevista. */
+const minutesOf = (config: PrepConfig | undefined, pacing: PlanPacing | null) => config?.minutes ?? (config && !config.manual ? null : (pacing?.minutes ?? null))
+
 export async function readPreps(master: Master): Promise<SessionPrepsDto> {
     const { campaignId } = master
     const { settings } = await loadCampaignStructurer()
@@ -78,6 +83,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
         houseRulesOf(campaignId),
         sessionBlocks().find({ campaignId, removed: false }, { projection: { sessionId: 1, sceneId: 1, "content.kind": 1, "content.required": 1, "content.minutes": 1 } }).toArray(),
     ])
+    const { pacing, planned } = await pacingOf(campaignId, plan?.pacing)
     const content = contentOf(plan)
     const tree = planTree(content)
     const lived = await livedEntries(campaignId, content)
@@ -91,7 +97,8 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
         campaignId,
         canEdit: master.status === "active",
         ai: { available: ai.available, reason: ai.available ? null : PREP_FAILURES.unavailable },
-        pacing: plan?.pacing ?? null,
+        pacing,
+        planned,
         recent,
         party,
         houseRules,
@@ -111,7 +118,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
                 lived: isLived(content, node.id, lived),
                 scenes: scenes.length,
                 blocks: own.length,
-                timing: timingOf(scenes, own as unknown as PrepBlock[], { minutes: doc?.config.minutes ?? plan?.pacing?.minutes ?? null }),
+                timing: timingOf(scenes, own as unknown as PrepBlock[], { minutes: minutesOf(doc?.config, pacing) }),
                 scopes: last?.map(({ lost: _lost, ...scope }) => scope) ?? null,
                 lost: (last ?? []).flatMap(({ materialId, version, lost }) => (lost ? [{ materialId, version }] : [])),
                 run: doc ? runDto({ ...doc, context: null }, paid, waiting) : null,
@@ -165,7 +172,8 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
     const stock = { ...(await stockOf(campaignId, cited.docs)), cast: await castPlaces(campaignId, sessionId) }
     const gaps = doc?.gaps ?? []
     const titles = new Map((await materials().find({ campaignId, _id: { $in: gaps.map((gap) => gap.materialId) } }, { projection: { title: 1 } }).toArray()).map((row) => [row._id, row.title]))
-    const config = doc?.config ?? { minutes: plan?.pacing?.minutes ?? null, pace: plan?.pacing?.pace ?? "normal", freedom: "balanced" as const, guidance: "", scopes: [] }
+    const { pacing } = await pacingOf(campaignId, plan?.pacing)
+    const config = { ...(doc?.config ?? { pace: pacing?.pace ?? "normal", freedom: "balanced" as const, guidance: "", scopes: [] }), minutes: minutesOf(doc?.config, pacing) }
     const traces = blocks.flatMap((block) => [...block.trace, ...(block.suggestion ? [block.suggestion, ...(block.suggestion.more ?? [])].flatMap((row) => row.trace) : [])])
     return {
         campaignId,

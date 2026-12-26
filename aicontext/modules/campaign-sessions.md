@@ -108,6 +108,7 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 
 - `area=sessoes` lista as sessões por capítulo e prepara uma ou várias; `roteiro=<id>` abre o roteiro: cenas à esquerda, texto no centro,
   apoio à direita (no celular, em folha).
+- A duração começa pela do plano ou, sem ela, pela prevista na [campanha](campaigns.md#formato-e-previsto-para-o-jogo-dnd-167).
 - Arrastar tem alça, teclado e "Mover para" no menu. Reordenar vale na hora; texto espera Salvar.
 - Os textos aceitam imagem, galeria, cartões e ficha do diário (`entryBlocks="images"`), sem os blocos "Só para o mestre" e "Revelar depois":
   o roteiro inteiro já é só do mestre. O servidor recusa imagem de fora da campanha.

@@ -269,7 +269,7 @@ export function CastTab({ selected }: { selected: string | null }) {
 
 const ORIGINS: Record<SessionOption["origin"], string> = { suggested: "", current: "como está no plano", mine: "a sua" }
 
-export function SessionsTab({ recent }: { recent: ChaptersDto["recent"] }) {
+export function SessionsTab({ recent, planned }: Pick<ChaptersDto, "recent" | "planned">) {
     const { dto, editable, running, busy, command, open } = useChapter()
     const { tree } = useTimeline()
     const [editing, setEditing] = useState<string | null>(null)
@@ -295,7 +295,7 @@ export function SessionsTab({ recent }: { recent: ChaptersDto["recent"] }) {
     return (
         <div className="space-y-4">
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                <PacingFields value={{ minutes, pace }} recent={recent} disabled={!free || busy} onChange={(pacing) => void command({ type: "pacing", ...pacing })} />
+                <PacingFields value={{ minutes, pace }} recent={recent} planned={planned} disabled={!free || busy} onChange={(pacing) => void command({ type: "pacing", ...pacing })} />
             </div>
             {dto.options.length > 1 && (
                 <OptionTabs

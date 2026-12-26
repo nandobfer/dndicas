@@ -12,6 +12,8 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { Label } from "@/core/ui/label"
 import { Skeleton } from "@/core/ui/skeleton"
 import { cn } from "@/lib/utils"
+import type { CampaignFormat } from "../../../format/constants"
+import { plannedChapters, plannedLevels } from "../../../format/view"
 import { useMaterials } from "../../../hooks/useCampaignMaterials"
 import { useStructureEstimate, type StructureActions } from "../../../hooks/useCampaignStructure"
 import { MATERIAL_CATEGORY_LABELS } from "../../../materials/constants"
@@ -28,7 +30,7 @@ const FREEDOM_HINTS: Record<StructureFreedom, string> = {
 }
 
 /** O que a IA vai usar (DND-128). Basta um material lido ou uma ideia; nada muda na campanha até o mestre aprovar. */
-export function StructureSetup({ campaignId, data, actions, onMaterials, onClose, onDirty }: { campaignId: string; data: StructureDto; actions: StructureActions; onMaterials: () => void; onClose?: () => void; onDirty: (dirty: boolean) => void }) {
+export function StructureSetup({ campaignId, format, level, data, actions, onMaterials, onClose, onDirty }: { campaignId: string; format?: CampaignFormat; level?: number | null; data: StructureDto; actions: StructureActions; onMaterials: () => void; onClose?: () => void; onDirty: (dirty: boolean) => void }) {
     const scope = useId()
     const before = data.run?.config
     const library = useMaterials(campaignId, true)
@@ -36,9 +38,11 @@ export function StructureSetup({ campaignId, data, actions, onMaterials, onClose
     const [idea, setIdea] = useState(before?.idea ?? "")
     const [houseRules, setHouseRules] = useState(before?.houseRules ?? "")
     const [wantedFreedom, setFreedom] = useState<StructureFreedom>(before?.freedom ?? "balanced")
-    const [levels, setLevels] = useState(before?.levels ?? null)
-    const [chapters, setChapters] = useState(before?.chapters ? String(before.chapters) : "")
-    const [more, setMore] = useState(Boolean(before && (before.houseRules || before.levels || before.chapters)))
+    // O que a one-shot sugere vale só na primeira vez; depois, o que o mestre escolheu fica, com um atalho ao lado.
+    const suggested = plannedChapters(format)
+    const [levels, setLevels] = useState(before ? before.levels : plannedLevels(format, level))
+    const [chapters, setChapters] = useState(String((before ? before.chapters : suggested) ?? ""))
+    const [more, setMore] = useState(Boolean(before?.houseRules || levels || chapters))
     const [error, setError] = useState<string | null>(null)
     const [checking, setChecking] = useState<StructureStartInput | null>(null)
 
@@ -198,6 +202,25 @@ export function StructureSetup({ campaignId, data, actions, onMaterials, onClose
                                     setChapters(event.target.value)
                                 }}
                             />
+                            {suggested !== null && (
+                                <p className="flex min-h-7 flex-wrap items-center gap-x-1 text-xs text-white/60">
+                                    Para uma one-shot, sugerimos {plural(suggested, ["capítulo", "capítulos"])}.
+                                    {chapters !== String(suggested) && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-7 px-2 text-xs"
+                                            onClick={() => {
+                                                touch()
+                                                setChapters(String(suggested))
+                                            }}
+                                        >
+                                            Usar {plural(suggested, ["capítulo", "capítulos"])}
+                                        </Button>
+                                    )}
+                                </p>
+                            )}
                         </div>
                     </div>
                 )}
