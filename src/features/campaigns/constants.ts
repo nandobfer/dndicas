@@ -56,6 +56,10 @@ export const CAMPAIGN_EVENTS = {
     /** Banco de personagens preparados. Mudança em rascunho avisa só o mestre. */
     pregens: 'campaigns.pregens.changed',
     control: 'campaigns.control.changed',
+    /** Apresentação da aventura: a publicação avisa o grupo; rascunho e sugestão, só o mestre. */
+    presentation: 'campaigns.presentation.changed',
+    /** Quem está pronto mudou. */
+    readiness: 'campaigns.readiness.changed',
     changed: "campaigns.campaign.changed",
     members: "campaigns.members.changed",
     color: "campaigns.member.color-changed",

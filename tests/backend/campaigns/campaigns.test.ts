@@ -156,7 +156,7 @@ it("isola campanhas e não concede poderes de mestre nem com *", async () => {
 it("serializa aceites concorrentes e não expõe o token", async () => {
     const { id, token } = await setup()
     expect(await inviteLink(id, owner)).toEqual({ token })
-    expect(await previewInvite(token, player)).toEqual({ campaignId: id, name: "Ilha", ownerName: "Ana", alreadyMember: false, memberCount: 1 })
+    expect(await previewInvite(token, player)).toEqual({ campaignId: id, name: "Ilha", ownerName: "Ana", alreadyMember: false, memberCount: 1, presentation: null, characters: { create: true, link: true, pregens: 0 } })
     await Promise.all([player, player, other].map((user) => joinByInvite(token, user)))
     await joinByInvite(token, player)
     const lobby = await getCampaignDetail(id, player)

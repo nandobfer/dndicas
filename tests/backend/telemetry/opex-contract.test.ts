@@ -58,6 +58,7 @@ it("as faixas de tempo chegam completas e acumuladas, e as etapas longas não pu
 const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "format.save": ["Salvar formato da campanha", "DND-166 › DND-167 › 537"],
     "invite.accept": ["Aceitar convite", "DND-83 › DND-84 › 354"],
+    "lobby.ready": ["Ficar pronto para a partida", "DND-166 › DND-171 › 541"],
     "member.leave": ["Sair da campanha", "DND-83 › DND-84 › 354"],
     "member.remove": ["Remover participante", "DND-83 › DND-84 › 354"],
     "sheet.link": ["Vincular ficha", "DND-83 › DND-85 › 355"],
@@ -102,6 +103,7 @@ const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "campaigns.call.join": ["Entrar na chamada", "DND-83 › DND-93 › 363", "DND-83 › DND-94 › 364"],
     "campaigns.call.reconnect": ["Reconectar a chamada", "DND-83 › DND-94 › 364"],
     "campaigns.pregen.claim": ["Escolher um personagem preparado", "DND-166 › DND-168 › 538"],
+    "campaigns.lobby.update": ["Mostrar no lobby quem está pronto", "DND-166 › DND-171 › 541"],
     "campaigns.sheet.fit": ["Abrir a ficha na mesa", "DND-83 › DND-165 › 532"],
     "campaigns.sheet.zoom": ["Usar o zoom manual da ficha", "DND-83 › DND-165 › 532"],
 }

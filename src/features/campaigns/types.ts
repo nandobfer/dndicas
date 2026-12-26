@@ -3,6 +3,7 @@ import type { CharacterOptions } from "./character-options"
 import type { CampaignKind } from "./adventures/constants"
 import type { CampaignFormat } from "./format/constants"
 import type { CampaignDefaults } from "./format/schema"
+import type { InviteCharacters, PublicPresentation } from "./presentation/types"
 
 export interface CampaignMember {
     id: string
@@ -47,4 +48,7 @@ export interface InvitePreview {
     ownerName: string
     memberCount: number
     alreadyMember: boolean
+    /** O que o mestre publicou; nulo: ainda nada. */
+    presentation: PublicPresentation | null
+    characters: InviteCharacters
 }

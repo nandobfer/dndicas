@@ -21,6 +21,13 @@ export async function changed(
     if (rooms) invalidateRooms(campaignId, undefined, "administration")
     await recordAudit({ userId, entidade: "Campanha", entidadeId: campaignId, acao, depois })
     if (revoked) await publishToChannels([campaignsUserChannel(revoked)], CAMPAIGN_EVENTS.revoked, { campaignId })
+    await toGroup(campaignId, event, revoked)
+}
+
+/** Quem está pronto mudou por outra ação, já auditada por ela. O evento leva só a campanha. */
+export const notifyReadiness = (campaignId: string) => toGroup(campaignId, "readiness")
+
+async function toGroup(campaignId: string, event: keyof typeof CAMPAIGN_EVENTS, revoked?: string) {
     try {
         const users = await MemberModel.distinct("userId", { campaignId, status: "joined" })
         await publishToChannels(users.filter((id) => id !== revoked).map(campaignsUserChannel), CAMPAIGN_EVENTS[event], { campaignId })

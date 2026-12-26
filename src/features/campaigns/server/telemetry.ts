@@ -11,6 +11,9 @@ import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
     CAMPAIGN_FORMAT_CHANGES,
+    CAMPAIGN_LEFT_CHARACTERS,
+    CAMPAIGN_READINESS_ENDS,
+    CAMPAIGN_READY_BUCKETS,
     CAMPAIGN_PACE_BUCKETS,
     CAMPAIGN_PACE_RECOVERIES,
     CAMPAIGN_RECOVERIES,
@@ -25,7 +28,9 @@ import {
     SYNC_RECHECK,
     syncReason,
     type CampaignFormatChange,
+    type CampaignLeftCharacter,
     type CampaignOperation,
+    type CampaignReadinessEnd,
     type CampaignPaceRecovery,
     type CampaignRecovery,
     type CampaignResult,
@@ -42,6 +47,9 @@ import {
 const operations = telemetry.counter("dndicas_campaign_operations_total", "Operações de Campanhas, por resultado")
 const durations = telemetry.histogram("dndicas_campaign_operation_duration_seconds", { help: "Tempo das operações de Campanhas no servidor" })
 const formats = telemetry.counter("dndicas_campaign_format_saves_total", "Campanhas criadas ou editadas com formato, por formato e mudança")
+const readinessEnds = telemetry.counter("dndicas_campaign_readiness_ended_total", "Jogadores que deixaram de estar prontos, por motivo")
+const leftBeforeReady = telemetry.counter("dndicas_campaign_left_before_ready_total", "Jogadores que saíram por conta própria sem nunca ficar prontos naquela participação, por terem tido ou não personagem")
+const firstReady = telemetry.histogram("dndicas_campaign_ready_seconds", { help: "Da entrada na campanha até a primeira prontidão", limits: CAMPAIGN_READY_BUCKETS })
 const choices = telemetry.counter("dndicas_campaign_story_choices_total", "Escolhas do mestre sobre a história: continuar, concluir ou virar campanha")
 const reviews = telemetry.histogram("dndicas_campaign_story_review_seconds", { help: "Do fim das sugestões do final até a primeira publicação delas", limits: CAMPAIGN_STORY_REVIEW_BUCKETS })
 const commands = telemetry.counter("dndicas_campaign_sync_commands_total", "Comandos da mesa confirmados, por transporte")
@@ -74,6 +82,8 @@ export function seedCampaignSeries() {
     safely(() => {
         for (const [operation, results] of Object.entries(CAMPAIGN_SERVER_OPERATIONS)) for (const result of results) operations({ operation, result }, 0)
         for (const format of CAMPAIGN_FORMATS) for (const change of CAMPAIGN_FORMAT_CHANGES) formats({ format, change }, 0)
+        for (const reason of CAMPAIGN_READINESS_ENDS) readinessEnds({ reason }, 0)
+        for (const character of CAMPAIGN_LEFT_CHARACTERS) leftBeforeReady({ character }, 0)
         for (const choice of STORY_CHOICES) choices({ choice }, 0)
         for (const transport of CAMPAIGN_TRANSPORTS) for (const kind of ["new", "repeated"]) commands({ transport, kind }, 0)
         for (const direction of ["in", "out"]) bytes({ direction }, 0)
@@ -238,6 +248,10 @@ export const measureResend = <T>(req: Pick<Request, "headers">, campaignId: stri
     measureRecovery({ headers: req.headers, campaignId, operation: req.headers.get("X-Operation") ?? "" }, run)
 
 export const countFormat = (format: CampaignFormat, change: CampaignFormatChange) => safely(() => formats({ format, change }))
+export const countReadinessEnded = (reason: CampaignReadinessEnd) => safely(() => readinessEnds({ reason }))
+export const countLeftBeforeReady = (character: CampaignLeftCharacter) => safely(() => leftBeforeReady({ character }))
+/** Uma vez por participação. */
+export const observeFirstReady = (joinedAt: Date) => safely(() => firstReady({}, Math.max(0, (Date.now() - joinedAt.getTime()) / 1000)))
 export const countStoryChoice = (choice: StoryChoice) => safely(() => choices({ choice }))
 /** Tempo entre dois instantes: o servidor pode ter reiniciado no meio, e a espera continua valendo. */
 export const observeStoryReview = (from: number, to = Date.now()) => {
