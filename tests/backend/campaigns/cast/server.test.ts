@@ -595,6 +595,13 @@ describe("a ficha com dois PV (DND-181)", () => {
         expect(await mira()).toMatchObject({ issues: [{ kind: "life", written: 105, computed: 60 }], fix: { tried: true } })
         expect(asked()).toBe(0)
     })
+    it("o PV igual à CA, dito pelo mestre, continua valendo como prova", async () => {
+        await say("Mira tem 19 PV e CA 19.")
+        answers("3d8 + 6", { ...SHEET, hitPointsFormula: "19 (2d8 + 2)", attributes })
+        await run((await load()).members)
+        expect(await mira()).toMatchObject({ issues: [], sheets: [{ hp: { max: 19 } }] })
+        expect(asked()).toBe(1)
+    })
     it("a IA que repete a fórmula não encerra o conflito, na ficha nova nem na pronta", async () => {
         answers("8d8 + 24")
         await run((await load()).members)

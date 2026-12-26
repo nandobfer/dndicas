@@ -167,6 +167,12 @@ describe("acertar sozinho", () => {
             expect([provable(LIFE, stated), validFix(LIFE, "8d8 + 24", stated)], text).toEqual([false, false])
         }
     })
+    it("um campo identificado com o mesmo número do PV não derruba a prova; o número solto, sim", () => {
+        const of = (text: string, master = true) => statedLife([{ text, master }], "Mira")
+        for (const text of ["Mira tem 19 PV e CA 19.", "Mira tem CA 19 e 19 PV.", "Ela tem 19 PV e CA 19 (escudo).", "Mira: 19 PV, iniciativa +2, ND 19.", "PV 19 (19)"]) expect(of(text), text).toEqual([19])
+        expect(of("Mira\nClasse de Armadura 19 (cota de malha)\nPontos de Vida 19 (3d8 + 6)\nFOR 10 (+0)\n\nOgro\nCA 19\nPV 60", false)).toEqual([19])
+        for (const text of ["Mira tem 19 PV e CA 19. Os 19 são do ogro.", "Mira\nCA 19\nPV 19\nFOR 10 (+0)\nOs 19 são do ogro.", "Mira\nCA 19\nPV 19\nFOR 10 (+0)\n\nArca 19 do ogro."]) for (const master of [true, false]) expect(of(text, master), text).toEqual([])
+    })
     it("uma fonte que contesta a outra deixa a decisão com o mestre", () => {
         const of = (guidance: string, ...books: string[]) => statedLife([{ text: guidance, master: true }, ...books.map((text) => ({ text, master: false }))], "Mira")
         const printed = "Mira\nPV 60 (8d8 + 24)\nDeslocamento 60 m\nFOR 60 (+0)"
