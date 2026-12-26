@@ -1,6 +1,6 @@
 import type { PrepBlock } from "../session-prep/types"
 import type { SceneMark } from "./constants"
-import { isAlertKey, tracked } from "./pacing"
+import { isAlertKey, rebased, tracked } from "./pacing"
 import type { PlayCommand, PlayState } from "./types"
 
 /** Regras da partida (DND-131), as mesmas no servidor e na tela: o que está na fila aparece como vai ficar. Módulo puro. */
@@ -39,7 +39,10 @@ export function renew(state: PlayState, command: PlayCommand): PlayCommand | nul
     if (command.type === "current") return goTo(state, command.sceneId)
     if (command.type === "scene") return markScene(state, command.sceneId, command.mark)
     const revision = revisionOf(state, command)
-    return revision === null ? null : { ...command, revision }
+    if (revision === null) return null
+    const settings = state.pace?.settings
+    if (command.type === "pace-set" && command.base && settings) return { ...command, settings: rebased(command.settings, command.base, settings), base: settings, revision }
+    return { ...command, revision }
 }
 
 const marked = (state: PlayState, sceneId: string, mark: PlayState["scenes"][string]["mark"], at: number): PlayState["scenes"] => ({ ...state.scenes, [sceneId]: { mark, at, revision: (state.scenes[sceneId]?.revision ?? 0) + 1 } })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { alertKey, alertText, clockText, commandTime, legacyPace, nextClock, nextTick, openingPace, paceScenes, playedText, projectionText, readPacing, rowText, suggestedPace, timeOf, tracked, type PaceScene } from "@/features/campaigns/play/pacing"
+import { alertKey, alertText, clockText, commandTime, legacyPace, nextClock, nextTick, openingPace, paceScenes, playedText, projectionText, readPacing, rowText, suggestedPace, timeOf, tracked, unpredictable, type PaceScene } from "@/features/campaigns/play/pacing"
 import { preview, refuse, enqueue, EMPTY_QUEUE, type Pending } from "@/features/campaigns/play/queue"
 import { applyPlay, emptyPlay, isFresh, renew } from "@/features/campaigns/play/rules"
 import type { PaceSettings, PlayCommand, PlayState } from "@/features/campaigns/play/types"
@@ -137,6 +137,34 @@ describe("pausa, revisita e reconexão", () => {
         const queue = [item("1", stale), item("2", { type: "pace-set", settings: settings(), revision: 0 }), item("3", { type: "pace-clock", paused: false, revision: 1 }), item("4", { type: "current", sceneId: "a", revision: 0, sceneRevision: null })].reduce(enqueue, EMPTY_QUEUE)
         expect(refuse(queue, "1", "Mudou").pending.map((row) => row.operation)).toEqual(["2", "4"])
     })
+
+    it("reaplicar o ajuste recusado leva só o que o mestre mudou", () => {
+        const base = settings({ reserves: { a: 10, c: 20 } })
+        const mine: PlayCommand = { type: "pace-set", settings: { ...base, end: { type: "clock", at: at(23, 15) }, reserves: { c: 25 } }, base, revision: 0 }
+        const other = settings({ on: false, climax: null, epilogue: 40, reserves: { a: 10, c: 20, z: 50 } })
+        const state = applyPlay(start({ reserves: base.reserves }), { type: "pace-set", settings: other, revision: 0 }, at(20))
+        expect(renew(state, mine)).toEqual({ type: "pace-set", settings: { ...other, end: { type: "clock", at: at(23, 15) }, reserves: { c: 25, z: 50 } }, base: other, revision: 1 })
+        // Ainda sem ajuste nenhum, vale o que foi pedido.
+        const none: PlayState = { ...emptyPlay(), pace: openingPace(at(19)) }
+        expect(renew(none, mine)).toEqual(mine)
+    })
+
+    it("o aviso dispensado sobre um ajuste recusado não esconde o do ajuste de outra janela", () => {
+        const item = (operation: string, command: PlayCommand): Pending => ({ operation, playId: "p", at: at(21), command })
+        const mine = settings({ epilogue: 60 })
+        const set = item("set", { type: "pace-set", settings: mine, base: settings(), revision: 0 })
+        const dismiss = item("dismiss", { type: "pace-dismiss", key: "climax:1" })
+        const queue = [item("before", { type: "pace-dismiss", key: "climax:0" }), set, dismiss, item("scene", { type: "current", sceneId: "a", revision: 0, sceneRevision: null })].reduce(enqueue, EMPTY_QUEUE)
+        expect(preview(start(), queue).pace!.dismissed).toEqual(["climax:1"])
+        const theirs = applyPlay(start(), { type: "pace-set", settings: settings({ epilogue: 90 }), revision: 0 }, at(21))
+        // Antes mesmo da recusa, a tela já mostra o aviso do ajuste que valeu.
+        expect(preview(theirs, queue).pace!.dismissed).toEqual([])
+        const next = refuse(queue, "set", "Mudou")
+        expect([next.pending.map((row) => row.operation), next.refused.map((row) => row.operation)]).toEqual([["before", "scene"], ["set"]])
+        // O ajuste já valeu e só a confirmação não chegou: a dispensa continua sendo dele.
+        const saved = applyPlay(start(), set.command, at(21))
+        expect(preview(saved, queue).pace!.dismissed).toEqual(["climax:1"])
+    })
 })
 
 describe("cálculo", () => {
@@ -152,8 +180,13 @@ describe("cálculo", () => {
         const open = [SCENES[0]!, { ...SCENES[2]!, minutes: null }, { ...SCENES[3]!, minutes: null }]
         const { projected } = read(start({ epilogue: 0 }), at(19), open)
         expect(projectionText(projected!, at(19))).toBe("Pelo menos até 20h00 · 2 cenas sem estimativa")
-        expect(read(start(), at(19), open.slice(1)).projected).toBeNull()
-        expect(read(start(), at(19), []).projected).toBeNull()
+        const blind = read(start(), at(19), open.slice(1))
+        expect([blind.projected, unpredictable(blind)]).toEqual([null, true])
+        const empty = read(start(), at(19), [])
+        expect([empty.projected, unpredictable(empty)]).toEqual([null, false])
+        // Sem cena por jogar não falta estimativa: resta o epílogo.
+        const over = read(run(start(), [at(19), "done", "c"], [at(19), "done", "z"]), at(19), open.slice(1))
+        expect([over.projected?.at, unpredictable(over)]).toEqual([at(19, 15), false])
     })
 
     it("a cena que passou do previsto não devolve tempo", () => {

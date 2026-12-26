@@ -208,6 +208,15 @@ describe("faixa", () => {
         expect(await screen.findByRole("button", { name: /Acompanhar o ritmo/ })).toBeTruthy()
     })
 
+    it("sem estimativa nas cenas, diz por que não prevê o término", async () => {
+        play = { ...play, script: { ...script, blocks: [] } }
+        await open()
+        expect((await strip()).textContent).toContain("Restam 4 h · Sem previsão de término: faltam as estimativas das cenas")
+        await elsewhere(...script.scenes.map(({ title }) => mark(title, "done")))
+        await waitFor(async () => expect((await strip()).textContent).toContain("Termina por volta de"))
+        expect((await strip()).textContent).not.toContain("Sem previsão")
+    })
+
     it("a partida que não guardou os tempos não mostra nada do ritmo", async () => {
         opened(null)
         play = { ...play, state: emptyPlay() }
@@ -280,7 +289,23 @@ describe("ajustes", () => {
         expect(refused.textContent).toContain("Ajustar o ritmo da partida")
         await waitFor(() => expect((screen.getByLabelText("Epílogo") as HTMLInputElement).value).toBe("40"))
         fireEvent.click(within(refused).getByRole("button", { name: "Aplicar mesmo assim" }))
-        await waitFor(() => expect(play.state.pace).toMatchObject({ settingsRevision: 2, settings: { end: { at: at(23, 15) } } }))
+        await waitFor(() => expect(play.state.pace).toMatchObject({ settingsRevision: 2, settings: agreed({ end: { type: "clock", at: at(23, 15) }, epilogue: 40 }) }))
+    })
+
+    it("as setas percorrem os horários sem gravar nem fechar a lista", async () => {
+        await open()
+        const panel = await details()
+        fireEvent.click(panel.getByRole("button", { name: "Hora de término" }))
+        act(() => screen.getByRole("option", { name: "23:00" }).focus())
+        for (const key of ["ArrowUp", "Home", "End", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) fireEvent.keyDown(document.activeElement!, { key })
+        expect(document.activeElement).toBe(screen.getByRole("option", { name: "22:45" }))
+        expect(screen.getByRole("option", { name: "23:00" }).getAttribute("aria-selected")).toBe("true")
+        expect(http.request).not.toHaveBeenCalled()
+        // Num botão, Enter e Espaço são o clique do navegador.
+        fireEvent.click(document.activeElement!)
+        expect(await panel.findByText(/Acaba às 22h45/)).toBeTruthy()
+        await waitFor(() => expect(sent("/pace/settings")).toHaveLength(1))
+        expect(screen.queryByRole("listbox")).toBeNull()
     })
 })
 
@@ -302,6 +327,29 @@ describe("aviso do clímax", () => {
         // Mudar o combinado rearma o aviso.
         await elsewhere({ type: "pace-set", settings: agreed({ epilogue: 20 }), revision: 0 })
         await waitFor(async () => expect(within(await strip()).getByRole("status").textContent).toContain("Hora de começar"))
+    })
+
+    it("dispensado sem conexão sobre um ajuste que perdeu para outra janela, o aviso dela continua aparecendo", async () => {
+        vi.setSystemTime(at(21, 30))
+        await open()
+        const panel = await details()
+        const online = http.request.getMockImplementation()!
+        http.request.mockRejectedValue(offline())
+        const reserve = panel.getByLabelText("Minutos reservados para Ritual")
+        fireEvent.change(reserve, { target: { value: "90" } })
+        fireEvent.blur(reserve)
+        const region = within(await strip())
+        fireEvent.click(await region.findByRole("button", { name: "Dispensar" }))
+        expect(region.getByRole("status").textContent).toBe("")
+        // Outra janela salva outra reserva: no servidor, ela é a revisão 1.
+        serve({ type: "pace-set", settings: agreed({ reserves: { [P("Ritual")]: 120 } }), revision: 0 })
+        http.request.mockImplementation(online)
+        fireEvent(window, new Event("online"))
+        const refused = await screen.findByRole("list", { name: "Não foi salvo" })
+        expect(within(refused).getAllByRole("alert")).toHaveLength(1)
+        await waitFor(() => expect(region.getByRole("status").textContent).toContain("2 h 15 min reservados"))
+        expect(sent("/pace/dismiss")).toHaveLength(0)
+        expect(play.state.pace!.dismissed).toEqual([])
     })
 
     it("com o escudo fechado, o botão avisa, sem mostrar nada na mesa", async () => {

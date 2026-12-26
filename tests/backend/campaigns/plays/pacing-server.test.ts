@@ -110,6 +110,18 @@ describe("linha do tempo", () => {
         expect(["saved", "refused"].map((outcome) => published("dndicas_campaign_pacing_recoveries_total", { outcome }))).toEqual([saved! + 2, refused! + 1])
     })
 
+    it("a recusa cuja resposta se perdeu conta uma vez, por mais que o mesmo pedido volte", async () => {
+        const { play } = await start()
+        await send(`${play.id}/pace/settings`, settings())
+        const refused = () => published("dndicas_campaign_pacing_recoveries_total", { outcome: "refused" })!
+        const before = refused()
+        const operation = op()
+        for (const age of [10_000, 15_000]) await send(`${play.id}/pace/settings`, settings({ epilogue: 30 }), { operation, age, status: 409 })
+        expect(refused()).toBe(before + 1)
+        await send(`${play.id}/pace/settings`, settings({ epilogue: 30 }), { age: 10_000, status: 409 })
+        expect(refused()).toBe(before + 2)
+    })
+
     it.each(["-5000", "agora", "Infinity"])("uma idade sem sentido (%s) vale como agora", async (age) => {
         const { play } = await start()
         after(5)

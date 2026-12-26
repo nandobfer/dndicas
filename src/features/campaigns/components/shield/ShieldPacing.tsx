@@ -4,7 +4,7 @@ import { useId, useRef, useState } from "react"
 import { AlarmClock, ChevronDown, Hourglass, Pause, Play } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
-import { alertText, leftText, playedText, projectionText } from "../../play/pacing"
+import { alertText, leftText, playedText, projectionText, unpredictable } from "../../play/pacing"
 import type { PaceSettings } from "../../play/types"
 import { PacingPanel } from "./PacingPanel"
 import { useShield } from "./shield-context"
@@ -19,7 +19,7 @@ export function ShieldPacing() {
     if (!play || !pace || !pacing) return null
     const { settings } = pace
     const { closed, paused, time, remaining, projected, now, alert } = pacing
-    const set = (next: PaceSettings) => send({ type: "pace-set", settings: next, revision: pace.settingsRevision })
+    const set = (next: PaceSettings, base: PaceSettings) => send({ type: "pace-set", settings: next, base, revision: pace.settingsRevision })
 
     if (!settings?.on) {
         const base = settings ?? play.suggestedPace
@@ -34,7 +34,7 @@ export function ShieldPacing() {
                     variant="ghost"
                     className="pointer-coarse:min-h-11"
                     onClick={() => {
-                        set({ ...base, on: true })
+                        set({ ...base, on: true }, { ...base, on: false })
                         setOpen(true)
                     }}
                 >
@@ -47,7 +47,7 @@ export function ShieldPacing() {
     const parts = [
         `Jogado ${playedText(time.total)}`,
         ...(remaining === null ? [] : [remaining >= 0 ? `${closed ? "Sobraram" : "Restam"} ${leftText(remaining)}` : `${closed ? "Passou" : "Já passou"} ${playedText(-remaining)} do combinado`]),
-        ...(projected ? [projectionText(projected, now)] : []),
+        ...(projected ? [projectionText(projected, now)] : unpredictable(pacing) ? ["Sem previsão de término: faltam as estimativas das cenas"] : []),
     ]
     return (
         <section aria-label="Ritmo da partida" className="space-y-2">
@@ -86,7 +86,7 @@ export function ShieldPacing() {
                     </p>
                 )}
             </div>
-            {open && <PacingPanel id={id} settings={settings} pacing={pacing} suggested={play.suggestedPace?.climax ?? null} set={running ? set : null} />}
+            {open && <PacingPanel id={id} settings={settings} pacing={pacing} suggested={play.suggestedPace?.climax ?? null} set={running ? (next) => set(next, settings) : null} />}
         </section>
     )
 }

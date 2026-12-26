@@ -61,6 +61,21 @@ export const suggestedPace = ({ format, minutes, last, scenes }: { format: Campa
     epilogue: 0,
 })
 
+/** O que o mestre mudou de `base` para `next`, sobre o ajuste de agora: o que outra janela mudou no resto fica. */
+export function rebased(next: PaceSettings, base: PaceSettings, now: PaceSettings): PaceSettings {
+    const pick = <K extends keyof PaceSettings>(key: K) => (sameValue(next[key], base[key]) ? now[key] : next[key])
+    const reserves = { ...now.reserves }
+    for (const id of new Set([...Object.keys(base.reserves), ...Object.keys(next.reserves)])) {
+        const minutes = next.reserves[id]
+        if (minutes === base.reserves[id]) continue
+        if (minutes === undefined) delete reserves[id]
+        else reserves[id] = minutes
+    }
+    return { on: pick("on"), end: pick("end"), climax: pick("climax"), reserves, epilogue: pick("epilogue") }
+}
+/** Os campos são sempre montados na mesma ordem. */
+export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
 export interface SceneTime {
     played: number
     /** Vezes em que a cena entrou em jogo. */
@@ -205,6 +220,8 @@ export function nextClock(time: string, now: number): number {
 const unestimated = (count: number) => `${count} ${count === 1 ? "cena" : "cenas"} sem estimativa`
 /** "Termina por volta de 22h05" ou, faltando estimativa, "Pelo menos até 22h05 · 2 cenas sem estimativa". */
 export const projectionText = ({ at, missing }: Projection, now: number) => (missing ? `Pelo menos até ${clockText(at, now)} · ${unestimated(missing)}` : `Termina por volta de ${clockText(at, now)}`)
+/** Ainda há cena obrigatória por jogar, e nenhuma delas tem estimativa: não dá para prever o término. */
+export const unpredictable = ({ closed, projected, rows }: PaceReading) => !closed && !projected && rows.some((row) => row.required && !row.resolved)
 /** "35 de 45 min · 2ª vez"; `null`: a cena não tem estimativa nem foi jogada. */
 export function rowText({ played, visits, minutes, reserve }: PaceRow): string | null {
     const planned = reserve ?? minutes

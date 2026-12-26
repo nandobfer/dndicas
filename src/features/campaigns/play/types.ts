@@ -58,6 +58,7 @@ export type PlayCommand =
     | { type: "note-edit"; id: string; kind: NoteKind; text: string; revision: number }
     | { type: "note-remove"; id: string; revision: number }
     | { type: "pace-clock"; paused: boolean; revision: number }
-    | { type: "pace-set"; settings: PaceSettings; revision: number }
+    /** `base`: o ajuste que a tela mostrava, para reaplicar só o que o mestre mudou nele. Não vai para o servidor. */
+    | { type: "pace-set"; settings: PaceSettings; base?: PaceSettings; revision: number }
     /** Sem revisão: a chave já diz de qual ajuste é o aviso. */
     | { type: "pace-dismiss"; key: string }

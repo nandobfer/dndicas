@@ -58,11 +58,14 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
 - **Hora de término** não muda com a pausa: sobra menos tempo. Em **tempo de jogo**, a pausa segura o que resta e empurra o término. Pausar o
   ritmo não pausa gravação, combate nem vídeo do mapa.
 - **Término previsto**: agora, mais o que falta das cenas obrigatórias, mais o epílogo. Cena concluída, adiada ou pulada não conta, e a que for
-  retomada volta a contar. A reserva **substitui** a estimativa da cena. Falta estimativa em alguma? "Pelo menos até 22h05".
+  retomada volta a contar. A reserva **substitui** a estimativa da cena. Falta estimativa em alguma? "Pelo menos até 22h05". Em
+  todas? A faixa diz que não há previsão, e por quê.
 - **Clímax**: na última sessão de uma one-shot, o app sugere a última cena obrigatória, e a sugestão já vale para o aviso. O aviso aparece quando o
   tempo que resta é só o do clímax, das outras cenas com reserva e do epílogo, e some se uma delas entrar em jogo. Outro avisa que o tempo acabou.
 - Dispensar vale enquanto o ajuste for o mesmo (`tipo:settingsRevision`): reconectar não repete o aviso, e mudar o ajuste o rearma. Com o Escudo
   fechado, só o botão avisa: um texto na mesa apareceria para quem vê a tela do mestre.
+- A dispensa feita sobre um ajuste que foi recusado sai da fila com ele: a mesma revisão pode ser a do ajuste de outra janela.
+- **Aplicar mesmo assim** num ajuste recusado leva só os campos que o mestre mudou (`base` do comando, `rebased`): o que a outra janela mudou fica.
 - Voltar a uma cena depois de outra conta como nova vez; pausar e retomar na mesma cena, não.
 - Partida aberta antes desta entrega (`legacy`): o total vem do começo dela, e o tempo por cena, da primeira mudança. A encerrada não mostra ritmo.
 - O relógio da tela é local (`usePlayPacing`), corrigido pelo `now` das respostas, e não faz pedidos.

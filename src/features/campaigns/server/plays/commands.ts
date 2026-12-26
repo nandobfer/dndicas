@@ -32,7 +32,7 @@ import { requirePlayable } from "../adventures/playable"
 import { Scenes } from "../../models/scenes"
 import { objectId } from "../../scenes/schema"
 import { activationMeter } from "../attempt-meter"
-import { campaignFailure, countPaceEnd, countPaceRecovery, measureCampaign } from "../telemetry"
+import { campaignFailure, countPaceEnd, countPaceRecovery, firstOutcome, measureCampaign } from "../telemetry"
 import { holdPlan } from "../cast/distribution/hold"
 import { activationCounted, runSceneCommand } from "../scenes"
 
@@ -204,8 +204,8 @@ export async function applyToPlay(master: Master, id: string, operation: string,
     try {
         if ((await change(master, id, operation, auditOf(command), editOf(id, command, age))) && waited) countPaceRecovery("saved")
     } catch (error) {
-        // A falha técnica volta para a fila: ainda não é um desfecho.
-        if (waited && campaignFailure(error) !== "error") countPaceRecovery("refused")
+        // A falha técnica volta para a fila: ainda não é um desfecho. A recusa não fica na partida, e a resposta dela pode se perder: o reenvio não conta de novo.
+        if (waited && campaignFailure(error) !== "error" && (await firstOutcome("pace", master.campaignId, operation))) countPaceRecovery("refused")
         throw error
     }
 }

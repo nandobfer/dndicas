@@ -1,3 +1,4 @@
+import { sameValue } from "./pacing"
 import { applyPlay, isFresh } from "./rules"
 import type { PlayCommand, PlayState } from "./types"
 
@@ -34,24 +35,39 @@ function targetsOf({ playId, command }: Pending): string[] {
 export const enqueue = (queue: PlayQueue, item: Pending): PlayQueue => ({ ...queue, pending: [...queue.pending, item] })
 /** Confirmado, ou descartado pelo mestre. */
 export const settle = (queue: PlayQueue, operation: string): PlayQueue => ({ pending: queue.pending.filter((row) => row.operation !== operation), refused: queue.refused.filter((row) => row.operation !== operation) })
-/** Os comandos seguintes sobre os mesmos itens partiam deste: esperam junto, para nenhum valer por coincidência de revisão. */
+/**
+ * Os comandos seguintes sobre os mesmos itens partiam deste: esperam junto, para nenhum valer por coincidência de revisão. O aviso
+ * dispensado era do ajuste recusado e deixa de existir com ele: sai da fila, porque a mesma revisão pode ser agora a do ajuste de outra janela.
+ */
 export function refuse(queue: PlayQueue, operation: string, reason: string): PlayQueue {
     const at = queue.pending.findIndex((row) => row.operation === operation)
     if (at < 0) return queue
     const touched = new Set(targetsOf(queue.pending[at]!))
     const out = new Set<Pending>()
     for (const row of queue.pending.slice(at)) {
+        if (row.command.type === "pace-dismiss" && touched.has(`${row.playId}:pace-set`)) {
+            out.add(row)
+            continue
+        }
         const targets = targetsOf(row)
         if (!targets.some((target) => touched.has(target))) continue
         out.add(row)
         for (const target of targets) touched.add(target)
     }
-    return { pending: queue.pending.filter((row) => !out.has(row)), refused: [...queue.refused, ...[...out].map((row) => ({ ...row, reason }))] }
+    return { pending: queue.pending.filter((row) => !out.has(row)), refused: [...queue.refused, ...[...out].filter((row) => row.operation === operation || row.command.type !== "pace-dismiss").map((row) => ({ ...row, reason }))] }
 }
 /** Só o que é desta partida: a correção de uma anterior pode estar na mesma fila. */
 export const queueOf = ({ pending, refused }: PlayQueue, playId: string): PlayQueue => ({ pending: pending.filter((row) => row.playId === playId), refused: refused.filter((row) => row.playId === playId) })
 /** O estado salvo com o que ainda está na fila por cima. O que o servidor já aplicou, mas ainda não confirmou aqui, não conta duas vezes. `offset`: quanto o relógio do servidor está à frente do daqui. */
-export const preview = (state: PlayState, queue: PlayQueue, offset = 0): PlayState => queue.pending.reduce((now, { command, at }) => (isFresh(now, command) ? applyPlay(now, command, at + offset) : now), state)
+export function preview(state: PlayState, queue: PlayQueue, offset = 0): PlayState {
+    // O ajuste da fila perdeu para o de outra janela: o aviso dispensado depois dele não é o que está na tela agora.
+    let lost = false
+    return queue.pending.reduce((now, { command, at }) => {
+        const fresh = isFresh(now, command)
+        if (command.type === "pace-set") lost = !fresh && !sameValue(command.settings, now.pace?.settings)
+        return fresh && !(lost && command.type === "pace-dismiss") ? applyPlay(now, command, at + offset) : now
+    }, state)
+}
 
 /** A fila guardada no navegador. O que não se entende é ignorado. */
 export function readQueue(raw: string | null): PlayQueue {
