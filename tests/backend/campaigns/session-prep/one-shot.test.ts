@@ -9,11 +9,13 @@ import type { PlanCommand } from "@/features/campaigns/plan/schema"
 import { sessionPrepRoute } from "@/features/campaigns/server/session-prep/route"
 import { holdPrepWorker } from "@/features/campaigns/server/session-prep/wake"
 import { sweepPreps } from "@/features/campaigns/server/session-prep/worker"
+import { budgetFor } from "@/features/campaigns/server/structure/capacity"
 import type { SessionPrepDto } from "@/features/campaigns/session-prep/dto"
+import { joinOutline, type OutlinedScene } from "@/features/campaigns/session-prep/scenes"
 import { add, P, plan } from "../plan/build"
 import { caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { U } from "../world/mocks"
-import { ai, block, calls, part, promptsOf, resetPreps, story } from "./mocks"
+import { agent, ai, block, calls, part, promptsOf, resetPreps, story } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -121,6 +123,74 @@ describe("o roteiro da one-shot", () => {
         expect(promptsOf("condense").join("\n")).toContain("Começo de Situação 12")
     })
 
+    it("quando só os nomes do previsto já passam do pedido, ele vai em partes e as cenas se juntam", async () => {
+        const long = (name: string) => `${name} ${"do reino das brumas ".repeat(8)}`.slice(0, 149) + "."
+        const situations = Array.from({ length: 60 }, (_, i) => long(`Situação ${i + 1}`))
+        const milestones = Array.from({ length: 120 }, (_, i) => long(`Marco ${i + 1}`))
+        const brief = situations.map((title) => ({ id: P(title), section: "situation" as const, title, text: "", status: "suggested" as const, refs: [], sources: [], entryId: null, ways: [], requires: [] }))
+        const covers = situations.map((title, i) => ({ id: P(title), minutes: 5 + (i % 3), required: i % 2 === 0 }))
+        await seed(["Noite 1"], { type: "update", id: P("A cripta"), changes: { brief } }, { type: "update", id: ONE, changes: { session: { minutes: 360, size: "long", covers } } }, ...milestones.map((title) => add(title, "milestone", "Noite 1")))
+        await format({ sessions: 1, minutes: 240 })
+        const base = story.outline!
+        const rowsOf = (prompt: string) => (block(prompt, "previsto") ?? "").split("\n").filter((row) => /^T\d+ \|/.test(row))
+        ai.answers = {
+            ...ai.answers,
+            ways: () => ({ clues: [] }),
+            outline: (prompt, instructions) => {
+                const all = base(prompt, instructions) as { scenes: object[]; clues: object[] }
+                const [first] = all.scenes
+                const ready = (block(prompt, "cenas_prontas") ?? "").split("\n").filter(Boolean)
+                const own = { ...first, covers: rowsOf(prompt).map((row) => row.split(" | ")[0]) }
+                if (!ready.length) return { ...all, scenes: [{ ...own, title: "A travessia", minutes: 40 }, { ...first, title: "O clímax", minutes: 30 }] }
+                // Cada parte seguinte soma à travessia e põe uma cena nova logo depois dela.
+                const code = ready.find((row) => row.includes("A travessia"))!.split(" | ")[0]
+                return { ...all, scenes: [{ ...own, is: code, title: "A travessia", minutes: 10 }, { ...first, title: `Desvio ${ready.length - 1}`, required: false, minutes: 5, after: code }] }
+            },
+        }
+        await read(api("start", "POST", { sessions: [{ id: ONE, revision: 0, scopes: null }], minutes: 240, pace: "normal", freedom: "balanced", guidance: "", houseRules: "" }), 202)
+        // Um modelo de 16.384 tokens com 8.192 reservados para a resposta.
+        const { structurer } = agent.settings
+        const budget = budgetFor({ provider: structurer.provider, model: structurer.model, output: null, window: 16_384 })
+        expect(budget.total).toBeLessThan(26_000)
+        expect([...situations, ...milestones].join("").length).toBeGreaterThan(budget.total)
+        await sessionPreps().updateMany({}, { $set: { budget } })
+        ai.generate.mockClear()
+        ai.before = (stage) => {
+            if (stage === "frame") throw new Error("fora do ar")
+        }
+        await work()
+        expect((await load()).run!.state).toBe("failed")
+        const sentCalls = ai.generate.mock.calls.map(([call]) => call)
+        // Continuar repete os mesmos pedidos: nenhuma parte é paga de novo.
+        ai.before = null
+        ai.generate.mockClear()
+        await read(api(`${ONE}/retry`, "POST", {}, { rev: (await load()).run!.revision }))
+        await work()
+        const dto = await load()
+        expect(dto.run!.state).toBe("ready")
+        expect(calls()).toEqual(["frame"])
+
+        const outlines = sentCalls.filter((call) => call.instructions.includes(OUTLINE))
+        expect(outlines.length).toBeGreaterThan(1)
+        for (const call of sentCalls) expect(call.instructions.length + call.prompt.length).toBeLessThanOrEqual(budget.total)
+        // Cada item vai uma vez só, com o nome inteiro, o tempo e a prioridade.
+        const sent = outlines.flatMap(({ prompt }) => rowsOf(prompt))
+        expect(sent.map((row) => row.split(" | ")[2])).toEqual([...situations, ...milestones])
+        covers.forEach(({ minutes, required }, i) => expect(sent[i]).toMatch(new RegExp(`\\| ${minutes} min \\| ${required ? "essencial" : "se der tempo"}$`)))
+        expect(block(outlines[1]!.prompt, "parte")).toMatch(/^Itens \d+ a \d+ dos 180 previstos\.\nAs cenas obrigatórias já prontas somam 70 min\.$/)
+        expect(outlines[1]!.instructions).toContain("vale para a sessão inteira")
+
+        // A travessia é uma cena só, com os minutos de todas as partes; os desvios entram antes do clímax.
+        const more = outlines.length - 1
+        const titles = dto.scenes.map((scene) => scene.title)
+        expect(titles).toHaveLength(2 + more)
+        expect([titles[0], titles.at(-1)]).toEqual(["A travessia", "O clímax"])
+        const pace = dto.blocks.find((row) => row.sceneId === dto.scenes[0]!.id && row.content.kind === "pace")!.content
+        expect(pace).toMatchObject({ required: true, minutes: 40 + 10 * more })
+        // A pista que todas as partes trouxeram também é uma só.
+        expect(dto.blocks.filter((row) => row.content.kind === "clue" && row.content.title === "Carta queimada")).toHaveLength(1)
+    })
+
     it("obrigatórias que comem a folga avisam", async () => {
         await seed(["Noite 1"])
         await format({ sessions: 1, minutes: 105 })
@@ -152,5 +222,35 @@ describe("o roteiro da one-shot", () => {
         expect(ai.generate.mock.calls.filter(([call]) => /<mesa>|ONE-SHOT/.test(call.instructions + call.prompt))).toEqual([])
         expect(dto.place).toBeNull()
         expect(dto.timing).not.toHaveProperty("slack")
+    })
+})
+
+describe("as cenas que chegam em partes", () => {
+    const scene = (id: string, over: Partial<OutlinedScene & { after: string | null }> = {}) => ({ id, claimed: null, title: `Cena ${id}`, required: true, minutes: 30, summary: [id], involved: [], covers: [], after: null, ...over })
+    const ids = (rows: readonly OutlinedScene[]) => rows.map((row) => row.id)
+    const ready = joinOutline<OutlinedScene>([], [scene("a"), scene("b")])
+
+    it("a nova entra depois da que ela diz, antes de todas ou no fim", () => {
+        expect(ids(joinOutline(ready, [scene("c")]))).toEqual(["a", "b", "c"])
+        expect(ids(joinOutline(ready, [scene("c", { after: "a" }), scene("d")]))).toEqual(["a", "c", "d", "b"])
+        expect(ids(joinOutline(ready, [scene("c", { after: "first" }), scene("d")]))).toEqual(["c", "d", "a", "b"])
+        expect(ids(joinOutline(ready, [scene("c", { after: "sumiu" })]))).toEqual(["a", "b", "c"])
+        // Duas no mesmo lugar ficam na ordem da resposta.
+        expect(ids(joinOutline(ready, [scene("c", { after: "a" }), scene("d", { after: "a" })]))).toEqual(["a", "c", "d", "b"])
+        expect(ids(joinOutline(ready, [scene("c", { after: "first" }), scene("d", { after: "first" })]))).toEqual(["c", "d", "a", "b"])
+    })
+
+    it("a que volta pelo código ou pelo nome soma o que a parte traz; o essencial vence o opcional", () => {
+        const before = joinOutline<OutlinedScene>([], [scene("a", { required: false, covers: ["T1"] }), scene("b")])
+        const [a, b, ...others] = joinOutline(before, [scene("x", { claimed: "a", title: "Outro nome", minutes: 15, covers: ["T2"] }), scene("y", { title: "cena B", minutes: 5 })])
+        expect(others).toEqual([])
+        expect(a).toMatchObject({ title: "Cena a", required: true, minutes: 45, summary: ["a", "x"], covers: ["T1", "T2"] })
+        expect(b).toMatchObject({ minutes: 35, summary: ["b", "y"] })
+        // Sem tempo a somar, o da cena pronta não muda; uma cena nova nunca fica sem ele.
+        expect(joinOutline(before, [scene("x", { claimed: "a", minutes: 0 }), scene("c", { minutes: 0 })]).map((row) => row.minutes)).toEqual([30, 5, 30])
+    })
+
+    it("dentro da mesma resposta, duas cenas de mesmo nome continuam duas", () => {
+        expect(joinOutline<OutlinedScene>([], [scene("a", { title: "A ponte" }), scene("b", { title: "A ponte" })])).toHaveLength(2)
     })
 })

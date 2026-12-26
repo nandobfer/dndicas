@@ -34,6 +34,48 @@ export function settleScenes<T extends { claimed: string | null; title: string }
     return out
 }
 
+/** Uma cena da lista da rodada, enquanto o previsto chega em partes (DND-169). */
+export interface OutlinedScene {
+    id: string
+    /** A cena da sessão que ela atualiza. */
+    claimed: string | null
+    title: string
+    required: boolean
+    minutes: number
+    summary: readonly unknown[]
+    involved: readonly string[]
+    covers: readonly string[]
+}
+const union = <T,>(a: readonly T[], b: readonly T[]) => [...new Set([...a, ...b])]
+/** Menos do que isto não é uma cena. */
+const LEAST = 5
+/**
+ * As cenas de mais uma parte do previsto entre as que as partes anteriores já trouxeram. A que volta pelo código ou pelo nome recebe
+ * o que esta parte acrescenta, com os minutos somados; a nova entra depois da que ela diz ou, sem dizer, segue a ordem da resposta.
+ */
+export function joinOutline<T extends OutlinedScene>(scenes: readonly T[], rows: readonly (T & { /** `first`: antes de todas. */ after: string | null })[]): T[] {
+    const out = [...scenes]
+    const ready = new Set(["first", ...scenes.map((scene) => scene.id)])
+    const at = (id: string) => out.findIndex((scene) => scene.id === id)
+    /** Depois de que cena pronta a resposta está, e a última que já entrou ali. */
+    let anchor: string | null = null
+    const last = new Map<string, string>()
+    for (const row of rows) {
+        const old = scenes.find((scene) => scene.id === row.claimed) ?? (row.claimed ? undefined : scenes.find((scene) => nameKey(scene.title) === nameKey(row.title)))
+        if (old) {
+            const now = out[at(old.id)]!
+            out[at(old.id)] = { ...now, required: now.required || row.required, minutes: Math.min(PLAN_LIMITS.minutes, now.minutes + row.minutes), summary: [...now.summary, ...row.summary], involved: union(now.involved, row.involved), covers: union(now.covers, row.covers) }
+            anchor = old.id
+            continue
+        }
+        if (row.after && ready.has(row.after)) anchor = row.after
+        // `first` não é cena: sem nenhuma ali ainda, a posição é a do começo.
+        out.splice(anchor ? at(last.get(anchor) ?? anchor) + 1 : out.length, 0, { ...row, minutes: Math.max(LEAST, row.minutes) })
+        if (anchor) last.set(anchor, row.id)
+    }
+    return out
+}
+
 const asWritten = (node: PlanNode, last: WroteScene | undefined) => last?.title === node.title && last.summary === node.summary
 /** O mestre a criou, mudou, ligou a algo da mesa ou mexeu no roteiro dela: a IA não a tira da sessão. */
 export const isMine = (node: PlanNode, last: WroteScene | undefined, blocks: readonly PrepBlock[]) =>
