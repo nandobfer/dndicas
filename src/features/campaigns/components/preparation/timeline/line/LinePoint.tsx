@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 import { LABEL_HEIGHT, type LineLabel, type LineMark } from "../../../../plan/line-view"
 import type { PlanStage } from "../../../../plan/view"
 import { compareText, PointMarks } from "../compare/CompareMarks"
+import { RoutePoint, routeText, useRouteMarks } from "../RouteMarks"
 import { useTimeline, useTimelineActions } from "../timeline-context"
 import { NowBadge, PLAN_ICONS, useGrow } from "../timeline-ui"
 
@@ -37,6 +38,7 @@ export interface LinePointProps {
 export const LinePoint = memo(function LinePoint({ mark, label, x, y, description, tab, expanded, selected, current, rank, origin, onEnter, onLeave, onFocus, onBlur, onPin }: LinePointProps) {
     const { tree, stages, filter, issues, compare } = useTimeline()
     const { menu } = useTimelineActions()
+    const marks = useRouteMarks()
     const root = useRef<HTMLButtonElement>(null)
     const grown = useGrow(root, mark.id, { x: origin === null ? 0 : origin - x, y: 0 })
     const node = tree.byId.get(mark.id)
@@ -61,7 +63,7 @@ export const LinePoint = memo(function LinePoint({ mark, label, x, y, descriptio
             data-dimmed={kept ? undefined : true}
             data-ghost={ghost}
             data-hidden={compare?.hidden.has(mark.id) || undefined}
-            aria-label={`${description}${compareText(compare, mark.items)}`}
+            aria-label={`${description}${compareText(compare, mark.items)}${routeText(marks, mark.items)}`}
             aria-expanded={expanded}
             aria-current={current ? "step" : undefined}
             className={cn("group absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full outline-none transition-opacity motion-reduce:transition-none pointer-coarse:size-11", !matches && (kept ? "opacity-70" : "opacity-20"), (expanded || selected) && "z-[1]", compare?.hidden.has(mark.id) && "pointer-events-none !opacity-0")}
@@ -94,6 +96,7 @@ export const LinePoint = memo(function LinePoint({ mark, label, x, y, descriptio
             </span>
             {(issues.get(mark.id)?.length ?? 0) > 0 && <span aria-hidden className="absolute right-0 top-0 size-2 rounded-full bg-amber-300 pointer-coarse:right-2 pointer-coarse:top-2" />}
             <PointMarks items={mark.items} />
+            <RoutePoint items={mark.items} />
             {label && (
                 <span aria-hidden className="absolute flex items-center justify-center gap-1 whitespace-nowrap" style={{ left: `calc(50% + ${label.x - x}px)`, top: `calc(50% + ${label.y - y}px)`, width: label.width, height: LABEL_HEIGHT }}>
                     {current && <NowBadge className="text-[10px]" />}

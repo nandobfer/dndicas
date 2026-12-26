@@ -67,15 +67,16 @@ export async function readRoutes(master: Master, sessionId: string): Promise<Ses
         routes: ROUTE_KEYS.map((key): RouteDto => {
             const route = draftRoute(doc, key)
             const issues = checkRoute(input, route)
+            const view = routeScenes(script, route)
             return {
                 key,
                 started: key === "planned" || planStarted(doc.routes[key]),
                 target: isEditableRoute(key) ? (doc.routes[key].target ?? routeTarget(key, minutes)) : minutes,
                 timing: routeTiming(script, route, { minutes }, oneShot),
-                scenes: routeScenes(script, route),
+                scenes: view,
                 issues,
-                alternatives: Object.fromEntries(issues.flatMap(({ clueId }) => {
-                    const found = clueId && clueAlternatives(script, route, clueId)
+                alternatives: Object.fromEntries([...new Set([...issues.flatMap((issue) => issue.clueId ?? []), ...view.flatMap((scene) => scene.lost.map((clue) => clue.id))])].flatMap((clueId) => {
+                    const found = clueAlternatives(script, route, clueId)
                     return found ? [[clueId, found]] : []
                 })),
                 run: isEditableRoute(key) ? runDto(runs.find((row) => row.route === key)) : null,

@@ -2,6 +2,7 @@ import { JOURNAL_VISIBILITY_MODES, statusesOf, type JournalEntryStatus, type Jou
 import { formatPlace, isMaterialId, parsePlace } from "../materials/references"
 import { NETWORK_START, parseNetwork, writeNetwork, type NetworkSpot } from "../network/links"
 import { campaignRoutes } from "../routes"
+import type { RouteKey } from "../session-routes/constants"
 import { isWorldKind, PREPARATION_AREAS, PREPARATION_DEFAULT_AREA, type PreparationArea, type WorldKind } from "./constants"
 
 /** Onde o mestre está na preparação: vira a URL da página e a posição guardada para retomar. */
@@ -44,6 +45,8 @@ export interface PreparationLocation {
     castScenes: boolean
     /** A conferência dessa sessão está aberta no lugar do roteiro (DND-138). */
     ready: boolean
+    /** Os caminhos de duração dessa sessão, abertos no lugar do roteiro, e qual deles está à vista (DND-175). */
+    routes: RouteKey | null
     /** Encontro do roteiro dessa sessão aberto para preparar (DND-137). */
     encounter: string | null
     /** Arcos e tempo: a visão aberta e o arco em detalhe (DND-141). */
@@ -72,6 +75,9 @@ export type MarkKind = (typeof MARK_KINDS)[number]
 export const markOf = (kind: MarkKind, id: string) => `${kind}:${id}`
 const isMark = (value: string | null) => new RegExp(`^(?:${MARK_KINDS.join("|")}):[0-9a-z-]{1,40}$`).test(value ?? "")
 
+const ROUTE_NAMES: Record<RouteKey, string> = { essential: "essencial", planned: "planejado", extended: "estendido" }
+const routeNamed = (name: string | null) => (Object.keys(ROUTE_NAMES) as RouteKey[]).find((key) => ROUTE_NAMES[key] === name) ?? null
+
 export const STRUCTURE_SECTIONS = ["historia", "linha", "elenco", "decisoes"] as const
 export type StructureSection = (typeof STRUCTURE_SECTIONS)[number]
 
@@ -87,9 +93,9 @@ export type ChapterTab = (typeof CHAPTER_TABS)[number]
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, adjust: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, castScenes: false, ready: false, encounter: null, arcs: null, arc: null, simulate: null, mark: null, atlas: null, spot: null, network: NETWORK_START, fromNetwork: false, fromProposal: false, fromHistory: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, compare: false, divergence: null, adjust: null, material: null, version: null, place: null, term: "", section: null, proposal: null, history: null, prep: null, tab: null, script: null, cast: false, castScenes: false, ready: false, routes: null, encounter: null, arcs: null, arc: null, simulate: null, mark: null, atlas: null, spot: null, network: NETWORK_START, fromNetwork: false, fromProposal: false, fromHistory: false }
 
-/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&ajustes=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&conferencia=&encontro=&arco=&simular=&marca=&lugar=&ponto=&volta=` e a posição da rede (`parseNetwork`); valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&comparar=&desvio=&ajustes=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&elenco=&conferencia=&caminhos=&encontro=&arco=&simular=&marca=&lugar=&ponto=&volta=` e a posição da rede (`parseNetwork`); valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
@@ -146,6 +152,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         cast: written !== null && ["mesa", "cenas"].includes(params.get("elenco") ?? ""),
         castScenes: written !== null && params.get("elenco") === "cenas",
         ready: written !== null && params.get("conferencia") === "sim",
+        routes: written ? routeNamed(params.get("caminhos")) : null,
         encounter: written && encounter && /^[0-9a-f-]{36}$/.test(encounter) ? encounter : null,
         arcs: at === "arcos-e-tempo" && (ARCS_SECTIONS as readonly string[]).includes(section ?? "") ? (section as ArcsSection) : null,
         arc: arc && /^[0-9a-f-]{36}$/.test(arc) ? arc : null,
@@ -188,6 +195,7 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.script) params.set("roteiro", location.script)
     if (location.script && location.cast) params.set("elenco", location.castScenes ? "cenas" : "mesa")
     if (location.script && location.ready) params.set("conferencia", "sim")
+    if (location.script && location.routes) params.set("caminhos", ROUTE_NAMES[location.routes])
     if (location.script && location.encounter) params.set("encontro", location.encounter)
     if (location.arc) params.set("arco", location.arc)
     if (location.simulate) params.set("simular", location.simulate)

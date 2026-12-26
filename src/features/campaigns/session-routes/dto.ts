@@ -29,7 +29,7 @@ export interface RouteDto {
     timing: PrepTiming
     scenes: RouteSceneView[]
     issues: RouteIssue[]
-    /** Por pista perdida. */
+    /** Para cada pista perdida ou que ficou com uma forma só. */
     alternatives: Record<string, ClueAlternatives>
     /** Nulo no Planejado. */
     run: RouteRunDto | null

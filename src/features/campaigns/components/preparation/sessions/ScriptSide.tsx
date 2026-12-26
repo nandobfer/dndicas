@@ -11,6 +11,7 @@ import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import { readiness } from "../../../session-prep/resources"
 import { timeText, timingWarning } from "../../../session-prep/timing"
 import { castOf, missingRecords, recordItems } from "../../../session-prep/view"
+import { ROUTE_LABELS } from "../../../session-routes/constants"
 import { STRUCTURE_FREEDOM_LABELS } from "../../../structure/constants"
 import { DurationBar } from "../chapters/SessionBoard"
 import { plural } from "../materials/materials-ui"
@@ -48,6 +49,11 @@ export function ScriptSide() {
     return (
         <div className="space-y-3">
             <Part title="Duração">
+                {dto.route && (
+                    <p className="text-xs text-white/60">
+                        A sessão segue o caminho <strong className="font-semibold text-white">{ROUTE_LABELS[dto.route.key]}</strong>, e a soma abaixo é a dele.
+                    </p>
+                )}
                 {place && (
                     <p className="text-xs text-white/60">
                         Sessão {place.at} de {place.of} da one-shot{place.last ? ": a aventura termina nela." : "."}

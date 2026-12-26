@@ -44,6 +44,7 @@ import { TimelineActionsProvider, TimelineChaptersProvider, TimelineModelProvide
 import { NEW_TITLES } from "./timeline-ui"
 import { TimelineLine, type TimelineLineHandle } from "./line/TimelineLine"
 import type { LineCamera } from "./line/useLineCamera"
+import { TimelineRoutesProvider, useTimelineRoutes } from "./RouteMarks"
 import { StoryDialog } from "./StoryDialog"
 import { StoryPanel } from "./StoryPanel"
 import { TimelineCanvas } from "./TimelineCanvas"
@@ -305,6 +306,9 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
     usePreparationUse("preparacao_mapa_usado", onPlan && mode === "mapa")
     usePreparationUse("preparacao_linha_usada", onPlan && mode === "linha")
     usePreparationUse("preparacao_lista_usada", onPlan && mode === "lista")
+    /** A sessão do item aberto. Na comparação com a história, as marcas dos caminhos saem de cena. */
+    const session = node && [node, ...plain.tree.ancestorsOf(node.id)].find((item) => item.kind === "session")
+    const routes = useTimelineRoutes(campaign.id, onPlan && !comparison.on && session ? session.id : null)
     const startPicking = () => {
         open(null)
         setPicking(new Set())
@@ -368,6 +372,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
             <TimelineActionsProvider value={actions}>
                 <TimelineChaptersProvider value={chapters}>
                     <ComparisonProvider value={comparing}>
+                    <TimelineRoutesProvider value={comparison.on ? null : routes}>
                         <div ref={ref}>
                             {review && list ? (
                                 <ChapterReview
@@ -583,6 +588,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                                 leaving?.()
                             }}
                         />
+                    </TimelineRoutesProvider>
                     </ComparisonProvider>
                 </TimelineChaptersProvider>
             </TimelineActionsProvider>

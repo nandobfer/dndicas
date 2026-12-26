@@ -9,6 +9,7 @@ import { PREVIEW_NODES, previewOf, type LineMark, type PreviewOption } from "../
 import { ChapterBadge } from "../../chapters/ChapterRuns"
 import { useTimeline, useTimelineActions } from "../timeline-context"
 import { ItemStage } from "../compare/CompareMarks"
+import { RouteMark } from "../RouteMarks"
 import { NowBadge, PLAN_ICONS } from "../timeline-ui"
 
 export interface LinePreviewProps {
@@ -77,6 +78,7 @@ export function LinePreview({ mark, line, style, pinned, ref, onPin, onClose, on
                             {PLAN_KIND_LABELS[node.kind]}
                             {content.currentNodeId === node.id && <NowBadge />}
                             <ItemStage id={node.id} />
+                            <RouteMark id={node.id} />
                             <ChapterBadge node={node} />
                         </p>
                     )}
@@ -188,6 +190,7 @@ function ItemRow({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
             <span className="min-w-0 flex-1 truncate">{node.title}</span>
             {content.currentNodeId === id && <NowBadge className="text-[10px]" />}
             <ItemStage id={id} className="text-[10px]" />
+            <RouteMark id={id} />
         </button>
     )
 }

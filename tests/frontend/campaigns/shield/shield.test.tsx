@@ -58,6 +58,7 @@ const scene = (name: string, over = {}) => ({ id: P(name), title: name, summary:
 const script = (): PlayScriptDto => ({
     session: { id: S, title: "Descida", summary: "O grupo desce.", chapter: "A cripta" },
     scenes: [scene("Portão", { sceneId: "cena1", link: "linked" }), scene("Altar"), scene("Fuga")],
+    route: null,
     before: { [P("Fuga")]: { mark: "done", at: Date.parse("2026-12-16T18:00:00Z") } },
     previous: { id: "p0", sessionId: P("Chegada"), title: "Chegada", chapter: "A cripta", status: "closed", startedAt: at - 9e8, endedAt: at - 8e8, postponed: ["A taverna"], facts: ["O prefeito mentiu."] },
     blocks: [

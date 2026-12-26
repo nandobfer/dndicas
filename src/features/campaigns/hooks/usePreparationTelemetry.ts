@@ -21,9 +21,9 @@ function viewOf({ area, arcs }: PreparationLocation): PreparationView | null {
     return area === "arcos-e-tempo" && arcs === "calendario" ? "calendar" : null
 }
 
-/** O roteiro ou o item do plano aberto. As páginas que o substituem (elenco, conferência, encontro, revisão) não são a cena. */
-function sceneOf({ area, script, cast, ready, encounter, item, divergence, prep, adjust }: PreparationLocation) {
-    if (area === "sessoes") return cast || ready || encounter ? null : script
+/** O roteiro ou o item do plano aberto. As páginas que o substituem (elenco, conferência, caminhos, encontro, revisão) não são a cena. */
+function sceneOf({ area, script, cast, ready, routes, encounter, item, divergence, prep, adjust }: PreparationLocation) {
+    if (area === "sessoes") return cast || ready || routes || encounter ? null : script
     return area === "linha-do-tempo" && !divergence && !prep && !adjust ? item : null
 }
 
@@ -33,8 +33,8 @@ export function usePreparationPlace(location: PreparationLocation | null, root: 
     // Antes dos efeitos das áreas: a que já está pronta avisa no mesmo desenho.
     useLayoutEffect(() => {
         if (!visit || !location) return
-        const { area, item, record, spot } = location
-        visit.show({ area, view: viewOf(location), scene: sceneOf(location) })
+        const { area, item, record, spot, script, routes, encounter, cast, ready } = location
+        visit.show({ area, view: viewOf(location), scene: sceneOf(location), comparing: area === "sessoes" && script && routes && !encounter && !cast && !ready ? script : null })
         if (area === "linha-do-tempo" && item) visit.did("preparacao_item_expandido")
         if ((area === "mundo" && record) || (area === "atlas" && spot)) visit.did("preparacao_entidade_aberta")
     }, [visit, location])
@@ -66,6 +66,15 @@ export function useSceneShown(scene: string | null) {
     useEffect(() => {
         if (scene) visit?.sceneShown(scene)
     }, [visit, scene])
+}
+
+/** A comparação dos caminhos de uma sessão (DND-175): já responde à pessoa, ou não abriu. */
+export function useRoutesShown(session: string, ready: boolean, error: unknown) {
+    const visit = usePreparationVisit()
+    useEffect(() => {
+        if (ready) visit?.compared(session)
+        else if (error) visit?.compared(session, error)
+    }, [visit, session, ready, error])
 }
 
 /** Conta o recurso enquanto `on` valer, uma vez por visita. */

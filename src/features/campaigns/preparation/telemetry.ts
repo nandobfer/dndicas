@@ -17,6 +17,8 @@ export interface PreparationPlace {
     view: PreparationView | null
     /** A cena à vista: o roteiro ou o item do plano aberto. */
     scene: string | null
+    /** A sessão cujos caminhos de duração estão abertos (DND-175). */
+    comparing?: string | null
 }
 
 const OPENED: Partial<Record<PreparationView, PreparationAction>> = { network: "preparacao_rede_aberta", atlas: "preparacao_atlas_aberto", calendar: "preparacao_calendario_aberto" }
@@ -40,6 +42,7 @@ export class PreparationVisit {
     private timer?: ReturnType<typeof setTimeout>
     private left: string | null = null
     private returning?: { scene: string; since: number }
+    private comparing?: { session: string; since: number }
     private sizes = new Map<PreparationView, PreparationSize>()
     private measuring = false
     /** O minuto aberto de cada área, no relógio comum: sair da área, da aba ou da Preparação não o encerra. */
@@ -108,6 +111,9 @@ export class PreparationVisit {
                 this.arm()
             }
         }
+        // Trocar de caminho dentro da comparação não é outra abertura.
+        if (!next.comparing) this.comparing = undefined
+        else if (next.comparing !== before?.comparing) this.comparing = { session: next.comparing, since }
         if (next.scene === before?.scene) return
         this.returning = next.scene && next.scene === this.left ? { scene: next.scene, since } : undefined
         if (before?.scene) this.left = before.area === next.area ? null : before.scene
@@ -115,7 +121,7 @@ export class PreparationVisit {
     /** A central saiu da tela. A visita continua: na mesa, ela pode ser reaberta. */
     closed() {
         this.discard()
-        this.place = this.returning = undefined
+        this.place = this.returning = this.comparing = undefined
         this.left = null
     }
     /** O conteúdo atual da área responde à pessoa, com esta quantidade de elementos carregados. */
@@ -139,6 +145,13 @@ export class PreparationVisit {
         this.client.record("preparation.scene.return", { outcome: "ok", durationMs: this.now() - this.returning.since })
         this.returning = undefined
         this.did("preparacao_cena_retomada")
+    }
+    /** Os caminhos da sessão podem ser comparados, ou não abriram. Uma vez por abertura. */
+    compared(session: string, error?: unknown) {
+        if (this.comparing?.session !== session) return
+        const { since } = this.comparing
+        this.comparing = undefined
+        this.client.record("preparation.route.compare", { outcome: error ? "error" : "ok", errorType: error ? telemetryErrorType(error) : undefined, durationMs: this.now() - since })
     }
     private settle(outcome: "ok" | "error", errorType?: TelemetryErrorType) {
         const done = this.opening

@@ -10,6 +10,7 @@ import { describeItem } from "../../../plan/view"
 import { PickMark } from "../chapters/ChapterPicking"
 import { ChapterBadge } from "../chapters/ChapterRuns"
 import { CompareMarks, compareText, ItemStage } from "./compare/CompareMarks"
+import { RouteMark, routeText, useRouteMarks } from "./RouteMarks"
 import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
 import { Cast, countsText, IssueMark, NowBadge, PLAN_ICONS, STAGE_BORDERS, useGrow } from "./timeline-ui"
 
@@ -83,6 +84,7 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
     const { tree, stages, summaries, issues, content, filter, compare } = useTimeline()
     const { open: show, menu, unsaved } = useTimelineActions()
     const chapters = useTimelineChapters()
+    const marks = useRouteMarks()
     const picking = chapters?.picking
     const root = useRef<HTMLDivElement>(null)
     const grown = useGrow(root, node.id, { x: -16, y: -28 })
@@ -107,7 +109,7 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
                 data-plan-row={node.id}
                 aria-current={current ? "step" : undefined}
                 aria-pressed={picking ? picking.has(node.id) : selected}
-                aria-label={`${describeItem(node, tree, stage, { current, issues: warnings })}${compareText(compare, [node.id], open === false)}`}
+                aria-label={`${describeItem(node, tree, stage, { current, issues: warnings })}${compareText(compare, [node.id], open === false)}${routeText(marks, [node.id])}`}
                 onClick={() => (picking ? chapters!.pick(node.id) : show(node.id))}
                 onContextMenu={(event) => {
                     if (!menu || ghost) return
@@ -124,6 +126,7 @@ function Row({ node, routes, selected, open, onToggle }: { node: PlanNode; route
                         {current && <NowBadge />}
                         <ItemStage id={node.id} />
                         <CompareMarks id={node.id} folded={open === false} badge={false} />
+                        <RouteMark id={node.id} />
                         <ChapterBadge node={node} />
                         <IssueMark count={warnings} />
                         {unsaved.has(node.id) && <span className="text-amber-200">não salvo</span>}
