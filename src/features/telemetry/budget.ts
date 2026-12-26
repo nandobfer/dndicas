@@ -6,8 +6,8 @@
 export const TELEMETRY_SCRAPE_SAMPLES_LIMIT = 5_000
 export const TELEMETRY_SCRAPE_SAMPLES_BUDGET = 4_500
 
-/** Cota de Campanhas, com as séries do próprio SDK (DND-108). A DND-165 trouxe 16 da Preparação, que tinha folga, e a DND-167, outras 12. */
-export const CAMPAIGN_SERIES_QUOTA = 468
+/** Cota de Campanhas, com as séries do próprio SDK (DND-108). A DND-173 devolveu 16 à Preparação: duas operações da mesa reservavam resultados que nunca saem. */
+export const CAMPAIGN_SERIES_QUOTA = 452
 /** Cota da Preparação (DND-147). */
-export const PREPARATION_SERIES_QUOTA = 832
+export const PREPARATION_SERIES_QUOTA = 848
 export const TELEMETRY_SERIES_LIMIT = CAMPAIGN_SERIES_QUOTA + PREPARATION_SERIES_QUOTA
