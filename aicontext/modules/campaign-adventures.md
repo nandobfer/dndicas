@@ -15,7 +15,7 @@ sincronização; cada lado segue sozinho.
 **Arcos e tempo (DND-141).** A intenção do arco vai com o plano: dono e envolvidos só quando vão junto, e o marco perde a entrada em que foi
 alcançado. Calendário, datas, relógios, tempo passado e decisões não são copiados.
 
-- Guarda o `format`, o previsto e o grupo previsto da campanha. Uma aventura salva antes da DND-179 não diz o formato: a tela pede a escolha.
+- Guarda o `format`, o previsto (`defaults`) e o grupo esperado (`expectedParty`, com a dificuldade) da campanha. Uma aventura salva antes da DND-179 não diz o formato: a tela pede a escolha.
 - Tem a aba **Personagens**, só com os preparados. Lá não há "Disponível para os jogadores" nem criação com IA: isso é de cada campanha.
 
 ## Jogar novamente com outro grupo (DND-179)
@@ -29,8 +29,12 @@ substitui "Criar campanha". Três passos: **Versão**, **O que vai junto** e **N
 - **Textos para revisar** (`review.ts`). Lista o que mudou depois que o jogo começou e o que cita um personagem do primeiro grupo, em todo texto
   que vai. O mestre leva como está, usa o de antes do jogo ou deixa de fora, e precisa confirmar que conferiu. A passada que lista é a que aplica:
   **um texto novo do mestre numa coleção copiada precisa entrar em `eachText`**, e o nome do campo, em `FIELDS`.
-  - A decisão leva a impressão do texto (`print`). Se ele mudou na origem antes da cópia, vai o de agora e conta em `unreviewed`. O omitido
-    continua de fora mesmo se mudar.
+  - A decisão leva a impressão do texto (`print`). Se ele mudou na origem antes da cópia, ou se há um texto sem decisão, a cópia para com
+    `review` **antes de gravar qualquer coisa**. O andamento mostra só esses (`GET copies/:id/texts`, lidos na hora: nenhum trecho fica
+    guardado), e a decisão entra em `retry` (`review`), somada às que já valiam, no mesmo destino. O omitido continua de fora mesmo se mudar.
+  - **O caminho pela biblioteca não perde a marca.** A aventura não recebe as fichas nem as partidas, então toda cópia grava em
+    `campaign_copy_groups`, com os ids do destino, os nomes ainda citados e os textos que mudaram com o jogo. `readSource` soma isso ao que a
+    própria campanha diz. Guardar uma aventura continua sem pedir revisão. A coleção é só do servidor.
   - A busca por nome não é uma garantia, e a tela diz isso. A campanha nova nasce só para o mestre.
 - **Referência.** `copiedVersion` guarda a versão, a revisão do plano da origem e quando ela foi lida, só para comparar depois. Não há
   sincronização.
@@ -42,8 +46,10 @@ Vale para toda cópia, não só ao jogar novamente.
 - `POST files` confere os arquivos do pedido **antes** de copiar, à parte da prévia. Só "não existe" conta como ausente (`missing.ts`). Sem resposta
   do armazenamento, a tela avisa, oferece repetir e não prende o mestre.
 - Se algum sumir durante a cópia, os outros continuam, e a cópia para com `missing` e a lista do que falta. **Tentar de novo** confere outra vez;
-  **Continuar sem estes** (`skipMissing`) separa de novo com o mesmo destino e aproveita os arquivos que chegaram.
-- Quem já aceitou no passo 2 não é perguntado de novo.
+  **Continuar sem estes** separa de novo com o mesmo destino e aproveita os arquivos que chegaram.
+- O aceite (`accepted`) leva os ids dos arquivos que o mestre viu e vale **só para eles**, no passo 2 e na retomada. Outro que falte para a
+  cópia de novo, com a perda nova na lista. O id é um resumo da chave, que não sai do servidor.
+- A tela só deixa continuar e criar com a conferência terminada, e com o aceite do que falta.
 - O que sai junto está em `MISSING_FILES`. Miniatura, vídeo, retrato e capa são acessórios: o item vai sem eles. Sem a imagem do mapa, ele não vai, e
   as cenas que o usavam ficam por preparar.
 - **Arquivo novo na montagem passa por `file(chave, tipo, nome)`**: é o que permite dizer ao mestre o que faltou.
@@ -66,7 +72,7 @@ trocada ali. Os relógios (DND-141) entram por este caminho.
 | Cenas | fora da mesa, sem névoa explorada nem desenhos; na cena que já foi à mesa, todas as portas voltam fechadas |
 | Tokens | só na preparação, como estavam antes da primeira mudança ao vivo (`tokenBefore`). Se o histórico não guarda mais, o token fica fora e conta em `lost`. Personagem de jogador nunca vai |
 | Atlas | lugares e marcas só para o mestre, sem jornadas |
-| [Caminhos de duração](campaign-routes.md) | Essencial e Estendido com transições, pistas, cenas extras e travas, e a escolha de volta ao Previsto. A impressão de cada cena é refeita com os ids novos, senão tudo apareceria como "o roteiro mudou" |
+| [Caminhos de duração](campaign-routes.md) | Essencial e Estendido com transições, pistas, cenas extras e travas, e a escolha de volta ao Previsto. A impressão de cada cena é refeita com os ids novos, senão tudo apareceria como "o roteiro mudou". Cena do Estendido que entrou no plano e foi tirada dele não volta como proposta |
 | [Personagens preparados](campaign-pregens-ai.md) | ficha, guia e retrato, com a vaga livre e ocultos dos jogadores. Quem ocupou, a cópia jogada, os rascunhos e os que estão em revisão nunca vão. Sem a imagem de onde o retrato saiu, ele também não vai: não há como saber se era "Só mestre" |
 
 A descrição da campanha não passa de uma campanha para outra, porque o grupo a lê.
@@ -166,7 +172,7 @@ copiados outra vez. Por isso, use sempre a chave gravada no documento, nunca uma
 ## API e acesso
 
 `/api/campaigns/adventures/[[...path]]`: `GET sources`, `GET sources/:id?version=`, `POST preview`, `POST files`, `GET|POST copies`, `GET copies/:id`,
-`POST copies/:id/{cancel,retry}`, `GET|PUT party/:campaignId`. Sem chave nova no [Perfix](perfix.md): `campaigns.play` e propriedade.
+`GET copies/:id/texts`, `POST copies/:id/{cancel,retry}`, `GET|PUT party/:campaignId`. Sem chave nova no [Perfix](perfix.md): `campaigns.play` e propriedade.
 Jogador e simulação de usuário recebem recusa sem nome nem contagem. `campaigns.copies.changed` vai só ao mestre, com o id da cópia.
 Auditoria (`CopiaPreparacao`) e logs levam ids, contagens, versão e código do erro, nunca texto nem nome de arquivo.
 Coleta: `adventure.run`, `adventure.save`, `adventure.start` e `adventure.replay`, em [telemetria da preparação](preparation-telemetry.md).
@@ -175,7 +181,7 @@ Coleta: `adventure.run`, `adventure.save`, `adventure.start` e `adventure.replay
 
 `CopyWizard` (origem e versão, conteúdo, dependências, confirmação) abre em "Nova campanha" e na Visão geral (`ReuseBlock`). `CopiesPanel`
 mostra o andamento em `/campanhas` e na Preparação, com o que foi sem arquivo, o que ficou por preparar e o que falta conferir. `ReviewList` e
-`MissingFiles` são os textos e os arquivos do passo 2. `PartyDialog` é o "Ajustar para este grupo".
+`MissingFiles` são os textos e os arquivos do passo 2; `PendingReview` é a mesma lista quando a cópia para por textos sem conferir. `PartyDialog` é o "Ajustar para este grupo".
 
 ## Testes
 

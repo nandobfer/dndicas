@@ -188,6 +188,8 @@ const CODES: Record<string, { category: PreparationFailure; refused?: true }> = 
     "link-blocked": { category: "invalid", refused: true },
     source: { category: "invalid", refused: true },
     missing: { category: "invalid", refused: true },
+    /** Espera o mestre conferir textos. */
+    review: { category: "invalid", refused: true },
     model: { category: "invalid", refused: true },
     /** O que o pedido usava mudou enquanto ele rodava. */
     changed: { category: "invalid", refused: true },

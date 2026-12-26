@@ -44,8 +44,8 @@ export type CopyDoc = {
     absent?: MissingFile[]
     /** Cenas do plano e encontros que entram sem a cena da mesa ou o mapa. */
     unplaced?: number
-    /** Textos que mudaram na origem depois da revisão do mestre. */
-    unreviewed?: number
+    /** O que ainda fala do primeiro grupo no que vai, com os ids do destino. */
+    group?: GroupTrail
     /** Revisão do plano da origem e quando ela foi lida. */
     from?: { revision: number; at: number }
     /** Jogar novamente: quanto da versão escolhida vai, e se o desfecho já foi contado. Só para a coleta. */
@@ -67,6 +67,8 @@ export type CopyDoc = {
     metered?: Metered
 }
 
+/** O que conferir antes de jogar de novo: nomes citados e textos que mudaram com o jogo ou apontavam para alguém do grupo. `key`: a de `CopyTextDto`. */
+export type GroupTrail = { names: string[]; marks: { key: string; reason: "play" | "name" }[] }
 /** `key`: a chave na origem. */
 export type MissingFile = { key: string; kind: MissingKind; title: string }
 /** `requires`: os pré-requisitos, com os ids do destino, que um item parcial trouxe. Os outros ainda faltam, e não foi o mestre quem os tirou. */
@@ -103,10 +105,17 @@ export type CopyOriginDoc = {
     requires?: string[]
 }
 
+/**
+ * O que a preparação de uma campanha ou aventura ainda guarda do grupo que a jogou (DND-179). As fichas e as partidas não vão na cópia: sem
+ * isto, jogar de novo a partir dela não teria como apontar esses textos. Só o servidor lê.
+ */
+export type CopyGroupDoc = GroupTrail & { /** A própria campanha. */ _id: string; campaignId: string }
+
 const collection = <T extends { _id: string }>(name: string) => mongoose.connection.collection<T>(name)
 export const copies = () => collection<CopyDoc>("campaign_copies"),
     copyPieces = () => collection<CopyPieceDoc>("campaign_copy_docs"),
-    copyOrigins = () => collection<CopyOriginDoc>("campaign_copy_origins")
+    copyOrigins = () => collection<CopyOriginDoc>("campaign_copy_origins"),
+    copyGroups = () => collection<CopyGroupDoc>("campaign_copy_groups")
 
 export async function adventureIndexes() {
     await Promise.all([

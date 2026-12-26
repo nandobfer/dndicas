@@ -18,7 +18,7 @@ import { wakeCopies } from "./wake"
 
 /** Fila das cópias de preparação (DND-146). Cada etapa é gravada ao terminar: uma parada no meio continua dela, e não do começo. */
 const REST = 60_000
-/** Quanto uma cópia que falhou guarda do que já fez, à espera de "Tentar de novo". Uma que joga novamente só tem desfecho depois disto. */
+/** Quanto uma cópia que falhou guarda do que já fez, à espera de "Tentar de novo". Depois disto ela ainda pode ser retomada, do começo. */
 const KEEP = 24 * 3600_000
 /** Só para a coleta: a cópia não tem número de rodada, e tentar de novo apaga o início gravado. */
 const ROUND = 1
@@ -110,11 +110,11 @@ async function announce(copy: CopyDoc) {
 }
 
 /**
- * O desfecho de "Jogar novamente" (DND-179), uma vez por operação: concluída, desistida ou parada até vencer o prazo de retomar. Toda cópia
- * passa pela limpeza, então a conta fica aqui; a marca é gravada antes, e uma retomada depois do prazo não conta outro.
+ * O desfecho de "Jogar novamente" (DND-179), uma vez por operação: concluída ou descartada. A que falhou ainda pode ser retomada, mesmo depois
+ * de vencer o prazo e perder o que já tinha copiado: a falha dela está em `adventure.run`. Toda cópia passa pela limpeza, então a conta fica aqui.
  */
 async function settleReplay({ _id, request, state, failure, outcome, replay, absent, lost, createdAt, finishedAt }: CopyDoc) {
-    if (!request.replay || outcome || !measuring()) return
+    if (!request.replay || outcome || state === "failed" || !measuring()) return
     try {
         if (!(await copies().updateOne({ _id, outcome: { $exists: false } }, { $set: { outcome: true } })).modifiedCount) return
         if (state === "ready") replayEnded(absent?.length || lost ? "partial" : "ok", { seconds: ((finishedAt ?? Date.now()) - createdAt) / 1000, ...replay })
@@ -183,7 +183,7 @@ async function clean(copy: CopyDoc) {
                 await mongoose.connection.transaction(async (session) => {
                     await hold(session)
                     await copyPieces().deleteMany({ copyId }, { session })
-                    await copies().updateOne(mine, { $set: { dirty: false }, $unset: { plan: 1, joined: 1, reused: 1, cover: 1 } }, { session })
+                    await copies().updateOne(mine, { $set: { dirty: false }, $unset: { plan: 1, joined: 1, reused: 1, cover: 1, group: 1 } }, { session })
                 })
             },
         )

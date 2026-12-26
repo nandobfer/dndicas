@@ -161,6 +161,8 @@ export const COPY_RULES = {
     campaign_copies: "never",
     campaign_copy_docs: "never",
     campaign_copy_origins: "never",
+    // Nomes do primeiro grupo e trechos que mudaram com o jogo: a cópia grava os do destino, com os ids dele (DND-179)
+    campaign_copy_groups: "never",
 } as const satisfies Record<`campaign_${string}`, "copy" | "reset" | "never">
 
 export type CampaignCollection = keyof typeof COPY_RULES

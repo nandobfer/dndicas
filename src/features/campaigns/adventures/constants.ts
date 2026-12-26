@@ -30,6 +30,7 @@ export const COPY_FAILURES = {
     access: "A cópia parou porque a campanha de destino foi arquivada ou o acesso a uma delas mudou.",
     storage: "O armazenamento não respondeu. Tente de novo: os arquivos já copiados são aproveitados.",
     missing: "Há arquivos da origem que não existem mais. O que já foi copiado está guardado.",
+    review: "Há textos que falam do primeiro grupo e ainda não foram conferidos como estão agora. Confira-os para continuar.",
     space: "Não há espaço suficiente na campanha de destino. Deixe materiais de fora ou libere espaço.",
     limit: "O que foi escolhido não cabe na campanha de destino. Escolha menos itens.",
     changed: "O plano da campanha de destino mudou várias vezes durante a cópia. Tente de novo.",
@@ -38,13 +39,15 @@ export const COPY_FAILURES = {
 } as const
 export type CopyFailure = keyof typeof COPY_FAILURES
 /** Repetir sem mudar a escolha não adianta. */
-export const FINAL_COPY_FAILURES: readonly CopyFailure[] = ["access", "missing", "space", "limit", "cycle"]
+export const FINAL_COPY_FAILURES: readonly CopyFailure[] = ["access", "missing", "review", "space", "limit", "cycle"]
 
 export const COPY_LIMITS = {
     /** O mesmo teto do nome de uma campanha. */
     name: 80,
-    /** Textos com decisão do mestre (DND-179). Os que passarem disso são informados como não revisados. */
+    /** Textos por conferência do mestre (DND-179). Os que passarem disso ficam para a conferência seguinte, na mesma cópia. */
     texts: 5000,
+    /** Arquivos ausentes aceitos num pedido. */
+    files: 20_000,
     /** Itens escolhidos um a um; acima disso, o mestre leva o capítulo inteiro. */
     picks: 1000,
     party: 12,

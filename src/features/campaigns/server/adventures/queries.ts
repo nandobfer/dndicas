@@ -5,7 +5,7 @@ import { COPY_FAILURES, COPY_LIMITS, COPY_VERSIONS, type CopyVersion } from "../
 import { firstLevel, forLevel, targetLevel } from "../../adventures/levels"
 import { expectedPartySchema, type CopyRequest } from "../../adventures/schema"
 import { PICKABLE, type PickableType } from "../../adventures/selection"
-import type { CopyContentDto, CopyDto, CopyFilesDto, CopyPreviewDto, CopyRefDto, CopySourceDto } from "../../adventures/types"
+import type { CopyContentDto, CopyDto, CopyFilesDto, CopyPreviewDto, CopyTextDto, CopyRefDto, CopySourceDto, PendingTextsDto } from "../../adventures/types"
 import { MATERIAL_LIMITS } from "../../materials/constants"
 import { CampaignModel } from "../../models"
 import { copies, type CopyDoc } from "../../models/adventures"
@@ -55,7 +55,7 @@ export async function readContent(userId: string, sourceId: string, version: Cop
         minutes: effectivePacing(source.plan?.pacing, planning.defaults.minutes)?.minutes ?? null,
         format: row.kind === "adventure" && !row.format ? null : planning.format,
         defaults: planning.defaults,
-        difficulty: expectedPartySchema.safeParse(row.expectedParty).data?.difficulty ?? null,
+        expected: expectedPartySchema.safeParse(row.expectedParty).data ?? null,
         compare: compareVersions(source, (which) => (which === used ? graph : buildGraph(source, which))),
         origin: from && { id: String(from._id), name: from.name, version: z.enum(COPY_VERSIONS).safeParse((row.copiedVersion as { version?: unknown } | null | undefined)?.version).data ?? null },
     }
@@ -102,9 +102,19 @@ export async function previewCopy(userId: string, request: CopyRequest): Promise
         lost: assembled.lost,
         levels: chapters.map((node) => ({ id: node.id, title: node.title, from: node.levels!, to: moved?.get(node.id) ?? node.levels! })),
         issue: missed ?? (issue && COPY_FAILURES[issue]),
-        texts: texts.slice(0, COPY_LIMITS.texts),
-        moreTexts: Math.max(0, texts.length - COPY_LIMITS.texts),
+        ...textPage(texts),
     }
+}
+const textPage = (texts: CopyTextDto[]): PendingTextsDto => ({ texts: texts.slice(0, COPY_LIMITS.texts), moreTexts: Math.max(0, texts.length - COPY_LIMITS.texts) })
+
+/** Os textos que pararam uma cópia (DND-179), lidos da origem como ela está agora: nenhum trecho fica guardado no andamento. */
+export async function readPending(userId: string, copyId: string): Promise<PendingTextsDto> {
+    const copy = await copies().findOne({ _id: copyId, ownerId: userId, state: "failed", failure: "review" })
+    if (!copy) throw missing()
+    await authorizeCopy(copy.request, userId)
+    const source = await readSource(copy.sourceId)
+    const graph = buildGraph(source, copy.request.version === "original" && originalMissing(source) ? "prepared" : copy.request.version, new Set(copy.request.current))
+    return textPage((await prepareCopy(copy, source, graph)).pending)
 }
 
 /** Os arquivos deste pedido que não existem mais (DND-179). À parte da prévia, que não espera o armazenamento. */
@@ -126,7 +136,7 @@ async function presentCopies(rows: readonly CopyDoc[], userId: string): Promise<
     const names = new Map((await CampaignModel.find({ _id: { $in: rows.flatMap((row) => [row.sourceId, row.targetId]) }, ownerId: userId }).select("name").lean()).map((row) => [String(row._id), row.name]))
     /** Quem não é mais dono da origem não lê os nomes do que há nela. */
     const named = (sourceId: string, files: CopyDoc["missing"] = []) => (names.has(sourceId) ? files : files.map((file) => ({ ...file, title: "" })))
-    return rows.map(({ _id, state, stage, progress, failure, detail, sourceId, targetId, request: { target, replay }, counts, lost, missing: absentNow, absent, unplaced, unreviewed, updatedAt }) => ({
+    return rows.map(({ _id, state, stage, progress, failure, detail, sourceId, targetId, request: { target, replay }, counts, lost, missing: absentNow, absent, unplaced, updatedAt }) => ({
         id: _id,
         state,
         stage,
@@ -139,7 +149,6 @@ async function presentCopies(rows: readonly CopyDoc[], userId: string): Promise<
         missing: state === "failed" && failure === "missing" ? presentMissing(named(sourceId, absentNow)) : [],
         without: presentMissing(named(sourceId, absent)),
         unplaced: unplaced ?? 0,
-        unreviewed: unreviewed ?? 0,
         replay: !!replay,
         updatedAt: new Date(updatedAt).toISOString(),
     }))

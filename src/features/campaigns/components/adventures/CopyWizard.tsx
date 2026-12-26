@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion, MotionConfig } from "framer-motion"
 import { ArrowLeft, ArrowRight, Check, Copy, ListChecks, Loader2 } from "lucide-react"
 import { toast } from "sonner"
@@ -11,6 +11,7 @@ import { leafKeys } from "@/lib/check-tree"
 import { cn } from "@/lib/utils"
 import { COPY_LIMITS, type CopyTargetKind, type CopyVersion, type TextUse } from "../../adventures/constants"
 import { hasPicks, type CopyRequest, type CopySelection, type CopyTarget, type ExpectedParty } from "../../adventures/schema"
+import { decisionsOf, printsOf } from "../../adventures/labels"
 import { copyTree, emptySelection, selectionOf, withExtras } from "../../adventures/tree"
 import { draftGroup, draftOf, readDraft, type FormatDraft, type FormatErrors } from "../../format/view"
 import { useCopyActions, useCopyContent, useCopyFiles, useCopyPreview, useCopySources } from "../../hooks/useAdventures"
@@ -106,10 +107,12 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
     const checked = checking && preview.data && !preview.isPlaceholderData && !preview.isError ? preview.data : null
     const files = useCopyFiles(replay ? checking : null)
     const texts = replay ? (checked?.texts ?? []) : []
-    const textsKey = JSON.stringify(texts.map(({ key, print }) => [key, print]))
+    const textsKey = printsOf(texts)
     const lacking = files.data?.missing ?? []
     const lackingKey = JSON.stringify(lacking)
     const withoutFiles = lacking.length > 0 && accepted === lackingKey
+    /** Conferidos agora, com o aceite do que falta. Sem resposta do armazenamento também vale: a cópia para se algum faltar. */
+    const filesSettled = !replay || (!files.isFetching && (files.isSuccess || files.isError) && (!lacking.length || withoutFiles))
 
     // Outra origem ou versão tem outros itens.
     const restart = () => {
@@ -124,11 +127,13 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
         setWhole(kind !== "existing")
     }
     const origin = content.data
-    const inherited = !start && !touched && origin?.format ? draftOf({ format: origin.format, defaults: { ...origin.defaults, minutes: origin.minutes } }) : null
+    /** O grupo esperado vale no lugar do previsto, como na origem. */
+    const planned = origin && { ...origin.defaults, ...(origin.expected ? { players: origin.expected.size, level: origin.expected.level } : {}) }
+    const inherited = !start && !touched && planned && origin?.format ? draftOf({ format: origin.format, defaults: { ...planned, minutes: origin.minutes } }) : null
     const format = inherited ?? (timed ? draft : { ...draft, minutes: origin?.minutes ?? null })
     /** Uma aventura antiga não diz se era campanha ou one-shot. */
     const askFormat = replay && !touched && !!origin && !origin.format
-    const difficulty = chosen === undefined ? (replay ? (origin?.difficulty ?? null) : null) : chosen
+    const difficulty = chosen === undefined ? (replay ? (origin?.expected?.difficulty ?? null) : null) : chosen
     const changeFormat = (next: FormatDraft) => {
         if (inherited || next.minutes !== format.minutes) setTimed(true)
         touch(true)
@@ -141,15 +146,15 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
     const ready = {
         source: Boolean(content.data && !content.isError && items.length),
         content: picked,
-        check: sound && (!texts.length || reviewed === textsKey) && (!lacking.length || withoutFiles),
-        finish: sound && !askFormat && (!texts.length || reviewed === textsKey) && (kind === "existing" || Boolean(title && !nameError)),
+        check: sound && (!texts.length || reviewed === textsKey) && filesSettled,
+        finish: sound && filesSettled && !askFormat && (!texts.length || reviewed === textsKey) && (kind === "existing" || Boolean(title && !nameError)),
     }[at]
 
-    const heading = useRef<HTMLHeadingElement>(null)
     const moved = useRef(false)
-    useEffect(() => {
-        if (moved.current) heading.current?.focus()
-    }, [step])
+    // O título só entra na tela depois que o passo anterior sai dela: o foco vai para ele nessa hora.
+    const heading = useCallback((title: HTMLHeadingElement | null) => {
+        if (moved.current) title?.focus()
+    }, [])
     const go = (next: number) => {
         moved.current = true
         // A duração pela metade fica no campo que saiu da tela.
@@ -163,7 +168,7 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
         const { players, level } = draftGroup(format)
         const party = players !== null && level !== null && difficulty ? { size: players, level, difficulty } : null
         const request = requestFor(kind === "existing" ? { kind, campaignId: target!.id } : kind === "campaign" ? { kind, name: title, party, ...plan.value } : { kind, name: title })
-        if (!request || !(await actions.start(replay ? { ...request, review: texts.map(({ key, print }) => ({ key, print, use: uses.get(key) ?? "keep" })), ...(withoutFiles ? { skipMissing: true } : {}) } : request))) return
+        if (!request || !(await actions.start(replay ? { ...request, review: decisionsOf(texts, uses), ...(withoutFiles ? { accepted: lacking.map((file) => file.id) } : {}) } : request))) return
         toast.success(replay ? "A campanha nova está sendo criada. Acompanhe em Campanhas." : "A cópia começou. Acompanhe o andamento aqui.")
         close()
     }
@@ -179,6 +184,7 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
         setWithout(new Set())
         setExtras(new Set())
     }
+    const filesCheck = <FilesCheck query={files} accepted={withoutFiles} onAccept={(on) => setAccepted(on ? lackingKey : null)} />
     const contentStep = <ContentStep tree={tree} items={items} whole={whole} onWhole={changeWhole} marked={marked} onMarked={mark} extras={extras} onExtra={toggle(extras, setExtras)} />
 
     return (
@@ -261,7 +267,7 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
                                                 <ListChecks aria-hidden /> Escolher item por item
                                             </Button>
                                         )}
-                                        {picked ? <FilesCheck query={files} accepted={withoutFiles} onAccept={(on) => setAccepted(on ? lackingKey : null)} /> : <p className="text-sm text-amber-200">Escolha ao menos um item.</p>}
+                                        {picked ? filesCheck : <p className="text-sm text-amber-200">Escolha ao menos um item.</p>}
                                         {texts.length > 0 && (
                                             <ReviewList
                                                 texts={texts}
@@ -286,7 +292,8 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
                                         onCurrent={toggle(current, setCurrent)}
                                     />
                                 )}
-                                {at === "finish" && <FinishStep kind={kind} preview={checked} source={content.data?.source.name ?? ""} target={target?.name} version={content.data?.version ?? version} name={name} onName={setName} nameError={nameError} difficulty={difficulty} onDifficulty={setDifficulty} format={format} onFormat={changeFormat} formatErrors={formatErrors} inherited={inherited ? "all" : !timed && format.minutes !== null ? "minutes" : null} base={origin?.defaults?.level ?? null} askFormat={askFormat} />}
+                                {at === "finish" && !filesSettled && filesCheck}
+                                {at === "finish" && <FinishStep kind={kind} preview={checked} source={content.data?.source.name ?? ""} target={target?.name} version={content.data?.version ?? version} name={name} onName={setName} nameError={nameError} difficulty={difficulty} onDifficulty={setDifficulty} format={format} onFormat={changeFormat} formatErrors={formatErrors} inherited={inherited ? "all" : !timed && format.minutes !== null ? "minutes" : null} base={planned?.level ?? null} askFormat={askFormat} />}
                             </motion.section>
                         </AnimatePresence>
 

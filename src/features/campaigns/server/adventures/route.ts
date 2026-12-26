@@ -11,7 +11,7 @@ import { missing } from "../access"
 import { loadMaster } from "../materials/access"
 import { cancelCopy, retryCopy, saveExpectedParty, startCopy } from "./commands"
 import { readParty } from "./party"
-import { checkFiles, listCopies, listSources, previewCopy, readContent, readCopy } from "./queries"
+import { checkFiles, listCopies, listSources, previewCopy, readContent, readCopy, readPending } from "./queries"
 import { resumeCopies } from "./recovery"
 
 /**
@@ -35,6 +35,7 @@ export const adventureRoute = withRoute<{ path?: string[] }>(async ({ req, param
     if (!area || path.length > 3) throw missing()
     try {
         if (req.method === "GET") {
+            if (area === "copies" && id && action === "texts") return reply(await readPending(account.id, uuid.parse(id)))
             if (action) throw missing()
             if (area === "sources") return reply(id ? await readContent(account.id, objectId.parse(id), z.enum(COPY_VERSIONS).parse(query.get("version") ?? "prepared")) : await listSources(account.id))
             if (area === "party" && id) return reply(await readParty(await loadMaster(objectId.parse(id), account.id), z.coerce.number().int().min(0).parse(query.get("skip") ?? 0)))

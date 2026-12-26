@@ -6,7 +6,7 @@ import { copyPieces } from "../../models/adventures"
 import { marks, parts, versions, type MarkDoc, type PartDoc } from "../../models/materials"
 import { mayCopy } from "./access"
 import { alive, commit, CopyError, type CopyJob } from "./job"
-import { isAbsent, missingOf } from "./missing"
+import { byAcceptance, isAbsent, missingOf } from "./missing"
 import { notifyCopy } from "./notify"
 
 /** Arquivos e leitura dos materiais (DND-146): o que pesa entra antes, sem que nada no destino aponte para ele. */
@@ -61,9 +61,11 @@ export async function filesStage(job: CopyJob) {
     }
     const missing = (await copyPieces().find({ copyId, type: "file", gone: true }).sort({ order: 1 }).toArray()).flatMap((row) => (row.type === "file" ? [missingOf(row)] : []))
     if (missing.length) {
+        const { known, fresh } = byAcceptance(missing, copy.request.accepted)
+        const absent = [...(copy.absent ?? []), ...known]
         // Separa de novo sem eles: a mesma cópia, o mesmo destino e os arquivos que já chegaram.
-        if (copy.request.skipMissing) return commit(job, { stage: "read", absent: [...(copy.absent ?? []), ...missing] })
-        await commit(job, { missing, progress: { ...copy.progress, done } })
+        if (!fresh.length) return commit(job, { stage: "read", absent })
+        await commit(job, { missing: fresh, absent, progress: { ...copy.progress, done } })
         throw new CopyError("missing")
     }
     await commit(job, { stage: "heavy", progress: { ...copy.progress, done } })

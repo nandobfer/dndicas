@@ -3,6 +3,7 @@ import { idsOf } from "../../adventures/refs"
 import type { CopiedCollection } from "../../adventures/registry"
 import { MemberModel } from "../../models"
 import type { AtlasMarkDoc, AtlasNodeDoc } from "../../models/atlas"
+import type { CopyGroupDoc, GroupTrail } from "../../models/adventures"
 import type { BarrierRow } from "../../models/barriers"
 import type { CastMemberDoc } from "../../models/cast"
 import type { OccurrenceDoc } from "../../models/cast-distribution"
@@ -116,6 +117,8 @@ export interface Source {
     characters: ReadonlySet<string>
     /** Os nomes deles, para achar os textos que os citam. O de um personagem preparado é do modelo, e não do grupo. */
     heroes: readonly string[]
+    /** Textos já apontados quando esta preparação foi copiada de outra: aqui não há mais a partida nem as fichas que os explicariam. */
+    marks: ReadonlyMap<string, GroupTrail["marks"][number]["reason"]>
     entryVersions: ReadonlyMap<string, JournalVersionDoc[]>
     /** O roteiro que cada sessão tinha quando a primeira partida dela começou. */
     scripts: ReadonlyMap<string, SessionVersionDoc>
@@ -182,6 +185,7 @@ async function readAll(campaignId: string, session: ClientSession): Promise<Sour
     read.campaign_journal_entries = read.campaign_journal_entries.filter((row) => !ending.has(String(row._id)))
     const sheets = await all<{ _id: unknown; pregenId?: string; sheet?: { name?: string } }>("campaign_characters", {}, { pregenId: 1, "sheet.name": 1 })
     const characters = new Set(sheets.map((row) => hexOf(row._id)))
+    const [group = null] = await all<CopyGroupDoc>("campaign_copy_groups", { _id: campaignId })
     const templates = new Map(read.campaign_pregens.map((row) => [hexOf(row._id), row.sheet.name]))
 
     return {
@@ -196,7 +200,8 @@ async function readAll(campaignId: string, session: ClientSession): Promise<Sour
         plays,
         lived: plays.length > 0 || characters.size > 0,
         characters,
-        heroes: [...new Set(sheets.flatMap(({ pregenId, sheet }) => (sheet?.name?.trim() && templates.get(pregenId ?? "") !== sheet.name ? [sheet.name.trim()] : [])))],
+        heroes: [...new Set([...sheets.flatMap(({ pregenId, sheet }) => (sheet?.name?.trim() && templates.get(pregenId ?? "") !== sheet.name ? [sheet.name.trim()] : [])), ...(group?.names ?? [])])],
+        marks: new Map(group?.marks.map(({ key, reason }) => [key, reason])),
         entryVersions: groupBy(await all<JournalVersionDoc>("campaign_journal_entry_versions"), (row) => row.entryId),
         scripts: await readScripts(campaignId, plays, session),
         holders: holdersOf(await all<Pick<RewardDoc, "lines">>("campaign_rewards", {}, { lines: 1 })),

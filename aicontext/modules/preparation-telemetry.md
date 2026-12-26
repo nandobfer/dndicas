@@ -78,7 +78,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `plan.restore` | Restaurar uma versão do plano | DND-126 |
 | `history.apply`, `history.withdraw` | Aplicar e retirar o histórico reconstruído | DND-145 |
 | `adventure.save`, `adventure.start` | Guardar uma aventura; começar por uma. Trazer trechos para outra campanha conta só em `adventure.run` | DND-146 |
-| `adventure.replay` | **Jogar novamente**: um desfecho por operação, com o tempo da confirmação até a campanha pronta. `partial`: concluiu sem algum arquivo ou token. Parada por falha, só conta quando o prazo de 24 h vence ou o mestre descarta. As tentativas ficam em `adventure.run`, e os pedidos aceitos, em `adventure.start` | DND-179 |
+| `adventure.replay` | **Jogar novamente**: um desfecho por operação, com o tempo da confirmação até a campanha pronta. `partial`: concluiu sem algum arquivo ou token. Parada por falha, só conta quando o mestre a retoma e conclui, ou a descarta: vencido o prazo de 24 h, ela ainda pode ser retomada. As tentativas ficam em `adventure.run`, e os pedidos aceitos, em `adventure.start` | DND-179 |
 | `improvise.incorporate` | Incorporar um improviso ao plano | DND-144 |
 | `presentation.publish` | A apresentação chegou ao convite e ao lobby. Publicar sem mudança não conta. A pergunta sobre nomes ocultos conta como `conflict` | DND-171 |
 | `route.choose` | Escolher o caminho de uma sessão. Escolher o que já está em uso não conta | DND-175 |

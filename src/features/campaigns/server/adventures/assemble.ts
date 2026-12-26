@@ -316,12 +316,13 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
     const mixed = new Set(graph.blocks.flatMap((block) => (block.sceneId && reused.has(block._id) ? [block.sceneId] : [])))
     const tree = planTree(graph.content)
     const planned = new Set(graph.content.nodes.map((node) => node.id))
+    const current = new Set(source.plan?.nodes.map((node) => node.id))
     let routes = 0
     for (const row of rows.campaign_session_routes) {
         if (!opened(row._id) || target.prepared.has(`campaign_session_routes:${row._id}`)) continue
         const scenes = tree.childrenOf(row._id).flatMap((node) => (node.kind === "scene" ? [node.id] : []))
         const print = (id: string, before: string) => (prints.get(id) === before && !mixed.has(id) ? (arrived.get(remap.docId(id)) ?? before) : before)
-        if (put("campaign_session_routes", row, cleanRoutes(row, ctx, { scenes, planned: (id) => planned.has(id), print }))) routes++
+        if (put("campaign_session_routes", row, cleanRoutes(row, ctx, { scenes, planned: (id) => planned.has(id), current: (id) => current.has(id), print }))) routes++
     }
     const total = countItems(graph, choice, { has: (id) => reused.has(id) || dropped.has(id) })
 

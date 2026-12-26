@@ -8,13 +8,14 @@ import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { cn } from "@/lib/utils"
 import { COPY_STAGE_LABELS, COPY_STAGES, FINAL_COPY_FAILURES } from "../../adventures/constants"
-import { copyTitle, countTexts, lostText, unplacedText, unreviewedText } from "../../adventures/labels"
+import { copyTitle, countTexts, lostText, unplacedText } from "../../adventures/labels"
 import type { CopyDto } from "../../adventures/types"
 import { useCopies, useCopyActions, type CopyActions } from "../../hooks/useAdventures"
 import { campaignRoutes } from "../../routes"
 import { preparationHref } from "../../world/links"
 import { ProgressBar } from "../preparation/materials/materials-ui"
 import { MissingList } from "./MissingFiles"
+import { PendingReview } from "./PendingReview"
 
 /** As cópias prontas que o mestre já dispensou neste navegador. */
 const SEEN = "campaign-copies-seen"
@@ -65,7 +66,8 @@ function CopyRow({ copy, actions, here, dismiss }: { copy: CopyDto; actions: Cop
     const at = COPY_STAGES.indexOf(stage)
     const label = COPY_STAGE_LABELS[stage]
     const title = copyTitle(copy)
-    const { missing = [], without = [], unplaced = 0, unreviewed = 0 } = copy
+    const { missing = [], without = [], unplaced = 0 } = copy
+    const reviewing = state === "failed" && failure?.code === "review"
     return (
         <section aria-label={title} data-testid="copy-progress" data-state={state} className={cn("space-y-3 rounded-2xl border p-4 text-sm", TONES[state])}>
             <div className="flex flex-wrap items-center gap-3">
@@ -83,7 +85,6 @@ function CopyRow({ copy, actions, here, dismiss }: { copy: CopyDto; actions: Cop
                     )}
                     {state === "ready" && copy.lost > 0 && <p className="text-amber-200">{lostText(copy.lost)}</p>}
                     {state === "ready" && unplaced > 0 && <p className="text-amber-200">{unplacedText(unplaced)}</p>}
-                    {state === "ready" && unreviewed > 0 && <p className="text-amber-200">{unreviewedText(unreviewed)}</p>}
                     {state === "ready" && !!copy.counts.pregens && (
                         <p className="text-white/70">
                             Os personagens preparados chegaram ocultos dos jogadores.{" "}
@@ -105,11 +106,13 @@ function CopyRow({ copy, actions, here, dismiss }: { copy: CopyDto; actions: Cop
                         <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => void actions.cancel(copy.id)}>
                             Descartar
                         </Button>
-                        <Button size="sm" variant={failure && FINAL_COPY_FAILURES.includes(failure.code) ? "outline" : "default"} disabled={actions.busy} onClick={() => void actions.retry(copy.id)}>
-                            <RotateCcw aria-hidden /> Tentar de novo
-                        </Button>
+                        {!reviewing && (
+                            <Button size="sm" variant={failure && FINAL_COPY_FAILURES.includes(failure.code) ? "outline" : "default"} disabled={actions.busy} onClick={() => void actions.retry(copy.id)}>
+                                <RotateCcw aria-hidden /> Tentar de novo
+                            </Button>
+                        )}
                         {missing.length > 0 && (
-                            <Button size="sm" disabled={actions.busy} onClick={() => void actions.retry(copy.id, true)}>
+                            <Button size="sm" disabled={actions.busy} onClick={() => void actions.retry(copy.id, { accepted: missing.map((file) => file.id) })}>
                                 Continuar sem estes <ArrowRight aria-hidden />
                             </Button>
                         )}
@@ -130,6 +133,7 @@ function CopyRow({ copy, actions, here, dismiss }: { copy: CopyDto; actions: Cop
                     </>
                 )}
             </div>
+            {reviewing && <PendingReview copy={copy} actions={actions} />}
             {missing.length > 0 && <MissingList title="Arquivos que não existem mais" files={missing} />}
             {state === "ready" && without.length > 0 && <MissingList title="Foi sem estes arquivos" files={without} />}
             {state === "running" && (

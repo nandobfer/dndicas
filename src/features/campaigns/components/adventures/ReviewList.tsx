@@ -56,7 +56,7 @@ export function ReviewList({
                     Mostrar mais {Math.min(PAGE, texts.length - shown)}
                 </Button>
             )}
-            {more > 0 && <p className="text-xs text-amber-100">{more === 1 ? "Outro texto não coube nesta lista e vai como está." : `Outros ${more.toLocaleString("pt-BR")} textos não couberam nesta lista e vão como estão.`}</p>}
+            {more > 0 && <p className="text-xs text-amber-100">{more === 1 ? "Outro texto não coube nesta lista: a cópia para e o mostra antes de criar a campanha." : `Outros ${more.toLocaleString("pt-BR")} textos não couberam nesta lista: a cópia para e os mostra antes de criar a campanha.`}</p>}
             <CheckboxField className="items-start text-white" checked={reviewed} onChange={onReviewed}>
                 Conferi os textos e decidi o que vai para o outro grupo.
             </CheckboxField>

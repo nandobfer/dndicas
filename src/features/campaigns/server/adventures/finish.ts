@@ -3,9 +3,10 @@ import { DomainError } from "@/lib/api/route"
 import { CAMPAIGN_COLORS } from "../../constants"
 import { COPY_LIMITS as L } from "../../adventures/constants"
 import type { PlanPacing } from "../../chapters/types"
+import { expectedPartySchema } from "../../adventures/schema"
 import type { CampaignDefaults } from "../../format/schema"
 import { CampaignModel, MemberModel } from "../../models"
-import { copyOrigins, copyPieces, type CopyDoc, type CopyOriginDoc, type CopyPieceDoc, type PlanFill } from "../../models/adventures"
+import { copyGroups, copyOrigins, copyPieces, type CopyDoc, type CopyOriginDoc, type CopyPieceDoc, type PlanFill } from "../../models/adventures"
 import { castMembers } from "../../models/cast"
 import { sessionPreps } from "../../models/session-prep"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
@@ -60,8 +61,17 @@ export async function finishStage(job: CopyJob) {
 /** A duração confirmada pelo mestre vale no lugar da que veio da origem, mesmo quando é "Não sei". Uma cópia de antes da DND-167 não a traz. */
 const confirmedPacing = (copied: PlanPacing | undefined, defaults: CampaignDefaults | undefined) => (copied && defaults ? { ...copied, minutes: defaults.minutes } : copied)
 
-/** A aventura guarda o formato e o previsto da campanha, para a próxima começar igual. Uma guardada antes da DND-179 não os diz, e nada é inventado. */
-const keptPlanning = (source: Parameters<typeof planningOf>[0] & { kind?: string | null; format?: unknown }) => (source.kind === "adventure" && !source.format ? {} : planningOf(source))
+/** A aventura guarda o formato, o previsto e o grupo esperado da campanha, para a próxima começar igual. Uma guardada antes da DND-179 não os diz, e nada é inventado. */
+const keptPlanning = (source: Parameters<typeof planningOf>[0] & { kind?: string | null; format?: unknown; expectedParty?: unknown }) => {
+    const expectedParty = expectedPartySchema.safeParse(source.expectedParty).data
+    return { ...(source.kind === "adventure" && !source.format ? {} : planningOf(source)), ...(expectedParty ? { expectedParty } : {}) }
+}
+
+/** Repetir soma o mesmo: numa campanha que já existia, o que ela sabia do grupo anterior continua. */
+async function recordGroup({ targetId, group }: CopyDoc, session: ClientSession) {
+    if (!group?.names.length && !group?.marks.length) return
+    await copyGroups().updateOne({ _id: targetId }, { $set: { campaignId: targetId }, $addToSet: { names: { $each: group.names }, marks: { $each: group.marks } } }, { upsert: true, session })
+}
 
 async function finishNew(job: CopyJob) {
     const { copy } = job
@@ -107,6 +117,7 @@ async function finishNew(job: CopyJob) {
             ...(target.kind === "campaign" && target.party ? { expectedParty: target.party } : {}),
             ...(target.kind === "campaign" ? { format: target.format, defaults: target.defaults } : keptPlanning(source)),
         }).save({ session })
+        await recordGroup(copy, session)
         await new MemberModel({ _id: derive(copy._id, master), campaignId: targetId, userId: ownerId, role: "owner", primaryColor: CAMPAIGN_COLORS[0] }).save({ session })
         const copied = (plan.pacing as PlanPacing | null | undefined) ?? undefined
         const pacing = confirmedPacing(copied, target.kind === "campaign" ? target.defaults : undefined)
@@ -229,6 +240,7 @@ async function finishExisting(job: CopyJob) {
             if (issue) throw new CopyError(issue)
             await write(pieces, session)
             await recordOrigins(origins, session)
+            await recordGroup(copy, session)
             const came = await settleFills(copy, session)
             await joinCast(copy, pieces, session)
             await joinPlan(copy, came, session)

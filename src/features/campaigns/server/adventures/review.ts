@@ -4,6 +4,7 @@ import { idsIn } from "../../adventures/refs"
 import type { TextDecision } from "../../adventures/schema"
 import type { CopyChoice } from "../../adventures/selection"
 import type { CopyTextDto } from "../../adventures/types"
+import type { GroupTrail } from "../../models/adventures"
 import { blocksFor, entryBaseline } from "./baseline"
 import { pregenGoes } from "./clean/pregens"
 import { containerOf, type Graph } from "./graph"
@@ -187,19 +188,17 @@ function eachText(source: Source, graph: Graph, choice: Pick<CopyChoice, "going"
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const whole = (name: string, flags: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escaped(name)}(?![\\p{L}\\p{N}])`, flags)
-/** O nome inteiro, de qualquer jeito, ou o primeiro nome, escrito como nome. */
+/** O nome inteiro, de qualquer jeito, ou o primeiro nome, escrito como nome. Uma vez por personagem citado. */
 function nameFinder(heroes: readonly string[]) {
     const rules = heroes.flatMap((name) => {
         const [first = ""] = name.split(/\s+/)
-        return [{ name, rule: whole(name, "iu") }, ...(first !== name && first.length > 2 ? [{ name, rule: whole(first, "u") }] : [])]
+        return [{ name, rules: [whole(name, "iu"), ...(first !== name && first.length > 2 ? [whole(first, "u")] : [])] }]
     })
-    return (text: string) => {
-        for (const { name, rule } of rules) {
-            const found = rule.exec(text)
-            if (found) return { name, at: found.index }
-        }
-        return null
-    }
+    return (text: string) =>
+        rules.flatMap(({ name, rules: ways }) => {
+            const found = ways.map((rule) => rule.exec(text)).find(Boolean)
+            return found ? [{ name, at: found.index }] : []
+        })
 }
 
 const EXCERPT = 240
@@ -221,16 +220,20 @@ export interface Review {
     texts: CopyTextDto[]
     source: Source
     graph: Graph
-    /** Encontrados agora e sem decisão do mestre para o texto como ele está. */
-    unreviewed: number
+    /** Sem decisão do mestre para o texto como ele está agora. */
+    pending: CopyTextDto[]
+    /** O que continua falando do grupo depois das decisões, com os ids da origem. */
+    trail: { names: string[]; marks: (GroupTrail["marks"][number] & { id: string })[] }
 }
-/** Sem `decisions`, só lista. Com elas, devolve também a origem com cada texto como o mestre decidiu. */
+/** Lista os textos e devolve a origem com cada um como o mestre decidiu. */
 export function reviewTexts(source: Source, graph: Graph, choice: Pick<CopyChoice, "going" | "shells">, decisions: readonly TextDecision[] = []): Review {
     const find = nameFinder(source.heroes)
     const people = new Set([...source.characters, ...source.rows.campaign_journal_entries.flatMap((doc) => (doc.draft.subject?.kind === "character" ? [String(doc._id)] : []))])
     const decided = new Map(decisions.map((row) => [row.key, row]))
     const texts: CopyTextDto[] = []
-    let unreviewed = 0
+    const pending: CopyTextDto[] = []
+    const names = new Set<string>()
+    const marks: Review["trail"]["marks"] = []
 
     const run: Rewrite = (value, { area, id, title, before, lost }) => {
         const past = new Map<string, string>()
@@ -238,24 +241,34 @@ export function reviewTexts(source: Source, graph: Graph, choice: Pick<CopyChoic
         return mapTexts(value, (text, { path, field }) => {
             const was = past.get(path)
             const plain = readable(text)
-            const named = find(plain)
-            const linked = !named && people.size > 0 && idsIn(text).some((other) => people.has(other))
-            const changed = (was !== undefined && was !== text) || (Boolean(lost) && field === "body")
-            if (!named && !linked && !changed) return text
+            const cited = find(plain)
+            const [named] = cited
             const key = `${area}:${id}:${path}`
+            const marked = source.marks.get(key)
+            const linked = !named && (marked === "name" || (people.size > 0 && idsIn(text).some((other) => people.has(other))))
+            const changed = (was !== undefined && was !== text) || (Boolean(lost) && field === "body") || marked === "play"
+            if (!named && !linked && !changed) return text
             const print = textPrint(text)
             const old = was !== undefined && was !== text ? readable(was) : null
-            texts.push({ key, print, area, title, field: FIELDS[field] ?? "Texto", reason: named || linked ? "name" : "play", name: named?.name ?? null, excerpt: excerptAt(plain, named?.at ?? (old === null ? 0 : differsAt(plain, old))), before: old === null ? null : excerptAt(old, differsAt(old, plain)) })
+            const reason = named || linked ? "name" as const : "play" as const
+            const row: CopyTextDto = { key, print, area, title, field: FIELDS[field] ?? "Texto", reason, name: named?.name ?? null, excerpt: excerptAt(plain, named?.at ?? (old === null ? 0 : differsAt(plain, old))), before: old === null ? null : excerptAt(old, differsAt(old, plain)) }
+            texts.push(row)
 
             const decision = decided.get(key)
             if (decision?.use === "omit") return null
-            if (decision?.use === "before" && was !== undefined) return was
-            if (decision?.print !== print || decision.use === "before") unreviewed++
+            if (decision?.use === "before" && was !== undefined) {
+                for (const { name } of find(readable(was))) names.add(name)
+                return was
+            }
+            if (decision?.print !== print || decision.use === "before") pending.push(row)
+            for (const { name } of cited) names.add(name)
+            // O que cita um nome é achado pelo nome, enquanto o mestre não o tirar dali.
+            if (!named) marks.push({ id, key, reason })
             return text
         }) as typeof value
     }
     const next = eachText(source, graph, choice, run)
-    return { texts, ...next, unreviewed }
+    return { texts, ...next, pending, trail: { names: [...names], marks } }
 }
 
 export interface Compared {

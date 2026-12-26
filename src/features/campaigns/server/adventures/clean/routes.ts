@@ -9,17 +9,19 @@ import { cleanTexts } from "./text"
 export interface RouteScope {
     /** Cenas da sessão no plano que vai, na ordem. */
     scenes: readonly string[]
-    /** Esta sessão, na versão escolhida, tem a cena. */
+    /** O plano, na versão escolhida, tem a cena. */
     planned(id: string): boolean
+    /** O plano de agora tem a cena. */
+    current(id: string): boolean
     /** A impressão da cena no destino. */
     print(sceneId: string, before: string): string
 }
 
-export function cleanRoutes(doc: SessionRoutesDoc, ctx: CleanContext, { scenes, planned, print }: RouteScope): SessionRoutesDoc | null {
+export function cleanRoutes(doc: SessionRoutesDoc, ctx: CleanContext, { scenes, planned, current, print }: RouteScope): SessionRoutesDoc | null {
     if (!ctx.has(doc._id)) return null
-    // Já esteve no plano e não vai: o mestre a tirou ou a deixou de fora. Voltar como proposta seria trazê-la de novo. A que ainda não existia na
-    // versão escolhida continua sendo só a proposta que era.
-    const out = new Set(doc.added.filter((id) => planned(id) && !ctx.has(id)))
+    // Já entrou no plano e não vai: o mestre a deixou de fora agora ou a tirou de lá antes. Voltar como proposta seria trazê-la de novo. Só a que
+    // continua no plano de agora e ainda não existia na versão escolhida volta a ser a proposta que era.
+    const out = new Set(doc.added.filter((id) => !ctx.has(id) && (planned(id) || !current(id))))
     const plan = (route: RoutePlan): RoutePlan => {
         const extras = route.extras.filter((extra) => !out.has(extra.id))
         const extra = new Set(extras.map((row) => row.id))

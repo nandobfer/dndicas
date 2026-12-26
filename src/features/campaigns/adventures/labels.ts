@@ -3,8 +3,9 @@ import { MATERIAL_KIND_LABELS } from "../materials/constants"
 import type { PlanLevels } from "../plan/schema"
 import { PLAN_KIND_LABELS } from "../plan/constants"
 import { WORLD_KIND_PLURALS } from "../world/constants"
-import { MISSING_FILES } from "./constants"
-import type { CopyDto, MissingFileDto } from "./types"
+import { MISSING_FILES, type TextUse } from "./constants"
+import type { TextDecision } from "./schema"
+import type { CopyDto, CopyTextDto, MissingFileDto } from "./types"
 import type { PickableType } from "./selection"
 
 /** Textos da biblioteca de aventuras (DND-146). Módulo puro. */
@@ -50,4 +51,8 @@ export function copyTitle({ target, source }: CopyDto): string {
 
 export const missingText = ({ kind, title }: MissingFileDto) => (title ? `${MISSING_FILES[kind].label} “${title}”` : MISSING_FILES[kind].label)
 export const unplacedText = (count: number) => (count === 1 ? "1 cena ou encontro ficou por preparar: perdeu o mapa ou a cena da mesa." : `${count} cenas e encontros ficaram por preparar: perderam o mapa ou a cena da mesa.`)
-export const unreviewedText = (count: number) => (count === 1 ? "1 texto mudou na origem depois da sua revisão. Confira-o antes de mostrar aos jogadores." : `${count} textos mudaram na origem depois da sua revisão. Confira-os antes de mostrar aos jogadores.`)
+
+/** O que estava na tela quando o mestre confirmou a conferência: se mudar, ele confere de novo. */
+export const printsOf = (texts: readonly CopyTextDto[]) => JSON.stringify(texts.map(({ key, print }) => [key, print]))
+/** Sem outra decisão, o texto vai como está. */
+export const decisionsOf = (texts: readonly CopyTextDto[], uses: ReadonlyMap<string, TextUse>): TextDecision[] => texts.map(({ key, print }) => ({ key, print, use: uses.get(key) ?? "keep" }))

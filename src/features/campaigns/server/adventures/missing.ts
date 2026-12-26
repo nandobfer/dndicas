@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { headFile, storageErrorInfo } from "@/lib/storage/s3"
 import type { CopyFilesDto, MissingFileDto } from "../../adventures/types"
 import type { CopyPieceDoc, MissingFile } from "../../models/adventures"
@@ -46,5 +47,12 @@ export async function findMissing(files: readonly MissingFile[]): Promise<{ miss
 
 /** Uma cópia separada antes da DND-179 não diz o que cada arquivo era. */
 export const missingOf = ({ from, kind = "image", title = "" }: Pick<Extract<CopyPieceDoc, { type: "file" }>, "from" | "kind" | "title">): MissingFile => ({ key: from, kind, title })
-export const presentMissing = (files: readonly MissingFile[] | undefined): MissingFileDto[] => (files ?? []).map(({ kind, title }) => ({ kind, title })).sort((a, b) => a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title, "pt-BR"))
+/** O aceite do mestre vale para cada arquivo que ele viu. A chave do armazenamento não sai do servidor. */
+const fileId = (key: string) => createHash("sha256").update(key).digest("base64url").slice(0, 22)
+/** Separa os arquivos que o mestre aceitou deixar dos que ele ainda não viu faltar. */
+export function byAcceptance(files: readonly MissingFile[], accepted: readonly string[] = []) {
+    const ids = new Set(accepted)
+    return { known: files.filter((file) => ids.has(fileId(file.key))), fresh: files.filter((file) => !ids.has(fileId(file.key))) }
+}
+export const presentMissing = (files: readonly MissingFile[] | undefined): MissingFileDto[] => (files ?? []).map(({ key, kind, title }) => ({ id: fileId(key), kind, title })).sort((a, b) => a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title, "pt-BR"))
 export const filesDto = ({ missing, unknown }: { missing: MissingFile[]; unknown: boolean }): CopyFilesDto => ({ missing: presentMissing(missing), unknown })

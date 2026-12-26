@@ -4,12 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { GET as pregenRoute } from "@/app/api/campaigns/[id]/pregens/[[...path]]/route"
 import { idsOf } from "@/features/campaigns/adventures/refs"
 import type { CopyRequest } from "@/features/campaigns/adventures/schema"
-import type { CopyContentDto, CopyFilesDto, CopyPreviewDto, CopyTextDto } from "@/features/campaigns/adventures/types"
+import type { CopyContentDto, CopyFilesDto, CopyPreviewDto, CopyTextDto, PendingTextsDto } from "@/features/campaigns/adventures/types"
 import type { TextUse } from "@/features/campaigns/adventures/constants"
 import { CampaignModel } from "@/features/campaigns/models"
 import { copies, copyPieces } from "@/features/campaigns/models/adventures"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { MapAssets, Maps } from "@/features/campaigns/models/maps"
+import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { Pregens } from "@/features/campaigns/models/pregens"
 import { Scenes } from "@/features/campaigns/models/scenes"
 import { sessionBlocks } from "@/features/campaigns/models/session-prep"
@@ -39,6 +40,11 @@ const preview = (body: object) => read(api("preview", "POST", body)) as Promise<
 const content = (id: string, version = "prepared") => read(api(`sources/${id}?version=${version}`)) as Promise<CopyContentDto>
 /** A decisão do mestre para cada texto que a prévia mostrou. */
 const decide = (texts: readonly CopyTextDto[], use: (row: CopyTextDto) => TextUse = () => "keep") => texts.map((row) => ({ key: row.key, print: row.print, use: use(row) }))
+/** O pedido como a tela o manda: com a decisão sobre cada texto da prévia. */
+const checked = async (over: Partial<CopyRequest> = {}, name?: string) => {
+    const body = replay(over, name)
+    return { ...body, review: decide((await preview(body)).texts) }
+}
 
 let s: Seeded
 let hero: { template: string; portrait: string; extra: string }
@@ -80,7 +86,7 @@ beforeEach(async () => {
 
 describe("a campanha nova não conta a história do primeiro grupo", () => {
     it.each(["original", "prepared"] as const)("versão %s: nada vivido e nenhum id da origem", async (version) => {
-        const id = await copy(replay({ version }))
+        const id = await copy(await checked({ version }))
         const everything = await dump(id)
         const origin = new Set([...idsOf(Object.values(await dump(world.id)).flat().map((row) => row._id)), world.id])
         origin.delete(U.gm)
@@ -92,7 +98,7 @@ describe("a campanha nova não conta a história do primeiro grupo", () => {
     })
 
     it("guarda a versão e a revisão, e depois disso as campanhas não se acompanham", async () => {
-        const id = await copy(replay())
+        const id = await copy(await checked())
         const saved = (await CampaignModel.findById(id).lean())!
         expect(saved.copiedVersion).toMatchObject({ version: "prepared", revision: 4 })
         await JournalEntries.updateOne({ _id: s.duke }, { $set: { "draft.body": "Mudou na origem." } })
@@ -105,21 +111,22 @@ describe("a campanha nova não conta a história do primeiro grupo", () => {
         const base = await copy(request(adventure()))
         await CampaignModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(base) }, { $unset: { copiedVersion: 1, format: 1, defaults: 1 } })
         expect(await content(base)).toMatchObject({ format: null, origin: { id: world.id, version: null } })
-        const id = await copy(replay({ sourceId: base }))
+        const id = await copy(await checked({ sourceId: base }))
         expect((await planOf(id)).nodes.map((node) => node.title)).toContain("Salão")
     })
 
-    it("a aventura guarda o formato e o previsto da campanha", async () => {
-        await CampaignModel.updateOne({ _id: world.id }, { $set: { format: "one_shot", defaults: { sessions: 1, minutes: 240, players: 5, level: 3, experience: null } } })
+    it("a aventura guarda o formato, o previsto e o grupo esperado da campanha", async () => {
+        const expectedParty = { size: 6, level: 4, difficulty: "high" }
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { expectedParty, format: "one_shot", defaults: { sessions: 1, minutes: 240, players: 5, level: 3, experience: null } } })
         const base = await copy(request(adventure()))
-        expect(await content(base)).toMatchObject({ format: "one_shot", defaults: { players: 5, level: 3 }, origin: { id: world.id, name: "Ravenloft", version: "prepared" } })
+        expect(await content(base)).toMatchObject({ format: "one_shot", defaults: { players: 5, level: 3 }, expected: expectedParty, origin: { id: world.id, name: "Ravenloft", version: "prepared" } })
         expect((await listMyCampaigns(U.gm)).find((row) => row.id === base)!.adventure!.played).toBe(true)
     })
 })
 
 describe("caminhos de duração", () => {
     it("vão com as cenas e as travas, sem a escolha do primeiro grupo e sem parecer que o roteiro mudou", async () => {
-        const id = await copy(replay())
+        const id = await copy(await checked())
         const saved = (await sessionRoutes().findOne({ campaignId: id }))!
         const { nodes } = await planOf(id)
         const hall = nodes.find((node) => node.title === "Salão")!
@@ -135,15 +142,32 @@ describe("caminhos de duração", () => {
 
     it("a cena que o Estendido já pôs no plano continua sendo só dele", async () => {
         await sessionRoutes().updateOne({ _id: P("Noite 1") }, { $set: { added: [P("Salão")] } })
-        const id = await copy(replay())
+        const id = await copy(await checked())
         const saved = (await sessionRoutes().findOne({ campaignId: id }))!
         expect(saved.added).toEqual([(await planOf(id)).nodes.find((node) => node.title === "Salão")!.id])
+    })
+
+    it("a que entrou no plano e o mestre tirou depois não volta como proposta", async () => {
+        await sessionRoutes().updateOne({ _id: P("Noite 1") }, { $set: { added: [hero.extra] } })
+        const id = await copy(await checked())
+        const saved = (await sessionRoutes().findOne({ campaignId: id }))!
+        expect([saved.added, saved.routes.extended.extras]).toEqual([[], []])
+    })
+
+    it("a que entrou depois da versão original volta a ser a proposta que era", async () => {
+        await sessionRoutes().updateOne({ _id: P("Noite 1") }, { $set: { added: [hero.extra] } })
+        const { nodes } = await planOf(world.id)
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $push: { nodes: { ...nodes.find((node) => node.id === P("Salão"))!, id: hero.extra, title: "Jardim", order: 1 } } })
+        const id = await copy(await checked({ version: "original" }))
+        const saved = (await sessionRoutes().findOne({ campaignId: id }))!
+        expect(saved.added).toEqual([])
+        expect(saved.routes.extended.extras).toMatchObject([{ title: "Jardim" }])
     })
 })
 
 describe("personagens preparados", () => {
     it("chegam inteiros, com a vaga livre e ocultos até o mestre mostrar", async () => {
-        const id = await copy(replay())
+        const id = await copy(await checked())
         const rows = await Pregens.find({ campaignId: id }).lean()
         expect(rows).toHaveLength(1)
         const [mira] = rows
@@ -158,7 +182,7 @@ describe("personagens preparados", () => {
     })
 
     it("o mestre deixa de fora o que não quer", async () => {
-        const id = await copy(replay({ selection: { ...request(adventure()).selection, without: [hero.template] } }))
+        const id = await copy(await checked({ selection: { ...request(adventure()).selection, without: [hero.template] } }))
         expect(await Pregens.countDocuments({ campaignId: id })).toBe(0)
     })
 
@@ -197,13 +221,62 @@ describe("textos do primeiro grupo", () => {
         expect((await JournalEntries.findById(s.duke).lean())!.draft.body).toContain("HEROI-DO-GRUPO")
     })
 
-    it("o que mudou na origem depois da revisão é avisado", async () => {
+    it("o que mudou na origem depois da revisão para a cópia antes de publicar, e ela segue com a nova decisão", async () => {
         await mention()
+        await JournalEntries.updateOne({ _id: s.item }, { $set: { "draft.body": "Roubado por HEROI-DO-GRUPO." } })
         const { texts } = await preview(replay())
+        const cane = texts.find((row) => row.title === "Cetro")!
         await JournalEntries.updateOne({ _id: s.duke }, { $set: { "draft.body": "Traiu HEROI-DO-GRUPO ontem." } })
-        const { id } = await ask(replay({ review: decide(texts) }))
+        const { id, target } = await ask(replay({ review: decide(texts, (row) => (row.key === cane.key ? "omit" : "keep")) }))
         await settle()
-        expect(await status(id)).toMatchObject({ state: "ready", unreviewed: 1 })
+        expect(await status(id)).toMatchObject({ state: "failed", failure: { code: "review" } })
+        expect(await CampaignModel.exists({ _id: target.id })).toBeNull()
+        expect(await dump(target.id)).toEqual({})
+
+        const pending = (await read(api(`copies/${id}/texts`))) as PendingTextsDto
+        expect(pending).toMatchObject({ moreTexts: 0, texts: [{ title: "Duque Varn", excerpt: "Traiu HEROI-DO-GRUPO ontem." }] })
+        expect([403, 404]).toContain((await api(`copies/${id}/texts`, "GET", undefined, { as: U.A })).status)
+        // Sem a decisão, para de novo.
+        await read(api(`copies/${id}/retry`, "POST"))
+        await settle()
+        expect(await status(id)).toMatchObject({ state: "failed", failure: { code: "review" } })
+
+        await read(api(`copies/${id}/retry`, "POST", { review: decide(pending.texts) }))
+        await settle()
+        expect(await status(id)).toMatchObject({ state: "ready", target: { id: target.id } })
+        expect((await titled(target.id, "Duque Varn")).draft.body).toBe("Traiu HEROI-DO-GRUPO ontem.")
+        // A decisão que continuava valendo não se perdeu.
+        expect((await titled(target.id, "Cetro")).draft.body).toBe("")
+        expect(await CampaignModel.countDocuments({ copiedFrom: world.id })).toBe(1)
+    })
+
+    it("uma menção que surge depois da prévia, sem decisão, também para a cópia", async () => {
+        const body = await checked()
+        await mention()
+        const { id, target } = await ask(body)
+        await settle()
+        expect(await status(id)).toMatchObject({ state: "failed", failure: { code: "review" } })
+        expect(await CampaignModel.exists({ _id: target.id })).toBeNull()
+    })
+
+    it("passar pela biblioteca não esconde os textos: a próxima campanha ainda pede a revisão deles", async () => {
+        await mention()
+        // Sem nome nenhum: só a comparação com o plano original, que a aventura não leva, diz que isto veio do jogo.
+        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": P("Salão") }, { $set: { "nodes.$.summary": "O salão queimou." } })
+        const before = (await preview(replay())).texts
+        expect(before).toContainEqual(expect.objectContaining({ title: "Salão", reason: "play", excerpt: "O salão queimou." }))
+        const base = await copy(request(adventure()))
+        const { texts } = await preview(replay({ sourceId: base }))
+        const shape = (rows: readonly CopyTextDto[]) => rows.map(({ title, field, reason, name, excerpt }) => text([title, field, reason, name, excerpt])).sort()
+        expect(texts.map((row) => row.name)).toContain("HEROI-DO-GRUPO")
+        expect(shape(texts)).toEqual(shape(before))
+        // Os nomes ficam no servidor.
+        expect(text(await content(base))).not.toContain("HEROI-DO-GRUPO")
+
+        const next = await copy(replay({ sourceId: base, review: decide(texts, () => "omit") }))
+        expect(text(await dump(next))).not.toContain("HEROI-DO-GRUPO")
+        // O que o mestre tirou não é apontado outra vez.
+        expect((await preview(replay({ sourceId: next }))).texts).toEqual([])
     })
 
     it("guardar uma aventura não pede revisão", async () => {
@@ -211,7 +284,7 @@ describe("textos do primeiro grupo", () => {
         expect((await preview(request(adventure()))).texts).toEqual([])
         const { id } = await ask(request(adventure()))
         await settle()
-        expect(await status(id)).toMatchObject({ state: "ready", unreviewed: 0 })
+        expect(await status(id)).toMatchObject({ state: "ready", failure: null })
     })
 })
 
@@ -228,6 +301,8 @@ describe("arquivos que não existem mais", () => {
         })
     }
     const files = (body: object) => read(api("files", "POST", body)) as Promise<CopyFilesDto>
+    /** "Continuar sem estes", com os que o mestre está vendo. */
+    const goOn = async (id: string) => read(api(`copies/${id}/retry`, "POST", { accepted: (await status(id)).missing.map((file) => file.id) }))
 
     it("a conferência diz quais são, sem mostrar a chave, e o armazenamento fora não prende ninguém", async () => {
         lose(thumb(), hero.portrait)
@@ -241,7 +316,7 @@ describe("arquivos que não existem mais", () => {
 
     it("para, diz o que falta e segue sem eles no mesmo destino, sem recopiar nem deixar vínculo quebrado", async () => {
         lose(image())
-        const { id, target } = await ask(replay())
+        const { id, target } = await ask(await checked())
         await settle()
         const stopped = await status(id)
         expect(stopped).toMatchObject({ state: "failed", failure: { code: "missing" }, missing: [{ kind: "map", title: "Cripta" }] })
@@ -249,7 +324,7 @@ describe("arquivos que não existem mais", () => {
         expect(await CampaignModel.exists({ _id: target.id })).toBeNull()
         const arrived = storage.copyFile.mock.calls.flatMap(([from]) => (from === image() ? [] : [from as string]))
         storage.copyFile.mockClear()
-        await read(api(`copies/${id}/retry`, "POST", { skipMissing: true }))
+        await goOn(id)
         await settle()
         const done = await status(id)
         expect(done).toMatchObject({ state: "ready", target: { id: target.id }, without: [{ kind: "map" }], missing: [] })
@@ -264,7 +339,7 @@ describe("arquivos que não existem mais", () => {
 
     it("tentar de novo com o arquivo de volta leva tudo", async () => {
         lose(image())
-        const { id, target } = await ask(replay())
+        const { id, target } = await ask(await checked())
         await settle()
         lose()
         await read(api(`copies/${id}/retry`, "POST"))
@@ -275,7 +350,8 @@ describe("arquivos que não existem mais", () => {
 
     it("sem a miniatura ou o retrato, só o acessório fica de fora", async () => {
         lose(thumb(), hero.portrait)
-        const { id, target } = await ask(replay({ skipMissing: true }))
+        const accepted = (await files(replay())).missing.map((file) => file.id)
+        const { id, target } = await ask(await checked({ accepted }))
         for (let i = 0; i < 3; i++) await settle()
         expect(await status(id)).toMatchObject({ state: "ready" })
         const asset = (await MapAssets.findOne({ campaignId: target.id }).lean())!
@@ -285,21 +361,41 @@ describe("arquivos que não existem mais", () => {
         expect(mira!.sheet.name).toBe("Mira")
     })
 
+    it("o aceite vale só para os arquivos que o mestre viu: outro que suma depois para a cópia", async () => {
+        lose(thumb())
+        const accepted = (await files(replay())).missing.map((file) => file.id)
+        const { id, target } = await ask(await checked({ accepted }))
+        lose(thumb(), image())
+        await settle()
+        expect(await status(id)).toMatchObject({ state: "failed", failure: { code: "missing" }, missing: [{ kind: "map", title: "Cripta" }] })
+        expect(await CampaignModel.exists({ _id: target.id })).toBeNull()
+        // Tentar de novo não é aceitar.
+        await read(api(`copies/${id}/retry`, "POST"))
+        await settle()
+        expect(await status(id)).toMatchObject({ state: "failed", missing: [{ kind: "map" }] })
+
+        await goOn(id)
+        await settle()
+        const done = await status(id)
+        expect(done).toMatchObject({ state: "ready", target: { id: target.id } })
+        expect(done.without.map((file) => file.kind).sort()).toEqual(["map", "map-thumbnail"])
+    })
+
     it("sem a capa, a campanha nasce sem ela", async () => {
         const cover = `campaigns/${world.id}/capa`
         await CampaignModel.updateOne({ _id: world.id }, { $set: { coverKey: cover } })
         lose(cover)
-        const { id, target } = await ask(replay())
+        const { id, target } = await ask(await checked())
         await settle()
         expect(await status(id)).toMatchObject({ state: "failed", missing: [{ kind: "cover" }] })
-        await read(api(`copies/${id}/retry`, "POST", { skipMissing: true }))
+        await goOn(id)
         await settle()
         expect((await CampaignModel.findById(target.id).lean())!.coverKey).toBeFalsy()
     })
 
     it("descartar apaga o que já tinha sido copiado", async () => {
         lose(image())
-        const { id, target } = await ask(replay())
+        const { id, target } = await ask(await checked())
         await settle()
         await read(api(`copies/${id}/cancel`, "POST"))
         await settle()
@@ -310,7 +406,7 @@ describe("arquivos que não existem mais", () => {
 
     it("aviso e auditoria não levam nome de item", async () => {
         lose(image())
-        await ask(replay())
+        await ask(await checked())
         await settle()
         expect(text([publish.mock.calls, audit.mock.calls])).not.toMatch(/Cripta|Varn|Mesa de sábado|maps\/a/)
     })
@@ -328,7 +424,7 @@ describe("o servidor cai no meio", () => {
         finish: (id) => dieAt("campaign_copy_origins", id),
     }
     it.each(["read", "files", "finish"] as const)("na etapa %s: caminhos e personagens chegam uma vez só", async (stage) => {
-        const { id, target } = await ask(replay())
+        const { id, target } = await ask(await checked())
         CRASHES[stage](id)
         await settle()
         expect((await copies().findOne({ _id: id }))!).toMatchObject({ state: "running", stage })
@@ -355,10 +451,10 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
 
     it("conta uma vez por operação, com o tempo e o que foi reaproveitado", async () => {
         const operation = op()
-        for (let i = 0; i < 2; i++) await ask(replay(), operation)
+        for (let i = 0; i < 2; i++) await ask(await checked(), operation)
         await copies().updateOne({ operation }, { $set: { createdAt: Date.now() - 90_000 } })
         await settle()
-        await ask(replay(), operation)
+        await ask(await checked(), operation)
         expect(results("adventure.replay")).toEqual({ ok: 1 })
         const [spent] = Object.values(preparation("operation_duration_seconds_sum", "adventure.replay"))
         expect(spent).toBeGreaterThanOrEqual(90)
@@ -371,16 +467,31 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         storage.copyFile.mockImplementation(async (from: string) => {
             if (from.endsWith("/maps/a")) throw gone()
         })
-        const { id } = await ask(replay())
+        const { id } = await ask(await checked())
         await settle()
         expect(results("adventure.replay")).toEqual({})
-        await read(api(`copies/${id}/retry`, "POST", { skipMissing: true }))
+        // Vencido o prazo, o que foi copiado sai, mas a operação ainda pode ser retomada: não há desfecho.
         await settle()
+        expect(await copyPieces().countDocuments({ copyId: id })).toBe(0)
+        expect(results("adventure.replay")).toEqual({})
+        await read(api(`copies/${id}/retry`, "POST", { accepted: (await status(id)).missing.map((file) => file.id) }))
+        await settle()
+        expect((await status(id)).state).toBe("ready")
         expect(results("adventure.replay")).toEqual({ partial: 1 })
     })
 
+    it("descartar a que falhou, mesmo depois do prazo, conta a recusa uma vez", async () => {
+        storage.copyFile.mockRejectedValue(gone())
+        const { id } = await ask(await checked())
+        for (let i = 0; i < 2; i++) await settle()
+        expect(results("adventure.replay")).toEqual({})
+        await read(api(`copies/${id}/cancel`, "POST"))
+        for (let i = 0; i < 2; i++) await settle()
+        expect(results("adventure.replay")).toEqual({ refused: 1 })
+    })
+
     it("descartar conta uma vez, e as outras cópias não entram aqui", async () => {
-        const { id } = await ask(replay())
+        const { id } = await ask(await checked())
         for (let i = 0; i < 2; i++) await read(api(`copies/${id}/cancel`, "POST"))
         await settle()
         expect(results("adventure.replay")).toEqual({ cancelled: 1 })

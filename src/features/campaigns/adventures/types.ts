@@ -43,8 +43,8 @@ export interface CopyContentDto {
     /** Nulo: uma aventura guardada antes da DND-179 não diz o seu. */
     format: CampaignFormat | null
     defaults: CampaignDefaults
-    /** Dificuldade que o mestre usou com o primeiro grupo. */
-    difficulty: Difficulty | null
+    /** O grupo que o mestre previa: vale no lugar de `defaults`, como na origem. */
+    expected: ExpectedParty | null
     /** O que mudou da versão original para a revisada. Nulo: não há as duas. */
     compare: CopyCompareDto | null
     /** Só nas aventuras: de onde ela foi guardada e em que versão. */
@@ -71,7 +71,14 @@ export interface CopyTextDto {
     /** O de antes do jogo, quando existe. */
     before: string | null
 }
+/** Os textos que pararam uma cópia: sem decisão, ou com a de um texto que já mudou. */
+export interface PendingTextsDto {
+    texts: CopyTextDto[]
+    moreTexts: number
+}
 export interface MissingFileDto {
+    /** Identifica o arquivo no aceite do mestre, sem dizer onde ele fica. */
+    id: string
     kind: MissingKind
     title: string
 }
@@ -132,8 +139,6 @@ export interface CopyDto {
     without: MissingFileDto[]
     /** Cenas do plano e encontros que chegaram sem a cena da mesa ou o mapa. */
     unplaced: number
-    /** Textos que mudaram na origem depois da revisão. */
-    unreviewed: number
     replay: boolean
     updatedAt: string
 }

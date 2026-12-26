@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CopyContentDto, CopyDto, CopyFilesDto, CopyItemDto, CopyPreviewDto, CopyTextDto, PartyDto } from "@/features/campaigns/adventures/types"
@@ -28,7 +29,7 @@ const items = [
     item("varn", "entry", "Duque Varn", { kind: "npc" }),
     item("cobra", "entry", "Culto da Cobra", { kind: "faction", born: true }),
 ]
-const content: CopyContentDto = { source: { id: "adv", name: "Ponte partida", kind: "adventure", status: "active" }, version: "prepared", originalMissing: null, items, level: 3, minutes: 240, format: null, defaults: { sessions: null, minutes: null, players: null, level: null, experience: null }, difficulty: null, compare: null, origin: null }
+const content: CopyContentDto = { source: { id: "adv", name: "Ponte partida", kind: "adventure", status: "active" }, version: "prepared", originalMissing: null, items, level: 3, minutes: 240, format: null, defaults: { sessions: null, minutes: null, players: null, level: null, experience: null }, expected: null, compare: null, origin: null }
 const preview: CopyPreviewDto = {
     counts: { chapters: 1, sessions: 1, entries: 1 },
     bytes: 2048,
@@ -49,7 +50,7 @@ const preview: CopyPreviewDto = {
     texts: [],
     moreTexts: 0,
 }
-const copy = (over: Partial<CopyDto> = {}): CopyDto => ({ id: "k1", state: "running", stage: "files", progress: { done: 2, total: 5 }, failure: null, source: { id: "adv", name: "Ponte partida" }, target: { kind: "campaign", id: "nova", name: "Mesa de sexta" }, counts: { chapters: 1 }, lost: 0, missing: [], without: [], unplaced: 0, unreviewed: 0, replay: false, updatedAt: "2026-12-24T00:00:00.000Z", ...over })
+const copy = (over: Partial<CopyDto> = {}): CopyDto => ({ id: "k1", state: "running", stage: "files", progress: { done: 2, total: 5 }, failure: null, source: { id: "adv", name: "Ponte partida" }, target: { kind: "campaign", id: "nova", name: "Mesa de sexta" }, counts: { chapters: 1 }, lost: 0, missing: [], without: [], unplaced: 0, replay: false, updatedAt: "2026-12-24T00:00:00.000Z", ...over })
 const party: PartyDto = {
     planned: null,
     expected: { size: 4, level: 3, difficulty: "moderate" },
@@ -58,7 +59,7 @@ const party: PartyDto = {
     items: [{ sessionId: "noite", blockId: "luta", title: "Emboscada", session: "Noite 1", revision: 7, target: "moderate", goal: "moderate", enemies: 6, xp: 1200, rating: "high", gap: null, suggestion: { kind: "out", keys: ["g1"], names: [{ name: "Goblin", count: 1 }], xp: 800, rating: "moderate" } }],
 }
 const noFiles: CopyFilesDto = { missing: [], unknown: false }
-const state = { content, preview, files: noFiles, copies: [] as CopyDto[], party, campaigns: [] as Campaign[] }
+const state = { content, preview, files: noFiles, texts: [] as CopyTextDto[], copies: [] as CopyDto[], party, campaigns: [] as Campaign[] }
 const button = (name: string | RegExp) => screen.getByRole("button", { name })
 const next = async (step: string) => {
     await waitFor(() => expect(button("Continuar")).toBeEnabled())
@@ -71,9 +72,10 @@ const sent = (path = "copies") => posts(path).at(-1)![1] as CopyRequest
 beforeEach(() => {
     vi.clearAllMocks()
     window.localStorage.clear()
-    Object.assign(state, { content, preview, files: noFiles, copies: [], party, campaigns: [] })
+    Object.assign(state, { content, preview, files: noFiles, texts: [], copies: [], party, campaigns: [] })
     api.get.mockImplementation(async (path: string) => {
         if (path.endsWith("/copies")) return ok(state.copies)
+        if (path.endsWith("/texts")) return ok({ texts: state.texts, moreTexts: 0 })
         if (path.endsWith("/sources")) return ok([state.content.source, { id: "aqui", name: "Ravenloft", kind: "campaign", status: "active" }])
         if (path.includes("/sources/")) return ok(state.content)
         if (path.includes("/party/")) return ok(state.party)
@@ -224,13 +226,20 @@ describe("janela de cópia", () => {
     })
 })
 
+const text = (over: Partial<CopyTextDto> = {}): CopyTextDto => ({ key: "entry:varn:body", print: "p1", area: "entry", title: "Duque Varn", field: "Texto", reason: "name", name: "Lia", excerpt: "Lia o poupou.", before: null, ...over })
+
 describe("jogar novamente com outro grupo", () => {
-    const shot: CopyContentDto = { ...content, source: { id: "camp", name: "Ravenloft", kind: "campaign", status: "active" }, format: "one_shot", defaults: { sessions: 1, minutes: null, players: 5, level: 3, experience: "beginner" }, difficulty: "high" }
-    const text = (over: Partial<CopyTextDto> = {}): CopyTextDto => ({ key: "entry:varn:body", print: "p1", area: "entry", title: "Duque Varn", field: "Texto", reason: "name", name: "Lia", excerpt: "Lia o poupou.", before: null, ...over })
+    const shot: CopyContentDto = { ...content, source: { id: "camp", name: "Ravenloft", kind: "campaign", status: "active" }, format: "one_shot", defaults: { sessions: 1, minutes: null, players: 4, level: 2, experience: "beginner" }, expected: { size: 5, level: 3, difficulty: "high" } }
     const start = async () => {
-        renderWithQueryClient(<ReplayButton source={{ id: "camp", name: "Ravenloft" }} />)
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        renderWithQueryClient(
+            <QueryClientProvider client={client}>
+                <ReplayButton source={{ id: "camp", name: "Ravenloft" }} />
+            </QueryClientProvider>,
+        )
         fireEvent.click(button("Jogar novamente com outro grupo"))
         await screen.findByRole("dialog")
+        return client
     }
     beforeEach(() => {
         state.content = shot
@@ -240,8 +249,9 @@ describe("jogar novamente com outro grupo", () => {
         await start()
         expect(within(screen.getByRole("list", { name: "Passos" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["1.Versão", "2.O que vai junto", "3.Nova campanha"])
         await next("O que vai junto")
-        await waitFor(() => expect(document.activeElement).toHaveTextContent("O que vai junto"))
+        await waitFor(() => expect(screen.getByRole("heading", { name: "O que vai junto" })).toHaveFocus())
         await next("Nova campanha")
+        await waitFor(() => expect(screen.getByRole("heading", { name: "Nova campanha" })).toHaveFocus())
         expect(screen.getByLabelText(/Nome da campanha/)).toHaveValue("Ravenloft")
         expect(screen.getByLabelText("Quantos jogadores")).toHaveValue("5")
         expect(screen.getByText(/veio de “Ravenloft”/)).toBeTruthy()
@@ -254,7 +264,7 @@ describe("jogar novamente com outro grupo", () => {
             selection: { all: true },
             target: { kind: "campaign", name: "Ravenloft", format: "one_shot", defaults: { sessions: 1, minutes: 240, players: 5, level: 3, experience: "beginner" }, party: { size: 5, level: 3, difficulty: "high" } },
         })
-        expect(sent()).not.toHaveProperty("skipMissing")
+        expect(sent()).not.toHaveProperty("accepted")
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     })
 
@@ -317,7 +327,7 @@ describe("jogar novamente com outro grupo", () => {
     })
 
     it("arquivo que não existe mais pede o aceite; armazenamento fora do ar só avisa", async () => {
-        state.files = { missing: [{ kind: "map", title: "Cripta" }], unknown: false }
+        state.files = { missing: [{ id: "f1", kind: "map", title: "Cripta" }], unknown: false }
         await start()
         await waitFor(() => expect(button("Continuar")).toBeEnabled())
         fireEvent.click(button("Continuar"))
@@ -327,7 +337,41 @@ describe("jogar novamente com outro grupo", () => {
         await next("Nova campanha")
         fireEvent.click(button("Criar campanha"))
         await waitFor(() => expect(posts("copies")).toHaveLength(1))
-        expect(sent()).toMatchObject({ skipMissing: true })
+        expect(sent()).toMatchObject({ accepted: ["f1"] })
+    })
+
+    it("enquanto os arquivos são conferidos, não dá para continuar", async () => {
+        let release: (files: CopyFilesDto) => void = () => {}
+        const answer = new Promise<CopyFilesDto>((resolve) => (release = resolve))
+        const post = api.post.getMockImplementation()!
+        api.post.mockImplementation(async (path: string) => (path.endsWith("/files") ? ok(await answer) : post(path)))
+        await start()
+        await waitFor(() => expect(button("Continuar")).toBeEnabled())
+        fireEvent.click(button("Continuar"))
+        await screen.findByRole("heading", { name: "O que vai junto" })
+        await waitFor(() => expect(posts("files")).toHaveLength(1))
+        // A prévia já chegou; só falta a resposta sobre os arquivos.
+        await screen.findByRole("button", { name: "Escolher item por item" })
+        await waitFor(() => expect(posts("preview").length).toBeGreaterThan(0))
+        expect(button("Continuar")).toBeDisabled()
+        release({ missing: [{ id: "f1", kind: "map", title: "Cripta" }], unknown: false })
+        fireEvent.click(await screen.findByRole("checkbox", { name: "Continuar sem estes arquivos" }))
+        await waitFor(() => expect(button("Continuar")).toBeEnabled())
+    })
+
+    it("um arquivo que some já no último passo pede o aceite ali, antes de criar", async () => {
+        const client = await start()
+        await next("O que vai junto")
+        await next("Nova campanha")
+        expect(button("Criar campanha")).toBeEnabled()
+        state.files = { missing: [{ id: "f2", kind: "cover", title: "" }], unknown: false }
+        void client.invalidateQueries({ queryKey: ["campaigns", "u1", "adventures", "files"] })
+        const accept = await screen.findByRole("checkbox", { name: "Continuar sem estes arquivos" })
+        expect(button("Criar campanha")).toBeDisabled()
+        fireEvent.click(accept)
+        fireEvent.click(button("Criar campanha"))
+        await waitFor(() => expect(posts("copies")).toHaveLength(1))
+        expect(sent()).toMatchObject({ accepted: ["f2"] })
     })
 
     it("sem resposta do armazenamento, avisa, repete e não prende o mestre", async () => {
@@ -389,20 +433,32 @@ describe("andamento", () => {
     })
 
     it("parada por arquivos que sumiram, diz quais são e oferece seguir sem eles", async () => {
-        state.copies = [copy({ state: "failed", failure: { code: "missing", message: "Alguns arquivos não existem mais." }, missing: [{ kind: "map", title: "Cripta" }] })]
+        state.copies = [copy({ state: "failed", failure: { code: "missing", message: "Alguns arquivos não existem mais." }, missing: [{ id: "f1", kind: "map", title: "Cripta" }] })]
         renderWithQueryClient(<CopiesPanel />)
         expect(await screen.findByText(/“Cripta”/)).toBeTruthy()
         for (const name of ["Descartar", "Tentar de novo"]) expect(button(name)).toBeEnabled()
         fireEvent.click(button("Continuar sem estes"))
-        await waitFor(() => expect(posts("copies/k1/retry")[0]![1]).toEqual({ skipMissing: true }))
+        await waitFor(() => expect(posts("copies/k1/retry")[0]![1]).toEqual({ accepted: ["f1"] }))
     })
 
-    it("a pronta com perdas diz o que ficou por preparar, por conferir e por mostrar", async () => {
-        state.copies = [copy({ state: "ready", counts: { pregens: 2 }, without: [{ kind: "map", title: "Cripta" }], unplaced: 2, unreviewed: 1 })]
+    it("parada por textos sem conferir, mostra quais são e segue com a decisão do mestre", async () => {
+        state.copies = [copy({ replay: true, state: "failed", failure: { code: "review", message: "Há textos por conferir." } })]
+        state.texts = [text({ print: "p9" })]
+        renderWithQueryClient(<CopiesPanel />)
+        const review = await screen.findByRole("region", { name: /Textos para revisar/ })
+        expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull()
+        expect(button(/Continuar a cópia/)).toBeDisabled()
+        fireEvent.click(within(review).getByRole("radio", { name: "Deixar de fora" }))
+        fireEvent.click(within(review).getByRole("checkbox", { name: /Conferi os textos/ }))
+        fireEvent.click(button(/Continuar a cópia/))
+        await waitFor(() => expect(posts("copies/k1/retry")[0]![1]).toEqual({ review: [{ key: "entry:varn:body", print: "p9", use: "omit" }] }))
+    })
+
+    it("a pronta com perdas diz o que ficou por preparar e por mostrar", async () => {
+        state.copies = [copy({ state: "ready", counts: { pregens: 2 }, without: [{ id: "f1", kind: "map", title: "Cripta" }], unplaced: 2 })]
         renderWithQueryClient(<CopiesPanel />)
         expect(await screen.findByRole("region", { name: /Foi sem estes arquivos/ })).toHaveTextContent("Cripta")
         expect(screen.getByText(/2 cenas e encontros ficaram por preparar/)).toBeTruthy()
-        expect(screen.getByText(/1 texto mudou na origem/)).toBeTruthy()
         expect(screen.getByRole("link", { name: "Escolher quais mostrar" }).getAttribute("href")).toContain("nova")
     })
 

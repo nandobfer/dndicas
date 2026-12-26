@@ -4,7 +4,7 @@ import { COPY_LIMITS as L } from "../../adventures/constants"
 import { chooseItems, type CopyChoice } from "../../adventures/selection"
 import { targetLevel } from "../../adventures/levels"
 import { CampaignModel, MemberModel } from "../../models"
-import { copyPieces, type CopyDoc, type CopyPieceDoc } from "../../models/adventures"
+import { copyPieces, type CopyDoc, type CopyPieceDoc, type GroupTrail } from "../../models/adventures"
 import { instance } from "../materials/uploads"
 import type { CopyTextDto } from "../../adventures/types"
 import { assemble, countItems, DanglingError, scenePrints, type Assembled } from "./assemble"
@@ -27,9 +27,11 @@ export interface Prepared {
     reused: Reused
     /** Itens do plano que o destino só tinha como lugar de outros e que esta cópia completa. */
     filling: ReadonlySet<string>
-    /** Textos que falam do primeiro grupo, só ao jogar novamente (DND-179), e quantos deles o mestre ainda não conferiu como estão. */
+    /** Textos que falam do primeiro grupo, só ao jogar novamente (DND-179), e os que o mestre ainda não conferiu como estão. */
     texts: CopyTextDto[]
-    unreviewed: number
+    pending: CopyTextDto[]
+    /** O que o destino guarda para que jogar de novo a partir dele aponte os mesmos textos. */
+    group: GroupTrail
 }
 type Plan = Pick<CopyDoc, "_id" | "sourceId" | "targetId" | "request" | "fileRound" | "absent">
 /** Arquivo da origem → a chave que ele já tem no destino. */
@@ -56,10 +58,12 @@ export async function prepareCopy(copy: Plan, source: Source, graph: Graph, kept
     const level = targetLevel(request.target)
     // A impressão das cenas é a de antes da revisão: tirar um texto não é o mestre mudar o roteiro.
     const prints = scenePrints(graph.content.nodes, blocksFor(source, graph.version))
-    const reviewed = request.replay ? reviewTexts(source, graph, choice, request.review) : { source, graph, texts: [], unreviewed: 0 }
+    // Só jogar novamente pede a revisão. As outras cópias levam os textos como estão, e o destino guarda quais são.
+    const { texts, pending, trail, ...reviewed } = reviewTexts(source, graph, choice, request.replay ? request.review : [])
+    const group: GroupTrail = { names: trail.names, marks: remap.doc(trail.marks.flatMap(({ id, key, reason }) => (reused.has(id) ? [] : [{ key, reason }]))) }
     const absent = new Set(copy.absent?.map((file) => file.key))
     const assembled = assemble({ source: reviewed.source, graph: reviewed.graph, prints, absent, choice, remap, reused, identities: known, partial: await partialItems(source.campaignId), filling, level, target, instance: instance(), now: Date.now() })
-    return { assembled, used, choice, reused, filling, texts: reviewed.texts, unreviewed: reviewed.unreviewed }
+    return { assembled, used, choice, reused, filling, group, ...(request.replay ? { texts, pending } : { texts: [], pending: [] }) }
 }
 
 export async function readStage(job: CopyJob) {
@@ -77,7 +81,8 @@ export async function readStage(job: CopyJob) {
         if (error instanceof DanglingError) throw new CopyError("internal")
         throw error
     }
-    const { assembled, used, choice, unreviewed } = prepared
+    const { assembled, used, choice, pending, group } = prepared
+    if (pending.length) throw new CopyError("review")
     const issue = await checkRoom(copy.targetId, copy.request.target, assembled)
     if (issue) throw new CopyError(issue)
 
@@ -92,7 +97,7 @@ export async function readStage(job: CopyJob) {
         bytes: assembled.bytes,
         lost: assembled.lost,
         unplaced: assembled.unplaced.length,
-        unreviewed,
+        group,
         from: { revision: source.plan?.revision ?? 0, at: Date.now() },
         ...(copy.request.replay ? { replay: shareOf(graph, choice, assembled) } : {}),
         reused: used,
