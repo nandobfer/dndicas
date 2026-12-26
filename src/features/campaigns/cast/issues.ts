@@ -155,8 +155,8 @@ const STAT = `(?:(?:classe de armadura|armor class|ca|ac)[ :]*\\d+${GEAR}|(?:ini
 const FIGURES = `${DICE}(?:\\s*(?:maxim[oa]s?|total|no total|cada)(?![a-z]))*(?:[\\s,;.|]*(?:\\s(?:e|and)\\s+)?${STAT})*`
 /** O que vem depois, na ficha impressa. */
 const SECTION = "(?:(?:for|str)\\s+(?:des|dex|\\d)|(?:forca|strength|pericias|skills|sentidos|senses|idiomas|languages|salvaguardas|testes? de resistencia|saving throws|nivel de desafio|desafio|challenge(?: rating)?)(?=[\\s:]+(?!d[eoa]s?(?![a-z])|of(?![a-z]))))"
-/** Um campo identificado em qualquer lugar: o 19 de "CA 19" não fala do PV. */
-const FIELD = new RegExp(`(?<![a-z0-9])${STAT}`, "g")
+/** Os campos que a afirmação traz antes e depois do PV: o 19 de "tem CA 19 e 19 PV" já tem dono. Fora dela, até um campo pode ser a errata ("a CA 19 foi copiada para o PV"). */
+const LEADING = new RegExp(`${ARMOR}${INITIATIVE}$`)
 const DECLARED = new RegExp(`^${FIGURES}`)
 const TAIL = `^${FIGURES}[)|.;!\\s]*`
 const ENDS = new RegExp(`${TAIL}$`)
@@ -187,17 +187,17 @@ export function statedLife(passages: Iterable<{ text: string; master: boolean }>
                 // O nome sozinho na linha é o título da ficha.
                 return OPENING.test(before) || (/(?:^|\n) ?$/.test(before) && /^ ?\n/.test(lines.slice(end)))
             })
-        /** Trechos cujos números já têm dono: a própria afirmação e os campos identificados. */
+        /** As afirmações, com os campos delas. Só ali um número igual ao PV não é contestação. */
         const proof: [number, number][] = []
         for (const match of lines.matchAll(STATED)) {
+            const before = lines.slice(0, match.index)
             const after = lines.slice(match.index + match[0].length)
-            if (!own(match.index, after) && !(master && IMPLIED.test(lines.slice(0, match.index)) && ENDS.test(after))) continue
+            if (!own(match.index, after) && !(master && IMPLIED.test(before) && ENDS.test(after))) continue
             out.add(Number(match[1] ?? match[2]))
-            proof.push([match.index, match.index + match[0].length + (DECLARED.exec(after)?.[0].length ?? 0)])
+            proof.push([LEADING.exec(before)!.index, match.index + match[0].length + (DECLARED.exec(after)?.[0].length ?? 0)])
         }
         if (master && !proof.length && lines.trim()) return []
-        const known = [...proof, ...[...lines.matchAll(FIELD)].map((match) => [match.index, match.index + match[0].length] as const)]
-        for (const match of lines.matchAll(LOOSE)) if (!known.some(([start, end]) => start <= match.index && match.index < end)) loose.add(Number(match[1]))
+        for (const match of lines.matchAll(LOOSE)) if (!proof.some(([start, end]) => start <= match.index && match.index < end)) loose.add(Number(match[1]))
     }
     // Contestado um dos números, os outros também não provam nada.
     return [...out].some((value) => loose.has(value)) ? [] : [...out]
