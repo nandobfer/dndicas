@@ -50,8 +50,19 @@ const union = <T,>(a: readonly T[], b: readonly T[]) => [...new Set([...a, ...b]
 /** Menos do que isto não é uma cena. */
 const LEAST = 5
 /**
- * As cenas de mais uma parte do previsto entre as que as partes anteriores já trouxeram. A que volta pelo código ou pelo nome recebe
- * o que esta parte acrescenta, com os minutos somados; a nova entra depois da que ela diz ou, sem dizer, segue a ordem da resposta.
+ * A cena pronta que esta continua, pelo código ou pelo nome. Só vale a da mesma prioridade: juntar o que é “se der tempo” ao essencial
+ * tiraria do mestre a opção de pular.
+ */
+export function readyScene<T extends OutlinedScene>(scenes: readonly T[], row: OutlinedScene): T | undefined {
+    const cited = scenes.find((scene) => scene.id === row.claimed)
+    if (cited?.required === row.required) return cited
+    // O código é de uma cena da sessão que nenhuma parte trouxe ainda.
+    if (row.claimed && !cited) return undefined
+    return scenes.find((scene) => scene.required === row.required && nameKey(scene.title) === nameKey(row.title))
+}
+/**
+ * As cenas de mais uma parte do previsto entre as que as partes anteriores já trouxeram. A que continua uma pronta (`readyScene`) soma
+ * a ela o que esta parte acrescenta; a nova entra depois da que ela diz ou, sem dizer, segue a ordem da resposta.
  */
 export function joinOutline<T extends OutlinedScene>(scenes: readonly T[], rows: readonly (T & { /** `first`: antes de todas. */ after: string | null })[]): T[] {
     const out = [...scenes]
@@ -61,16 +72,19 @@ export function joinOutline<T extends OutlinedScene>(scenes: readonly T[], rows:
     let anchor: string | null = null
     const last = new Map<string, string>()
     for (const row of rows) {
-        const old = scenes.find((scene) => scene.id === row.claimed) ?? (row.claimed ? undefined : scenes.find((scene) => nameKey(scene.title) === nameKey(row.title)))
+        const old = readyScene(scenes, row)
         if (old) {
             const now = out[at(old.id)]!
-            out[at(old.id)] = { ...now, required: now.required || row.required, minutes: Math.min(PLAN_LIMITS.minutes, now.minutes + row.minutes), summary: [...now.summary, ...row.summary], involved: union(now.involved, row.involved), covers: union(now.covers, row.covers) }
+            out[at(old.id)] = { ...now, minutes: Math.min(PLAN_LIMITS.minutes, now.minutes + row.minutes), summary: [...now.summary, ...row.summary], involved: union(now.involved, row.involved), covers: union(now.covers, row.covers) }
             anchor = old.id
             continue
         }
+        // Citou uma cena de outra prioridade: vira uma nova, ao lado dela.
+        const cited = scenes.find((scene) => scene.id === row.claimed)
         if (row.after && ready.has(row.after)) anchor = row.after
+        else if (cited) anchor = cited.id
         // `first` não é cena: sem nenhuma ali ainda, a posição é a do começo.
-        out.splice(anchor ? at(last.get(anchor) ?? anchor) + 1 : out.length, 0, { ...row, minutes: Math.max(LEAST, row.minutes) })
+        out.splice(anchor ? at(last.get(anchor) ?? anchor) + 1 : out.length, 0, { ...row, claimed: cited ? null : row.claimed, minutes: Math.max(LEAST, row.minutes) })
         if (anchor) last.set(anchor, row.id)
     }
     return out

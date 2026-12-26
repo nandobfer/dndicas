@@ -8,7 +8,7 @@ import { PLAN_LIMITS } from "../../plan/constants"
 import { ALOUD_BLOCKS, PREP_BLOCK_LABELS, PREP_LIMITS as L, SCENE_TYPE_LABELS, isTextBlock, type TextBlockKind } from "../../session-prep/constants"
 import { deepened } from "../../session-prep/merge"
 import { clueWaysOutput, frameOutput, recapOutput, rewriteOutput, sceneOutlineMoreOutput, sceneOutlineOutput, sceneOutput, type AiProse, type ClueOutline, type PrepContent, type RewriteInput, type SceneOutput } from "../../session-prep/schema"
-import { joinOutline, settleScenes, type ProposedScene } from "../../session-prep/scenes"
+import { joinOutline, readyScene, settleScenes, type ProposedScene } from "../../session-prep/scenes"
 import { timeText } from "../../session-prep/timing"
 import { emptyBlock, independentRoutes, isBlank, type BlockDraft, type PrepBlock } from "../../session-prep/types"
 import { STRUCTURE_LIMITS } from "../../structure/constants"
@@ -301,14 +301,14 @@ const placed = ({ doc: { context, config } }: PrepJob, prompt: string) => (conte
 
 type Outline = z.infer<typeof sceneOutlineMoreOutput>
 type OutlineScene = Outline["scenes"][number] & { id: string; claimed: string | null }
-/** A mesma pista em duas partes do previsto é uma só. */
+/** A mesma pista em duas partes do previsto é uma só. Os trechos seguem todos: a mesma frase pode vir de páginas diferentes, e quem escreve a pista junta as origens. */
 function joinClueRows(before: readonly ClueOutline[], rows: readonly ClueOutline[]): ClueOutline[] {
     const out = [...before]
     for (const row of rows) {
         const at = before.findIndex((old) => nameKey(old.title) === nameKey(row.title))
         const old = out[at]
         if (!old) out.push(row)
-        else out[at] = { ...old, important: old.important || row.important, scenes: [...new Set([...old.scenes, ...row.scenes])], truth: [...old.truth, ...row.truth.filter((piece) => !old.truth.some((had) => had.text === piece.text))] }
+        else out[at] = { ...old, important: old.important || row.important, scenes: [...new Set([...old.scenes, ...row.scenes])], truth: [...old.truth, ...row.truth] }
     }
     return out
 }
@@ -327,8 +327,6 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     const told: { scenes: OutlineScene[]; clues: ClueOutline[] } = { scenes: [], clues: [] }
     /** Na ordem em que vieram: o código de uma cena é o mesmo nos pedidos seguintes. */
     const born: RefTarget[] = []
-    /** O nome que uma parte deu a uma cena já pronta: as pistas dela podem usá-lo. */
-    const renamed = new Map<string, string>()
     let seen = 0
     /** Um pedido de cenas, para todo o previsto ou, na one-shot, para a parte dele que couber. */
     const outlineScenes = async (covers: readonly PrepContext["covers"][number][]) => {
@@ -383,11 +381,15 @@ export async function prepare(job: PrepJob): Promise<Generated> {
             used.add(id)
             return { ...row, id, claimed, title: plainRefs(row.title, now).slice(0, PLAN_LIMITS.title), after: nameKey(row.after ?? "") === "inicio" ? "first" : sceneIn(row.after) }
         })
-        told.scenes = joinOutline<OutlineScene>(told.scenes, rows)
+        const before = told.scenes
+        told.scenes = joinOutline<OutlineScene>(before, rows)
         const kept = new Set(told.scenes.map((scene) => scene.id))
         born.push(...rows.filter((row) => kept.has(row.id) && !present.has(row.id)).map((row) => place(row.id, "scene", row.title)))
-        for (const row of rows) if (row.claimed && !kept.has(row.id)) renamed.set(nameKey(row.title), row.claimed)
-        told.clues = joinClueRows(told.clues, value.clues)
+        // O nome que a pista diz vale nesta parte: outra pode ter uma cena igual. Aqui, a da própria parte vence a pronta, e a essencial, a opcional.
+        const landed = rows.map((row) => ({ title: row.title, required: row.required, id: readyScene(before, row)?.id ?? row.id }))
+        const named = new Map([before, landed].flatMap((list) => [...list].sort((a, b) => Number(a.required) - Number(b.required)).map((row) => [nameKey(row.title), row.id] as const)))
+        const sceneOf = (name: string) => named.get(nameKey(plainRefs(name, now))) ?? name
+        told.clues = joinClueRows(told.clues, context.place ? value.clues.map((clue) => ({ ...clue, scenes: clue.scenes.map((name) => (sceneIn(name) ? name : sceneOf(name))) })) : value.clues)
         seen += covers.length
     }
     if (context.place) await divide(context.covers, outlineScenes)
@@ -417,12 +419,13 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     })
     // Nos pedidos seguintes os códigos são outros: o resumo vai sem links.
     const setups: SceneSetup[] = scenes.map((scene) => ({ id: scene.id, title: scene.title, summary: text(scene.summary), pace: scene.pace, cites: scene.cites }))
-    const byTitle = new Map([...[...renamed].map(([title, id]) => [title, settledIds.get(id) ?? id] as const), ...setups.map((scene) => [nameKey(scene.title), scene.id] as const)])
+    const byTitle = new Map(setups.map((scene) => [nameKey(scene.title), scene.id]))
     const scenesFor = (clue: ClueOutline) => clue.scenes.flatMap((name) => {
         const target = book.get(codeIn(name))
-        return (target?.kind === "scene" ? (settledIds.get(target.id) ?? target.id) : byTitle.get(nameKey(plainRefs(name, book)))) ?? []
+        return settledIds.get(name) ?? (target?.kind === "scene" ? (settledIds.get(target.id) ?? target.id) : byTitle.get(nameKey(plainRefs(name, book)))) ?? []
     })
-    const truthOf = (clue: ClueOutline) => plain(reading, book, clue.truth)
+    /** Para ler, a frase que veio de mais de uma parte aparece uma vez. */
+    const truthOf = ({ truth }: ClueOutline) => (context.place ? [...new Set(truth.map((piece) => plain(reading, book, [piece])))].filter(Boolean).join(" ") : plain(reading, book, truth))
     const titleOf = (clue: ClueOutline) => plainRefs(clue.title, book).slice(0, L.title)
     const cluesIn = (sceneId: string) => told.clues.filter((clue) => scenesFor(clue).includes(sceneId)).map((clue) => `- ${titleOf(clue)}${clue.important ? " (importante)" : ""}: ${truthOf(clue)}`).join("\n")
 

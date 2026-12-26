@@ -35,7 +35,7 @@ export const oneShotOutline = (own: string, freedom: StructureFreedom) => join(o
 /** Quando nem os nomes do previsto cabem num pedido só: cada um traz uma parte e soma às cenas das anteriores. */
 const PART = `<previsto> traz só uma parte dos itens da sessão, a que <parte> diz. Os outros vão em pedidos à parte: não invente cenas para eles. Estas regras valem sobre as anteriores:
 - Traga só as cenas dos itens desta parte. O máximo de ${L.scenes} cenas vale para a sessão inteira, com as de <cenas_prontas>; o mínimo não vale aqui.
-- <cenas_prontas> são as que as partes anteriores já trouxeram. Se um item desta parte cabe numa delas, devolva essa cena com o código dela em is e traga em minutes e summary só o que esta parte acrescenta; minutes 0 se o tempo não muda. Não junte o que é “se der tempo” a uma cena obrigatória, nem o essencial a uma opcional.
+- <cenas_prontas> são as que as partes anteriores já trouxeram. Se um item desta parte cabe numa delas, devolva essa cena com o código dela em is e traga em minutes e summary só o que esta parte acrescenta; minutes 0 se o tempo não muda. Só some a uma cena da mesma prioridade: o que é “se der tempo” não entra numa obrigatória, nem o essencial numa opcional, mesmo com o nome igual. Nesse caso, traga uma cena nova, com is null e o tempo dela.
 - after, em cada cena nova: o código da cena de <cenas_prontas> depois da qual ela acontece, "inicio" se vem antes de todas, ou null para seguir a ordem da resposta.
 - A abertura, o clímax e a conclusão só entram no pedido que traz os itens deles.
 - clues: não repita as de <pistas_prontas>.`

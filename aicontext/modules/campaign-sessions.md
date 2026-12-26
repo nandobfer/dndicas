@@ -80,7 +80,9 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - Cada item de `<previsto>` vai com os minutos e a prioridade que o mestre deixou no capítulo (`covers`): o que é "se der tempo" vira cena opcional.
   Se a lista não couber no pedido, só os textos são resumidos: código, nome, minutos e prioridade vão sempre inteiros (`plannedFor`).
 - Se nem os códigos e nomes couberem, `<previsto>` vai em partes, uma depois da outra (`divide` em `prepare`). Cada parte recebe as cenas já prontas
-  e pode somar minutos e resumo a uma delas ou pôr uma nova no lugar certo (`joinOutline`). A mesma pista em duas partes é uma só.
+  e pode somar minutos e resumo a uma delas ou pôr uma nova no lugar certo (`joinOutline`). Só somam cenas da **mesma prioridade**: a essencial e a
+  opcional de mesmo nome continuam duas, mesmo que a resposta cite o código da outra, e cada pista fica na cena da parte que a trouxe.
+  A mesma pista em duas partes é uma só, com todas as origens.
 - Os pedidos ficam em `server/session-prep/one-shot.ts`; os da campanha convencional não mudam.
 
 ## Edição e versões

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
 import { EMPTY_DEFAULTS, type CampaignDefaults } from "@/features/campaigns/format/schema"
 import { CampaignModel } from "@/features/campaigns/models"
+import { parts, versions } from "@/features/campaigns/models/materials"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import { structureStages } from "@/features/campaigns/models/structure"
@@ -13,6 +14,7 @@ import { budgetFor } from "@/features/campaigns/server/structure/capacity"
 import type { SessionPrepDto } from "@/features/campaigns/session-prep/dto"
 import { joinOutline, type OutlinedScene } from "@/features/campaigns/session-prep/scenes"
 import { add, P, plan } from "../plan/build"
+import { addMaterial } from "../structure/mocks"
 import { caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { U } from "../world/mocks"
 import { agent, ai, block, calls, part, promptsOf, resetPreps, story } from "./mocks"
@@ -225,6 +227,81 @@ describe("o roteiro da one-shot", () => {
     })
 })
 
+describe("o previsto que vai em partes", () => {
+    type Listed = { scenes: object[]; clues: object[] }
+    /** Prepara uma sessão cujo previsto só cabe em vários pedidos; `answer` recebe o número da parte e as cenas prontas. */
+    const inParts = async (answer: (at: number, ready: string[]) => Listed, scopes: object[] | null = null) => {
+        const milestones = Array.from({ length: 180 }, (_, i) => `${`Marco ${i + 1} ${"do reino das brumas ".repeat(8)}`.slice(0, 149)}.`)
+        await seed(["Noite 1"], ...milestones.map((title) => add(title, "milestone", "Noite 1")))
+        await format({ sessions: 1, minutes: 240 })
+        const seen: string[] = []
+        ai.answers = {
+            ...ai.answers,
+            ways: () => ({ clues: [] }),
+            outline: (prompt) => {
+                if (!seen.includes(prompt)) seen.push(prompt)
+                return answer(seen.indexOf(prompt), (block(prompt, "cenas_prontas") ?? "").split("\n").filter(Boolean))
+            },
+        }
+        await read(api("start", "POST", { sessions: [{ id: ONE, revision: 0, scopes }], minutes: 240, pace: "normal", freedom: "balanced", guidance: "", houseRules: "" }), 202)
+        const { structurer } = agent.settings
+        await sessionPreps().updateMany({}, { $set: { budget: budgetFor({ provider: structurer.provider, model: structurer.model, output: null, window: 16_384 }) } })
+        ai.generate.mockClear()
+        await work()
+        const dto = await load()
+        expect(dto.run!.state).toBe("ready")
+        expect(seen.length).toBeGreaterThan(2)
+        return { dto, count: seen.length }
+    }
+    const scene = (title: string, required: boolean, minutes: number, is: string | null = null) => ({ is, title, type: "exploration", required, minutes, summary: [part(`${title}, ${minutes} minutos.`, [], true)], involved: [], covers: [], after: null })
+    const clue = (title: string, scenes: string[], truth = part(`${title}.`, [], true)) => ({ code: null, title, truth, important: true, scenes })
+    const cluesOf = (dto: SessionPrepDto) => dto.blocks.flatMap((row) => (row.content.kind === "clue" ? [{ ...row, content: row.content }] : []))
+
+    it.each(["pelo nome", "pelo código"])("cenas de mesmo nome e prioridades diferentes continuam duas, cada uma com o seu tempo: %s", async (by) => {
+        const base = story.scene!
+        ai.answers.scene = (prompt, instructions) => ({ ...(base(prompt, instructions) as object), clues: [] })
+        const { dto, count } = await inParts((at, ready) => {
+            if (!at) return { scenes: [scene("A ponte", true, 20)], clues: [clue("O selo", ["A ponte"])] }
+            // A segunda parte cita a essencial, mas o que ela traz é “se der tempo”.
+            const cited = by === "pelo código" && at === 1 ? ready[0]!.split(" | ")[0]! : null
+            return { scenes: [scene("A ponte", false, at === 1 ? 25 : 5, cited)], clues: at === 1 ? [clue("O bilhete", ["A ponte"])] : [] }
+        })
+        expect(dto.scenes.map((row) => row.title)).toEqual(["A ponte", "A ponte"])
+        // As opcionais das partes seguintes somam à opcional, nunca à essencial.
+        const optional = 25 + 5 * (count - 2)
+        const paces = dto.scenes.map((row) => dto.blocks.find((one) => one.sceneId === row.id && one.content.kind === "pace")!.content)
+        expect(paces).toMatchObject([{ required: true, minutes: 20 }, { required: false, minutes: optional }])
+        expect(dto.timing).toMatchObject({ required: 20, optional })
+        // O nome que a pista diz é o da cena da parte dela: a essencial não vai parar na que se pode pular.
+        expect(cluesOf(dto).map((row) => [row.content.title, row.sceneId])).toEqual(expect.arrayContaining([["O selo", dto.scenes[0]!.id], ["O bilhete", dto.scenes[1]!.id]]))
+    })
+
+    it("a frase que duas partes sustentam com páginas diferentes aparece uma vez, com as duas origens", async () => {
+        const quotes = ["O duque abriu a cripta em segredo", "Foi o duque quem desceu à cripta"]
+        const book = await addMaterial(world.id, "Livro", "Capa.")
+        const version = (await versions().findOneAndUpdate({ material: book }, { $set: { total: 37, counts: { total: 37, done: 37 } } as never }))!
+        const { _id: _first, ...page } = (await parts().findOne({ version: version._id, n: 1 }))!
+        await parts().insertMany(Array.from({ length: 36 }, (_, i) => ({ ...page, _id: `${version._id}:${i + 2}`, n: i + 2, label: `Página ${i + 2}`, text: `${{ 12: quotes[0], 37: quotes[1] }[i + 2] ?? "Nada aqui"}.` })))
+        ai.answers.read = () => ({ facts: quotes.map((quote, i) => ({ kind: "event", name: "Duque", text: `${quote}.`, passage: `S${i + 1}`, quote })) })
+        const base = story.scene!
+        // Nenhuma cena reescreve a pista: ela é gravada direto da lista.
+        ai.answers.scene = (prompt, instructions) => ({ ...(base(prompt, instructions) as object), clues: [] })
+        const { dto } = await inParts(
+            (at) => ({ scenes: [scene("A cripta aberta", true, 10)], clues: at < 2 ? [clue("Quem abriu", ["A cripta aberta"], part("O duque abriu a cripta.", [`E${at + 1}`]))] : [] }),
+            [{ materialId: book, from: 12, to: 12 }, { materialId: book, from: 37, to: 37 }],
+        )
+        const [found, ...others] = cluesOf(dto)
+        expect(others).toEqual([])
+        expect(found!.content).toMatchObject({ title: "Quem abriu", truth: "O duque abriu a cripta." })
+        const truth = found!.trace.filter((row) => row.field === "truth")
+        expect(truth).toHaveLength(1)
+        expect(truth[0]!.origin).toBe("material")
+        expect(truth[0]!.sources.map((ref) => [ref.materialId, ref.part])).toEqual([[book, 12], [book, 37]])
+        // Quem escreve a cena também a lê uma vez só.
+        expect(promptsOf("scene")[0]!.split("O duque abriu a cripta.")).toHaveLength(2)
+    })
+})
+
 describe("as cenas que chegam em partes", () => {
     const scene = (id: string, over: Partial<OutlinedScene & { after: string | null }> = {}) => ({ id, claimed: null, title: `Cena ${id}`, required: true, minutes: 30, summary: [id], involved: [], covers: [], after: null, ...over })
     const ids = (rows: readonly OutlinedScene[]) => rows.map((row) => row.id)
@@ -240,14 +317,21 @@ describe("as cenas que chegam em partes", () => {
         expect(ids(joinOutline(ready, [scene("c", { after: "first" }), scene("d", { after: "first" })]))).toEqual(["c", "d", "a", "b"])
     })
 
-    it("a que volta pelo código ou pelo nome soma o que a parte traz; o essencial vence o opcional", () => {
-        const before = joinOutline<OutlinedScene>([], [scene("a", { required: false, covers: ["T1"] }), scene("b")])
+    it("a que volta pelo código ou pelo nome soma o que a parte traz", () => {
+        const before = joinOutline<OutlinedScene>([], [scene("a", { covers: ["T1"] }), scene("b")])
         const [a, b, ...others] = joinOutline(before, [scene("x", { claimed: "a", title: "Outro nome", minutes: 15, covers: ["T2"] }), scene("y", { title: "cena B", minutes: 5 })])
         expect(others).toEqual([])
         expect(a).toMatchObject({ title: "Cena a", required: true, minutes: 45, summary: ["a", "x"], covers: ["T1", "T2"] })
         expect(b).toMatchObject({ minutes: 35, summary: ["b", "y"] })
         // Sem tempo a somar, o da cena pronta não muda; uma cena nova nunca fica sem ele.
         expect(joinOutline(before, [scene("x", { claimed: "a", minutes: 0 }), scene("c", { minutes: 0 })]).map((row) => row.minutes)).toEqual([30, 5, 30])
+    })
+
+    it("de outra prioridade, vira uma cena nova ao lado da citada ou soma à de mesmo nome que já é dessa prioridade", () => {
+        const both = joinOutline(ready, [scene("c", { claimed: "a", title: "Cena a", required: false, minutes: 25 })])
+        expect(both).toMatchObject([{ id: "a", required: true, minutes: 30 }, { id: "c", claimed: null, required: false, minutes: 25 }, { id: "b" }])
+        const again = joinOutline(both, [scene("d", { claimed: "a", title: "Cena a", required: false, minutes: 5 }), scene("e", { claimed: "c", title: "Cena a", minutes: 10 })])
+        expect(again).toMatchObject([{ id: "a", required: true, minutes: 40 }, { id: "c", required: false, minutes: 30 }, { id: "b" }])
     })
 
     it("dentro da mesma resposta, duas cenas de mesmo nome continuam duas", () => {
