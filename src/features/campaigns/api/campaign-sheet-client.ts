@@ -23,7 +23,8 @@ export function campaignSheetClient(
         stopped = false,
         conflict = false,
         pending = 0,
-        dirty = false
+        dirty = false,
+        typing = false
     const transport: typeof fetch = async (input, init = {}) => {
         const write = !!init.method && init.method !== "GET"
         async function request() {
@@ -82,7 +83,7 @@ export function campaignSheetClient(
                 refresh()
             } else if (input === `${apiBase}/${id}`) {
                 if (version < Math.max(revision, resumeRevision)) throw new Error("Resposta desatualizada.")
-                if ((dirty || pending || controls.size) && version > revision) {
+                if ((dirty || typing || pending || controls.size) && version > revision) {
                     conflict = true
                     report("Outra pessoa alterou a ficha. Guarde seu rascunho e reabra para continuar.")
                     throw new Error("Conflito de edição.")
@@ -145,6 +146,13 @@ export function campaignSheetClient(
                 headers: { "Content-Type": "application/json", ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}) },
                 body: JSON.stringify(choice),
             }),
+        /** O guia entra na mesma fila da ficha: as duas escritas dividem a revisão. */
+        saveBrief: (patch: import("../pregens/schema").BriefPatch) =>
+            transport(`${apiBase}/${id}/brief`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }),
+        /** Há texto do guia por salvar. */
+        keepBrief: (value: boolean) => {
+            typing = value
+        },
         scope,
         stop: () => {
             stopped = true
@@ -166,6 +174,6 @@ export function campaignSheetClient(
             }
         },
         busy: () => pending > 0 || controls.size > 0,
-        hasDraft: () => dirty,
+        hasDraft: () => dirty || typing,
     }
 }

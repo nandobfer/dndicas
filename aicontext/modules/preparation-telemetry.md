@@ -41,6 +41,8 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `chapter.run`, `chapter.redo` | Cada capítulo; refazer um item | — | DND-129 |
 | `session.run`, `session.redo` | Cada sessão; refazer um bloco | — | DND-130 |
 | `cast.run` | Cada ficha e retrato | `partial`: ficha pronta e retrato com falha | DND-135 |
+| `pregen.compose` | O grupo de um pedido: quem são e como se ligam à aventura | — | DND-170 |
+| `pregen.generate` | Cada personagem preparado | `partial`: ficha pronta e outra parte com falha. Refazer uma parte é outra medição | DND-170 |
 | `placement.run` | Um pedido de posicionar, com todas as cenas | `partial`: alguma cena com falha técnica. A duração soma as cenas | DND-157 |
 | `scene.prepare` | O lugar de uma cena, a conferência dele com a IA, ou a descrição | Cada novo pedido é outra medição. Ao preparar com conferência, ela só vira pedido quando há imagem para conferir | DND-136 |
 | `battlemap.run` | Cada etapa de um battlemap | Não há como parar | DND-136, DND-158 |
@@ -66,6 +68,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `structure.approve` | Aprovar itens, um pedido por vez | DND-128 |
 | `chapter.apply` | Aplicar o capítulo ao plano | DND-129 |
 | `cast.approve` | Aprovar fichas e retratos | DND-135 |
+| `pregen.approve` | Aprovar personagens preparados, um pedido por vez. `refused`: nenhum passou | DND-170 |
 | `divergence.review` | Decidir sobre uma divergência | DND-133 |
 | `reconcile.decide` | Aceitar, ajustar ou recusar propostas | DND-134 |
 | `reconcile.apply_all`, `reconcile.apply_part` | Aplicar tudo o que podia ser aplicado ali, ou só parte. A recusa sai sempre em `apply_part` | DND-134 |

@@ -5,6 +5,7 @@ import { Characters } from "../models/preparation"
 import { lifeOf, recordHp } from "./combat-facts"
 import { followSheet } from "./world/links"
 import { missing } from "./access"
+import { briefFor, copyBrief, editBrief } from "./pregen-brief"
 import type { CharacterOption } from "../character-options"
 import { claimSlot, claimable, freeSlot, portraitSource, pregenRows, requireSwap, shelve } from "./pregens"
 import { type Context, type Result, checkVersion, invalid, objectId, operation, conflict, sourceKey } from "./preparation"
@@ -30,7 +31,7 @@ export function characterAccess(owner: boolean, memberId: string, responsible: s
     return owner || memberId === responsible
 }
 function dto(doc: Character, ctx: Context) {
-    return { ...sheetDto(doc as SheetDoc), memberId: doc.memberId, pregenId: doc.pregenId ?? null, canEdit: ctx.editable, canMove: ctx.editable }
+    return { ...sheetDto(doc as SheetDoc), memberId: doc.memberId, pregenId: doc.pregenId ?? null, brief: briefFor(doc.brief, "holder"), canEdit: ctx.editable, canMove: ctx.editable }
 }
 async function createCharacter(ctx: Context): Promise<Result> {
     const input = create.parse(ctx.body),
@@ -72,6 +73,7 @@ async function createCharacter(ctx: Context): Promise<Result> {
             sourceSheetId,
             pregenId,
             portraitKey: ctx.portraitKey,
+            brief: claim ? copyBrief(claim.pregen.brief) : undefined,
             sheet: freshSheet(original, {
                 _id,
                 slug: `campanha-${_id}`,
@@ -158,7 +160,9 @@ export async function characters(ctx: Context): Promise<Result> {
     }
     const { data, source, recordId, previous } = unlink
         ? { data: { success: true }, source: "set" as const, recordId: row, previous: undefined }
-        : await editSheet(doc as SheetDoc, ctx, (version) => portraitUrl(campaignId, resource, version))
+        : action === "brief" && !row && ctx.write
+          ? editBrief(doc as SheetDoc, ctx, false)
+          : await editSheet(doc as SheetDoc, ctx, (version) => portraitUrl(campaignId, resource, version))
     if (!ctx.write) return { data: data ?? dto(doc, ctx), revision: doc.revision }
     doc.revision++
     doc.updatedBy = ctx.userId

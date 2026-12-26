@@ -187,6 +187,40 @@ export function hasFinesseProperty(propertiesHtml: string[]): boolean {
     return propertiesHtml.some((value) => /acuidade|finesse/i.test(stripTags(value)))
 }
 
+/** Arma que dispara munição (arcos, bestas, funda): o ataque e o dano usam Destreza. */
+export function hasAmmunitionProperty(propertiesHtml: string[]): boolean {
+    return propertiesHtml.some((value) => /muni[cç][aã]o|ammunition/i.test(stripTags(value)))
+}
+
+/** A magia pede uma jogada de ataque de quem a conjura (o catálogo só diz isso no texto). */
+export function isSpellAttack(description: string | null | undefined): boolean {
+    return /ataques? (corpo a corpo |à dist[âa]ncia )?(m[áa]gicos?|de magia|com magia)/i.test(stripTags(String(description ?? "")))
+}
+
+/** Para que serve o dado da magia: `damage` fere sozinha; `extra` só soma a outro ataque; `self` fere quem conjura; `heal` cura. */
+export type SpellRollPurpose = "damage" | "extra" | "self" | "heal"
+/** O catálogo guarda um dado só, sem dizer de quê: quem diz é o texto em volta dele. Nulo: não há dado, ou o texto não fala em dano nem em cura. */
+export function spellRollPurpose(spell: { description?: string | null; baseDice?: { quantidade: number; tipo: string } | null }): SpellRollPurpose | null {
+    if (!spell.baseDice) return null
+    const text = stripTags(String(spell.description ?? "").replace(/<[^>]*>/g, " $&"))
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ")
+        .toLowerCase()
+    const at = text.indexOf(`${spell.baseDice.quantidade}${spell.baseDice.tipo}`)
+    // A frase do dado. Sem ele escrito, vale o texto inteiro.
+    const before = at < 0 ? "" : text.slice(0, at).split(/[.!?;] /).at(-1)!
+    const after = at < 0 ? text : text.slice(at).split(/[.!?;]( |$)/)[0]!
+    const near = `${before.slice(-60)}${after.slice(0, 60)}`
+    const heals = /(recuper|restaur|cura)[^.]*pontos? de vida/.test(before + after)
+    if (heals && !/\bdanos?\b/.test(near)) return "heal"
+    if (!/\bdanos?\b/.test(text)) return null
+    if (at < 0) return "damage"
+    if (/\bvoce (sofre|toma|pega|leva|recebe) $/.test(before) || /\bdano \w+ a voce\b/.test(near)) return "self"
+    return /\b(extras?|adicion\w+)\b/.test(near) ? "extra" : "damage"
+}
+
 export function resolveCatalogItemType(item: { type?: string | null; itemType?: string | null }): ItemType | null {
     const rawType = item.itemType ?? item.type
     if (rawType === "arma" || rawType === "armadura" || rawType === "escudo" || rawType === "ferramenta" || rawType === "consumível" || rawType === "munição" || rawType === "qualquer") return rawType
@@ -205,7 +239,8 @@ export function buildWeaponAttackAutofill(
 ): Pick<CharacterAttack, "attackBonus" | "damageType"> {
     const propertiesHtml = (catalogItem.properties ?? []).map((property) => `${property.name ?? ""} ${property.description ?? ""}`)
     const hasFinesse = hasFinesseProperty(propertiesHtml)
-    const attrMod = hasFinesse ? Math.max(calc.attrMods.dexterity.value, calc.attrMods.strength.value) : calc.attrMods.strength.value
+    const { strength, dexterity } = calc.attrMods
+    const attrMod = hasFinesse ? Math.max(dexterity.value, strength.value) : hasAmmunitionProperty(propertiesHtml) ? dexterity.value : strength.value
     const attackBonusValue = calc.profBonus.value + attrMod
     let damageText = ""
     if (catalogItem.damageDice) {

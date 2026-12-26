@@ -5,6 +5,8 @@ import { Characters } from "../models/preparation"
 import { Pregens, type PregenAggregate } from "../models/pregens"
 import { Assets } from "../models/media"
 import { missing } from "./access"
+import { pregenDrafts } from "../models/pregen-drafts"
+import { briefFor, editBrief } from "./pregen-brief"
 import { type Context, type Result, checkVersion, conflict, forbidden, portraitLost, sourceKey } from "./preparation"
 import { SUMMARY_FIELDS, changedFields, copyRows, editSheet, freshSheet, personalRows, sheetCreation, sheetDto, sheetOrigin, sheetSummary, type SheetDoc, type SheetRows } from "./sheet-aggregate"
 
@@ -34,7 +36,10 @@ function slot(doc: Pick<PregenAggregate, "available" | "claimedBy" | "characterI
         ...(ctx.owner || mine ? { characterId: doc.characterId ?? null } : {}),
     }
 }
-const dto = (doc: Pregen, ctx: Context) => ({ ...sheetDto(doc as SheetDoc), ...slot(doc, ctx), canEdit: ctx.owner && ctx.editable, canMove: false })
+/** Quem não é o mestre lê só o bloco público: o do titular chega na cópia de quem escolheu, e não antes. */
+const dto = (doc: Pregen, ctx: Context) => ({ ...sheetDto(doc as SheetDoc), ...slot(doc, ctx), brief: briefFor(doc.brief, ctx.owner ? "master" : "public"), ...(ctx.owner ? { review: !!doc.review } : {}), canEdit: ctx.owner && ctx.editable, canMove: false })
+
+const inReview = (next: string) => new DomainError(409, `Este personagem ainda está em revisão. ${next}`, "PREGEN_REVIEW")
 
 /** Imagem "Só mestre" não chega aos jogadores sem o mestre confirmar. */
 async function requireExposure(assetId: string | undefined, ctx: Context) {
@@ -46,13 +51,13 @@ async function requireExposure(assetId: string | undefined, ctx: Context) {
 async function list(ctx: Context): Promise<Result> {
     if (!ctx.owner && !ctx.options.pregens) return { data: [] }
     const docs = await Pregens.find(visible(ctx))
-        .select(`available claimedBy characterId ${SUMMARY_FIELDS}`)
+        .select(`available claimedBy characterId brief.public.concept brief.public.role ${ctx.owner ? "review " : ""}${SUMMARY_FIELDS}`)
         .sort({ createdAt: 1, _id: 1 })
         .session(ctx.session)
         .lean()
     // Quem já jogou com um deles retoma a própria cópia: a tela avisa antes da escolha.
     const kept = new Set(ctx.owner ? [] : await Characters.distinct("pregenId", { campaignId: ctx.id, memberId: ctx.memberId, active: false, pregenId: { $type: "string" } }).session(ctx.session))
-    return { data: docs.map((doc) => ({ ...sheetSummary(doc), ...slot(doc, ctx), ...(kept.has(String(doc._id)) ? { resumes: true } : {}) })) }
+    return { data: docs.map((doc) => ({ ...sheetSummary(doc), ...slot(doc, ctx), concept: doc.brief?.public?.concept || null, role: doc.brief?.public?.role ?? null, ...(ctx.owner ? { review: !!doc.review } : {}), ...(kept.has(String(doc._id)) ? { resumes: true } : {}) })) }
 }
 
 async function create(ctx: Context): Promise<Result> {
@@ -102,14 +107,18 @@ export async function pregens(ctx: Context): Promise<Result> {
     let data: unknown, recordId: string | undefined, previous: string | null | undefined
     if (method === "DELETE" && !action) {
         if (doc.claimedBy) throw new DomainError(409, "Este personagem já foi escolhido. Libere a vaga antes de removê-lo do banco.", "PREGEN_CLAIMED")
+        if (doc.review) throw inReview("Descarte-o pela revisão.")
         doc.active = false
         doc.portraitAsset = undefined
+        await pregenDrafts().updateMany({ campaignId: ctx.id, pregenId: resource }, { $set: { status: "discarded", busy: false }, $unset: { claim: 1, until: 1 }, $inc: { revision: 1 } }, { session })
         data = { success: true }
     } else if (action === "available" && !row && method === "PATCH") {
         const { available } = availability.parse(ctx.body)
+        if (available && doc.review) throw inReview("Aprove-o antes de mostrar aos jogadores.")
         if (available && !wasAvailable) await requireExposure(doc.portraitAsset, ctx)
         doc.available = available
-    } else ({ data, recordId, previous } = await editSheet(doc as SheetDoc, ctx, (version) => portraitUrl(ctx.id, resource, version)))
+    } else if (action === "brief" && !row) editBrief(doc as SheetDoc, ctx, true)
+    else ({ data, recordId, previous } = await editSheet(doc as SheetDoc, ctx, (version) => portraitUrl(ctx.id, resource, version)))
     doc.revision++
     doc.updatedBy = ctx.userId
     const fields = changedFields(doc as SheetDoc)
