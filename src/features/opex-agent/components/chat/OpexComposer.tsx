@@ -4,6 +4,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import { AnimatePresence, motion } from "framer-motion"
 import { ArrowUp, Loader2, Paperclip, Square } from "lucide-react"
 import { draftIn, draftWaitsElsewhere, editDraft, restoreDraft, type OpexDraftText, type OpexTextOrigin } from "../../compose"
+import type { TimeRequest } from "@/features/campaigns/improvisation/time"
 import type { OpexFocusItem } from "../../focus"
 import type { OpexUploadItem } from "../../hooks/useOpexUploads"
 import { OpexAttachmentChips } from "./OpexAttachmentChips"
@@ -31,7 +32,7 @@ export interface OpexComposerAttachments {
 }
 
 interface OpexComposerProps {
-    onSend: (text: string, focus: readonly OpexFocusItem[]) => void
+    onSend: (text: string, focus: readonly OpexFocusItem[], time?: TimeRequest) => void
     attachments: OpexComposerAttachments
     onStop: () => void
     /** O agente está respondendo: mostra Parar no lugar de Enviar. */
@@ -49,7 +50,7 @@ const MAX_HEIGHT = 180
 export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(function OpexComposer({ onSend, attachments, onStop, running, sending, stopping, disabledReason, initialDraft }, ref) {
     const { campaignId } = useOpexScope()
     const [draft, setDraft] = useState<OpexDraftText>(initialDraft ?? {})
-    const { text, focus } = draftIn(draft, campaignId)
+    const { text, focus, time } = draftIn(draft, campaignId)
     const draftRef = useRef(draft)
     useEffect(() => {
         draftRef.current = draft
@@ -96,7 +97,7 @@ export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(fu
 
     const submit = () => {
         if (!canSend) return
-        onSend(text.trim(), focus)
+        onSend(text.trim(), focus, time)
         setText("")
     }
 

@@ -27,8 +27,8 @@ export async function usedScript(play: Pick<PlayDoc, "campaignId" | "sessionId" 
     return version === null || play.sessionId === null ? { scenes: [], blocks: [] } : loadPrepVersion(play.campaignId, play.sessionId, version, session)
 }
 export const noteOf = ({ _id: id, kind, text, sceneId, at, revision }: PlayNoteDoc): PlayNote => ({ id, kind, text, sceneId, at, revision })
-export async function loadNotes(campaignId: string, playId: string): Promise<PlayNote[]> {
-    return (await playNotes().find({ campaignId, playId, removedAt: null }).sort({ at: 1, _id: 1 }).toArray()).map(noteOf)
+export async function loadNotes(campaignId: string, playId: string, session?: ClientSession): Promise<PlayNote[]> {
+    return (await playNotes().find({ campaignId, playId, removedAt: null }, { session }).sort({ at: 1, _id: 1 }).toArray()).map(noteOf)
 }
 export const stateOf = (play: PlayDoc, notes: PlayNote[]): PlayState => {
     const { current, scenes, clues } = play

@@ -11,7 +11,9 @@ import { acquireChannel, isPusherClientAvailable, releaseChannel } from "@/lib/p
 import { OPEX_SESSION_DELETED_EVENT, OPEX_SESSION_UPDATED_EVENT } from "../constants"
 import type { OpexConfirmationDto, OpexFileDto, OpexMessageDto, OpexSessionDetailDto, OpexSessionDto } from "../types"
 import { useOpexScope } from "../components/OpexScopeProvider"
-import { focusInput, mergeFocus, type OpexFocusItem } from "../focus"
+import { focusInput, mergeFocus, type OpexFocusInput, type OpexFocusItem } from "../focus"
+import { markTimeRequestSent } from "@/features/campaigns/improvisation/requests"
+import type { TimeRequest } from "@/features/campaigns/improvisation/time"
 import { useOpexFocus } from "./useOpexFocus"
 
 /**
@@ -26,9 +28,10 @@ export const opexSessionKey = (prefix: string, id: string) => [prefix, "session"
 
 const get = async <T,>(http: AxiosInstance, path: string) => unwrapApi((await http.get<ApiResponse<T>>(path)).data)
 
-export const useOpexSessions = (enabled = true) => {
+/** `every`: de quanto em quanto tempo conferir a lista, para quem não pode depender só do aviso em tempo real. */
+export const useOpexSessions = (enabled = true, every?: (sessions: OpexSessionDto[] | undefined) => number | false) => {
     const { http, apiBase, queryPrefix } = useOpexScope()
-    return useQuery({ queryKey: opexSessionsKey(queryPrefix), queryFn: () => get<OpexSessionDto[]>(http, `${apiBase}/sessions`), enabled, staleTime: 30_000 })
+    return useQuery<OpexSessionDto[]>({ queryKey: opexSessionsKey(queryPrefix), queryFn: () => get<OpexSessionDto[]>(http, `${apiBase}/sessions`), enabled, staleTime: 30_000, refetchInterval: every && ((query) => every(query.state.data)) })
 }
 
 export const useOpexSession = (id: string | null) => {
@@ -48,11 +51,13 @@ function patchSessionInList(list: OpexSessionDto[] | undefined, session: OpexSes
     return [...next].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
 }
 
+type AskedFocus = OpexFocusItem | OpexFocusInput[number]
+
 /** O foco da mensagem: o de quem pediu primeiro, depois o que está aberto na tela. Fora de uma campanha não vai nada. */
 function useMessageFocus() {
     const { campaignId } = useOpexScope()
     const open = useOpexFocus(campaignId)
-    return (asked: readonly OpexFocusItem[] = []) => (campaignId ? focusInput(mergeFocus([asked, open])) : [])
+    return (asked: readonly AskedFocus[] = []) => (campaignId ? focusInput(mergeFocus([asked.map((item) => ({ label: "", ...item })), open])) : [])
 }
 
 export function useCreateOpexSession() {
@@ -60,9 +65,10 @@ export function useCreateOpexSession() {
     const { http, apiBase, queryPrefix, campaignId } = useOpexScope()
     const focusOf = useMessageFocus()
     return useMutation({
-        mutationFn: async ({ text, focus }: { text?: string; focus?: readonly OpexFocusItem[] } = {}) =>
-            unwrapApi((await http.post<ApiResponse<{ session: OpexSessionDto; message: OpexMessageDto | null }>>(`${apiBase}/sessions`, text ? { text, campaignId, focus: focusOf(focus) } : {})).data),
-        onSuccess: ({ session, message }) => {
+        mutationFn: async ({ text, focus, time }: { text?: string; focus?: readonly AskedFocus[]; time?: TimeRequest } = {}) =>
+            unwrapApi((await http.post<ApiResponse<{ session: OpexSessionDto; message: OpexMessageDto | null }>>(`${apiBase}/sessions`, text ? { text, campaignId, focus: focusOf(focus), time } : {})).data),
+        onSuccess: ({ session, message }, input) => {
+            if (campaignId && message && input?.time) markTimeRequestSent(campaignId, input.time.requestId, session.id)
             queryClient.setQueryData<OpexSessionDto[]>(opexSessionsKey(queryPrefix), (list) => patchSessionInList(list, message ? { ...session, status: "running", messageCount: 2 } : session))
             queryClient.setQueryData<OpexSessionDetailDto>(opexSessionKey(queryPrefix, session.id), { session: message ? { ...session, status: "running" } : session, messages: message ? [message] : [] })
         },
@@ -76,7 +82,9 @@ export interface OpexSendInput {
     text: string
     files?: OpexFileDto[]
     /** De onde veio o pedido, além do que está aberto na tela. */
-    focus?: readonly OpexFocusItem[]
+    focus?: readonly AskedFocus[]
+    /** Pedido de tempo do Escudo (DND-176). */
+    time?: TimeRequest
 }
 
 /** Envia a mensagem com resposta otimista: aparece na hora e some (com toast) se falhar. */
@@ -86,8 +94,8 @@ export function useSendOpexMessage(sessionId: string) {
     const key = opexSessionKey(queryPrefix, sessionId)
     const focusOf = useMessageFocus()
     return useMutation({
-        mutationFn: async ({ text, files = [], focus }: OpexSendInput) =>
-            unwrapApi((await http.post<ApiResponse<OpexMessageDto>>(`${apiBase}/sessions/${sessionId}/messages`, { text, fileIds: files.map((file) => file.id), campaignId, focus: focusOf(focus) })).data),
+        mutationFn: async ({ text, files = [], focus, time }: OpexSendInput) =>
+            unwrapApi((await http.post<ApiResponse<OpexMessageDto>>(`${apiBase}/sessions/${sessionId}/messages`, { text, fileIds: files.map((file) => file.id), campaignId, focus: focusOf(focus), time })).data),
         onMutate: async ({ text, files = [] }) => {
             await queryClient.cancelQueries({ queryKey: key })
             const previous = queryClient.getQueryData<OpexSessionDetailDto>(key)
@@ -110,7 +118,10 @@ export function useSendOpexMessage(sessionId: string) {
             if (previous) queryClient.setQueryData<OpexSessionDetailDto>(key, { session: { ...previous.session, status: "running", lastError: null }, messages: [...previous.messages, optimistic] })
             return { previous, optimisticId: optimistic.id }
         },
-        onSuccess: (message, _input, context) => {
+        onSuccess: (message, input, context) => {
+            // A lista também passa a "respondendo": quem espera o rascunho no Escudo não vê uma falha que não houve.
+            queryClient.setQueryData<OpexSessionDto[]>(opexSessionsKey(queryPrefix), (list) => list?.map((item) => (item.id === sessionId ? { ...item, status: "running" } : item)))
+            if (campaignId && input.time) markTimeRequestSent(campaignId, input.time.requestId, sessionId)
             queryClient.setQueryData<OpexSessionDetailDto>(key, (current) =>
                 current ? { ...current, messages: current.messages.map((item) => (item.id === context?.optimisticId ? message : item)) } : current,
             )

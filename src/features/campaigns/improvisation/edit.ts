@@ -19,6 +19,7 @@ export const draftOf = ({ revision, content }: Pick<ImprovisationDto, "revision"
         title: content.title,
         records: content.records.map(({ id, title, text, secret, stock }) => ({ id, title, text, secret, stock })),
         blocks: content.blocks.map(({ id, content }) => ({ id, content })),
+        ...(content.time ? { time: { transition: content.time.transition, consequences: content.time.consequences, steps: content.time.steps.map(({ id, text, minutes }) => ({ id, text, minutes })) } } : {}),
     },
     picked: [],
     names: {},
@@ -26,7 +27,7 @@ export const draftOf = ({ revision, content }: Pick<ImprovisationDto, "revision"
 
 const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id).join()
 /** O improviso salvo ainda tem os mesmos registros e trechos: dá para salvar por cima. */
-export const sameShape = (edit: ImprovisationEdit, { records, blocks }: ImprovisationDto["content"]) => ids(edit.records) === ids(records) && ids(edit.blocks) === ids(blocks)
+export const sameShape = (edit: ImprovisationEdit, { records, blocks, time }: ImprovisationDto["content"]) => ids(edit.records) === ids(records) && ids(edit.blocks) === ids(blocks) && ids(edit.time?.steps ?? []) === ids(time?.steps ?? [])
 
 export const quantityOf = (value: string): number | null => (value.trim() ? Math.min(L.quantity, Math.max(0, Math.trunc(Number(value)) || 0)) : null)
 export const emptyStock = (id: string): StockRow => ({ id, name: "", itemId: null, price: "", quantity: null })

@@ -5,6 +5,7 @@ import { partyBudget, rate } from "../../encounters/difficulty"
 import { IMPROVISATION_LIMITS as L } from "../../improvisation/constants"
 import { citedEntries, movedEntries, shownIn, withEntries } from "../../improvisation/rules"
 import type { ImprovisationPlace, ImprovisedRecord } from "../../improvisation/schema"
+import { fitOf, freshness, totalOf } from "../../improvisation/time"
 import type { EncounterEstimate, ImprovisationDto, ImprovisationMatch, ImprovisationPreviewDto, ImprovisationsDto } from "../../improvisation/types"
 import { MemberModel } from "../../models"
 import { improvisations, type ImprovisationDoc } from "../../models/improvisations"
@@ -24,6 +25,7 @@ import { isPlayed } from "../session-prep/access"
 import { scenesOf } from "../session-prep/blocks"
 import { citedIn } from "../session-prep/queries"
 import { loadImprovisation } from "./drafts"
+import { loadSituation, type Situation } from "./situation"
 
 /** Leituras dos improvisos (DND-144), sempre do mestre. */
 
@@ -79,6 +81,29 @@ function placeDto(content: PlanContent, lived: LivedEntries, place: Improvisatio
     return { sessionId: session.id, sceneId: scene?.id ?? null, sessionTitle: session.title, sceneTitle: scene?.title ?? null, open: !hasHappened(session, lived) && !!scene && !isPlayed(content, scene.id, lived) }
 }
 
+/** As opções de tempo conferidas com a partida de agora. Uma leitura por sessão, e nenhuma quando não há o que conferir. */
+async function timeDtos(campaignId: string, content: PlanContent, docs: readonly ImprovisationDoc[]): Promise<Map<string, ImprovisationDto["time"]>> {
+    const timed = docs.filter((doc) => doc.time && doc.content.time)
+    if (!timed.length) return new Map()
+    const situations = new Map<string | null, Promise<Situation>>()
+    const situationIn = (sessionId: string | null) => situations.get(sessionId) ?? situations.set(sessionId, loadSituation(campaignId, sessionId, content)).get(sessionId)!
+    const requests = await improvisations()
+        .aggregate<{ _id: string; count: number }>([{ $match: { campaignId, status: "draft", "time.requestId": { $in: [...new Set(timed.map((doc) => doc.time!.requestId))] } } }, { $group: { _id: "$time.requestId", count: { $sum: 1 } } }])
+        .toArray()
+    const rows = await Promise.all(
+        timed.map(async (doc) => {
+            const { requestId, option, action, asked, told, limit, impasse } = doc.time!
+            const plan = doc.content.time!
+            const total = totalOf(plan.steps)
+            const draft = doc.status === "draft"
+            const now = draft ? freshness({ basis: doc.time!, playId: doc.playId, sceneId: doc.place?.sceneId ?? null, plan }, await situationIn(doc.place?.sessionId ?? null)) : null
+            const drafts = requests.find((row) => row._id === requestId)?.count ?? 0
+            return [doc._id, { requestId, option, action, asked, told, limit, left: now?.left ?? null, total, fit: fitOf(total, limit), impasse, stale: now?.reasons ?? [], notices: now?.notices ?? [], canRevalidate: now?.canRevalidate ?? false, siblings: Math.max(0, drafts - Number(draft)) }] as const
+        }),
+    )
+    return new Map(rows)
+}
+
 export async function improvisationDtos(master: Master, rows: readonly ImprovisationDoc[]): Promise<ImprovisationDto[]> {
     if (!rows.length) return []
     // Depois de incorporado, o cartão aponta para a entrada em que cada registro ficou, não para a que deixou de nascer.
@@ -86,8 +111,9 @@ export async function improvisationDtos(master: Master, rows: readonly Improvisa
     const { campaignId } = master
     const content = contentOf(await planDocOf(campaignId))
     const shown = docs.map((doc) => ({ ...shownIn(doc.content), entries: [...citedEntries(doc.content), ...(doc.result?.entries.map((row) => row.entryId) ?? [])] }))
-    const [lived, cited, estimates] = await Promise.all([
+    const [lived, times, cited, estimates] = await Promise.all([
         livedEntries(campaignId, content),
+        timeDtos(campaignId, content, docs),
         citedIn(
             master,
             shown.flatMap((row) => row.texts),
@@ -110,6 +136,7 @@ export async function improvisationDtos(master: Master, rows: readonly Improvisa
             canEdit: master.status === "active" && doc.status === "draft",
             place,
             content: doc.content,
+            time: times.get(doc._id) ?? null,
             scenes: place ? scenesOf(content, place.sessionId).map(({ id, title }) => ({ id, title })) : [],
             entries: cited.entries.filter((entry) => used.includes(entry.id)),
             catalog: only(cited.catalog),
@@ -124,11 +151,11 @@ export async function improvisationDtos(master: Master, rows: readonly Improvisa
 }
 export const readImprovisation = async (master: Master, id: string): Promise<ImprovisationDto> => (await improvisationDtos(master, [await loadImprovisation(master.campaignId, id)]))[0]!
 
-export async function readImprovisations(master: Master, filter: { session?: string | null; scene?: string | null; status: "draft" | "all" }): Promise<ImprovisationsDto> {
+export async function readImprovisations(master: Master, filter: { session?: string | null; scene?: string | null; request?: string | null; status: "draft" | "all" }): Promise<ImprovisationsDto> {
     const { campaignId } = master
     const docs = await improvisations()
-        .find({ campaignId, ...(filter.status === "draft" ? { status: "draft" as const } : {}), ...(filter.session ? { "place.sessionId": filter.session } : {}), ...(filter.scene ? { "place.sceneId": filter.scene } : {}) })
-        .sort({ updatedAt: -1 })
+        .find({ campaignId, ...(filter.status === "draft" ? { status: "draft" as const } : {}), ...(filter.session ? { "place.sessionId": filter.session } : {}), ...(filter.scene ? { "place.sceneId": filter.scene === "none" ? null : filter.scene } : {}), ...(filter.request ? { "time.requestId": filter.request } : {}) })
+        .sort(filter.request ? { "time.option": 1 } : { updatedAt: -1 })
         .limit(L.page)
         .toArray()
     return { campaignId, canEdit: master.status === "active", items: await improvisationDtos(master, docs) }

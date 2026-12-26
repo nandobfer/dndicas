@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { Types } from "mongoose"
 
 /**
@@ -12,6 +12,15 @@ const mocks = vi.hoisted(() => ({
     recordAiConsumption: vi.fn(async () => undefined),
     findOneAndUpdate: vi.fn(),
     messageCreate: vi.fn(),
+    count: vi.fn(),
+    counted: new Set<string>(),
+}))
+
+vi.mock("@/features/campaigns/server/telemetry", async (original) => ({
+    ...(await original<object>()),
+    countCampaign: mocks.count,
+    // O banco guarda o primeiro desfecho de cada pedido.
+    firstOutcome: async (scope: string, campaignId: string, operation: string) => !mocks.counted.has(`${scope}:${campaignId}:${operation}`) && Boolean(mocks.counted.add(`${scope}:${campaignId}:${operation}`)),
 }))
 
 vi.mock("ai", () => ({ streamText: mocks.streamText, isLoopFinished: () => () => false }))
@@ -72,6 +81,7 @@ vi.mock("@/features/opex-agent/app-docs", () => ({ appDocsInstructions: () => ""
 vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "") }))
 
 import { sendMessage } from "@/features/opex-agent/server/runner"
+import { opexAvailability } from "@/features/opex-agent/server/settings"
 
 const scope = { kind: "user" as const, actor: { id: "admin-1", name: "Admin", role: "admin" as const } }
 
@@ -83,8 +93,13 @@ const stepCost = (meta: unknown) => {
 }
 
 describe("Agente Opex — custo do OpenCode Go no consumo", () => {
+    // O turno de campanha importa estes módulos sob demanda: carregados aqui, a primeira carga não conta na espera de um caso.
+    beforeAll(async () => {
+        await Promise.all([import("@/features/campaigns/server/journal/agent-refs"), import("@/features/campaigns/server/improvisation/agent-tools")])
+    }, 60_000)
     beforeEach(() => {
         vi.clearAllMocks()
+        mocks.counted.clear()
         mocks.prepareModel.mockResolvedValue({ model: {}, apiKeyId: "key_go", takeStepCost: stepCost, dispose: async () => undefined })
         mocks.findOneAndUpdate.mockResolvedValue({ nextSeq: 1, status: "idle", lastError: null })
         mocks.messageCreate.mockImplementation(async (doc: Record<string, unknown>) => ({ ...doc, toObject: () => doc }))
@@ -136,5 +151,62 @@ describe("Agente Opex — custo do OpenCode Go no consumo", () => {
         await vi.waitFor(() => expect(mocks.recordAiConsumption).toHaveBeenCalledTimes(1))
 
         expect(mocks.recordAiConsumption).toHaveBeenCalledWith(expect.objectContaining({ costUsd: null }))
+    })
+
+    describe("pedido de tempo do mestre (DND-176)", () => {
+        const time = { requestId: "00000000-0000-4000-8000-000000000001", action: "end" as const, minutes: 30, told: "", place: null }
+        const master = { ...scope, campaign: { id: "c1", owner: true } } as unknown as typeof scope
+        const ask = (as = master) => sendMessage(new Types.ObjectId().toString(), { text: "Encerre.", time, focus: [] }, "admin-1", as)
+        const failing = () =>
+            mocks.streamText.mockReturnValue({
+                fullStream: (async function* () {
+                    yield { type: "error", error: new Error("caiu") }
+                })(),
+                responseMessages: Promise.resolve([]),
+            })
+        const ended = () => vi.waitFor(() => expect(mocks.recordAiConsumption).toHaveBeenCalledTimes(1))
+
+        it("o custo tem origem própria, a mensagem guarda o pedido, e a resposta sem rascunho conta uma vez", async () => {
+            await ask()
+            await ended()
+            expect(mocks.recordAiConsumption).toHaveBeenCalledWith(expect.objectContaining({ origin: "opex-agent-campaign-time" }))
+            expect(mocks.messageCreate).toHaveBeenCalledWith(expect.objectContaining({ request: { focus: [], time } }))
+            expect(mocks.count.mock.calls).toEqual([["pacing.improvise", "refused", expect.any(Number)]])
+        })
+
+        it("falha do modelo conta como erro", async () => {
+            failing()
+            await ask()
+            await vi.waitFor(() => expect(mocks.count.mock.calls).toEqual([["pacing.improvise", "error", expect.any(Number)]]))
+        })
+
+        it("insistir no mesmo pedido não soma a mesma falha de novo; outro resultado e outro pedido contam", async () => {
+            const { refreshSessionTitle } = await import("@/features/opex-agent/server/titler")
+            const turns = (amount: number) => vi.waitFor(() => expect(refreshSessionTitle).toHaveBeenCalledTimes(amount))
+            for (const amount of [1, 2]) {
+                failing()
+                await ask()
+                await turns(amount)
+            }
+            expect(mocks.count.mock.calls.map(([, outcome]) => outcome)).toEqual(["error"])
+            vi.mocked(opexAvailability).mockResolvedValue({ available: false, reason: "Desligado." } as never)
+            for (const id of [time.requestId, time.requestId, "00000000-0000-4000-8000-000000000002"])
+                await expect(sendMessage(new Types.ObjectId().toString(), { text: "Encerre.", time: { ...time, requestId: id }, focus: [] }, "admin-1", master)).rejects.toThrow("Desligado.")
+            vi.mocked(opexAvailability).mockResolvedValue({ available: true, reason: null } as never)
+            expect(mocks.count.mock.calls.map(([, outcome]) => outcome)).toEqual(["error", "refused", "refused"])
+        })
+
+        it("com o agente indisponível, a recusa conta uma vez e chega a quem pediu", async () => {
+            vi.mocked(opexAvailability).mockResolvedValueOnce({ available: false, reason: "Desligado." } as never)
+            await expect(ask()).rejects.toThrow("Desligado.")
+            expect(mocks.count.mock.calls).toEqual([["pacing.improvise", "refused", undefined]])
+        })
+
+        it("de quem não é o mestre, o pedido é só uma mensagem comum", async () => {
+            await ask({ ...scope, campaign: { id: "c1", owner: false } } as unknown as typeof scope)
+            await ended()
+            expect(mocks.recordAiConsumption).toHaveBeenCalledWith(expect.objectContaining({ origin: "opex-agent-campaign" }))
+            expect(mocks.count).not.toHaveBeenCalled()
+        })
     })
 })

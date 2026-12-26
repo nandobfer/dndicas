@@ -329,6 +329,19 @@ describe("aviso do clímax", () => {
         await waitFor(async () => expect(within(await strip()).getByRole("status").textContent).toContain("Hora de começar"))
     })
 
+    it("leva ao improviso da cena em jogo, já no pedido de ir para o clímax", async () => {
+        serve(current("Chegada"))
+        vi.setSystemTime(at(21, 45))
+        await open()
+        const region = within(await strip())
+        fireEvent.click(await region.findByRole("button", { name: "Improvisar" }))
+        const form = within(await screen.findByRole("form", { name: "Improvisar nesta cena" }))
+        expect(form.getByRole("button", { name: "Ir para o clímax" }).getAttribute("aria-pressed")).toBe("true")
+        expect(form.getByRole("button", { name: /O que resta/ }).getAttribute("aria-pressed")).toBe("true")
+        // Pedir não mexe na partida nem dispensa o aviso.
+        expect(http.request).not.toHaveBeenCalled()
+    })
+
     it("dispensado sem conexão sobre um ajuste que perdeu para outra janela, o aviso dela continua aparecendo", async () => {
         vi.setSystemTime(at(21, 30))
         await open()

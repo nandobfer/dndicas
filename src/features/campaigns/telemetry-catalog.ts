@@ -79,6 +79,8 @@ export const CAMPAIGN_SERVER_OPERATIONS = {
     "story.publish": write,
     /** Uma vez, ao encerrar uma partida que acompanhava o ritmo (DND-172). */
     "pacing.use": ["ok"],
+    /** Pedido de tempo ao Agente Opex até o rascunho (DND-176). Reaproveitar um rascunho não conta. */
+    "pacing.improvise": ["ok", "refused", "error", "cancelled"],
     /** Uma saída preparada foi usada: virou desfecho ou chamou um reforço (DND-177). */
     "encounter.alternative": master,
 } as const satisfies Record<string, readonly CampaignResult[]>
@@ -124,6 +126,9 @@ export const CAMPAIGN_PACE_BUCKETS = [5, 15, 30, 60, 120] as const
 /** Troca de cena, pausa ou ajuste que esperou a conexão voltar. */
 export const CAMPAIGN_PACE_RECOVERIES = ["saved", "refused"] as const
 export type CampaignPaceRecovery = (typeof CAMPAIGN_PACE_RECOVERIES)[number]
+/** O que o mestre fez com uma opção de tempo (DND-176). `stale`: tentou usar um rascunho vencido. As que saem junto com a escolhida não contam. */
+export const CAMPAIGN_TIME_PROPOSALS = ["incorporated", "discarded", "stale"] as const
+export type CampaignTimeProposal = (typeof CAMPAIGN_TIME_PROPOSALS)[number]
 
 /** A luta durou menos (`shorter`) ou mais (`longer`) do que o meio da faixa estimada no início (DND-177), em minutos. */
 export const CAMPAIGN_ENCOUNTER_DIRECTIONS = ["shorter", "longer"] as const
@@ -159,7 +164,7 @@ export const CAMPAIGN_STAGES = ["recording", "transcript", "analysis"] as const
 export type CampaignStage = (typeof CAMPAIGN_STAGES)[number]
 export const CAMPAIGN_STAGE_BUCKETS = [10, 30, 60, 300, 900, 1_800, 3_600, 10_800, 43_200] as const
 
-export const CAMPAIGN_AI_AREAS = ["transcription", "attribution", "analysis", "image", "journal"] as const
+export const CAMPAIGN_AI_AREAS = ["transcription", "attribution", "analysis", "image", "journal", "pacing"] as const
 /** Origem gravada em `ai_consumption_logs` → área publicada. O que não está aqui não é consumo de sessão. */
 export const CAMPAIGN_AI_ORIGINS: Partial<Record<string, (typeof CAMPAIGN_AI_AREAS)[number]>> = {
     "campaign-recording-transcription": "transcription",
@@ -167,4 +172,5 @@ export const CAMPAIGN_AI_ORIGINS: Partial<Record<string, (typeof CAMPAIGN_AI_ARE
     "campaign-session-analysis": "analysis",
     "campaign-image": "image",
     "opex-agent-campaign": "journal",
+    "opex-agent-campaign-time": "pacing",
 }

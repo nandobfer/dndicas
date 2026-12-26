@@ -2,6 +2,7 @@ import type { Rating } from "../encounters/constants"
 import type { JournalEntryKind } from "../journal/constants"
 import type { SessionPrepDto } from "../session-prep/dto"
 import type { ImprovisationKind, ImprovisationStatus } from "./constants"
+import type { StaleReason, TimeAction, TimeFit, TimeNotice } from "./time"
 import type { ImprovisationContent, ImprovisationDestination, ImprovisationPlace } from "./schema"
 
 /** Improvisos do mestre (DND-144). Nada daqui chega aos jogadores. */
@@ -35,6 +36,29 @@ export interface ImprovisationMatch {
     options: { entryId: string; title: string; kind: JournalEntryKind }[]
 }
 
+/** Uma opção de um pedido de tempo (DND-176), já conferida com a partida de agora. */
+export interface ImprovisationTimeDto {
+    requestId: string
+    option: number
+    action: TimeAction
+    asked: number | null
+    told: string
+    /** O que havia na última conferência e o que resta agora, em minutos. */
+    limit: number | null
+    left: number | null
+    total: number
+    fit: TimeFit
+    /** Por que nada coube; vazio, alguma opção coube. */
+    impasse: string
+    /** Impedem incorporar. */
+    stale: StaleReason[]
+    /** Só avisam. */
+    notices: TimeNotice[]
+    canRevalidate: boolean
+    /** Outras opções do pedido ainda em rascunho: saem quando uma delas entra. */
+    siblings: number
+}
+
 /** Leva também o que os textos citam, na forma que o roteiro já usa para mostrar um trecho. O que foi excluído não vem. */
 export interface ImprovisationDto extends Pick<SessionPrepDto, "campaignId" | "entries" | "catalog" | "images" | "catalogImages"> {
     id: string
@@ -44,6 +68,8 @@ export interface ImprovisationDto extends Pick<SessionPrepDto, "campaignId" | "e
     canEdit: boolean
     place: (ImprovisationPlace & { sessionTitle: string; sceneTitle: string | null; /** A cena ainda aceita mudanças. */ open: boolean }) | null
     content: ImprovisationContent
+    /** Nulo em tudo o que não é um ajuste de tempo. */
+    time: ImprovisationTimeDto | null
     /** Cenas da sessão em que ele nasceu. */
     scenes: { id: string; title: string }[]
     estimates: EncounterEstimate[]

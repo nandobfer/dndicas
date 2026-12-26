@@ -1,15 +1,18 @@
 "use client"
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { Library, Loader2, Plus, Save, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Field } from "@/components/ui/opex/field"
 import { Input } from "@/components/ui/opex/input"
+import { Textarea } from "@/components/ui/opex/textarea"
 import { apiErrorMessage } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../journal/constants"
 import type { JournalMentionDto } from "../../journal/types"
 import { IMPROVISATION_LIMITS as L } from "../../improvisation/constants"
+import { TIME_LIMITS as T, totalOf } from "../../improvisation/time"
+import { timeText } from "../../session-prep/timing"
 import { draftOf, emptyStock, keepDraft, keptDraft, quantityOf, sameShape, subscribeDrafts, type ImprovisationDraft } from "../../improvisation/edit"
 import type { ImprovisationEdit, StockRow } from "../../improvisation/schema"
 import type { ImprovisationDto } from "../../improvisation/types"
@@ -92,6 +95,7 @@ export function ImprovisationEditor({ dto, onClose }: { dto: ImprovisationDto; o
             <Field id={`improvisation-title-${dto.id}`} label="Título do improviso">
                 <Input id={`improvisation-title-${dto.id}`} autoFocus required maxLength={L.title} value={edit.title} onChange={(event) => change({ title: event.target.value })} />
             </Field>
+            {edit.time && <TimeFields time={edit.time} editor={editor} onChange={(time) => change({ time })} />}
             {edit.records.map((row) => {
                 const kind = dto.content.records.find((item) => item.id === row.id)?.kind
                 return (
@@ -145,6 +149,39 @@ export function ImprovisationEditor({ dto, onClose }: { dto: ImprovisationDto; o
                 )}
             </div>
         </form>
+    )
+}
+
+type EditedTime = NonNullable<ImprovisationEdit["time"]>
+/** O plano de tempo: a soma acompanha o que o mestre muda. */
+function TimeFields({ time, editor, onChange }: { time: EditedTime; editor: (id: string, label: string, value: string, max: number, set: (text: string) => void) => ReactNode; onChange: (time: EditedTime) => void }) {
+    const { steps } = time
+    const put = (id: string, next: Partial<EditedTime["steps"][number]>) => onChange({ ...time, steps: steps.map((step) => (step.id === id ? { ...step, ...next } : step)) })
+    return (
+        <fieldset className={group}>
+            <legend className="px-1 text-xs font-semibold text-white/80">Plano</legend>
+            {editor("transition", "Transição", time.transition, T.transition, (transition) => onChange({ ...time, transition }))}
+            <ol aria-label="Passos" className="space-y-2">
+                {steps.map((step, i) => (
+                    <li key={step.id} className="flex items-start gap-1.5 rounded-xl border border-white/10 p-2">
+                        <Textarea aria-label={`Passo ${i + 1}`} required rows={2} maxLength={T.stepText} className="min-w-0 flex-1" value={step.text} onChange={(event) => put(step.id, { text: event.target.value })} />
+                        <span className="flex shrink-0 items-center gap-1 text-xs text-white/60">
+                            <Input aria-label={`Minutos do passo ${i + 1}`} required type="number" inputMode="numeric" min={T.step.min} max={T.step.max} className="w-20 tabular-nums" value={step.minutes || ""} onChange={(event) => put(step.id, { minutes: Math.trunc(Number(event.target.value)) || 0 })} />
+                            min
+                        </span>
+                        {steps.length > 1 && (
+                            <Button type="button" size="icon" variant="ghost" className="size-8 shrink-0 pointer-coarse:size-11" aria-label={`Tirar o passo ${i + 1}`} onClick={() => onChange({ ...time, steps: steps.filter((other) => other.id !== step.id) })}>
+                                <X aria-hidden />
+                            </Button>
+                        )}
+                    </li>
+                ))}
+            </ol>
+            <p role="status" className="text-xs tabular-nums text-white/70">
+                Total: {timeText(totalOf(steps))}
+            </p>
+            {editor("consequences", "Consequências", time.consequences, T.consequences, (consequences) => onChange({ ...time, consequences }))}
+        </fieldset>
     )
 }
 

@@ -1,7 +1,7 @@
 "use client"
 
 import { useId, useRef, useState } from "react"
-import { AlarmClock, ChevronDown, Hourglass, Pause, Play } from "lucide-react"
+import { AlarmClock, ChevronDown, Hourglass, Pause, Play, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
 import { alertText, leftText, playedText, projectionText, unpredictable } from "../../play/pacing"
@@ -11,7 +11,7 @@ import { useShield } from "./shield-context"
 
 /** Ritmo da partida (DND-172), numa linha: o que já foi, o que falta e quando deve acabar. O resto fica recolhido. */
 export function ShieldPacing() {
-    const { state, play, pacing, running, send } = useShield()
+    const { campaign, state, play, pacing, running, send, set: show } = useShield()
     const [open, setOpen] = useState(false)
     const id = useId()
     const toggle = useRef<HTMLButtonElement>(null)
@@ -68,9 +68,14 @@ export function ShieldPacing() {
             {/* Sempre aqui: o leitor de tela só anuncia o que muda numa região que já existia. */}
             <div role="status" className="empty:hidden">
                 {alert && running && (
-                    <p className="flex items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
                         <AlarmClock className="size-4 shrink-0" aria-hidden />
-                        <span className="mr-auto min-w-0 break-words">{alertText(alert.kind, pacing, settings.climax, settings.epilogue)}</span>
+                        <span className="mr-auto min-w-0 flex-1 basis-40 break-words">{alertText(alert.kind, pacing, settings.climax, settings.epilogue)}</span>
+                        {campaign.status === "active" && (
+                            <Button size="sm" variant="ghost" className="shrink-0 pointer-coarse:min-h-11" onClick={() => show({ tab: "scenes", sceneId: state.current.sceneId, improvise: alert.kind === "climax" ? "climax" : "end" })}>
+                                <Sparkles aria-hidden /> Improvisar
+                            </Button>
+                        )}
                         <Button
                             size="sm"
                             variant="ghost"

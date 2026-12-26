@@ -4,6 +4,7 @@ import { unitKey } from "../encounters/schema"
 import { PLAN_LIMITS } from "../plan/constants"
 import { prepContentSchema } from "../session-prep/schema"
 import { IMPROVISATION_KINDS, IMPROVISATION_LIMITS as L, IMPROVISED_RECORDS } from "./constants"
+import { TIME_ACTIONS, TIME_LIMITS as T } from "./time"
 
 /** Contratos dos improvisos (DND-144): o que fica guardado e o que a tela envia. O que o modelo escreve está em `server/improvisation/agent-schema.ts`. */
 
@@ -59,19 +60,47 @@ export const improvisedDifficultySchema = z.strictObject({
 })
 export type ImprovisedDifficulty = z.infer<typeof improvisedDifficultySchema>
 
+const estimateShape = { minutes: z.number().int().min(1).max(PLAN_LIMITS.minutes).nullable(), required: z.boolean() }
+const timeStepSchema = z.strictObject({ id: uuid, text: text(T.stepText).min(1, "Descreva o passo."), minutes: z.number({ error: "Diga quantos minutos." }).int("Use minutos inteiros.").min(T.step.min, "Use ao menos 1 minuto.").max(T.step.max, `Use até ${T.step.max} minutos.`), sceneId: uuid.nullable(), epilogue: z.boolean().optional(), reserved: z.boolean().optional() })
+/** Além dos passos do agente, cabe um por cena com tempo guardado e o do epílogo: guardar tempo depois não impede de conferir nem de editar. */
+const ALL_STEPS = T.steps + PLAN_LIMITS.nodes + 1
+/** O plano de uma opção de tempo (DND-176). O total é sempre a soma dos passos. */
+export const timePlanSchema = z.strictObject({
+    transition: text(T.transition),
+    steps: z.array(timeStepSchema).min(1, "Deixe ao menos um passo.").max(ALL_STEPS),
+    consequences: text(T.consequences),
+    /** `minutes` nulo: a duração fica como está. */
+    scenes: z.array(z.strictObject({ sceneId: uuid, ...estimateShape, before: z.strictObject(estimateShape) })).max(T.scenes),
+    /** Fatos da partida de que ela parte, com o texto de quando foram lidos. */
+    facts: z.array(z.strictObject({ key: z.string().max(80), text: z.string() })).max(T.facts),
+})
+export type TimePlan = z.infer<typeof timePlanSchema>
+
+/** O pedido de tempo que acompanha a mensagem ao Agente Opex. */
+export const timeRequestSchema = z.strictObject({
+    requestId: uuid,
+    action: z.enum(TIME_ACTIONS),
+    minutes: z.number().int().min(T.minutes.min).max(T.minutes.max).nullable(),
+    told: text(T.told).default(""),
+    place: z.strictObject({ sessionId: uuid, sceneId: uuid.nullable() }).nullable(),
+    replaces: uuid.optional(),
+})
+
 export const improvisationContentSchema = z
     .strictObject({
         title: text(L.title).min(1, "Dê um título ao improviso."),
         records: z.array(improvisedRecordSchema).max(L.records, `Um improviso aceita até ${L.records} registros.`),
         blocks: z.array(improvisedBlockSchema).max(L.blocks, `Um improviso aceita até ${L.blocks} trechos.`),
         difficulty: improvisedDifficultySchema.nullable(),
+        /** Ausente em tudo o que não é um ajuste de tempo. */
+        time: timePlanSchema.optional(),
     })
     .superRefine((value, ctx) => {
         const repeated = (ids: string[]) => new Set(ids).size !== ids.length
         if (repeated(value.records.map((row) => row.id)) || repeated(value.records.map((row) => row.key))) ctx.addIssue({ code: "custom", path: ["records"], message: "Há registros repetidos." })
         if (repeated(value.blocks.map((row) => row.id)) || repeated(value.blocks.flatMap((row) => row.replaces?.id ?? []))) ctx.addIssue({ code: "custom", path: ["blocks"], message: "Há trechos repetidos." })
         if (value.blocks.some((row) => row.replaces && row.replaces.before.kind !== row.content.kind)) ctx.addIssue({ code: "custom", path: ["blocks"], message: "O tipo de um trecho não muda." })
-        if (!value.records.length && !value.blocks.length && !value.difficulty) ctx.addIssue({ code: "custom", path: ["records"], message: "O improviso está vazio." })
+        if (!value.records.length && !value.blocks.length && !value.difficulty && !value.time) ctx.addIssue({ code: "custom", path: ["records"], message: "O improviso está vazio." })
     })
 export type ImprovisationContent = z.infer<typeof improvisationContentSchema>
 
@@ -83,6 +112,7 @@ export const improvisationEditSchema = z.strictObject({
     title: improvisationContentSchema.shape.title,
     records: z.array(improvisedRecordSchema.pick({ id: true, title: true, text: true, secret: true, stock: true }).strict()).max(L.records),
     blocks: z.array(improvisedBlockSchema.pick({ id: true, content: true }).strict()).max(L.blocks),
+    time: timePlanSchema.pick({ transition: true, consequences: true }).extend({ steps: z.array(timeStepSchema.pick({ id: true, text: true, minutes: true }).strict()).min(1, "Deixe ao menos um passo.").max(ALL_STEPS) }).strict().optional(),
 })
 export type ImprovisationEdit = z.infer<typeof improvisationEditSchema>
 
@@ -102,5 +132,5 @@ export const incorporateSchema = z.strictObject({
 })
 export type IncorporateInput = z.input<typeof incorporateSchema>
 
-export const improvisationFilterSchema = z.object({ session: uuid.nullable().default(null), scene: uuid.nullable().default(null), status: z.enum(["draft", "all"]).default("draft") })
+export const improvisationFilterSchema = z.object({ session: uuid.nullable().default(null), /** `none`: pedidos sem nenhuma cena escolhida. */ scene: z.union([uuid, z.literal("none")]).nullable().default(null), /** As opções de um pedido de tempo. */ request: uuid.nullable().default(null), status: z.enum(["draft", "all"]).default("draft") })
 export const improvisationKindSchema = z.enum(IMPROVISATION_KINDS)

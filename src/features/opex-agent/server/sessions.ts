@@ -52,6 +52,7 @@ export function toMessageDto(doc: MessageDoc): OpexMessageDto {
         durationMs: doc.durationMs ?? null,
         model: doc.model ?? null,
         campaignId: doc.campaignId ?? null,
+        ...(doc.request ? { request: doc.request } : {}),
         createdAt: new Date(doc.createdAt).toISOString(),
     }
 }

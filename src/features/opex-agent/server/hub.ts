@@ -1,5 +1,6 @@
 import { applyLiveLine, startLiveMessage } from "../live-message"
 import type { OpexLiveMessage, OpexStreamLine } from "../types"
+import type { TimeRequest } from "@/features/campaigns/improvisation/time"
 import type { OpexFocusInput } from "../focus"
 import type { IOpexJournalRefs } from "@/lib/db/models/Opex"
 import type { OpexJournalRefs } from "./journal-refs"
@@ -23,8 +24,10 @@ export interface OpexFollowUp {
     fileIds?: string[]
     /** Campanha da mensagem (DND-144); ausente = a da última mensagem da sessão. */
     campaignId?: string | null
-    /** O que a pessoa tinha aberto na tela; conferido no turno e nunca guardado no histórico. */
+    /** O que a pessoa tinha aberto na tela; conferido em cada turno e fora do histórico do modelo. A mensagem guarda só os ids, para tentar de novo. */
     focus?: OpexFocusInput
+    /** Pedido de tempo do Escudo (DND-176). */
+    time?: TimeRequest
     /** Quem decidiu simulava o dono da sessão: o turno segue sem as ferramentas da campanha. */
     realUserId?: string
     /** Fontes da campanha citadas no texto: perdido o acesso, a mensagem sai redigida. */

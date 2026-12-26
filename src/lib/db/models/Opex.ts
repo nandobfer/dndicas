@@ -1,6 +1,6 @@
 import { Schema, model, models, type Model, type Types } from "mongoose"
 import type { OpexJobStatus, OpexJobUnit, OpexJobWhen } from "@/features/opex-agent/jobs"
-import type { OpexConfirmationStatus, OpexMessageStatus, OpexPart, OpexSessionStatus, OpexUsageDto } from "@/features/opex-agent/types"
+import type { OpexConfirmationStatus, OpexMessageRequest, OpexMessageStatus, OpexPart, OpexSessionStatus, OpexUsageDto } from "@/features/opex-agent/types"
 
 /**
  * Coleções do Agente Opex (`opex_sessions`, `opex_messages`, `opex_pending_actions`, `opex_files` e `opex_jobs`).
@@ -93,6 +93,8 @@ export interface IOpexMessage {
      * citados e, com outra campanha aberta (ou nenhuma), deixa a mensagem fora do que o modelo recebe.
      */
     campaignId?: string | null
+    /** O que veio da tela com a mensagem (DND-176): "Tentar novamente" reenvia o mesmo pedido, não só o texto. */
+    request?: OpexMessageRequest | null
     createdAt: Date
 }
 
@@ -182,6 +184,7 @@ const OpexMessageSchema = new Schema<IOpexMessage>(
         model: { type: String, default: null },
         journalRefs: { type: Schema.Types.Mixed, default: undefined },
         campaignId: { type: String, default: undefined },
+        request: { type: Schema.Types.Mixed, default: undefined },
     },
     { collection: "opex_messages", versionKey: false, timestamps: { createdAt: true, updatedAt: false } },
 )

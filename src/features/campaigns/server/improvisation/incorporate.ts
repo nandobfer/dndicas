@@ -2,15 +2,16 @@ import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { PLAY_LIMITS } from "../../play/constants"
-import { creationOrder, inScene, isCited, lostInWorld, movedEntries, notesFor, recordBody, withEntries } from "../../improvisation/rules"
+import { creationOrder, inScene, isCited, lostInWorld, movedEntries, notesFor, recordBody, timeNotes, withEntries } from "../../improvisation/rules"
 import { incorporateSchema, type ImprovisationContent, type ImprovisationDestination, type IncorporateInput } from "../../improvisation/schema"
+import { freshness, STALE_TEXT, type SceneEstimate } from "../../improvisation/time"
 import type { ImprovisationResult } from "../../improvisation/types"
 import { JOURNAL_LIMITS } from "../../journal/constants"
 import { journalEntryInputSchema } from "../../journal/schema"
 import { improvisations, type ImprovisationDoc } from "../../models/improvisations"
 import { plays, type PlayDoc } from "../../models/plays"
-import type { PrepContent } from "../../session-prep/schema"
-import type { PrepBlock } from "../../session-prep/types"
+import type { PrepContent, PrepContentOf } from "../../session-prep/schema"
+import { emptyBlock, type PrepBlock } from "../../session-prep/types"
 import { loadIdentities } from "../analysis/records"
 import { requestDistribution } from "../cast/distribution/request"
 import { auditEncounter, notifyEncounters } from "../encounters/realtime"
@@ -27,7 +28,8 @@ import { blockMissing, isPlayed, playedScene, prepConflict } from "../session-pr
 import { storePrepBlocks } from "../session-prep/blocks"
 import { announce } from "../session-prep/commands"
 import { addSceneIn, openScript, placedBlock, rewritten, type Editing } from "../session-prep/edit"
-import { improvisationConflict, improvisationSettled, loadImprovisation } from "./drafts"
+import { countTimeProposal, firstOutcome } from "../telemetry"
+import { improvisationConflict, improvisationEnded, improvisationSettled, loadImprovisation, situationOf } from "./drafts"
 import { fitsRecord, matchesOf } from "./queries"
 import { auditImprovisation, notifyImprovisations } from "./realtime"
 
@@ -75,7 +77,7 @@ async function placeRecords(viewer: JournalViewer, session: ClientSession, doc: 
 }
 
 /** Os trechos no lugar escolhido. Adaptar um trecho só o troca na cena em que ele está; em outra, vira um trecho novo. */
-async function placeBlocks(editing: Editing, content: ImprovisationContent, entries: Entries, { sessionId, sceneId, home }: { sessionId: string; sceneId: string; home: boolean }) {
+async function placeBlocks(editing: Editing, content: ImprovisationContent, entries: Entries, { sessionId, sceneId, home, own }: { sessionId: string; sceneId: string; home: boolean; /** É a sessão em que o improviso nasceu, mesmo numa cena nova. */ own: boolean }) {
     const swap = movedEntries(entries)
     const scenes = new Set(editing.scenes.map((scene) => scene.id))
     const ready = (value: PrepContent): PrepContent => {
@@ -106,14 +108,40 @@ async function placeBlocks(editing: Editing, content: ImprovisationContent, entr
         if (created && isCited(recordId, content)) continue
         for (const note of notesFor(record, entryId, created)) await add(randomUUID(), note)
     }
+    if (content.time) {
+        for (const note of timeNotes({ title: content.title, time: content.time })) await add(randomUUID(), note)
+        // As estimativas são da sessão em que o plano nasceu: em outra, as cenas dele não existem.
+        if (own) for (const scene of content.time.scenes) blocks = await estimated({ ...editing, blocks }, sessionId, scene)
+    }
     await storePrepBlocks(editing.viewer.campaignId, editing.blocks, blocks, editing.session)
 }
+
+/** A nova duração de uma cena, para o relógio do Escudo seguir o plano. A cena cortada vira opcional: pular ou concluir continua com o mestre. */
+async function estimated(editing: Editing, sessionId: string, { sceneId, minutes, required }: SceneEstimate): Promise<PrepBlock[]> {
+    const { blocks } = editing
+    if (isPlayed(editing.content, sceneId, editing.lived)) throw playedScene()
+    const old = blocks.find((row) => row.sceneId === sceneId && !row.removed && row.content.kind === "pace")
+    const base = (old?.content ?? emptyBlock("pace")) as PrepContentOf<"pace">
+    const next = { ...base, minutes: minutes ?? base.minutes, required }
+    if (!old) return placedBlock(editing, sessionId, { id: randomUUID(), sceneId, index: null, content: next })
+    const saved = await rewritten(editing, old, next)
+    return blocks.map((row) => (row === old ? saved : row))
+}
+
+/** O rascunho vencido não entra (DND-176): conferido aqui, com a partida lida na mesma transação que grava. */
+async function requireFresh(doc: ImprovisationDoc, session: ClientSession) {
+    if (!doc.time || !doc.content.time) return
+    const { reasons } = freshness({ basis: doc.time, playId: doc.playId, sceneId: doc.place?.sceneId ?? null, plan: doc.content.time }, await situationOf(doc, session))
+    if (reasons[0] === "ended") throw improvisationEnded()
+    if (reasons.length) throw new DomainError(409, `Este rascunho envelheceu. ${reasons.map((reason) => STALE_TEXT[reason]).join(" ")}`, "IMPROVISATION_STALE", { reasons })
+}
+const STALE_CODES = new Set<string | undefined>(["IMPROVISATION_STALE", "IMPROVISATION_ENDED"])
 
 const destinationOf = (doc: ImprovisationDoc, chosen: ImprovisationDestination | undefined): ImprovisationDestination => {
     if (chosen) return chosen
     const { place } = doc
     if (place?.sceneId) return { type: "scene", sessionId: place.sessionId, sceneId: place.sceneId }
-    if (doc.content.blocks.length) throw new DomainError(400, "Escolha a cena em que este improviso entra.", "IMPROVISATION_DESTINATION")
+    if (doc.content.blocks.length || doc.content.time) throw new DomainError(400, "Escolha a cena em que este improviso entra.", "IMPROVISATION_DESTINATION")
     return { type: "world" }
 }
 
@@ -135,10 +163,11 @@ async function incorporate(master: Master, id: string, revision: number, raw: In
         if (doc.status !== "draft") throw improvisationSettled(doc.status)
         if (doc.revision !== revision) throw improvisationConflict()
         const { content } = doc
+        await requireFresh(doc, session)
         const destination = destinationOf(doc, input.destination)
-        if (destination.type === "world" && !content.records.length && !content.difficulty) throw new DomainError(400, "Este improviso só tem trechos de roteiro. Escolha uma cena.", "IMPROVISATION_DESTINATION")
+        if (destination.type === "world" && (content.time || (!content.records.length && !content.difficulty))) throw new DomainError(400, "Este improviso só tem trechos de roteiro. Escolha uma cena.", "IMPROVISATION_DESTINATION")
 
-        const writes = destination.type !== "world" && (content.blocks.length > 0 || content.records.length > 0)
+        const writes = destination.type !== "world" && (content.blocks.length > 0 || content.records.length > 0 || !!content.time)
         const open = writes ? await plays().findOne({ campaignId, status: "open", sessionId: destination.sessionId }, { session }) : null
         // Antes de escrever: havia mudanças que o mestre ainda não levou para a partida?
         const clean = open ? (await compareScript(open, viewer, session)).same : false
@@ -158,7 +187,8 @@ async function incorporate(master: Master, id: string, revision: number, raw: In
                 await addSceneIn(editing, sessionId, editing.plan.revision, { id: sceneId, title: destination.title, index: after < 0 ? null : after + 1 })
                 editing = await openScript(viewer, session, sessionId)
             }
-            await placeBlocks(editing, content, entries, { sessionId, sceneId, home: !fresh && doc.place?.sessionId === sessionId })
+            const own = doc.place?.sessionId === sessionId
+            await placeBlocks(editing, content, entries, { sessionId, sceneId, home: !fresh && own, own })
         }
         if (content.difficulty) {
             if (!encounter || !doc.place) throw blockMissing()
@@ -167,6 +197,8 @@ async function incorporate(master: Master, id: string, revision: number, raw: In
         }
         const play = open ? await followPlay(open, clean, viewer, session) : "none"
         const result: ImprovisationResult = { destination, entries, sceneId, play }
+        // As outras opções do pedido respondiam ao mesmo momento: saem junto, e só uma entra.
+        if (doc.time) await improvisations().updateMany({ campaignId, "time.requestId": doc.time.requestId, _id: { $ne: id }, status: "draft" }, { $set: { status: "discarded", updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
         await improvisations().updateOne({ _id: id, campaignId }, { $set: { status: "incorporated", result, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
         return { viewer, doc, result, playId: play === "updated" ? open!._id : null, repeated: false }
     }).catch((error: { code?: number }) => {
@@ -176,10 +208,15 @@ async function incorporate(master: Master, id: string, revision: number, raw: In
 }
 
 export async function incorporateImprovisation(master: Master, id: string, revision: number, raw: IncorporateInput): Promise<ImprovisationResult> {
-    const { result, fresh } = await measurePreparation("improvise.incorporate", () => incorporate(master, id, revision, raw), { skip: ({ fresh }) => !fresh })
+    const { result, fresh } = await measurePreparation("improvise.incorporate", () => incorporate(master, id, revision, raw), { skip: ({ fresh }) => !fresh }).catch(async (error: unknown) => {
+        // Uma vez por revisão: insistir no mesmo rascunho vencido não infla a conta.
+        if (error instanceof DomainError && STALE_CODES.has(error.code) && (await firstOutcome("pace-stale", master.campaignId, `${id}:${revision}`, false))) countTimeProposal("stale")
+        throw error
+    })
     if (!fresh) return result
 
     const { viewer, doc, playId, difficulty } = fresh
+    if (doc.time) countTimeProposal("incorporated")
     const { campaignId, ownerId, userId } = viewer
     const { destination, entries, sceneId, play } = result
     const created = entries.filter((row) => row.created)

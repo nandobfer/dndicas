@@ -95,6 +95,7 @@ const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "story.close": ["Decidir o rumo da história", "DND-166 › DND-173 › 543"],
     "story.publish": ["Publicar o final da história", "DND-166 › DND-173 › 543"],
     "pacing.use": ["Acompanhar o ritmo da partida", "DND-166 › DND-172 › 542"],
+    "pacing.improvise": ["Improvisar no tempo com o Agente Opex", "DND-166 › DND-176 › 546"],
     "encounter.alternative": ["Usar uma saída do encontro", "DND-166 › DND-177 › 547"],
     "campaigns.table.open": ["Abrir a mesa até poder jogar", "DND-83 › DND-87 › 357", "DND-83 › DND-107 › 377", "DND-83 › DND-110 › 387"],
     "campaigns.table.scene": ["Trocar de cena até poder jogar", "DND-83 › DND-87 › 357", "DND-83 › DND-107 › 377"],
