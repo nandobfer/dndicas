@@ -275,8 +275,9 @@ describe("falha nos recursos", () => {
         expect(await stopped("done")).toMatchObject({ next: "check", tableReady: false })
         expect(results("oneshot.prepare")).toEqual({ partial: 1 })
         await onRun("continue", 409)
-        await read(call("start", "POST", { level: "full", story: null, limitUsd: null }), 202)
-        await stopped("done")
+        // Sem mais nada a pedir, outra rodada nem começa.
+        expect((await read(call("start", "POST", { level: "full", story: null, limitUsd: null }), 409)).code).toBe("NOTHING_TO_DO")
+        await turn()
         expect(commands()).toEqual(["create", "plan", "image"])
         // Na Conferência, o pedido dele neste lugar continua valendo.
         await read(ready(`${NIGHT}/start`, "POST", { level: "full", scenes: null, only: [`place:${GATE}`], limitUsd: null }), 202)
@@ -398,10 +399,13 @@ describe("one-shot depois de Preparar tudo pela Conferência", () => {
 })
 
 describe("o que a rodada deixou nos recursos (DND-181)", () => {
-    it("nove buscas sem resultado aparecem no resumo, mesmo depois de a Conferência começar outra rodada", async () => {
+    const nineRooms = async () => {
         await CampaignPlans.deleteMany({})
         const rooms = Array.from({ length: 8 }, (_, i) => add(`Sala ${i + 1}`, "scene", "Noite 1", { summary: "Uma sala." }))
         await CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter"), add("Noite 1", "session", "A cripta"), add("Portão", "scene", "Noite 1", { summary: "Um portão guardado." }), ...rooms), revision: 1, editedAt: new Date(), updatedBy: U.gm })
+    }
+    it("nove buscas sem resultado aparecem no resumo, mesmo depois de a Conferência começar outra rodada", async () => {
+        await nineRooms()
         await writeScript()
         await start("reuse")
         const none = [{ kind: "place", result: "none", count: 9 }]
@@ -418,8 +422,8 @@ describe("o que a rodada deixou nos recursos (DND-181)", () => {
             await sweepCast({ schedule: false })
         }
         /** Começa pela one-shot, como o mestre, e anda até ela terminar. */
-        const prepare = async () => {
-            await start("narrative")
+        const prepare = async (level = "narrative") => {
+            await start(level)
             await until(async () => {
                 await work()
                 expect((await oneShotRuns().findOne({}))!.state).toBe("done")
@@ -438,6 +442,84 @@ describe("o que a rodada deixou nos recursos (DND-181)", () => {
             await linkScene()
         })
         afterEach(clear)
+
+        it("com nove buscas vazias e uma ficha corrigível, a retomada só corrige a ficha; Completo ainda cobre os lugares", async () => {
+            await nineRooms()
+            expect(await prepare("reuse")).toMatchObject({ next: "check", run: { results: [{ kind: "cast", result: "made", count: 1 }, { kind: "place", result: "none", count: 9 }] } })
+            const revisions = async () => (await scenePreps().find({}).sort({ _id: 1 }).toArray()).map(({ _id, revision }) => [_id, revision])
+            const searched = await revisions()
+            expect(searched).toHaveLength(9)
+            const estimate = (level: string) => read(call("estimate", "POST", { level, story: null })) as Promise<{ usd: number; partial: boolean }>
+            // Gerar os mapas não tem preço conhecido: a estimativa do Completo diz que os inclui.
+            expect([await estimate("reuse"), await estimate("full")]).toMatchObject([{ usd: 0, partial: false }, { usd: 0, partial: true }])
+            // Sem a ficha, não há o que retomar no Reuso, nem pela API.
+            expect((await read(call("start", "POST", { level: "reuse", story: null, limitUsd: null }), 409)).code).toBe("NOTHING_TO_DO")
+
+            await old()
+            expect(await load()).toMatchObject({ next: "start" })
+            const again = await prepare("reuse")
+            expect(await revisions()).toEqual(searched)
+            // O resumo não esquece as buscas, e o botão não volta por causa delas.
+            expect(again).toMatchObject({ next: "check", run: { results: [{ kind: "cast", result: "made", count: 1 }, { kind: "place", result: "none", count: 9 }] } })
+            expect((await Npcs.findOne({ campaignId: world.id }).lean())!.hpMax).toBe(105)
+
+            // As buscas feitas pela Conferência contam igual: sem rodada da one-shot, também não há o que oferecer.
+            const mine = (await oneShotRuns().findOne({}))!
+            await oneShotRuns().deleteMany({})
+            expect(await load()).toMatchObject({ next: "check", run: null })
+            await oneShotRuns().insertOne(mine)
+
+            // Um pedido do mestre na Conferência procura de novo.
+            await read(ready(`${NIGHT}/start`, "POST", { level: "reuse", scenes: [GATE], limitUsd: null }), 202)
+            await until(async () => expect((await readyRuns().findOne({ _id: NIGHT }))!.state).toBe("done"))
+            const later = new Map((await revisions()) as [string, number][])
+            for (const [id, revision] of searched as [string, number][]) expect(later.get(id)! > revision, id).toBe(id === GATE)
+            await start("full")
+            await until(() => expect(commands()).toContain("plan"))
+        })
+
+        it("a Conferência troca a rodada antes de o coordenador ler: o resultado fica e nada é pedido de novo", async () => {
+            await start("narrative")
+            const mine = async () => (await oneShotRuns().findOne({}))!.resources[NIGHT]!
+            await vi.waitFor(async () => {
+                await oneShotRuns().updateMany({}, { $set: { next: 0 } })
+                await sweepOneShots({ schedule: false })
+                expect(await readyRuns().countDocuments({ _id: NIGHT })).toBe(1)
+            })
+            // Daqui em diante só a Conferência e o elenco andam.
+            await vi.waitFor(async () => {
+                await readyRuns().updateMany({}, { $set: { next: 0 } })
+                await sweepReady({ schedule: false })
+                await work()
+                expect((await readyRuns().findOne({ _id: NIGHT }))!.state).toBe("done")
+            }, 30000)
+            const { operation, ...before } = await mine()
+            expect(before).toEqual({ seen: false })
+            const made = [{ kind: "cast", result: "made", count: 1 }]
+            await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": GATE }, { $set: { "nodes.$.sceneId": null } })
+            // O último passo ainda aparece em aberto na leitura do pedido, e o coordenador da sessão o fecha antes da troca.
+            const { state, steps, updatedAt } = (await readyRuns().findOne({ _id: NIGHT }))!
+            await readyRuns().updateOne({ _id: NIGHT }, { $set: { state: "waiting", steps: steps.map((step) => ({ ...step, state: "waiting" as const })) } })
+            const collection = Object.getPrototypeOf(readyRuns()) as ReturnType<typeof readyRuns>
+            const replace = collection.findOneAndReplace
+            const swap = vi.spyOn(collection, "findOneAndReplace").mockImplementationOnce(async function (this: unknown, ...args: unknown[]) {
+                await readyRuns().updateOne({ _id: NIGHT }, { $set: { state, steps, updatedAt: updatedAt + 1 } })
+                return (replace as (...all: unknown[]) => unknown).apply(this, args)
+            } as never)
+            for (const next of ["reuse", "full"]) {
+                await read(ready(`${NIGHT}/start`, "POST", { level: next, scenes: null, limitUsd: null }), 202)
+                expect((await load()).run!.results).toEqual(made)
+                await readyRuns().updateOne({ _id: NIGHT }, { $set: { state: "done" } })
+            }
+            swap.mockRestore()
+            // Mesmo com outra ficha a corrigir, a rodada que o mestre abriu não é trocada por esta.
+            await old()
+            const theirs = (await readyRuns().findOne({ _id: NIGHT }))!.operation
+            await until(async () => expect((await oneShotRuns().findOne({}))!.state).toBe("done"))
+            expect(await mine()).toMatchObject({ operation, seen: true })
+            expect((await readyRuns().findOne({ _id: NIGHT }))!.operation).toBe(theirs)
+            expect((await load()).run!.results).toEqual(made)
+        })
 
         it("a única pendência é uma ficha que aceita correção: a one-shot a prepara em vez de mandar à Conferência", async () => {
             const cast = caller("cast", castRoute as unknown as Handler)

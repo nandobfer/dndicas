@@ -140,14 +140,20 @@ const KIND = `(?:(?:${TYPE}${ASIDE} ${SIZE}|${SIZE} ${TYPE})(?![a-z])${ASIDE}${A
 const ARMOR = `(?:(?:classe de armadura|armor class|ca|ac)[ :]*\\d+${ASIDE}[\\s,;|]*(?:e )?)?`
 const INITIATIVE = `(?:(?:iniciativa|initiative)[ :]*[+-]?\\d+${ASIDE}[\\s,;|]*(?:e )?)?`
 const STATS = `${KIND}${ARMOR}${INITIATIVE}`
-/** Do nome ao número: " tem ", ", a curandeira, tem ", " com ", ou a ficha dele (": CA 15 "). */
-const LINK = new RegExp(`^(?:(?:,[^,.;:()\\n]{1,60},)?\\s${HAS}\\s${ARMOR}|\\s(?:com|with)\\s${ARMOR}|\\s*[:(|,–—-]?\\s*${STATS})$`)
+/** O nome é o sujeito: " tem ", ", a curandeira, tem ". */
+const SUBJECT = new RegExp(`^(?:,[^,.;:()\\n]{1,60},)?\\s${HAS}\\s${ARMOR}$`)
+/** Sem verbo: " com ", ou a ficha dele (": CA 15 "). Só uma vírgula não liga: em "Mira, 60 PV é a vida do ogro", a frase fala com ela. */
+const LABEL = new RegExp(`^(?:\\s(?:com|with)\\s${ARMOR}|\\s*[:(|–—-]?\\s*${STATS})$`)
 /** O nome abre a frase: em "O cavalo de Mira tem 60 PV", o dono é outro. Uma quebra de linha sozinha pode estar no meio da frase. */
 const OPENING = /(?:^\s*|[.;:!?]\s*|\n\s*\n\s*|\n\s*[-•–]\s*)(?:(?:a|o|as|os|the|cada) )?$/
 /** No pedido do mestre o nome pode faltar, mas só na abertura: depois de citar outra criatura, "ele" já pode ser ela. */
 const IMPLIED = new RegExp(`^\\s*(?:(?:el[ae]s?|cada uma?|tod[ao]s|amb[ao]s|a ficha|he|she|they|it|each) )?(?:(?:${HAS}|deve ter|devem ter|quero|use|com|deixe com) )?${ARMOR}$`)
-/** "60 PV tem o ogro" começa pelo número e fala de outro. */
-const CLOSED = new RegExp(`^${ASIDE}\\s*(?:$|[.,;!\\n]|(?:e|and|maxim[oa]s?|total|no total|cada)(?![a-z]))`)
+const DICE = "(?: ?\\([\\dd +x*-]*\\))?"
+/** Com sujeito e verbo, a frase já disse de quem é: basta o número não ter outro dono ("Mira tem 60 PV do ogro"). */
+const CLOSED = new RegExp(`^${DICE}\\s*(?:$|[.,;!]|\\n\\s*\\n|(?:e|and|maxim[oa]s?|total|no total|cada)(?![a-z]))`)
+const STAT = `(?:classe de armadura|armor class|ca|ac|iniciativa|initiative|deslocamento|velocidade|speed|nd|cr)[ :]*[+-]?\\d+(?:[.,/]\\d+)?(?: ?(?:m|metros|pes|ft|feet)(?![a-z]))?${ASIDE}`
+/** Sem verbo, o dono ainda pode vir depois ("60 PV tem o ogro", "60 PV, a vida do ogro", "60 PV. É a vida do ogro"): só cabem outros números da ficha até o fim. */
+const ALONE = new RegExp(`^${DICE}(?:\\s*(?:maxim[oa]s?|total|no total|cada)(?![a-z]))*(?:\\s*(?:,|e(?![a-z])|and(?![a-z]))\\s*(?:e )?${STAT})*\\s*(?:$|[)|]|[.;!\\n](?!\\s*(?:e|sao|era|eram|isso|isto|ess[ea]s?|est[ea]s?|d[eoa]s?|para|is|are|that|this|of)(?![a-z])))`)
 /** Do nome ao PV, numa ficha impressa, cabem só o tipo e a CA. */
 const BLOCK = 250
 
@@ -158,10 +164,13 @@ export function statedLife(passages: Iterable<{ text: string; master: boolean }>
     for (const { text, master } of passages) {
         const lines = foldText(text).replace(/[*_#]+/g, "").replace(/[^\S\n]+/g, " ")
         const named = pattern ? [...lines.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "gu"))] : []
-        const own = (from: number) =>
+        const own = (from: number, after: string) =>
             named.some((match) => {
                 const end = match.index + match[0].length
-                if (end > from || from - end > BLOCK || !LINK.test(lines.slice(end, from))) return false
+                if (end > from || from - end > BLOCK) return false
+                const link = lines.slice(end, from)
+                // Uma quebra sozinha pode só dobrar a linha: "Mira tem 60 PV / do ogro".
+                if (!(SUBJECT.test(link) && CLOSED.test(after.replace(/(?<!\n)\n(?!\n)/g, " "))) && !(LABEL.test(link) && ALONE.test(after))) return false
                 const before = lines.slice(0, match.index)
                 // O nome sozinho na linha é o título da ficha.
                 return OPENING.test(before) || (/(?:^|\n) ?$/.test(before) && /^ ?\n/.test(lines.slice(end)))
@@ -169,7 +178,7 @@ export function statedLife(passages: Iterable<{ text: string; master: boolean }>
         for (const match of lines.matchAll(STATED)) {
             const after = lines.slice(match.index + match[0].length)
             if (OTHER_AFTER.test(after.replace(/\n/g, " "))) continue
-            if (own(match.index) || (master && IMPLIED.test(lines.slice(0, match.index)) && CLOSED.test(after))) out.add(Number(match[1] ?? match[2]))
+            if (own(match.index, after) || (master && IMPLIED.test(lines.slice(0, match.index)) && ALONE.test(after))) out.add(Number(match[1] ?? match[2]))
         }
     }
     return [...out]

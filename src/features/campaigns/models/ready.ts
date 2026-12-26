@@ -59,6 +59,8 @@ export interface ReadyRunDoc {
     steps: ReadyStep[]
     /** Rascunhos de mapa abertos por rodadas anteriores, por cena. Só ficam conhecidos: quem pede algo neles é um passo desta rodada. */
     drafts?: Record<string, HeldDraft>
+    /** O que deixou a última rodada de "Preparar one-shot" que outra substituiu: o coordenador pode não ter lido a tempo. */
+    past?: { operation: string; results: Record<string, StepResult> }
     attempts: number
     next: number
     claim?: string

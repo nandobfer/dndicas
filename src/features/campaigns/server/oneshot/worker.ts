@@ -6,7 +6,6 @@ import { oneShotRuns, type OneShotRunDoc } from "../../models/oneshot"
 import { readyRuns } from "../../models/ready"
 import { ONE_SHOT_LIMITS as L, type OneShotPause, type OneShotStep } from "../../oneshot/constants"
 import { currentStage, sessionRows, undelivered, usable } from "../../oneshot/rules"
-import { stepResults } from "../../ready/rules"
 import { loadPlanning } from "../defaults"
 import { loadMaster, mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
@@ -18,7 +17,7 @@ import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
 import { markUsable } from "./milestone"
 import { notifyOneShot } from "./realtime"
 import { requestOf, stopAsked } from "./requests"
-import { loadOneShot, retryable, stagesOf, type OneShotLoaded } from "./sources"
+import { leftBy, loadOneShot, retryable, stagesOf, type OneShotLoaded } from "./sources"
 import { spentSince } from "./spending"
 import { wakeOneShots } from "./wake"
 
@@ -141,7 +140,11 @@ async function roomLeft(run: OneShotRunDoc): Promise<number | null> {
 async function keepResults({ resources }: OneShotRunDoc, { ready }: OneShotLoaded) {
     for (const [id, mine] of Object.entries(resources)) {
         const doc = ready.get(id) ?? (await readyRuns().findOne({ _id: id }))
-        if (doc?.operation === mine.operation) mine.results = { ...mine.results, ...stepResults(doc) }
+        const left = leftBy(doc, mine.operation)
+        if (!left) continue
+        mine.results = { ...mine.results, ...left }
+        // O mestre já começou outra por cima dela: a fila a recebeu, e ela não é pedida de novo.
+        if (doc!.operation !== mine.operation) mine.seen = true
     }
 }
 

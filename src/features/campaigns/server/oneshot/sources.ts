@@ -9,7 +9,7 @@ import { oneShotStages, type OneShotSources, type WorkState } from "../../onesho
 import { planTree } from "../../plan/tree"
 import type { PlanContent } from "../../plan/types"
 import { hasHappened } from "../../plan/view"
-import type { StepResult } from "../../ready/constants"
+import type { ReadyLevel, StepResult } from "../../ready/constants"
 import { stepResults } from "../../ready/rules"
 import { PREP_FAILURES } from "../../session-prep/constants"
 import { isSheet, STRUCTURE_FAILURES } from "../../structure/constants"
@@ -25,14 +25,14 @@ import { scriptedSessions } from "../session-prep/blocks"
 import { loadItems } from "../structure/items"
 
 /** O que outra rodada pediria nesta sessão, mais os mapas à espera do mestre. Vazio: o que falta é da Conferência. */
-async function resumeOf(master: Master, sessionId: string, state: Awaited<ReturnType<typeof loadReady>>, level: OneShotRunDoc["level"]) {
+async function resumeOf(master: Master, sessionId: string, state: Awaited<ReturnType<typeof loadReady>>, level: ReadyLevel) {
     const { cast, documents, places, waiting } = await selectSteps(master, sessionId, state, { level, scenes: null, coordinated: true })
-    return [...cast, ...documents, ...places, ...waiting].filter((step) => step.state !== "skipped").map((step) => step.key)
+    const steps = [...cast, ...documents, ...places, ...waiting].filter((step) => step.state !== "skipped")
+    return { resume: steps.map((step) => step.key), todo: steps.some((step) => step.state === "pending") }
 }
 
-/** O que esta rodada, ou a última preparação da sessão, já pediu sem resultado. */
-const triedIn = (results: Record<string, StepResult> | undefined, doc: ReadyRunDoc | null | undefined) =>
-    Object.entries({ ...results, ...(doc ? stepResults(doc) : {}) }).flatMap(([key, result]) => (result === "made" || result === "reused" ? [] : [key]))
+/** O que uma preparação pedida pela one-shot deixou, mesmo que outra já tenha tomado o lugar dela. */
+export const leftBy = (doc: ReadyRunDoc | null | undefined, operation: string): Record<string, StepResult> | null => (doc?.operation === operation ? stepResults(doc) : doc?.past?.operation === operation ? doc.past.results : null)
 
 /** O que falhou na preparação de uma sessão e outra rodada ainda pediria. O que pode ter sido cobrado fica de fora: é do mestre. */
 export const retryable = ({ resume }: Pick<OneShotSources["sessions"][number], "resume">, doc: Pick<ReadyRunDoc, "steps"> | undefined) => (doc?.steps ?? []).filter((step) => step.state === "failed" && resume.includes(step.key))
@@ -46,7 +46,8 @@ async function chapterChanges(doc: ChapterPrepDoc | undefined, content: PlanCont
     return doc?.state === "ready" && doc.appliedAt ? (await chapterState(doc, content)).preview.changes.length : 0
 }
 
-export async function loadOneShot(master: Master) {
+/** `level`: o que o mestre está escolhendo agora. Sem ele, o da rodada. */
+export async function loadOneShot(master: Master, level?: ReadyLevel) {
     const { campaignId } = master
     const [run, plan, structure, items, preps, scripts, library, files] = await Promise.all([
         oneShotRuns().findOne({ _id: campaignId }),
@@ -93,7 +94,7 @@ export async function loadOneShot(master: Master) {
                 const ready = has && !past ? await loadReady(master, node.id) : null
                 if (ready) await rememberReady(master, node.id, ready)
                 if (ready?.run) readyOf.set(node.id, ready.run)
-                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items.filter((item) => !item.out) ?? [], ready: ready?.run ? { state: ready.run.state } : null, resume: ready && run && run.state !== "done" ? await resumeOf(master, node.id, ready, run.level) : [], tried: triedIn(run?.resources[node.id]?.results, ready?.run) }
+                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items.filter((item) => !item.out) ?? [], ready: ready?.run ? { state: ready.run.state } : null, ...(ready ? await resumeOf(master, node.id, ready, level ?? run?.level ?? DEFAULT_LEVEL) : { resume: [], todo: false }) }
             }),
         ),
     }

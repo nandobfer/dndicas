@@ -63,10 +63,13 @@ continuam com a navegação de sempre.
   pronta**: a Conferência de todas elas não tem pendência. O que falta vem de `summaryOf`, a mesma conta da
   [Conferência](campaign-ready.md): revisão opcional não conta, e o bloqueado aparece separado da causa (DND-181).
   A decisão que "Preparar tudo" ainda sabe resolver (ficha com PV em conflito que aceita correção) é trabalho da fila, não do mestre: `next` é `start`,
-  também depois de uma rodada concluída. O que a fila já tentou sem resultado (`tried`) não volta a ser oferecido: é da Conferência.
+  também depois de uma rodada concluída. O botão, a estimativa e o pedido saem da mesma escolha (`selectSteps` com `coordinated`): a busca de imagem que
+  já terminou vazia (`searchedInVain`) e a arte que pode ter sido cobrada ficam de fora, e aparecem no resultado sem serem repetidas. O nível Completo
+  ainda desenha esses lugares, e a Conferência procura de novo quando o mestre pede. Sem nada a pedir, começar responde `NOTHING_TO_DO`.
 - **Resultado da preparação** (`run.results`): o que as preparações das sessões pedidas pela rodada deixaram ("14 feitos · 9 sem resultado"), à
   parte do que falta agora. Fica guardado em `resources` a cada passada e antes de concluir (`keepResults`), porque a Conferência pode
-  trocar a rodada da sessão e a de uma sessão jogada deixa de ser lida.
+  trocar a rodada da sessão e a de uma sessão jogada deixa de ser lida. Se ela trocar antes da passada do coordenador, o resultado vai junto na
+  rodada nova (`past`), e o que a one-shot já tinha pedido não é pedido de novo.
 - No nível Narrativo, a falta de mapas ainda impede o segundo.
 
 ## API e acesso

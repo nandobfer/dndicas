@@ -87,7 +87,8 @@ mestre (`needsDecision`), porque mudam o PV na mesa. Bônus e ataque fora do esp
 1. **Conta** (`recalculate`), sem IA: só quando duas evidências concordam, isto é, com o bônus da Constituição a média bate com o PV escrito.
 2. **Um pedido à IA** (`server/cast/fix.ts`, etapa `fix`), com as fontes e o conflito. A resposta só traz a fórmula, e só vale se fechar em um dos
    dois números da ficha **e** uma fonte disser que o PV é esse (`statedLife`). O nome precisa abrir a frase e se ligar direto ao número ("Mira tem
-   105 PV"), ou ser o título da ficha impressa. Outra criatura no meio ("Mira protege o ogro, que tem 60 PV") não prova nada. No pedido do mestre o
+   105 PV"), ou ser o título da ficha impressa. Outra criatura no meio ("Mira protege o ogro, que tem 60 PV") não prova nada, nem depois do número
+   ("Mira, 60 PV é a vida do ogro"): sem verbo, só cabem outros números da ficha até o fim da frase, e só uma vírgula não liga. No pedido do mestre o
    nome pode faltar só na abertura ("Ela tem 105 PV"). Sem essa prova (`provable`) nada é pedido nem cobrado, e a decisão vai ao mestre com os dois valores. Repetir a fórmula ou
    trazer um terceiro valor não encerra o conflito (`validFix`).
 3. **O mestre**, com os dois valores à vista: `POST life` com `written` ou `current`. Muda só o PV, guarda o dano já sofrido e não mexe na fórmula.
