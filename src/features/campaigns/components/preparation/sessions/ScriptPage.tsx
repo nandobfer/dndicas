@@ -21,6 +21,7 @@ import { prepContentSchema, type PrepContent } from "../../../session-prep/schem
 import { timeText } from "../../../session-prep/timing"
 import { isBlank } from "../../../session-prep/types"
 import { prepNotice, sessionEnds } from "../../../session-prep/view"
+import type { RouteKey } from "../../../session-routes/constants"
 import type { SourceRef } from "../../../structure/types"
 import type { Campaign } from "../../../types"
 import { OpeningStatus } from "../../maps/CampaignMaps"
@@ -58,6 +59,8 @@ export interface ScriptPageProps {
     /** Um rascunho foi salvo; o que mudou nele enquanto isso continua por salvar. */
     onSaved: (id: string, sent: ScriptDraft, saved: PrepContent) => void
     onPrepare: (before?: SessionPrepDto["config"]) => void
+    /** O caminho em que ficou a cena aberta na comparação; nulo, sem cena aberta. */
+    comparedIn: () => RouteKey | null
 }
 
 /** O roteiro de uma sessão (DND-130): a página que o mestre lê, muda e usa para conduzir. */
@@ -86,7 +89,7 @@ export function ScriptPage(props: ScriptPageProps) {
     )
 }
 
-function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved, onPrepare, dto, refreshing, stale, onRetry }: ScriptPageProps & { dto: SessionPrepDto; refreshing: boolean; stale: boolean; onRetry: () => void }) {
+function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved, onPrepare, comparedIn, dto, refreshing, stale, onRetry }: ScriptPageProps & { dto: SessionPrepDto; refreshing: boolean; stale: boolean; onRetry: () => void }) {
     const { go } = navigation
     const { session, run, scenes, blocks, timing } = dto
     const running = run?.state === "running"
@@ -205,7 +208,7 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                                     <ClipboardCheck aria-hidden /> Conferência
                                 </Button>
                                 {scenes.length > 0 && (
-                                    <Button size="sm" variant="outline" onClick={() => go({ routes: dto.route?.key ?? "planned" })}>
+                                    <Button size="sm" variant="outline" onClick={() => go({ routes: comparedIn() ?? dto.route?.key ?? "planned" })}>
                                         <Timer aria-hidden /> Caminhos
                                     </Button>
                                 )}

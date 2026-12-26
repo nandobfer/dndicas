@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import { ClipboardList, Sparkles } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Button } from "@/components/ui/opex/button"
@@ -17,7 +17,7 @@ import { sameContent } from "../../../session-prep/merge"
 import type { PrepContent } from "../../../session-prep/schema"
 import { timeText, timingWarning } from "../../../session-prep/timing"
 import { prepNotice } from "../../../session-prep/view"
-import { ROUTE_LABELS } from "../../../session-routes/constants"
+import { ROUTE_LABELS, type RouteKey } from "../../../session-routes/constants"
 import type { Campaign } from "../../../types"
 import { plural } from "../materials/materials-ui"
 import { PreparationState } from "../PreparationState"
@@ -44,6 +44,8 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
     const [picking, setPicking] = useState<ReadonlySet<string> | null>(null)
     /** A cena aberta na comparação de cada sessão: voltar ao roteiro não a perde. */
     const [compared, setCompared] = useState<ReadonlyMap<string, string | null>>(new Map())
+    /** O último caminho em que essa cena esteve à vista: a nova só existe no Estendido, e reabrir em outro a esconderia. */
+    const comparedIn = useRef(new Map<string, RouteKey>())
     const texts = useRouteDrafts(useAuth().userId ?? "", campaign.id)
     const [leaving, setLeaving] = useUnsavedGuard(drafts.size + texts.drafts.size > 0)
     const setDraft = useCallback<SetDraft>(
@@ -93,9 +95,9 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
                         ) : script && navigation.location.ready ? (
                             <ReadyPage key={script} campaign={campaign} navigation={navigation} sessionId={script} />
                         ) : script && navigation.location.routes ? (
-                            <RoutesPage key={script} campaign={campaign} navigation={navigation} sessionId={script} current={navigation.location.routes} texts={texts} selected={compared.get(script) ?? null} onSelect={(scene) => setCompared((before) => new Map(before).set(script, scene))} />
+                            <RoutesPage key={script} campaign={campaign} navigation={navigation} sessionId={script} current={navigation.location.routes} texts={texts} selected={compared.get(script) ?? null} onSelect={(scene) => setCompared((before) => new Map(before).set(script, scene))} onShown={(key) => void comparedIn.current.set(script, key)} />
                         ) : script ? (
-                            <ScriptPage key={script} campaign={campaign} navigation={navigation} sessionId={script} list={data} actions={actions} drafts={drafts} setDraft={setDraft} onSaved={onSaved} onPrepare={(before) => setSetup({ ids: [script], before })} />
+                            <ScriptPage key={script} campaign={campaign} navigation={navigation} sessionId={script} list={data} actions={actions} drafts={drafts} setDraft={setDraft} onSaved={onSaved} onPrepare={(before) => setSetup({ ids: [script], before })} comparedIn={() => (compared.get(script) ? (comparedIn.current.get(script) ?? null) : null)} />
                         ) : (
                             <SessionList data={data} editable={editable} refreshing={query.isFetching} actions={actions} picking={picking} setPicking={setPicking} navigation={navigation} unsaved={new Set([...drafts.values(), ...texts.drafts.values()].map((draft) => draft.sessionId))} onPrepare={(ids) => setSetup({ ids })} />
                         )}

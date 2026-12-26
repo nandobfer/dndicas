@@ -88,7 +88,8 @@ ao começo: a escolha era daquele grupo. As cenas novas já criadas vão com o p
 
 - Em tela larga, os três caminhos lado a lado, alinhados por cena. Em **contêiner** estreito, um por vez, mantendo a cena selecionada.
 - **Só diferenças** e as setas de diferença anterior e próxima servem para percorrer o que muda. Impedimentos ficam no topo e levam à cena.
-- A cena aberta de cada sessão fica em `SessionsView`: voltar ao roteiro e reabrir a comparação não a perde.
+- A cena aberta de cada sessão e o último caminho em que ela esteve à vista ficam em `SessionsView`: voltar ao roteiro e reabrir a comparação traz
+  os dois. Sem cena aberta, ela abre no caminho em uso.
 - O estado da cena vale na hora. Texto e minutos esperam Salvar e ficam em `sessionStorage` (`useRouteDrafts`): erro, conflito, troca de caminho e
   recarregar a página não os apagam.
 

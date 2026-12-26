@@ -67,6 +67,7 @@ beforeEach(() => {
         if (url === path) return ok(answer())
         if (url === `/campaigns/c1/session-prep/${NIGHT}`) return ok(detail())
         if (url === `/campaigns/c1/scene-prep/sessions/${NIGHT}`) return ok({ campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, places: [] })
+        if (url === `/campaigns/c1/cast/${NIGHT}`) return ok({ members: [], scenes: [] })
         return ok({ items: [], more: false })
     })
     http.post.mockImplementation(async (url: string, body: RouteCommand & { route: "essential" | "extended" }, config?: { headers: Record<string, string> }) => {
@@ -135,23 +136,51 @@ describe("comparar os caminhos", () => {
         expect(location.routes).toBe("planned")
         expect(opened().getByText(/Este é o próprio roteiro/)).toBeInTheDocument()
     })
-    it("voltar ao roteiro e reabrir mantém a cena; a que saiu do roteiro não volta aberta", async () => {
+    const round = async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Voltar ao roteiro" }))
+        fireEvent.click(await screen.findByRole("button", { name: "Caminhos" }))
+        await screen.findByRole("group", { name: "Caminho de duração" })
+    }
+    it("voltar ao roteiro e reabrir mantém a cena e o caminho; a que saiu do roteiro não volta aberta", async () => {
         short()
         await open()
         openScene("Cripta")
-        const round = async () => {
-            fireEvent.click(screen.getByRole("button", { name: "Voltar ao roteiro" }))
-            fireEvent.click(await screen.findByRole("button", { name: "Caminhos" }))
-            await screen.findByRole("group", { name: "Caminho de duração" })
-        }
         await round()
-        expect(cell("Cripta", "Planejado")).toHaveAttribute("aria-expanded", "true")
+        expect(location.routes).toBe("essential")
+        expect(cell("Cripta")).toHaveAttribute("aria-expanded", "true")
+        await waitFor(() => expect(cell("Cripta")).toHaveFocus())
+        // Vale o último caminho em que ela esteve à vista.
+        pick(/Planejado/)
+        await waitFor(() => expect(cell("Cripta", "Planejado")).toHaveAttribute("aria-expanded", "true"))
+        await round()
+        expect(location.routes).toBe("planned")
         await waitFor(() => expect(cell("Cripta", "Planejado")).toHaveFocus())
-        pick(/Essencial/)
-        await waitFor(() => expect(cell("Cripta")).toHaveAttribute("aria-expanded", "true"))
         script.scenes = script.scenes.filter((scene) => scene.title !== "Cripta")
         await round()
         await waitFor(() => expect(screen.queryByTestId("route-scene-detail")).toBeNull())
+    })
+    it.each([0, 1200])("a cena nova, que só existe no Estendido, também volta aberta com o Planejado em uso (largura %i)", async (size) => {
+        width = size
+        cut({ target: 300, extras: [extra("Moinho", "Salão")] }, "extended")
+        await open("estendido")
+        openScene("Moinho", "Estendido")
+        const back = async () => {
+            await round()
+            expect(location.routes).toBe("extended")
+            expect(cell("Moinho", "Estendido")).toHaveAttribute("aria-expanded", "true")
+            expect(screen.getByTestId("route-scene-detail")).toBeInTheDocument()
+            await waitFor(() => expect(cell("Moinho", "Estendido")).toHaveFocus())
+        }
+        await back()
+        // Passar por um caminho em que ela não existe não a perde.
+        pick(/Planejado/)
+        await waitFor(() => expect(screen.queryByTestId("route-scene-detail")).toBeNull())
+        await back()
+        // Fechada por ele, a comparação volta a abrir no caminho em uso.
+        openScene("Moinho", "Estendido")
+        await round()
+        expect(location.routes).toBe("planned")
+        expect(screen.queryByTestId("route-scene-detail")).toBeNull()
     })
     it("mostra só as diferenças e anda entre elas pelo teclado", async () => {
         cut({ scenes: [row("Salão", "condense", { minutes: 30 }), row("Ritual", "condense", { minutes: 30 })] })

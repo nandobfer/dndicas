@@ -42,6 +42,8 @@ interface PageProps {
     /** A cena aberta, guardada por quem continua montado ao voltar para o roteiro. */
     selected: string | null
     onSelect: (scene: string | null) => void
+    /** A cena aberta apareceu neste caminho. */
+    onShown: (key: RouteKey) => void
 }
 
 /** Essencial, Planejado e Estendido lado a lado (DND-175): o mestre compara, ajusta e escolhe qual a noite segue. */
@@ -79,7 +81,7 @@ export function RoutesPage(props: PageProps) {
 const totalOf = ({ timing }: RouteDto) => timing.required + timing.optional
 const cellId = (route: RouteKey, scene: string) => `route-${route}-${scene}`
 
-function Comparison({ campaign, navigation, sessionId, current, texts, selected: remembered, onSelect: select, dto, actions, refreshing, stale, onRetry }: PageProps & { dto: SessionRoutesDto; actions: SessionRouteActions; refreshing: boolean; stale: boolean; onRetry: () => void }) {
+function Comparison({ campaign, navigation, sessionId, current, texts, selected: remembered, onSelect: select, onShown, dto, actions, refreshing, stale, onRetry }: PageProps & { dto: SessionRoutesDto; actions: SessionRouteActions; refreshing: boolean; stale: boolean; onRetry: () => void }) {
     const [width, measure] = useWidth()
     const wide = width >= WIDE
     const root = useRef<HTMLDivElement>(null)
@@ -144,6 +146,11 @@ function Comparison({ campaign, navigation, sessionId, current, texts, selected:
         return <SceneCell key={row.key} route={row} scene={scene} dto={dto} alone={!wide} selected={selected === id && row.key === current} unsaved={mine.some((draft) => draft.route === row.key && draft.id === id)} onOpen={() => (row.key === current ? select(selected === id ? null : id) : (go(row.key), select(id)))} />
     }
     const opened = selected ? route.scenes.find((scene) => scene.id === selected) : undefined
+    const shown = useEffectEvent(() => onShown(current))
+    const openedId = opened?.id
+    useEffect(() => {
+        if (openedId) shown()
+    }, [openedId, current])
     return (
         <RoutesProvider value={scope}>
             <div ref={measure} className="space-y-4">
