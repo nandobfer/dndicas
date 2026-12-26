@@ -62,7 +62,8 @@ As duas primeiras são deste grupo e não entram na [cópia de aventura](campaig
 - **Ação de combate** (`pregens/combat-ready.ts`): arma em uso precisa de ataque com bônus e dano, e a ficha precisa de ao menos um ataque com dano. Usa a
   mesma leitura de dano da mesa (`combat/rolls.ts`). Magia que cura, ou que só soma dano a outro ataque, não conta (`strikesOf`, em `check.ts`).
 - Aprovar de novo o que já está aprovado devolve sucesso, mas não conta outra aprovação. O pedido leva `operation`, e cada um conta um resultado só, mesmo
-  com parte recusada (`firstOutcome`). O personagem guarda o pedido que o aprovou (`approval`): o reenvio que conta primeiro registra essa aprovação. A tela repete o identificador só quando o pedido anterior ficou sem resposta.
+  com parte recusada (`firstOutcome`). O personagem guarda o pedido que o aprovou (`approval`): o reenvio que conta primeiro registra essa aprovação, e
+  `approval.counted` impede outra contagem depois que o marcador expira (sete dias). A tela repete o identificador só quando o pedido anterior ficou sem resposta.
 - `pregens/balance.ts` calcula o equilíbrio das fichas, sem IA.
 - Retrato "Só mestre" pede confirmação, como no resto do banco.
 

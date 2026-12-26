@@ -28,7 +28,7 @@ const approveOne = (master: Master, operation: string, item: Item) =>
         const draft = await pregenDrafts().findOne({ _id: item.id, campaignId }, { session })
         const doc = draft?.pregenId ? await Pregens.findOne({ _id: draft.pregenId, campaignId, active: true }).session(session).lean<PregenRow>() : null
         const name = plainText(doc?.sheet.name) || draft?.concept?.name || "Personagem"
-        const own = draft?.approval === operation
+        const own = draft?.approval?.operation === operation
         const refuse = (code: Refusal["code"], ...reasons: string[]): Outcome => ({ own, refused: { id: item.id, name, reasons, code } })
         if (!draft || draft.status === "discarded") return refuse("conflict", "Este personagem foi descartado.")
         if (!doc) return refuse("blocked", "A ficha não foi criada.")
@@ -40,14 +40,27 @@ const approveOne = (master: Master, operation: string, item: Item) =>
         if (blocks.length) return refuse("blocked", ...blocks)
         if (!item.exposure && (await masterOnlyPortraits(campaignId, [doc])).size) return refuse("exposure", "O retrato está marcado como “Só mestre”. Confirme para mostrar aos jogadores.")
         await Pregens.updateOne({ _id: pregenId }, { $set: { available: true, updatedBy: userId }, $unset: { review: 1 }, $inc: { revision: 1 } }, { session })
-        await pregenDrafts().updateOne({ _id: item.id }, { $set: { status: "approved", approval: operation, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
+        await pregenDrafts().updateOne({ _id: item.id }, { $set: { status: "approved", approval: { operation }, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
         await auditPregenDrafts(userId, pregenId, { campaignId, action: "aprovar", available: true, withoutPortrait: !doc.portraitKey }, session)
         return { own: true, id: item.id, pregenId, edited: editedParts(draft, doc).length > 0, repeated: false }
     })
 
+/** Se o resultado deste pedido ainda não foi contado. O marcador decide entre envios simultâneos; o personagem guarda a resposta quando ele expira. */
+async function firstApproval(campaignId: string, operation: string) {
+    if (!(await firstOutcome("pregen-approve", campaignId, operation))) return false
+    const mine = { campaignId, "approval.operation": operation }
+    try {
+        if (await pregenDrafts().findOne({ ...mine, "approval.counted": true }, { projection: { _id: 1 } })) return false
+        await pregenDrafts().updateMany(mine, { $set: { "approval.counted": true } })
+    } catch {
+        // Os personagens já foram aprovados: a contagem não pode derrubar o pedido.
+    }
+    return true
+}
+
 export async function approveDrafts(master: Master, { operation, items }: PregenApproval): Promise<PregenApprovalDto> {
     // Um pedido tem um resultado só, mesmo reenviado com parte dos personagens recusada.
-    const first = () => firstOutcome("pregen-approve", master.campaignId, operation)
+    const first = () => firstApproval(master.campaignId, operation)
     const { outcomes } = await measurePreparation(
         "pregen.approve",
         async () => {

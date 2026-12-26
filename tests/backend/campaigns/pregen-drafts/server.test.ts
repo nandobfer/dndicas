@@ -8,6 +8,7 @@ import AuditLog from "@/core/database/audit-log"
 import { compose } from "@/features/campaigns/combat/rolls"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { CampaignModel } from "@/features/campaigns/models"
+import { countedOutcomes } from "@/features/campaigns/models/counted-outcomes"
 import { Assets, Jobs } from "@/features/campaigns/models/media"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { pregenBatches, pregenDrafts } from "@/features/campaigns/models/pregen-drafts"
@@ -660,6 +661,23 @@ describe("custo e métricas", () => {
         expect(preparation("suggestions_total", "pregens")).toEqual({ accepted: 1 })
         await approve(item(lia))
         expect(results("pregen.approve")).toEqual({ ok: 1, refused: 1 })
+    })
+    it("o mesmo pedido, reenviado depois que o marcador expira, não conta de novo", async () => {
+        const [brann, lia, ivo] = (await generate({ count: 3 })).drafts as [PregenDraftDto, PregenDraftDto, PregenDraftDto]
+        await Pregens.updateOne({ _id: lia.pregenId }, { $set: { items: [] } })
+        const whole = randomUUID()
+        const partial = randomUUID()
+        const sent = async () => {
+            expect((await approveAs(whole, item(brann))).approved).toEqual([brann.id])
+            expect(await approveAs(partial, item(ivo), item(lia))).toMatchObject({ approved: [ivo.id], refused: [{ id: lia.id }] })
+        }
+        await sent()
+        expect(results("pregen.approve")).toEqual({ ok: 2 })
+        // O índice do banco apaga o marcador depois de sete dias.
+        expect((await countedOutcomes().deleteMany({ _id: { $in: [whole, partial].map((operation) => `pregen-approve:${world.id}:${operation}`) } })).deletedCount).toBe(2)
+        await sent()
+        expect(results("pregen.approve")).toEqual({ ok: 2 })
+        expect(preparation("suggestions_total", "pregens")).toEqual({ accepted: 2 })
     })
     it("reenvio que conta antes do primeiro pedido registra a aprovação dele, e não uma recusa", async () => {
         const [brann, lia] = (await generate({ count: 2 })).drafts as [PregenDraftDto, PregenDraftDto]
