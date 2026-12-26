@@ -42,8 +42,8 @@ interface PageProps {
     /** A cena aberta, guardada por quem continua montado ao voltar para o roteiro. */
     selected: string | null
     onSelect: (scene: string | null) => void
-    /** A cena aberta apareceu neste caminho. */
-    onShown: (key: RouteKey) => void
+    /** A cena aberta apareceu neste caminho. `extra`: ela ainda não está no roteiro. */
+    onShown: (key: RouteKey, extra: boolean) => void
 }
 
 /** Essencial, Planejado e Estendido lado a lado (DND-175): o mestre compara, ajusta e escolhe qual a noite segue. */
@@ -146,11 +146,18 @@ function Comparison({ campaign, navigation, sessionId, current, texts, selected:
         return <SceneCell key={row.key} route={row} scene={scene} dto={dto} alone={!wide} selected={selected === id && row.key === current} unsaved={mine.some((draft) => draft.route === row.key && draft.id === id)} onOpen={() => (row.key === current ? select(selected === id ? null : id) : (go(row.key), select(id)))} />
     }
     const opened = selected ? route.scenes.find((scene) => scene.id === selected) : undefined
-    const shown = useEffectEvent(() => onShown(current))
     const openedId = opened?.id
+    const pending = Boolean(opened?.extra)
+    const shown = useEffectEvent(() => onShown(current, pending))
     useEffect(() => {
         if (openedId) shown()
-    }, [openedId, current])
+    }, [openedId, current, pending])
+    // A que saiu de todos os caminhos é esquecida. A que só falta no caminho à vista continua guardada.
+    const gone = remembered !== null && selected === null
+    const forget = useEffectEvent(() => select(null))
+    useEffect(() => {
+        if (gone) forget()
+    }, [gone])
     return (
         <RoutesProvider value={scope}>
             <div ref={measure} className="space-y-4">

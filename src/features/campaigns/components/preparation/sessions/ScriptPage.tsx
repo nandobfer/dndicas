@@ -59,8 +59,8 @@ export interface ScriptPageProps {
     /** Um rascunho foi salvo; o que mudou nele enquanto isso continua por salvar. */
     onSaved: (id: string, sent: ScriptDraft, saved: PrepContent) => void
     onPrepare: (before?: SessionPrepDto["config"]) => void
-    /** O caminho em que ficou a cena aberta na comparação; nulo, sem cena aberta. */
-    comparedIn: () => RouteKey | null
+    /** O caminho em que ficou a cena aberta na comparação; nulo, sem cena aberta ou se ela saiu do roteiro. */
+    comparedIn: (scenes: SessionPrepDto["scenes"]) => RouteKey | null
 }
 
 /** O roteiro de uma sessão (DND-130): a página que o mestre lê, muda e usa para conduzir. */
@@ -208,7 +208,7 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                                     <ClipboardCheck aria-hidden /> Conferência
                                 </Button>
                                 {scenes.length > 0 && (
-                                    <Button size="sm" variant="outline" onClick={() => go({ routes: comparedIn() ?? dto.route?.key ?? "planned" })}>
+                                    <Button size="sm" variant="outline" onClick={() => go({ routes: comparedIn(scenes) ?? dto.route?.key ?? "planned" })}>
                                         <Timer aria-hidden /> Caminhos
                                     </Button>
                                 )}
