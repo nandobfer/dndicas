@@ -588,7 +588,7 @@ describe("a ficha com dois PV (DND-181)", () => {
         expect(await mira()).toMatchObject({ sheet: { state: "ready" }, issues: [{ kind: "life", written: 105, computed: 60 }], fix: { tried: true } })
         expect(asked()).toBe(0)
     })
-    it.each(["Mira protege o ogro, que tem 60 PV.", "Mira, 60 PV é a vida do ogro.", "Mira: 60 PV e CA 12 (valores do ogro).", "Mira tem 60 PV e CA 12 (valores do ogro)."])("o PV de outra criatura no pedido não paga pela correção nem encerra o conflito: %s", async (text) => {
+    it.each(["Mira protege o ogro, que tem 60 PV.", "Mira, 60 PV é a vida do ogro.", "Mira: 60 PV e CA 12 (valores do ogro).", "Mira tem 60 PV e CA 12 (valores do ogro).", "Mira tem 60 PV. Os 60 são do ogro."])("o PV de outra criatura no pedido não paga pela correção nem encerra o conflito: %s", async (text) => {
         await say(text)
         answers("8d8 + 24")
         await run((await load()).members)

@@ -140,23 +140,43 @@ describe("acertar sozinho", () => {
             "Mira tem 60 PV e são do ogro.",
             "Mira tem 60 PV. Pertencem ao ogro.",
             "Mira tem 60 PV\n\n(valores do ogro)",
+            // Nem uma frase inteira depois, ou antes, de qualquer jeito que seja escrita.
+            "Mira tem 60 PV. Os 60 são do ogro.",
+            "Mira tem 60 PV.\n\nOs 60 são do ogro.",
+            "Mira tem 60 PV. Errei: é o ogro.",
+            "Mira tem 60 PV. Quem aguenta tanto é o ogro.",
+            "Mira tem 60 PV e o ogro também.",
+            "Mira: 60 PV. Os 60 são do ogro.",
+            "Os 60 são do ogro. Mira tem 60 PV.",
+            "Não é verdade: Mira tem 60 PV.",
+            "Mira\nPV 60\nFOR 10 (+0)\nOs 60 são do ogro.",
         ]) {
             expect(of(text), text).toEqual([])
             expect(of(text, true), text).toEqual([])
         }
-        for (const text of ["Protege o ogro, que tem 60 PV.", "Protege o ogro. Ele tem 60 PV.", "60 PV tem o ogro que ela protege.", "Luta ao lado de um ogro de 60 PV.", "60 PV é a vida do ogro.", "60 PV, a vida do ogro.", "Use 60 PV e CA 12 no ogro.", "60 PV e CA 12 (valores do ogro).", "Ela tem 60 PV e CA 12 (valores do ogro).", "Ela tem 60 PV. Valores do ogro.", "Quero 60 PV. Ogro."]) expect(of(text, true), text).toEqual([])
+        for (const text of ["Protege o ogro, que tem 60 PV.", "Protege o ogro. Ele tem 60 PV.", "60 PV tem o ogro que ela protege.", "Luta ao lado de um ogro de 60 PV.", "60 PV é a vida do ogro.", "60 PV, a vida do ogro.", "Use 60 PV e CA 12 no ogro.", "60 PV e CA 12 (valores do ogro).", "Ela tem 60 PV e CA 12 (valores do ogro).", "Ela tem 60 PV. Valores do ogro.", "Quero 60 PV. Ogro.", "Ela tem 60 PV. Os 60 são do ogro.", "60 PV. Os 60 são do ogro."]) expect(of(text, true), text).toEqual([])
 
-        expect(of("Mira tem 105 PV e protege o ogro, que tem 60 PV.")).toEqual([105])
-        expect(of("O ogro tem 60 PV. A Mira, que o protege, tem 105 PV.")).toEqual([105])
-        expect(of("O ogro tem 60 PV; Mira tem CA 15 e 105 PV.", true)).toEqual([105])
+        // Correta, mas com texto livre em volta: na dúvida, quem decide é o mestre.
+        for (const text of ["Mira tem 105 PV e protege o ogro.", "Mais forte. Mira tem 105 PV.", "Mira tem 105 PV. Cuida da ponte."]) for (const master of [true, false]) expect(of(text, master), text).toEqual([])
         expect(of("# Mira\n*Humanoide (elfo) Médio, Leal e Bom*\n**Classe de Armadura** 15 (cota de malha)\n**Pontos de Vida** 105 (14d8 + 42)")).toEqual([105])
-        for (const text of ["Quero 105 PV.", "105 PV", "Tem CA 15 e 105 PV máximos.", "Mais forte. Mira tem 105 PV.", "Ela tem 105 PV. Cuida da ponte."]) expect(of(text, true), text).toEqual([105])
-        for (const text of ["Mira (105 PV).", "Mira: CA 15 (cota de malha, escudo), PV 105 (14d8 + 42), deslocamento 9 m, voo 18 m.", "Mira\nMedium Humanoid (Elf), Neutral Good\nArmor Class 15 (natural armor)\nHit Points 105 (14d8 + 42)\nSpeed 30 ft.\nSTR DEX CON\n10 12 16", "Mira tem 105 PV e CA 15 (escudo). Mora na torre.", "Mira: PV 105 (14d8 + 42), CA 15, deslocamento 9 m.", "Mira tem 105 PV\n\nOgro\nPV 60"]) expect(of(text), text).toEqual([105])
+        for (const text of ["Quero 105 PV.", "105 PV", "Tem CA 15 e 105 PV máximos.", "Mira tem CA 15 e 105 PV."]) expect(of(text, true), text).toEqual([105])
+        for (const text of ["Mira (105 PV).", "Mira: CA 15 (cota de malha, escudo), PV 105 (14d8 + 42), deslocamento 9 m, voo 18 m.", "Mira\nMedium Humanoid (Elf), Neutral Good\nArmor Class 15 (natural armor)\nHit Points 105 (14d8 + 42)\nSpeed 30 ft.\nSTR DEX CON\n10 12 16", "Mira tem 105 PV e CA 15 (escudo).", "Mira: PV 105 (14d8 + 42), CA 15, deslocamento 9 m.", "Ogro\nPV 60\nFOR 10 (+0)\n\nMira\nPV 105 (14d8 + 42)\nFOR 10 (+0)\nMora na torre."]) expect(of(text), text).toEqual([105])
         // O PV do ogro não prova nada: a mesma fórmula não encerra o conflito, e nada é pedido à IA.
-        for (const text of ["Mira protege o ogro, que tem 60 PV.", "Mira, 60 PV é a vida do ogro.", "Mira: 60 PV e CA 12 (valores do ogro)."]) {
+        for (const text of ["Mira protege o ogro, que tem 60 PV.", "Mira, 60 PV é a vida do ogro.", "Mira: 60 PV e CA 12 (valores do ogro).", "Mira tem 60 PV. Os 60 são do ogro."]) {
             const stated = of(text, true)
             expect([provable(LIFE, stated), validFix(LIFE, "8d8 + 24", stated)], text).toEqual([false, false])
         }
+    })
+    it("uma fonte que contesta a outra deixa a decisão com o mestre", () => {
+        const of = (guidance: string, ...books: string[]) => statedLife([{ text: guidance, master: true }, ...books.map((text) => ({ text, master: false }))], "Mira")
+        const printed = "Mira\nPV 60 (8d8 + 24)\nDeslocamento 60 m\nFOR 60 (+0)"
+        expect(of("", printed)).toEqual([60])
+        // Colada no pedido, com mais do que o PV, a ficha é texto livre dele.
+        expect(of("Mira\nPV 60\nFOR 10 (+0)\nTudo do ogro.")).toEqual([])
+        expect(of("Ela tem 60 PV.", printed)).toEqual([60])
+        for (const guidance of ["Os 60 são do ogro.", "Esses valores são do ogro.", "Mais forte.", "- 60 do ogro"]) expect(of(guidance, printed), guidance).toEqual([])
+        expect(of("", printed, "Errata: os 60 são do ogro.")).toEqual([])
+        expect(of("Ela tem 105 PV.", printed)).toEqual([105, 60])
     })
     it("PV vindo do livro, do catálogo ou do pedido do mestre não muda sozinho", () => {
         for (const origin of ["material", "catalog", "master"] as const) expect(lifeProtected([{ field: "hitPointsFormula", origin }])).toBe(true)

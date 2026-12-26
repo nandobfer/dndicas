@@ -123,12 +123,9 @@ const GAP = "(?:[\\s:=(|*-]|(?:maxim[oa]s?|total|totais|sao|iguais a|igual a|de)
 const NUMBER = "(\\d+)(?!\\d|\\s*d\\s*\\d)"
 /** "PV 105", "105 pontos de vida". Em "CA 15 PV 105", o número é o que vem depois. */
 const STATED = new RegExp(`(?<![a-z0-9])${LIFE}(?![a-z])${GAP}${NUMBER}|(?<![\\d.,])(\\d+) (?:${LIFE}|de vida)(?![a-z])(?!${GAP}${NUMBER})`, "g")
-/** Cura, dano ou limite depois do número: a frase não diz o PV da ficha. */
-const OTHER_AFTER = /^[^.;]{0,12}(?:temporari|temporary|por (?:turno|rodada)|a menos|a mais)/
-
 /*
- * De quem é o PV. Estar na mesma frase não basta ("Mira protege o ogro, que tem 60 PV"): entre o nome e o número só cabe o que liga os dois.
- * Qualquer outra coisa no meio pode trazer outro dono, e aí ninguém é.
+ * De quem é o PV. Texto livre em volta do número pode dar outro dono a ele, antes ou depois, de infinitas formas ("Mira tem 60 PV. Os 60 são do
+ * ogro."), então não se procura por elas: só prova o que não tem texto livre. Ou a fonte inteira é a afirmação, ou é a ficha impressa no livro.
  */
 const HAS = "(?:tem|possui|possuem|conta com|contam com|has|have)(?: (?:um total de|exatamente))?"
 const TYPE = "(?:humanoide|besta|fera|monstruosidade|constructo|construto|dragao|elemental|feerico|fada|infernal|corruptor|demonio|diabo|abissal|celestial|gigante|gosma|limo|planta|morto[- ]vivo|aberracao|humanoid|beast|monstrosity|construct|dragon|fey|fiend|giant|ooze|plant|undead|aberration)"
@@ -147,52 +144,59 @@ const STATS = `${KIND}${ARMOR}${INITIATIVE}`
 const SUBJECT = new RegExp(`^(?:,[^,.;:()\\n]{1,60},)?\\s${HAS}\\s${ARMOR}$`)
 /** Sem verbo: " com ", ou a ficha dele (": CA 15 "). Só uma vírgula não liga: em "Mira, 60 PV é a vida do ogro", a frase fala com ela. */
 const LABEL = new RegExp(`^(?:\\s(?:com|with)\\s${ARMOR}|\\s*[:(|–—-]?\\s*${STATS})$`)
-/** O nome abre a frase: em "O cavalo de Mira tem 60 PV", o dono é outro. Uma quebra de linha sozinha pode estar no meio da frase. */
-const OPENING = /(?:^\s*|[.;:!?]\s*|\n\s*\n\s*|\n\s*[-•–]\s*)(?:(?:a|o|as|os|the|cada) )?$/
-/** No pedido do mestre o nome pode faltar, mas só na abertura: depois de citar outra criatura, "ele" já pode ser ela. */
-const PRONOUN = new RegExp(`^\\s*(?:el[ae]s?|he|she|they|it) ${HAS} ${ARMOR}$`)
+/** Antes do nome, quando a fonte inteira é a afirmação. */
+const START = /^\s*(?:(?:a|o|as|os|the|cada) )?$/
+/** O nome abre a ficha no livro. Uma quebra de linha sozinha pode estar no meio da frase. */
+const OPENING = /(?:^\s*|[.;!?]\s*|\n\s*\n\s*|\n\s*[-•–]\s*)(?:(?:a|o|as|os|the|cada) )?$/
+/** No pedido do mestre, que já é sobre este participante, o nome pode faltar. */
 const IMPLIED = new RegExp(`^\\s*(?:(?:el[ae]s?|cada uma?|tod[ao]s|amb[ao]s|a ficha|he|she|they|it|each) )?(?:(?:${HAS}|deve ter|devem ter|quero|use|com|deixe com) )?${ARMOR}$`)
 /** Os números que acompanham o PV na ficha: "máximo", ", CA 12 (escudo)", ", deslocamento 9 m". */
 const STAT = `(?:(?:classe de armadura|armor class|ca|ac)[ :]*\\d+${GEAR}|(?:iniciativa|initiative|nd|cr|(?:deslocamento|velocidade|speed)(?: de)?|voo|natacao|escalada|escavacao|fly|swim|climb|burrow)[ :]*[+-]?\\d+(?:[.,/]\\d+)?(?: ?(?:m|metros?|pes|ft|feet)(?![a-z]))?${DICE})(?![a-z0-9])`
 const FIGURES = `${DICE}(?:\\s*(?:maxim[oa]s?|total|no total|cada)(?![a-z]))*(?:[\\s,;.|]*(?:\\s(?:e|and)\\s+)?${STAT})*`
 /** O que vem depois, na ficha impressa. */
 const SECTION = "(?:(?:for|str)\\s+(?:des|dex|\\d)|(?:forca|strength|pericias|skills|sentidos|senses|idiomas|languages|salvaguardas|testes? de resistencia|saving throws|nivel de desafio|desafio|challenge(?: rating)?)(?=[\\s:]+(?!d[eoa]s?(?![a-z])|of(?![a-z]))))"
-/** Sem verbo, nada na frase diz de quem é o número, e um texto livre depois dele pode dizer que é de outro ("CA 12 (valores do ogro)"): só a própria ficha segue, até o fim. */
-const ALONE = new RegExp(`^${FIGURES}[)|.;!\\s]*(?:$|(?<=\\n *)${SECTION})`)
-/** A frase seguinte volta aos números: "Valores do ogro", "Do ogro", "É a vida do ogro". */
-const BACK = "\\s*(?:\\(|(?:d[eoa]s?|isso|isto|ess[ea]s?|est[ea]s?|sao|eram?|pertenc[a-z]+|referem|refere|correspond[a-z]+|vem|vieram|of|that|this|these|those|are|were|belongs?|refers?)(?![a-z])|[^.;!\\n]{0,80}?(?<![a-z])(?:valor(?:es)?|numeros?|dados|estatisticas?|atributos?|fichas?|vida|stats?|values?|numbers?)(?![a-z]))"
-/** Com sujeito e verbo a frase já disse de quem é. Ela precisa acabar ali, ou seguir com outra ação ("e protege o ogro"), sem voltar aos números. */
-const CLOSED = new RegExp(`^${FIGURES}\\s*(?:$|(?:[.;!]|\\n\\s*\\n|(?:e|and)(?![a-z]))(?!${BACK})(?!\\s*${STAT}))`)
+const TAIL = `^${FIGURES}[)|.;!\\s]*`
+const ENDS = new RegExp(`${TAIL}$`)
+const PRINTED = new RegExp(`${TAIL}(?:$|(?<=\\n *)${SECTION})`)
+/** Um número solto no texto. Dado, bônus, distância e atributo com modificador ("10 (+0)") são outra coisa. */
+const LOOSE = /(?<![\d.,d+]|\+ |\d ?- ?)(\d+)(?!\d|[.,]\d| ?d ?\d| ?(?:m|metros?|pes|ft|feet)(?![a-z])| ?\([+−–-]\d+\))/g
 /** Do nome ao PV, numa ficha impressa, cabem só o tipo e a CA. */
 const BLOCK = 250
 
-/** O PV que as fontes dizem ser deste participante. Sem ligação clara entre o nome e o número, a fonte não prova nada. */
+/**
+ * O PV que as fontes dizem ser deste participante. O mesmo número solto em qualquer fonte ("os 60 são do ogro") ou um pedido do mestre que não
+ * seja a afirmação ("mais forte", "esses valores são do ogro") deixam a dúvida, e a dúvida é dele.
+ */
 export function statedLife(passages: Iterable<{ text: string; master: boolean }>, name: string): number[] {
     const out = new Set<number>()
+    const loose = new Set<number>()
     const pattern = phrasePattern(name)
     for (const { text, master } of passages) {
         const lines = foldText(text).replace(/[*_#]+/g, "").replace(/[^\S\n]+/g, " ")
         const named = pattern ? [...lines.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "gu"))] : []
-        // Uma quebra sozinha pode só dobrar a linha: "Mira tem 60 PV / do ogro".
-        const closed = (after: string) => CLOSED.test(after.replace(/(?<!\n)\n(?!\n)/g, " "))
         const own = (from: number, after: string) =>
             named.some((match) => {
                 const end = match.index + match[0].length
                 if (end > from || from - end > BLOCK) return false
-                const link = lines.slice(end, from)
-                if (!(SUBJECT.test(link) && closed(after)) && !(LABEL.test(link) && ALONE.test(after))) return false
-                const before = lines.slice(0, match.index)
+                const [before, link] = [lines.slice(0, match.index), lines.slice(end, from)]
+                if (START.test(before) && ENDS.test(after)) return SUBJECT.test(link) || LABEL.test(link)
+                if (master || !LABEL.test(link) || !PRINTED.test(after)) return false
                 // O nome sozinho na linha é o título da ficha.
                 return OPENING.test(before) || (/(?:^|\n) ?$/.test(before) && /^ ?\n/.test(lines.slice(end)))
             })
+        const proof = new Set<number>()
         for (const match of lines.matchAll(STATED)) {
             const after = lines.slice(match.index + match[0].length)
-            if (OTHER_AFTER.test(after.replace(/\n/g, " "))) continue
-            const before = lines.slice(0, match.index)
-            if (own(match.index, after) || (master && ((PRONOUN.test(before) && closed(after)) || (IMPLIED.test(before) && ALONE.test(after))))) out.add(Number(match[1] ?? match[2]))
+            if (!own(match.index, after) && !(master && IMPLIED.test(lines.slice(0, match.index)) && ENDS.test(after))) continue
+            const value = (match[1] ?? match[2])!
+            out.add(Number(value))
+            proof.add(match[1] ? match.index + match[0].length - value.length : match.index)
         }
+        if (master && !proof.size && lines.trim()) return []
+        for (const match of lines.matchAll(LOOSE)) if (!proof.has(match.index)) loose.add(Number(match[1]))
     }
-    return [...out]
+    // Contestado um dos números, os outros também não provam nada.
+    return [...out].some((value) => loose.has(value)) ? [] : [...out]
 }
 
 /**
