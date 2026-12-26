@@ -22,6 +22,9 @@ vi.mock("@/features/campaigns/hooks/usePreparation", () => ({
         }
     },
 }))
+vi.mock("@/features/campaigns/components/preparation/pregens/PregenBank", () => ({ PregenBank: () => null }))
+vi.mock("@/features/campaigns/components/preparation/pregens/PregenPicker", () => ({ PregenPicker: () => null }))
+vi.mock("@/features/campaigns/hooks/usePregens", () => ({ usePregenClaim: () => ({ claim: vi.fn(), pending: false, opened: vi.fn() }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignImageGeneration", () => ({ useNpcDraftImageCleanup: () => undefined }))
 vi.mock("@/features/monsters/components/npc-preview", () => ({ NpcPreview: () => null }))
 vi.mock("@/features/campaigns/components/maps/CampaignMaps", () => ({

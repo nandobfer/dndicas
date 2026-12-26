@@ -246,7 +246,7 @@ describe("a escolha", () => {
         const lost = results[0].status === 409 ? 0 : 1
         expect(results[lost]).toMatchObject({ code: "PREGEN_TAKEN", error: expect.stringContaining("Escolha outro personagem") })
         expect(await Characters.countDocuments({ campaignId: id, active: true, pregenId: kael._id })).toBe(1)
-        expect((await claim(["ana", "bia"][lost], lia._id)).status).toBe(200)
+        expect((await claim((["ana", "bia"] as const)[lost], lia._id)).status).toBe(200)
     })
     it("repetir o mesmo pedido devolve a mesma ficha", async () => {
         const kael = await offered("Kael"),

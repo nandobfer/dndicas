@@ -66,6 +66,21 @@ O seletor de PV envia `method: "roll", preview: true` no POST de NPCs. Só a rol
 
 `/campanhas` lista os vínculos ativos por atualização, com filtros Ativas e Arquivadas. Criar abre `/campanhas/[id]` diretamente. `/campanhas/convite/[token]` preserva o destino no login. Estas páginas não resolvem links antigos do Maddox. O Maddox usa exclusivamente `/campanhas-maddox` para navegação.
 
+## Personagens preparados (DND-168)
+
+O mestre monta um banco de personagens e oferece os que quiser. O jogador compara, confirma e recebe uma ficha só dele. Cada personagem fica com uma pessoa por vez.
+
+- **Coleção própria, `campaign_pregens`** (`models/pregens.ts`, `server/pregens.ts`). Combate, Diário, IA, recompensas e dificuldade leem `campaign_characters`: um modelo guardado ali apareceria como personagem do grupo. A cópia e a edição da ficha são as mesmas dos dois lados (`server/sheet-aggregate.ts`).
+- **Banco:** `GET/POST /api/campaigns/[id]/pregens`, `GET/PATCH/DELETE .../[pregenId]`, subrotas da ficha e `portrait`, e `PATCH .../available` com `{ available }`. Criar e copiar (`sourceSheetId`) nascem como rascunho. Só o mestre escreve. O jogador recebe só os disponíveis, com a **ficha inteira** em leitura, inclusive história e anotações. Rascunho não aparece na lista, na ficha, no retrato nem nos eventos.
+- **Escolha:** `POST /characters` com `{ operation, pregenId, replaces? }`. A vaga só é gravada com o modelo ativo, disponível e livre, na transação que cria a ficha. Índices únicos garantem uma vaga por jogador e uma cópia por jogador e modelo. Vaga ocupada responde 409 (`PREGEN_TAKEN`); modalidade desligada, 403 (`OPTION_DISABLED`). Repetir a mesma `operation` devolve a mesma ficha. Na troca, o atual só sai se o novo entrar.
+- **Liberação por um caminho só:** devolver e **Liberar vaga** usam `DELETE /characters/:id`. Sair e ser removido também guardam a cópia e soltam a vaga (`removeMember`). Quem escolhe de novo o mesmo personagem livre retoma a própria evolução; outra pessoa começa do modelo. Um personagem com alguém não pode ser removido do banco.
+- **Opções da campanha:** `characterOptions` `{ create, link, pregens, swap }` (`character-options.ts`), pelo `PATCH [id]`. Campo ausente vale ligado, sem migração: leia sempre com `characterOptionsOf`. Valem só para os jogadores e são conferidas no servidor.
+- **Retrato:** cada cópia tem arquivo próprio. Se ele não puder ser copiado, a vaga não é ocupada. Imagem “Só mestre” responde `MASTER_ONLY` até o mestre confirmar (`X-Confirm-Exposure: true`, `useExposure` na tela).
+- **Tempo real:** `campaigns.pregens.changed` leva só `{campaignId}`. Mudança em rascunho avisa apenas o mestre.
+- **Tela:** `components/preparation/pregens/`. `PregenBank` (mestre) e `PregenPicker` (jogador) ficam na aba Personagens; sem personagem próprio, o jogador vê os preparados primeiro. `PregenClaimDialog` monta o pedido uma vez, ao abrir, para que **Tentar de novo** nunca escolha duas vezes. No conflito, a lista é atualizada antes do aviso e recebe o foco.
+- **Acesso:** `campaigns.play` mais vínculo e papel, sem chave nova no Perfix. Aventuras guardadas não levam o banco (`adventures/registry.ts`).
+- Testes: `tests/{backend,frontend}/campaigns/pregens.test.{ts,tsx}`. Sinais em [Telemetria](telemetry.md).
+
 ## Limites e acesso
 
 `src/features/campaigns` não depende de configuração de IA. `campaign-shared` contém apenas apresentação, usada também pelos adaptadores do Maddox. A nova modalidade termina no lobby. O Agente Opex não tem ferramenta de operação dessas campanhas (dentro de uma campanha ele só consulta o diário, com `campaigns.journal.agent`); uma ferramenta futura exigirá `campaigns.play` no catálogo, na execução e na confirmação, além dos mesmos serviços de acesso.
@@ -84,7 +99,8 @@ Páginas, API e canais exigem a identidade efetiva do Perfix e `campaigns.play` 
 | Caminho relativo | Operações |
 |---|---|
 | raiz | GET minhas campanhas, POST `{name, description?}` |
-| `[id]` | GET lobby, PATCH nome e/ou descrição |
+| `[id]` | GET lobby, PATCH nome, descrição e/ou `characterOptions` |
+| `[id]/pregens` | [Personagens preparados](#personagens-preparados-dnd-168) |
 | `[id]/presence` | GET presença da versão atual ou `null` se indisponível; exige permissão e vínculo ativo |
 | `[id]/archive` | POST arquivar |
 | `[id]/cover` | GET imagem privada sem cache, POST multipart `file` PNG/JPEG/WebP até 5 MB, DELETE remover |
@@ -98,7 +114,7 @@ Token aleatório de 32 bytes em base64url, `select: false`, índice único parci
 
 ## Tempo real
 
-`private-campaigns-u-{userId}` recebe apenas `{campaignId}` nos eventos `campaigns.campaign.changed`, `campaigns.members.changed`, `campaigns.member.color-changed` e `campaigns.access.revoked`. Este último é individual e descarta o cache do lobby. Saída e remoção incrementam `accessVersion` na mesma transação; os demais reconsultam e trocam a assinatura. Não publicar conteúdo no canal de presença.
+`private-campaigns-u-{userId}` recebe apenas `{campaignId}` nos eventos `campaigns.campaign.changed`, `campaigns.members.changed`, `campaigns.member.color-changed`, `campaigns.pregens.changed` e `campaigns.access.revoked`. Este último é individual e descarta o cache do lobby. Saída e remoção incrementam `accessVersion` na mesma transação; os demais reconsultam e trocam a assinatura. Não publicar conteúdo no canal de presença.
 
 Cada conta assina somente `presence-campaigns-c-{campaignId}-{accessVersion}-u-{userId}` com vínculo ativo, identidade efetiva e versão atual. Assim uma assinatura antiga ainda aberta não recebe eventos automáticos de entrada ou saída de outras contas. Abas da mesma pessoa ocupam o mesmo canal. A cada 3 segundos o lobby consulta a API, que agrega canais ocupados da versão vigente e revalida o acesso após consultar o Pusher. Presença não altera a campanha. Revalidar o lobby após reconectar e a cada 30 segundos, inclusive sem Pusher. Indisponibilidade não significa offline.
 

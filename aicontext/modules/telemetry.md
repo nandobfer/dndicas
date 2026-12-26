@@ -36,12 +36,13 @@ nem outra instância: a chave do SDK é uma só por processo.
 
 ## Limites
 
-- **1.300 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
+- **1.329 séries por processo** (`TELEMETRY_SERIES_LIMIT`, passado ao SDK em `maxSeries`). A série nova acima disso é descartada e aparece em
   `telemetry_series_limited_total`. Até a DND-147 eram 500, o padrão do SDK.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
 - Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 456 séries, com as do próprio SDK, **e já as usa todas**; Preparação, 844. A DND-165 passou 16 da Preparação para Campanhas.
+- Cotas: Campanhas, 485 séries, com as do próprio SDK, **e já as usa todas**; Preparação, 844. A DND-165 passou 16 da Preparação para Campanhas.
+  A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
@@ -69,8 +70,9 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `invite.accept` | Aceitar convite | Entrada nova. Voltar pelo convite estando dentro não conta | `invites.ts` | DND-84 |
 | `member.leave` | Sair da campanha | Saída voluntária | `members.ts` | DND-84 |
 | `member.remove` | Remover participante | Remoção pelo mestre. É revogação esperada, não falta de acesso | `members.ts` | DND-84 |
-| `sheet.link` | Vincular ficha | Criar ou vincular ficha de jogador | `preparation.ts` | DND-85 |
+| `sheet.link` | Vincular ficha | Criar ou vincular ficha de jogador, inclusive a escolha de um personagem preparado | `preparation.ts` | DND-85 |
 | `npc.save` | Salvar NPC ou pet | Criar, editar, excluir e delegar o controle | `preparation.ts` | DND-85 |
+| `pregen.release` | Liberar personagem preparado | Vaga solta por devolução, troca, liberação do mestre, saída ou remoção. Sem tempo | `preparation.ts`, `members.ts` | DND-168 |
 | `table.join` | Entrar na mesa | Sala entregue à pessoa. Reconectar conta de novo | `realtime/room.ts` | DND-87, DND-107, DND-110 |
 | `table.move` | Mover tokens | Soltura confirmada. Quadros do arraste não contam | `table-commands.ts` | DND-88, DND-95 |
 | `table.draw` | Desenhar na mesa | Mudança em desenhos | `table-commands.ts` | DND-89, DND-110 |
@@ -167,6 +169,7 @@ Séries do SDK: `app_operation_duration_seconds{feature="campaigns",operation,si
 | `campaigns.table.render` | Quadro completo mais lento do minuto | Fundo em vídeo desenhado sozinho; minuto sem desenho |
 | `campaigns.call.join` | "Entrar" → conectado | Revalidação de acesso, que reabre a conexão |
 | `campaigns.call.reconnect` | Queda → recuperação | Sair de propósito; remoção pelo mestre |
+| `campaigns.pregen.claim` | Confirmar a escolha → ficha aberta. `conflict` = outra pessoa escolheu antes. Cada **Tentar de novo** é outra espera | Fechar a página antes da resposta |
 | `campaigns.sheet.fit` | Ficha aberta na mesa → primeira escala válida. A contagem é o total de aberturas | Celular (`isPhone`: tela pequena em que o dedo é o ponteiro principal); sair antes |
 | `campaigns.sheet.zoom` | Primeira escala → primeiro zoom manual | Celular; usos seguintes na mesma abertura |
 

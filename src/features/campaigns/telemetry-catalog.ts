@@ -14,7 +14,7 @@ export const CAMPAIGN_BROWSER_OPERATIONS = [
     { name: "campaigns.table.render", feature: "campaigns", side: "browser", label: "Desenhar a mesa" },
     { name: "campaigns.call.join", feature: "campaigns", side: "browser", label: "Entrar na chamada" },
     { name: "campaigns.call.reconnect", feature: "campaigns", side: "browser", label: "Reconectar a chamada" },
-    { name: "campaigns.pregen.claim", feature: "campaigns", side: "browser", label: "Escolher um personagem preparado" },
+    { name: "campaigns.pregen.claim", feature: "campaigns", side: "browser", label: "Escolher um personagem preparado", outcomes: ["ok", "error"] },
     { name: "campaigns.sheet.fit", feature: "campaigns", side: "browser", label: "Abrir a ficha na mesa", outcomes: ["ok"] },
     { name: "campaigns.sheet.zoom", feature: "campaigns", side: "browser", label: "Usar o zoom manual da ficha", outcomes: ["ok"] },
 ] as const satisfies readonly TelemetryOperationDef[]

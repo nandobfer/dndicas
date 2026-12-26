@@ -81,11 +81,12 @@ it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
         "campaigns.table.render",
         "campaigns.call.join",
         "campaigns.call.reconnect",
+        "campaigns.pregen.claim",
         "campaigns.sheet.fit",
         "campaigns.sheet.zoom",
     ])
     expect(operations).toEqual([
-        "invite.accept", "member.leave", "member.remove", "sheet.link", "npc.save", "table.join", "table.move", "table.draw", "table.edit",
+        "invite.accept", "member.leave", "member.remove", "sheet.link", "npc.save", "pregen.release", "table.join", "table.move", "table.draw", "table.edit",
         "table.history", "table.explore", "scene.activate", "scene.expose", "dice.roll", "dice.check", "combat.command", "call.admit", "recording.command",
         "recording.finish", "transcript.queue", "transcript.start", "transcript.retry", "transcript.finish", "analysis.queue", "analysis.start",
         "analysis.retry", "analysis.reprocess", "analysis.finish", "analysis.review", "analysis.publish", "journal.save", "journal.publish", "journal.consult",
