@@ -41,7 +41,7 @@ nem outra instância: a chave do SDK é uma só por processo.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
 - Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 497 séries, com as do próprio SDK; Preparação, 832. A DND-165 passou 16 da Preparação para Campanhas, e a DND-167, 12.
+- Cotas: Campanhas, 502 séries, com as do próprio SDK; Preparação, 827. A DND-165 passou 16 da Preparação para Campanhas, a DND-167, 12, e a DND-172, 5.
   A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
@@ -102,9 +102,10 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `journal.save` | Gravar no Diário (Só mestre) | Criar ou editar sem mudar o que os jogadores leem | `journal/entries.ts` | DND-102 |
 | `journal.publish` | Publicar no Diário | Mudou o que algum jogador lê, por qualquer caminho: tela, revelação no Escudo, análise | `journal/entries.ts`, `journal/realtime.ts` | DND-102 |
 | `journal.consult` | Consultar o Diário | Busca na tela e cada ferramenta do agente | `journal/route.ts`, `agent-tools.ts` | DND-102 |
+| `pacing.use` | Acompanhar o ritmo da partida | Uma vez, ao encerrar uma partida com o ritmo ligado. Só `ok` | `plays/commands.ts` | DND-172 |
 
-`CAMPAIGN_UNTIMED` lista as operações sem tempo: pôr na fila não tem espera a medir, e o fim das etapas passa do que cabe no SDK e está nas
-etapas longas.
+`CAMPAIGN_UNTIMED` lista as operações sem tempo: pôr na fila e acompanhar o ritmo não têm espera a medir, e o fim das etapas passa do que cabe no
+SDK e está nas etapas longas.
 
 **Automático e manual.** `queue` é o que o app fez sozinho; `start`, `retry` e `reprocess`, o que o mestre pediu. O fim não repete a origem.
 
@@ -116,6 +117,8 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | Série | O que mede |
 |---|---|
 | `dndicas_campaign_format_saves_total{format,change}` | Adoção de cada formato. `created`: campanha nova, do zero ou ao concluir a cópia da biblioteca. `changed`: trocou de formato. `kept`: mudou só o previsto para o jogo |
+| `dndicas_campaign_pacing_difference_minutes{direction}` | Minutos entre o término combinado e o real, ao encerrar a partida. `early`: acabou antes. `late`: passou. Sem término combinado, não conta |
+| `dndicas_campaign_pacing_recoveries_total{outcome}` | Troca de cena, pausa ou ajuste que esperou 5 s ou mais pela conexão. `saved`: valeu. `refused`: recusado, e o mestre decide |
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
 | `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |
 | `dndicas_campaign_sync_unsettled_total` | Comandos que o navegador desistiu de conferir. É diagnóstico: o servidor pode ter contado o desfecho e só a resposta ter se perdido. **Não some com os desfechos** |

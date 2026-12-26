@@ -28,6 +28,8 @@ function usePlaysQuery<T>(campaignId: string, name: string, path: string, enable
 }
 export const usePlays = (campaignId: string, enabled = true) => usePlaysQuery<PlaysDto>(campaignId, "list", "", enabled)
 export const usePlay = (campaignId: string, id: string | null) => usePlaysQuery<PlayDto>(campaignId, `play:${id}`, `/${id}`, id !== null)
+/** Quanto o relógio do servidor está à frente do daqui, em ms, pela última resposta. */
+export const clockOffset = ({ data, dataUpdatedAt }: Pick<ReturnType<typeof usePlay>, "data" | "dataUpdatedAt">) => (data ? data.now - dataUpdatedAt : 0)
 /** O roteiro como está agora, para consultar sem partida. */
 export const usePlayScript = (campaignId: string, sessionId: string | null) => usePlaysQuery<PlayScriptDto>(campaignId, `script:${sessionId}`, `/script?session=${sessionId}`, sessionId !== null)
 
@@ -45,6 +47,12 @@ function requestOf(command: PlayCommand): { method: string; path: string; data?:
             return { method: "PATCH", path: `/notes/${command.id}`, data: { kind: command.kind, text: command.text }, revision: command.revision }
         case "note-remove":
             return { method: "DELETE", path: `/notes/${command.id}`, revision: command.revision }
+        case "pace-clock":
+            return { method: "POST", path: "/pace/clock", data: { paused: command.paused }, revision: command.revision }
+        case "pace-set":
+            return { method: "POST", path: "/pace/settings", data: command.settings, revision: command.revision }
+        case "pace-dismiss":
+            return { method: "POST", path: "/pace/dismiss", data: { key: command.key } }
     }
 }
 
@@ -78,8 +86,8 @@ export const holdPlay = async (client: QueryClient, key: readonly unknown[], id:
     const queryKey = [...key, `play:${id}`]
     const reading = client.isFetching({ queryKey }) > 0
     await client.cancelQueries({ queryKey })
-    // A resposta atrasada também não passa por cima do que uma leitura mais nova já trouxe.
-    client.setQueryData<PlayDto>(queryKey, (now) => (now && answer.revision > now.revision ? { ...now, ...answer } : now))
+    // A resposta atrasada também não passa por cima do que uma leitura mais nova já trouxe. Sem valor novo, a leitura guarda a hora em que chegou.
+    client.setQueryData<PlayDto>(queryKey, (now) => (now && answer.revision > now.revision ? { ...now, ...answer } : undefined))
     if (reading) void client.invalidateQueries({ queryKey })
 }
 
@@ -113,7 +121,7 @@ export function usePlayQueue(campaignId: string) {
         let timer: ReturnType<typeof setTimeout> | undefined
         const key = campaignPlaysKey(userId, campaignId)
         const { method, path, data, revision } = requestOf(item.command)
-        api.request<ApiResponse<PlayStateDto>>({ method, url: `${pathOf(campaignId)}/${item.playId}${path}`, data, headers: { "X-Operation": item.operation, ...(revision === undefined ? {} : { "If-Match": String(revision) }) } })
+        api.request<ApiResponse<PlayStateDto>>({ method, url: `${pathOf(campaignId)}/${item.playId}${path}`, data, headers: { "X-Operation": item.operation, "X-Operation-Age": String(Math.max(0, Date.now() - item.at)), ...(revision === undefined ? {} : { "If-Match": String(revision) }) } })
             .then(async (response) => {
                 await holdPlay(client, key, item.playId, unwrapApi(response.data))
                 if (!alive) return
@@ -188,7 +196,7 @@ export function usePlayActions(campaignId: string) {
         },
         onSuccess: (dto) => {
             sent.current = undefined
-            client.setQueryData<PlayDto>([...key, `play:${dto.play.id}`], (now) => (now && now.revision > dto.revision ? now : dto))
+            client.setQueryData<PlayDto>([...key, `play:${dto.play.id}`], (now) => (now && now.revision > dto.revision ? undefined : dto))
         },
         onError: (error) => {
             if (!temporary(error)) sent.current = undefined

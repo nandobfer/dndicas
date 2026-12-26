@@ -5,13 +5,17 @@ import { AnimatePresence } from "framer-motion"
 import { Shield } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { usePlayQueue } from "../../hooks/useCampaignPlay"
+import { useOpenPacing } from "../../hooks/usePlayPacing"
 import { usePreparationUse } from "../../hooks/usePreparationTelemetry"
 import { useShieldState } from "../../hooks/useShieldState"
+import type { AlertKind } from "../../play/pacing"
 import { onOpenShield } from "../../play/open-shield"
 import { onTokenPlacing } from "../../tokens/place-token"
 import type { Campaign } from "../../types"
 import { PreparationWindow } from "../table/PreparationWindow"
 import { ShieldWindow } from "./ShieldWindow"
+
+const PACE_NEWS: Record<AlertKind, string> = { climax: "hora de guardar tempo para o clímax", end: "o tempo combinado acabou" }
 
 /** Escudo do Mestre na mesa (DND-131). A fila de salvamento vive aqui: fechar a janela não interrompe o que falta enviar. */
 export function ShieldButton({ campaign, paused, openScript, openScenes }: { campaign: Campaign; paused: boolean; openScript: (sessionId: string) => void; openScenes: () => void }) {
@@ -20,6 +24,9 @@ export function ShieldButton({ campaign, paused, openScript, openScenes }: { cam
     const queue = usePlayQueue(campaign.id)
     const [attention, call] = useState(0)
     const unsaved = queue.waiting || queue.queue.refused.length > 0
+    const alert = useOpenPacing(campaign.id, queue)
+    // Com a janela aberta, o aviso está nela.
+    const news = [...(unsaved ? ["há alterações por salvar"] : []), ...(alert && !view.open ? [PACE_NEWS[alert.kind]] : [])]
     useEffect(
         () =>
             onOpenShield((request) => {
@@ -39,14 +46,14 @@ export function ShieldButton({ campaign, paused, openScript, openScenes }: { cam
                 variant="outline"
                 aria-haspopup="dialog"
                 aria-expanded={view.open}
-                aria-label={unsaved ? "Escudo: há alterações por salvar" : undefined}
+                aria-label={news.length ? `Escudo: ${news.join("; ")}` : undefined}
                 onClick={() => {
                     set({ open: true })
                     call((count) => count + 1)
                 }}
             >
                 <Shield aria-hidden />
-                Escudo{unsaved ? " •" : ""}
+                Escudo{news.length ? " •" : ""}
             </Button>
             <AnimatePresence>
                 {view.open && (

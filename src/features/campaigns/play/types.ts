@@ -9,12 +9,43 @@ export interface PlayNote {
     at: number
     revision: number
 }
+/** O que passou a valer naquele momento (DND-172). Vale até o item seguinte. */
+export interface PaceMoment {
+    at: number
+    sceneId: string | null
+    paused: boolean
+}
+export interface PaceSettings {
+    on: boolean
+    /** `clock`: hora combinada, que a pausa não muda. `played`: minutos de jogo, que a pausa empurra. */
+    end: { type: "clock"; at: number } | { type: "played"; minutes: number } | null
+    /** Cena do roteiro para a qual o tempo é guardado. */
+    climax: string | null
+    /** Minutos guardados por cena, no lugar da estimativa dela. */
+    reserves: Record<string, number>
+    /** Minutos depois da última cena. */
+    epilogue: number
+}
+export interface PlayPace {
+    /** Só as transições: o tempo sai das diferenças, e nada é gravado de minuto em minuto. */
+    track: PaceMoment[]
+    /** Partida de antes da DND-172: o primeiro trecho não diz em que cena o grupo estava. */
+    legacy?: true
+    clockRevision: number
+    /** `null`: o mestre nunca acompanhou o ritmo nesta partida. */
+    settings: PaceSettings | null
+    settingsRevision: number
+    /** Avisos dispensados, só os do ajuste de agora. */
+    dismissed: string[]
+}
 export interface PlayState {
     /** A cena em jogo, escolhida pelo mestre em qualquer ordem. */
     current: { sceneId: string | null; revision: number }
     scenes: Record<string, { mark: SceneMark | null; at: number; revision: number }>
     clues: Record<string, { found: boolean; sceneId: string | null; at: number; revision: number }>
     notes: PlayNote[]
+    /** Ausente nas partidas registradas depois, reconstruídas ou encerradas antes da DND-172. */
+    pace?: PlayPace
 }
 
 export type PlayCommand =
@@ -26,3 +57,8 @@ export type PlayCommand =
     | { type: "note-add"; id: string; kind: NoteKind; text: string; sceneId: string | null }
     | { type: "note-edit"; id: string; kind: NoteKind; text: string; revision: number }
     | { type: "note-remove"; id: string; revision: number }
+    | { type: "pace-clock"; paused: boolean; revision: number }
+    /** `base`: o ajuste que a tela mostrava, para reaplicar só o que o mestre mudou nele. Não vai para o servidor. */
+    | { type: "pace-set"; settings: PaceSettings; base?: PaceSettings; revision: number }
+    /** Sem revisão: a chave já diz de qual ajuste é o aviso. `setting`: a operação do ajuste, se ele ainda estava na fila; ausente, já valia no servidor. Não vai para lá. */
+    | { type: "pace-dismiss"; key: string; setting?: string }

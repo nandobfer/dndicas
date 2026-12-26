@@ -91,6 +91,7 @@ const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "journal.save": ["Gravar no Diário (Só mestre)", "DND-83 › DND-102 › 372"],
     "journal.publish": ["Publicar no Diário", "DND-83 › DND-102 › 372"],
     "journal.consult": ["Consultar o Diário", "DND-83 › DND-102 › 372"],
+    "pacing.use": ["Acompanhar o ritmo da partida", "DND-166 › DND-172 › 542"],
     "campaigns.table.open": ["Abrir a mesa até poder jogar", "DND-83 › DND-87 › 357", "DND-83 › DND-107 › 377", "DND-83 › DND-110 › 387"],
     "campaigns.table.scene": ["Trocar de cena até poder jogar", "DND-83 › DND-87 › 357", "DND-83 › DND-107 › 377"],
     "campaigns.table.reconnect": ["Reconectar a mesa", "DND-83 › DND-87 › 357", "DND-83 › DND-110 › 387"],
