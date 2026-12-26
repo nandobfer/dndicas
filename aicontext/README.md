@@ -12,13 +12,14 @@
 - [Coerência e "E se…"](modules/campaign-coherence.md): o que não fecha na preparação ainda não jogada, com evidência e sugestão, e a simulação isolada de consequências (DND-143).
 - [Estruturação da campanha](modules/campaign-structure.md): proposta de história, roteiro e elenco a partir dos materiais e da ideia do mestre, origem de cada trecho, homônimos, aprovação e identificação de nomes (DND-128).
 - [Histórico da campanha](modules/campaign-history.md): reconstrução de uma campanha em andamento a partir de resumos, notas, diário e sessões, com data incerta, revisão, importação e retirada (DND-145).
+- [Final da história](modules/campaign-conclusion.md): continuar, concluir ou virar campanha, textos do final com sugestão da IA, publicação por destinatário e a Recordação no Diário (DND-173).
 - [Preparação de capítulos](modules/campaign-chapters.md): um capítulo aprofundado por vez ou em lote, revisão, sessões, impactos e aplicação só no próprio capítulo (DND-129).
 - [Preparação de sessões](modules/campaign-sessions.md): roteiro de cada sessão com começo, cenas e fim, preparo em lote, edição e reordenação, trechos refeitos ou travados, recursos da mesa e versões (DND-130).
 - [Elenco da sessão](modules/campaign-cast.md): fichas, retratos e tokens de quem o roteiro cita, grupos com PV próprio, NPCs recorrentes, custo antes e retomada (DND-135).
 - [Elenco nas cenas](modules/campaign-cast-distribution.md): cada participante no rascunho da cena certa, sem IA ou com posicionamento por IA autorizado, sem desfazer o que o mestre ajustou (DND-157).
 - [Cenas na mesa](modules/campaign-scenes.md): ativar num toque por Cenas e pelo Escudo, edição da cena em jogo na hora, situação de cada cena e preparações antigas. **Leia ao criar caminho que grave numa cena** (DND-159).
 - [Preparação do lugar das cenas](modules/campaign-scene-prep.md): origem, recorte, segredos impressos, quem pode ver a imagem, prévia como jogador e vínculo ao roteiro (DND-136).
-- [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada e desfecho sem luta (DND-137).
+- [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada, desfecho sem luta (DND-137), duração estimada e saídas (DND-177).
 - [Recompensas e documentos](modules/campaign-rewards.md): entrega com posse única refletida na ficha, transferir e desfazer, e documentos revelados por destinatário (DND-138).
 - [Conferência da sessão](modules/campaign-ready.md): o que está pronto, falta ou mudou, e "Preparar tudo para jogar" com custo, teto, retomada e abertura explícita da mesa (DND-138).
 - [Biblioteca de aventuras](modules/campaign-adventures.md): preparação guardada para começar outras campanhas ou levar trechos a uma existente, o que vai e o que nunca vai, cópia com retomada e ajuste para o segundo grupo. **Leia ao criar coleção `campaign_*` ou entrada de jogo** (DND-146).

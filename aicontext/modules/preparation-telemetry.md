@@ -50,6 +50,8 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `divergence.run` | A análise depois que a história muda | Os 120 s de espera programada ficam fora. Rodada sem nada a analisar não conta | DND-133 |
 | `reconcile.run` | A geração de ajustes | — | DND-134 |
 | `history.run` | A reconstrução do histórico | — | DND-145 |
+| `story.propose` | As sugestões do [final da história](campaign-conclusion.md) | — | DND-173 |
+| `encounter.run` | As [saídas de um encontro](campaign-encounters.md#duração-e-saídas-dnd-177) | Uma chamada por pedido. Os outros sinais dela são de Campanhas | DND-177 |
 | `adventure.run` | A cópia de uma aventura ou campanha | — | DND-146 |
 | `ready.run` | **Preparar tudo para jogar** | Sem duração: passa por outras filas e pela espera do mestre. O resultado sai das etapas, porque a rodada termina mesmo com falha nelas | DND-138 |
 

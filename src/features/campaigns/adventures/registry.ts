@@ -88,6 +88,8 @@ export const COPY_RULES = {
     campaign_chapter_preps: "reset",
     campaign_chapter_parts: "reset",
     campaign_histories: "never",
+    campaign_conclusions: "never",
+    campaign_conclusion_items: "never",
     campaign_history_items: "never",
     campaign_ready_marks: "reset",
     campaign_ready_runs: "reset",

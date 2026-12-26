@@ -4,13 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import type { EncounterDto } from "@/features/campaigns/encounters/dto"
-import type { Hero, Unit } from "@/features/campaigns/encounters/types"
+import type { Alternative, Hero, Unit } from "@/features/campaigns/encounters/types"
 import { showAreas } from "@/features/campaigns/encounters/areas"
 import { onOpenCombat } from "@/features/campaigns/combat/open-combat"
 import { EncounterPage } from "@/features/campaigns/components/preparation/encounters/EncounterPage"
 import type { PreparationNavigation } from "@/features/campaigns/components/preparation/preparation-navigation"
 import { EncounterActions } from "@/features/campaigns/components/shield/EncounterActions"
 import { ShieldProvider, type Shield } from "@/features/campaigns/components/shield/shield-context"
+import { openingPace, readPacing } from "@/features/campaigns/play/pacing"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import type { PrepContentOf } from "@/features/campaigns/session-prep/schema"
 import type { Campaign } from "@/features/campaigns/types"
@@ -344,7 +345,7 @@ describe("encontro no Escudo", () => {
         const dialog = within(await screen.findByRole("alertdialog"))
         fireEvent.change(dialog.getByLabelText("Anotação (opcional)"), { target: { value: " Pagaram o pedágio " } })
         fireEvent.click(dialog.getByRole("button", { name: "Encerrar encontro" }))
-        await waitFor(() => expect(sent("outcome")[0]!.body).toEqual({ outcome: { kind: "deal", note: "Pagaram o pedágio" }, endCombat: false }))
+        await waitFor(() => expect(sent("outcome")[0]!.body).toEqual({ outcome: { kind: "deal", note: "Pagaram o pedágio" }, endCombat: false, operation: expect.any(String) }))
         expect(sent("start")).toHaveLength(0)
     })
     it("mostra as áreas na mesa só quando o mestre pede", async () => {
@@ -358,5 +359,125 @@ describe("encontro no Escudo", () => {
     it("sem conexão com a mesa, nada pode ser iniciado", async () => {
         await openShield({ paused: true })
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Iniciar encontro" }).disabled).toBe(true)
+    })
+})
+
+const exit = (over: Partial<Alternative> = {}): Alternative => ({ id: "66666666-6666-4666-8666-666666666666", kind: "retreat", title: "Fogem pela fenda", condition: "Metade caiu", how: "O líder grita.", consequences: "Avisam o chefe.", minutes: 10, waveId: null, origin: "master", edited: false, ...over })
+
+describe("duração e saídas na preparação", () => {
+    it("mostra a faixa com as premissas e o que falta em cada saída", async () => {
+        dto.alternatives = [exit({ minutes: null, condition: "" })]
+        await openPage("Duração e saídas")
+        expect(screen.getByText("20 a 55 min")).toBeTruthy()
+        expect(screen.getByText(/É uma estimativa nossa/)).toBeTruthy()
+        const row = within(screen.getByRole("listitem", { name: "Fogem pela fenda" }))
+        expect(row.getByText("Sem tempo previsto")).toBeTruthy()
+        expect(row.getByText("Sem condição definida")).toBeTruthy()
+        expect(http.post).not.toHaveBeenCalled()
+    })
+    it("adiciona uma saída e guarda só o campo que mudou ao sair dele", async () => {
+        dto.alternatives = [exit()]
+        await openPage("Duração e saídas")
+        fireEvent.click(screen.getByRole("button", { name: "Adicionar saída" }))
+        await waitFor(() => expect(sent("edit")[0]!.body).toMatchObject({ type: "alternative", alternative: { kind: "retreat", minutes: null } }))
+        const minutes = screen.getByLabelText("Minutos para conduzir (opcional)")
+        fireEvent.change(minutes, { target: { value: "15" } })
+        fireEvent.blur(minutes)
+        await waitFor(() => expect(sent("edit")[1]!.body).toEqual({ type: "alternative-edit", id: exit().id, patch: { minutes: 15 } }))
+    })
+    it("pede à IA só quando o mestre toca; se falhar, diz por quê e deixa tudo como estava", async () => {
+        dto.alternatives = [exit()]
+        rejects = [refused(409, "A IA está desligada.", "AI_UNAVAILABLE")]
+        await openPage("Duração e saídas")
+        expect(sent("draft")).toHaveLength(0)
+        fireEvent.click(screen.getByRole("button", { name: "Preparar com IA" }))
+        expect(await screen.findByText("A IA está desligada.")).toBeTruthy()
+        expect(screen.getByRole("listitem", { name: "Fogem pela fenda" })).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }))
+        await waitFor(() => expect(sent("draft")).toHaveLength(2))
+        const [first, second] = sent("draft").map(({ body }) => (body as { operation: string }).operation)
+        expect(second).not.toBe(first)
+    })
+})
+
+describe("duração e saídas no Escudo", () => {
+    const MIN = 60_000
+    /** Uma partida com `left` minutos até o término e uma hora guardada para o clímax. */
+    const pacing = (left: number): Partial<Shield> => {
+        const now = Date.now()
+        const settings = { on: true, end: { type: "clock" as const, at: now + left * MIN }, climax: "z", reserves: {}, epilogue: 0 }
+        const pace = openingPace(now - 30 * MIN, settings)
+        const scenes = [{ id: "p1", title: "Portão", minutes: 30, required: true }, { id: "z", title: "Ritual", minutes: 60, required: true }]
+        return { state: { pace }, pacing: readPacing({ pace, marks: {}, scenes, endedAt: null }, now) } as unknown as Partial<Shield>
+    }
+    const exits = () => screen.getByRole("button", { name: /^Saídas/ })
+    beforeEach(() => {
+        dto.started = "2026-12-23T18:00:00Z"
+        dto.combat = { status: "running", mine: true, ends: true, round: 1 }
+        dto.alternatives = [exit()]
+    })
+
+    it("perto da hora do clímax avisa sem abrir nada, sem tomar o foco e sem enviar nada", async () => {
+        await openShield(pacing(80))
+        expect(screen.getByText(/^Restam .* de luta$/)).toBeTruthy()
+        expect(screen.getByText("Pode passar da hora reservada para “Ritual”.")).toBeTruthy()
+        expect(exits().getAttribute("aria-expanded")).toBe("false")
+        expect(document.activeElement).toBe(document.body)
+        fireEvent.click(exits())
+        expect(screen.getByRole("listitem", { name: "Fogem pela fenda" })).toBeTruthy()
+        fireEvent.click(exits())
+        expect(screen.queryByRole("listitem", { name: "Fogem pela fenda" })).toBeNull()
+        expect(http.post).not.toHaveBeenCalled()
+    })
+    it("com tempo de sobra não avisa, e sem o ritmo diz por que não compara", async () => {
+        await openShield(pacing(300))
+        expect(screen.queryByText(/passar/)).toBeNull()
+    })
+    it("sem o ritmo da partida, as saídas continuam disponíveis", async () => {
+        const now = pacing(80)
+        now.state!.pace!.settings!.on = false
+        await openShield(now)
+        fireEvent.click(exits())
+        expect(screen.getByText(/O ritmo da partida não está sendo acompanhado/)).toBeTruthy()
+        expect(screen.getByRole<HTMLButtonElement>("button", { name: "Usar Fogem pela fenda" }).disabled).toBe(false)
+    })
+    it("usar abre a confirmação de sempre, com o desfecho marcado, e só ela envia", async () => {
+        await openShield(pacing(80))
+        fireEvent.click(exits())
+        fireEvent.click(screen.getByRole("button", { name: "Usar Fogem pela fenda" }))
+        const dialog = within(await screen.findByRole("alertdialog"))
+        expect(dialog.getByText("Usar “Fogem pela fenda”?")).toBeTruthy()
+        expect(dialog.getByRole("radio", { name: "Retirada" }).getAttribute("aria-checked")).toBe("true")
+        expect(http.post).not.toHaveBeenCalled()
+        fireEvent.click(dialog.getByRole("button", { name: "Encerrar encontro" }))
+        await waitFor(() => expect(sent("outcome")[0]!.body).toMatchObject({ outcome: { kind: "retreat" }, alternativeId: exit().id, operation: expect.any(String) }))
+    })
+    it("o reforço opcional passa pela confirmação do reforço; sem ficha, diz o que falta", async () => {
+        dto.units = [goblin(1), goblin(2, { waveId: W })]
+        dto.waves = [wave()]
+        dto.alternatives = [exit({ kind: "reinforcement", title: "Tocam o sino", waveId: W, minutes: null })]
+        await openShield()
+        fireEvent.click(exits())
+        fireEvent.click(screen.getByRole("button", { name: "Usar Tocam o sino" }))
+        fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Chamar reforço" }))
+        await waitFor(() => expect(sent("wave")[0]!.body).toMatchObject({ waveId: W, alternativeId: exit().id }))
+    })
+    it("reforço sem ficha não pode ser usado, e a saída diz quem falta", async () => {
+        dto.units = [goblin(1), goblin(2, { waveId: W, npcId: null, name: "Ogro" })]
+        dto.waves = [wave()]
+        dto.alternatives = [exit({ kind: "reinforcement", title: "Tocam o sino", waveId: W })]
+        await openShield()
+        fireEvent.click(exits())
+        const row = within(screen.getByRole("listitem", { name: "Tocam o sino" }))
+        expect(row.getByText("Sem ficha: Ogro")).toBeTruthy()
+        expect(row.getByRole<HTMLButtonElement>("button", { name: "Usar Tocam o sino" }).disabled).toBe(true)
+    })
+    it("com a IA falhando, iniciar, chamar reforço e encerrar continuam na mão do mestre", async () => {
+        dto.draft = { generating: false, operation: null, failure: "O provedor não respondeu." }
+        dto.alternatives = []
+        await openShield()
+        fireEvent.click(exits())
+        expect(screen.getByText("O provedor não respondeu.")).toBeTruthy()
+        expect(screen.getByRole<HTMLButtonElement>("button", { name: "Encerrar encontro" }).disabled).toBe(false)
     })
 })

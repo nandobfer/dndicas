@@ -10,7 +10,8 @@ conferidas no mapa, reforços e condução. Tudo é privado do mestre até ele i
 | Objetivo, terreno, testes, estratégia, fuga, rendição | bloco do [roteiro](campaign-sessions.md), sem cópia |
 | Fichas, quantidades, lado e "oculto" padrão | [elenco da sessão](campaign-cast.md) |
 | Token no rascunho da cena antes do início | [elenco nas cenas](campaign-cast-distribution.md), que segue as posições e as regras daqui |
-| Posições, reforços, áreas, quem fica fora, dificuldade desejada, desfecho | `campaign_encounters` (`models/encounters.ts`) |
+| Posições, reforços, áreas, quem fica fora, dificuldade desejada, saídas, desfecho | `campaign_encounters` (`models/encounters.ts`) |
+| Andamento do pedido de saídas à IA | `campaign_encounter_runs` (`models/encounter-runs.ts`), à parte para não disputar gravação com a luta |
 | PV e condições | a ficha, como sempre. O plano nunca os grava |
 
 O plano tem um documento por bloco (`_id` é o id do bloco), criado na primeira mudança, com revisão própria. Refazer o bloco com IA,
@@ -37,6 +38,7 @@ sem ele, os jogadores e o nível previstos na [campanha](campaigns.md#formato-e-
   Criatura ou personagem com token, na mesa ou só na preparação, ocupa o que esse token mede, com a rotação dele (`footprint`). Só o
   token que ainda vai ser criado usa o tamanho padrão. `footprint` serve para mapa, sobreposição e linha de visão; a **parede** é
   conferida com tamanho, rotação e formato do próprio token, como no movimento.
+- `duration.ts`, `fit.ts` e `alternatives.ts`: duração e saídas, [abaixo](#duração-e-saídas-dnd-177).
 - `lineup.ts`: junta plano, elenco e mesa, aplica as edições (`editPlan`) e diz quem entra em cada momento.
 
 ## Servidor (`server/encounters/`)
@@ -56,6 +58,7 @@ jogo: o elenco guarda quem ela cita (`played`, em `campaign-cast.md`), inclusive
 | `POST wave` | chama um reforço |
 | `POST reveal` | mostra os ocultos escolhidos |
 | `POST outcome` | registra ou desfaz o desfecho; encerra o combate só se pedido e se `combat.ends` |
+| `POST draft`, `POST draft-stop` | pede as saídas à IA; para o pedido que a tela mostra |
 
 Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 
@@ -75,9 +78,58 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 - O combate fica montado, e o mestre começa a primeira rodada na janela de Combate, depois das rolagens dos jogadores.
 - Por padrão, uma rolagem de iniciativa vale para todas as criaturas iguais; o reforço usa a do grupo que já está em jogo.
 
+## Duração e saídas (DND-177)
+
+O mestre vê quanto a luta deve durar e prepara formas de terminá-la, encurtá-la ou mudá-la. **Nada disso mexe na luta sozinho**: PV,
+dados, iniciativa e dificuldade só mudam pelos comandos de sempre. Sem IA e sem o ritmo da partida, tudo continua funcionando.
+
+**Duração** (`duration.ts`). Sempre em faixa, arredondada para 5 min, com as premissas na tela. Os números são nossos, não regra de D&D,
+e ficam todos nesse arquivo:
+
+- rodadas pela dificuldade já ajustada ao terreno: abaixo de Baixa 1–3, Baixa 2–3, Moderada 3–4, Alta 3–5, acima de Alta 4–6;
+- 1,5 a 3 min por turno de personagem e 0,5 a 1 min por criatura que luta;
+- 5 min para montar a cena; ×1,25 para grupo iniciante e ×0,8 para experiente (o previsto na campanha).
+
+Sem grupo, nível ou inimigo não há número, e a tela diz o que falta. Falta de ficha vira "pelo menos". O reforço ainda não chamado
+aparece à parte. Durante a luta, o que resta é a parte das rodadas previstas que os PV dos inimigos em jogo dizem que falta. Da terceira
+rodada em diante vale o ritmo desta mesa (`clock`, tirado de `campaign_combat_facts`), sem as pausas da partida.
+
+**Cabe no horário?** (`fit.ts`). Compara com o [ritmo da partida](campaign-shield.md#ritmo-da-partida-dnd-172): o tempo que resta menos o
+que está guardado para as outras cenas e o epílogo. A cena do próprio encontro não conta contra ele. "Pode passar" quando só o começo da
+faixa cabe; "Deve passar" quando nem ele. Sem hora para terminar, com o ritmo desligado ou com a estimativa incompleta, não há aviso, e a
+tela diz por quê.
+
+**Saídas** (`alternatives.ts`), em `campaign_encounters.alternatives`. O campo é opcional: encontro antigo vale como lista vazia, sem migração.
+
+| Tipo | Usar abre |
+| --- | --- |
+| Retirada, Rendição, Negociação | o desfecho, com Retirada, Rendição ou Acordo marcado |
+| Objetivo alternativo, Encerramento antecipado | o desfecho, com "Objetivo alcançado" ou "Encerrado antes" marcado |
+| Reforço opcional | a confirmação do reforço ligado a ela |
+
+- Usar passa **sempre** pela confirmação de quem faz o mesmo à mão, com `alternativeId` no pedido. O servidor confere que ela existe
+  (`ALTERNATIVE_MISSING`) e serve para aquela ação (`ALTERNATIVE_MISMATCH`). O desfecho guarda tipo e título: apagar a saída não o muda.
+- Lacunas (sem ficha, tempo, condição ou reforço escolhido) aparecem na própria saída. Só a falta que já impedia o reforço impede usar.
+- A edição vai por campo (`alternative-edit`): dois campos salvos em seguida não desfazem um ao outro.
+- No Escudo, primeiro as que cabem no tempo que resta; as outras continuam à vista. A linha muda de cor perto da hora, mas nada abre
+  sozinho nem toma o foco. Consultar e fechar não envia nada.
+
+**IA** (`server/encounters/draft.ts`), só quando o mestre toca em **Preparar com IA**, na preparação ou no Escudo. Usa o agente
+Estruturador de campanhas, com a origem `campaign-encounters`.
+
+- Uma chamada por pedido, sem fila, sem nova tentativa sozinha e sem retomada. Repetir a mesma `operation` não paga outra. Se o servidor
+  cair, o pedido vira falha (`expireDrafts`, na leitura e na rotina de 1 minuto de `recoverPreps`), e o mestre decide.
+- Só acrescenta sugestões. Gerar de novo troca as da IA que ninguém mudou; o que o mestre escreveu ou ajustou (`edited`) fica.
+- **Não avança a revisão do encontro**: a resposta que chega durante a luta não recusa o reforço nem o desfecho que o mestre está pedindo.
+- O acesso é conferido de novo antes de pagar e antes de gravar. Dos personagens, a IA recebe só a quantidade e o nível.
+
+**Medição**: `encounter.alternative` (usar uma saída), `campaigns.encounter.consult` (abri-las, uma vez por luta e visita), `encounter.run`
+(a IA) e `dndicas_campaign_encounter_difference_minutes`. A estimativa é congelada ao iniciar (`started.estimate`; nula se incompleta), e
+a diferença sai uma vez por luta que este encontro abriu, só se ela começou e acabou na mesma partida, sem contar as pausas.
+
 ## Sigilo
 
-- Posições, reforços, áreas, notas e dificuldade nunca vão para token, cena, combate ou evento. O reforço não existe na mesa antes de
+- Posições, reforços, áreas, notas, dificuldade, duração e saídas nunca vão para token, cena, combate ou evento. O reforço não existe na mesa antes de
   ser chamado, nem como oculto.
 - **Ativar a cena não mostra quem está reservado** (`reserved.ts`): fichas de um encontro desta cena que ainda não foram para a mesa
   continuam na preparação, mesmo que "Levar à cena" as tenha criado visíveis. Vale para ativar, aplicar alterações guardadas, duplicar e para a prévia como jogador.
@@ -109,11 +161,13 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 - `components/shield/EncounterActions.tsx`: dentro da cena, no [Escudo](campaign-shield.md). **Iniciar encontro** abre a confirmação com
   quem entra e, ao concluir, a janela de Combate. O gatilho e a rodada do reforço são lembretes: ele acende, mas só o mestre chama.
 - O mapa é o `components/preparation/PlacementStage.tsx`, dividido com o [elenco nas cenas](campaign-cast-distribution.md).
-- **Encerrar encontro** vale para derrota, rendição, retirada, acordo ou encontro evitado, mesmo sem luta.
+- `AlternativesPanel.tsx`, na aba **Duração e saídas**, e `components/shield/EncounterExits.tsx`, no cartão do encontro no Escudo.
+- **Encerrar encontro** vale para derrota, rendição, retirada, acordo, objetivo alcançado, encontro encerrado antes ou evitado, mesmo sem luta.
 
 ## Limites atuais
 
 - Um encontro usa uma cena só. O Desfazer da mesa não desfaz o início.
+- A duração não conhece magias, táticas nem conversa à mesa: é uma faixa larga de propósito, e a medição serve para ajustá-la.
 - Encerrar não entrega prêmio: isso é feito na aba [Entregas](campaign-rewards.md) do Escudo.
 
 ## Testes

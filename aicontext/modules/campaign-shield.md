@@ -28,6 +28,7 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
   transação: dois pedidos simultâneos se esperam, e o segundo encontra a sessão do primeiro.
 - `closing` tem revisão própria. Mudar o que a análise lê marca a análise como desatualizada; mudar só a sessão do plano ou se
   ela terminou refaz apenas a etapa `plan`.
+- Encerrar não conclui a história. Depois de guardar, a janela pergunta "E a história?", e responder é opcional: ver [final da história](campaign-conclusion.md) (DND-173).
 - Encerrar não muda plano nem diário. Isso acontece na [revisão](campaign-session-analysis.md#uma-análise-por-partida-dnd-132), item a item.
 
 ## Cena: três ideias que não se misturam
@@ -128,7 +129,7 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 - **Abrir combate** restaura o Combate e o põe à frente de todas as janelas, inclusive da Preparação, que é do mesmo grupo. Vale para toda janela pedida de novo por `attention`, até outra do grupo aparecer ou ser clicada.
 - A janela divide a tela com a Preparação e o som (`table/window-layer.ts`) e não é `dialog`, para "segure M para falar" continuar valendo.
 - **Abrir combate** restaura a janela de Combate e a traz à frente, mesmo que ela já esteja aberta ou minimizada.
-- **Iniciar encontro**, reforços, revelar e encerrar ficam na cena de cada trecho de encontro: ver [encontros](campaign-encounters.md) (DND-137). Com partida aberta, vale a versão do roteiro que ela usa.
+- **Iniciar encontro**, reforços, revelar e encerrar ficam na cena de cada trecho de encontro: ver [encontros](campaign-encounters.md) (DND-137). Com partida aberta, vale a versão do roteiro que ela usa. O cartão também mostra quanto falta da luta e as saídas preparadas, e avisa quando ela pode passar da hora guardada (DND-177).
 - **Improvisar**, na cena, pede ao Agente Opex o que não estava preparado; os rascunhos ficam em **Improvisos**, na mesma cena. Ver [improviso](campaign-improvisation.md) (DND-144).
 - **Abrir no Escudo** aparece no roteiro só dentro da mesa (`play/open-shield.ts`).
 

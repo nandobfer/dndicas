@@ -14,6 +14,7 @@ import { Barriers } from "@/features/campaigns/models/barriers"
 import { castMembers } from "@/features/campaigns/models/cast"
 import { CombatFacts } from "@/features/campaigns/models/combat-facts"
 import { Combats } from "@/features/campaigns/models/combats"
+import { encounterRuns } from "@/features/campaigns/models/encounter-runs"
 import { encounters } from "@/features/campaigns/models/encounters"
 import { MapAssets, Maps, MapVersions } from "@/features/campaigns/models/maps"
 import { Places } from "@/features/campaigns/models/floors"
@@ -23,11 +24,13 @@ import { Characters, Npcs } from "@/features/campaigns/models/preparation"
 import { Scenes } from "@/features/campaigns/models/scenes"
 import { plays } from "@/features/campaigns/models/plays"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
+import { structureStages } from "@/features/campaigns/models/structure"
 import { Tokens } from "@/features/campaigns/models/tokens"
 import { castRoute } from "@/features/campaigns/server/cast/route"
 import { holdCastWorker } from "@/features/campaigns/server/cast/wake"
 import { sweepCast } from "@/features/campaigns/server/cast/worker"
 import { snapshot } from "@/features/campaigns/server/combat-dto"
+import { expireDrafts, settleDrafts } from "@/features/campaigns/server/encounters/draft"
 import { encounterRoute } from "@/features/campaigns/server/encounters/route"
 import { transition } from "@/features/campaigns/server/floors/transitions"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
@@ -39,7 +42,8 @@ import type { SessionPrepDto } from "@/features/campaigns/session-prep/dto"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import { MonsterModel } from "@/features/monsters/models/monster"
-import { resetCast } from "../cast/mocks"
+import { collect, outcomes, published } from "../../telemetry/signals"
+import { resetCast, writer } from "../cast/mocks"
 import { offTable } from "../legacy-draft"
 import { add, P, plan } from "../plan/build"
 import { resetPreps } from "../session-prep/mocks"
@@ -132,7 +136,7 @@ beforeEach(async () => {
     resetPreps()
     resetCast()
     holdCastWorker(true)
-    await Promise.all([castMembers().deleteMany({}), encounters().deleteMany({}), sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), sessionVersions().deleteMany({}), plays().deleteMany({}), CampaignPlans.deleteMany({}), Npcs.deleteMany({}), Characters.deleteMany({}), Tokens.deleteMany({}), Scenes.deleteMany({}), Combats.deleteMany({}), CombatFacts.deleteMany({}), Barriers.deleteMany({}), AuditLog.deleteMany({}), MonsterModel.collection.deleteMany({})])
+    await Promise.all([castMembers().deleteMany({}), encounters().deleteMany({}), encounterRuns().deleteMany({}), structureStages().deleteMany({}), sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), sessionVersions().deleteMany({}), plays().deleteMany({}), CampaignPlans.deleteMany({}), Npcs.deleteMany({}), Characters.deleteMany({}), Tokens.deleteMany({}), Scenes.deleteMany({}), Combats.deleteMany({}), CombatFacts.deleteMany({}), Barriers.deleteMany({}), AuditLog.deleteMany({}), MonsterModel.collection.deleteMany({})])
     await CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter"), add("Noite 1", "session", "A cripta"), add("Portão", "scene", "Noite 1")), revision: 1, editedAt: new Date(), updatedBy: U.gm })
     sceneId = await makeScene("Portão")
     await open(sceneId)
@@ -179,7 +183,7 @@ describe("acesso", () => {
         await read(api(path, "GET", undefined, { as: U.admin }), 404)
         await MemberModel.updateOne({ campaignId: world.id, userId: U.B }, { $set: { status: "left" } })
         await read(api(path, "GET", undefined, { as: U.B }), 404)
-        for (const action of ["edit", "start", "wave", "reveal", "outcome"]) await read(api(`${path}/${action}`, "POST", {}, { as: U.A }), 403)
+        for (const action of ["edit", "start", "wave", "reveal", "outcome", "draft", "draft-stop"]) await read(api(`${path}/${action}`, "POST", {}, { as: U.A }), 403)
         state.realUserId = U.admin
         await read(api(path), 404)
         state.realUserId = undefined
@@ -1141,5 +1145,182 @@ describe("a versão em jogo no Escudo (F9)", () => {
             expect((await load()).units).toMatchObject([{ key, name: "Varn", listed: true }])
             expect(await castMembers().countDocuments({ campaignId: world.id, name: "Varn" })).toBe(1)
         })
+    })
+})
+
+describe("duração e saídas (DND-177)", () => {
+    const exit = (over: object = {}) => ({ id: randomUUID(), kind: "retreat" as const, title: "Fogem pela fenda", condition: "", how: "", consequences: "", minutes: null, waveId: null, ...over })
+    const suggestions = (...titles: string[]) => (writer.answer = () => ({ alternatives: titles.map((title) => ({ kind: "surrender", title, condition: "Metade caiu", how: "Largam as armas.", consequences: "", minutes: 10, wave: null })) }))
+    const draft = async (operation = randomUUID(), status = 200) => (await send("draft", { operation }, 0, status)) as EncounterDto & { code: string }
+    const asked = () => writer.generate.mock.calls.filter(([call]) => call.consumption.origin === "campaign-encounters")
+    const running = (round = 1) => Combats.updateOne({ campaignId: world.id }, { $set: { "fight.status": "running", "fight.round": round } })
+    /** Segura a resposta da IA até o teste soltar. */
+    function held() {
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => (release = resolve))
+        const answer = writer.generate.getMockImplementation()!
+        writer.generate.mockImplementationOnce(async (call) => {
+            await gate
+            return answer(call)
+        })
+        return release
+    }
+    /** O que a saída nunca pode mudar por conta própria. */
+    const table = async () => ({ fight: await fight(), tokens: await live(), hp: (await Npcs.find({ campaignId: world.id }).select("hpCurrent hpMax").lean()).map((row) => [String(row._id), row.hpCurrent, row.hpMax]) })
+    beforeEach(() => void writer.generate.mockClear())
+
+    it("encontro antigo abre sem saídas; preparar e gerar não mexem na luta em andamento", async () => {
+        expect(await load()).toMatchObject({ alternatives: [], draft: { generating: false, failure: null }, estimate: null })
+        await stage()
+        await start()
+        await running(2)
+        const before = await table()
+        suggestions("Rendem-se")
+        await edit({ type: "alternative", alternative: exit() })
+        await draft()
+        await settleDrafts()
+        expect((await load()).alternatives).toMatchObject([{ title: "Fogem pela fenda", origin: "master" }, { title: "Rendem-se", origin: "ai", minutes: 10 }])
+        expect(await table()).toEqual(before)
+    })
+    it("com a IA falhando, o motivo aparece e o combate segue inteiro", async () => {
+        const { wave } = await stage()
+        await edit({ type: "alternative", alternative: exit() })
+        writer.lost = true
+        await draft()
+        await settleDrafts()
+        const after = await load()
+        expect(after.draft).toMatchObject({ generating: false, failure: expect.stringMatching(/./) })
+        expect(JSON.stringify(after.draft)).not.toContain("rede")
+        expect(after.alternatives).toHaveLength(1)
+        await start()
+        expect((await callWave(wave)).result).toMatchObject({ created: 1 })
+        await running()
+        expect(await settle("retreat", true)).toMatchObject({ outcome: { kind: "retreat" }, combat: { status: "ended" } })
+        // Nada foi repetido sozinho.
+        expect(asked()).toHaveLength(1)
+    })
+    it("a resposta que chega durante a luta não recusa o reforço que o mestre está chamando", async () => {
+        const { wave } = await stage()
+        await start()
+        suggestions("Rendem-se")
+        const release = held()
+        expect((await draft()).draft.generating).toBe(true)
+        const { revision } = await load()
+        release()
+        await settleDrafts()
+        const ready = await load()
+        expect(ready).toMatchObject({ revision, alternatives: [{ title: "Rendem-se" }], draft: { generating: false } })
+        await send("wave", { operation: randomUUID(), seen: ready.stamps.waves[wave], waveId: wave, accept: false }, revision)
+        expect((await load()).alternatives).toHaveLength(1)
+    })
+    it("gerar de novo preserva o que o mestre escreveu ou ajustou, inclusive enquanto a IA respondia", async () => {
+        suggestions("Uma", "Duas")
+        await draft()
+        await settleDrafts()
+        const [one] = (await load()).alternatives
+        await edit({ type: "alternative-edit", id: one!.id, patch: { how: "Do meu jeito" } })
+        suggestions("Três")
+        const release = held()
+        await draft()
+        await edit({ type: "alternative", alternative: exit({ title: "Minha" }) })
+        release()
+        await settleDrafts()
+        expect((await load()).alternatives.map((row) => [row.title, row.origin, row.how])).toEqual([["Uma", "ai", "Do meu jeito"], ["Minha", "master", ""], ["Três", "ai", "Largam as armas."]])
+    })
+    it("um pedido repetido ou dado em duas janelas paga uma chamada só, sem mandar o nome de ninguém do grupo", async () => {
+        suggestions("Rendem-se")
+        const release = held()
+        const operation = randomUUID()
+        await draft(operation)
+        await draft(operation)
+        expect(await draft(randomUUID(), 409)).toMatchObject({ code: "DRAFT_RUNNING" })
+        release()
+        await settleDrafts()
+        await draft(operation)
+        await settleDrafts()
+        expect(asked()).toHaveLength(1)
+        const [{ prompt, consumption }] = asked()[0]!
+        expect(prompt).toMatch(/Personagens: 2, de nível 1, 1/)
+        expect(prompt).not.toMatch(/Lia|Bruna/)
+        expect(consumption.subject).toBe(world.id)
+    })
+    it("parar não grava nada, e a geração de um processo que caiu vira falha", async () => {
+        suggestions("Rendem-se")
+        const release = held()
+        const operation = randomUUID()
+        await draft(operation)
+        await send("draft-stop", { operation: randomUUID() }, 0)
+        expect((await load()).draft.generating).toBe(true)
+        expect((await send("draft-stop", { operation }, 0) as EncounterDto).draft).toEqual({ generating: false, operation: null, failure: null })
+        release()
+        await settleDrafts()
+        expect((await load()).alternatives).toEqual([])
+        await encounterRuns().updateOne({ _id: block }, { $set: { job: { operation: randomUUID(), until: Date.now() - 1 } } })
+        expect(await expireDrafts()).toBe(1)
+        expect((await load()).draft).toMatchObject({ generating: false, failure: expect.stringMatching(/./) })
+    })
+    it("quem perde a campanha no meio não recebe a gravação", async () => {
+        suggestions("Rendem-se")
+        const release = held()
+        await draft()
+        await CampaignModel.updateOne({ _id: world.id }, { status: "archived" })
+        release()
+        await settleDrafts()
+        expect((await encounters().findOne({ _id: block }))?.alternatives ?? []).toEqual([])
+        expect((await encounterRuns().findOne({ _id: block }))).toMatchObject({ job: null, failure: "access" })
+    })
+    it("usar uma saída registra qual foi, uma vez, e o combate só encerra se o mestre pedir", async () => {
+        collect()
+        const used = () => outcomes("encounter.alternative")
+        await stage()
+        const row = exit()
+        await edit({ type: "alternative", alternative: row })
+        await start()
+        await running()
+        const { revision } = await load()
+        const before = await table()
+        const body = { outcome: { kind: "retreat", note: "" }, endCombat: false, operation: randomUUID(), alternativeId: row.id }
+        const counted = used().ok ?? 0
+        await send("outcome", body, revision)
+        await send("outcome", body, revision)
+        expect(used().ok).toBe(counted + 1)
+        expect(await table()).toEqual(before)
+        await edit({ type: "alternative-remove", id: row.id })
+        // Apagada depois, a escolha continua legível.
+        expect((await load()).outcome).toMatchObject({ kind: "retreat", alternative: { id: row.id, kind: "retreat", title: row.title } })
+        await settle(null, false)
+        expect(await send("outcome", { ...body, operation: randomUUID() }, (await load()).revision, 409)).toMatchObject({ code: "ALTERNATIVE_MISSING" })
+        expect((await load()).outcome).toBeNull()
+        expect(JSON.stringify(audit.mock.calls)).not.toContain(row.title)
+    })
+    it("o reforço opcional entra pela mesma confirmação, e cada saída só serve para o que ela é", async () => {
+        const { wave } = await stage()
+        const [flee, help] = [exit(), exit({ kind: "reinforcement", title: "Tocam o sino", waveId: wave })]
+        for (const alternative of [flee, help]) await edit({ type: "alternative", alternative })
+        await start()
+        expect(await callWave(wave, { alternativeId: flee.id }, 400)).toMatchObject({ code: "ALTERNATIVE_MISMATCH" })
+        expect(await send("outcome", { outcome: { kind: "retreat", note: "" }, endCombat: false, alternativeId: help.id }, (await load()).revision, 400)).toMatchObject({ code: "ALTERNATIVE_MISMATCH" })
+        expect(await goblins()).toHaveLength(3)
+        await callWave(wave, { alternativeId: help.id })
+        expect(await goblins()).toHaveLength(4)
+    })
+    it("compara o previsto com o real sem as pausas, uma vez por luta", async () => {
+        collect()
+        const sum = () => published("dndicas_campaign_encounter_difference_minutes_sum")
+        await stage()
+        await start()
+        await running()
+        // Moderada, com dois personagens e três criaturas: o meio da faixa é 30 min.
+        expect((await load()).estimate).toEqual({ min: 15, max: 45 })
+        const now = Date.now(), ago = (minutes: number) => now - minutes * 60_000
+        await encounters().updateOne({ _id: block }, { $set: { "started.at": new Date(ago(60)) } })
+        await plays().insertOne({ _id: randomUUID(), campaignId: world.id, sessionId: ONE, title: "Noite 1", chapter: "", status: "open", versions: [], recordings: [], operations: [], revision: 1, startedAt: ago(90), endedAt: null, createdBy: U.gm, current: { sceneId: null, revision: 0 }, scenes: [], clues: [], notes: [], pace: { track: [{ at: ago(90), sceneId: null, paused: false }, { at: ago(55), sceneId: null, paused: true }, { at: ago(15), sceneId: null, paused: false }], clockRevision: 0, settings: null, settingsRevision: 0, dismissed: [] } } as never)
+        const before = sum()
+        await settle("retreat", false)
+        // 60 min de relógio, 40 de pausa: 20 jogados, 10 a menos que o previsto.
+        expect(sum() - before).toBeCloseTo(10, 0)
+        await settle(null, false)
+        await settle("retreat", false)
+        expect(sum() - before).toBeCloseTo(10, 0)
     })
 })

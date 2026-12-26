@@ -3,6 +3,7 @@ import { z } from "zod"
 import { DomainError } from "@/lib/api/route"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { MOVE_BLOCKED } from "../barriers/blocked"
+import { STORY_CHOICES, type StoryChoice } from "../conclusion/constants"
 import { CAMPAIGN_FORMATS, type CampaignFormat } from "../format/constants"
 import { countedOutcomes } from "../models/counted-outcomes"
 import { admissionProof, admittedUser } from "./admission-proof"
@@ -17,6 +18,7 @@ import {
     CAMPAIGN_ROOM_CLOSES,
     CAMPAIGN_SERVER_OPERATIONS,
     CAMPAIGN_STAGE_BUCKETS,
+    CAMPAIGN_STORY_REVIEW_BUCKETS,
     CAMPAIGN_TRANSPORTS,
     CAMPAIGN_UNTIMED,
     SYNC_PROOF_HEADER,
@@ -41,6 +43,8 @@ import {
 const operations = telemetry.counter("dndicas_campaign_operations_total", "Operações de Campanhas, por resultado")
 const durations = telemetry.histogram("dndicas_campaign_operation_duration_seconds", { help: "Tempo das operações de Campanhas no servidor" })
 const formats = telemetry.counter("dndicas_campaign_format_saves_total", "Campanhas criadas ou editadas com formato, por formato e mudança")
+const choices = telemetry.counter("dndicas_campaign_story_choices_total", "Escolhas do mestre sobre a história: continuar, concluir ou virar campanha")
+const reviews = telemetry.histogram("dndicas_campaign_story_review_seconds", { help: "Do fim das sugestões do final até a primeira publicação delas", limits: CAMPAIGN_STORY_REVIEW_BUCKETS })
 const commands = telemetry.counter("dndicas_campaign_sync_commands_total", "Comandos da mesa confirmados, por transporte")
 const bytes = telemetry.counter("dndicas_campaign_sync_bytes_total", "Bytes trocados pela sala da mesa, por sentido")
 const recoveries = telemetry.counter("dndicas_campaign_sync_recoveries_total", "Comandos da mesa que ficaram sem resposta, por desfecho")
@@ -72,6 +76,7 @@ export function seedCampaignSeries() {
     safely(() => {
         for (const [operation, results] of Object.entries(CAMPAIGN_SERVER_OPERATIONS)) for (const result of results) operations({ operation, result }, 0)
         for (const format of CAMPAIGN_FORMATS) for (const change of CAMPAIGN_FORMAT_CHANGES) formats({ format, change }, 0)
+        for (const choice of STORY_CHOICES) choices({ choice }, 0)
         for (const transport of CAMPAIGN_TRANSPORTS) for (const kind of ["new", "repeated"]) commands({ transport, kind }, 0)
         for (const direction of ["in", "out"]) bytes({ direction }, 0)
         for (const outcome of CAMPAIGN_RECOVERIES) recoveries({ outcome }, 0)
@@ -235,6 +240,11 @@ export const measureResend = <T>(req: Pick<Request, "headers">, campaignId: stri
     measureRecovery({ headers: req.headers, campaignId, operation: req.headers.get("X-Operation") ?? "" }, run)
 
 export const countFormat = (format: CampaignFormat, change: CampaignFormatChange) => safely(() => formats({ format, change }))
+export const countStoryChoice = (choice: StoryChoice) => safely(() => choices({ choice }))
+/** Tempo entre dois instantes: o servidor pode ter reiniciado no meio, e a espera continua valendo. */
+export const observeStoryReview = (from: number, to = Date.now()) => {
+    if (to >= from) safely(() => reviews({}, (to - from) / 1000))
+}
 /** Encerrou uma partida que acompanhava o ritmo. `left`: quanto faltava, em ms, para o término combinado; nulo, ele não foi combinado. */
 export function countPaceEnd(left: number | null) {
     countCampaign("pacing.use", "ok")
