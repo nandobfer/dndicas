@@ -1,0 +1,31 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`pedidos da campanha convencional > continuam iguais, letra por letra (balanced) 1`] = `
+{
+  "0 read": "58aa3312ad9a329a",
+  "1 read": "f6a028d4e05207f0",
+  "2 foundation": "73face49b01a5d0f",
+  "3 cast": "5bef98e9eb7d461b",
+  "4 outline": "9106d0dcab49af1e",
+  "5 milestones": "c30bc8475adb6e30",
+  "6 redo": "9906b37a323fda0c",
+  "7 redo": "04824e1d903c19f3",
+  "8 redo": "bd61fdf159ead976",
+}
+`;
+
+exports[`pedidos da campanha convencional > continuam iguais, letra por letra (faithful) 1`] = `
+{
+  "0 read": "58aa3312ad9a329a",
+  "1 read": "f6a028d4e05207f0",
+  "10 redo": "57cc2d56a9cfccd6",
+  "2 foundation": "0b38f91ee4f660de",
+  "3 check": "56f147fab0caf65a",
+  "4 cast": "8e2399e53b738361",
+  "5 check": "63e99969cc8b2dec",
+  "6 outline": "787316971f28197b",
+  "7 milestones": "e7b21f35aa87431a",
+  "8 check": "3744d10edca8c6f3",
+  "9 redo": "47f434979a1b5723",
+}
+`;
