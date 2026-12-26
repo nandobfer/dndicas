@@ -15,6 +15,7 @@ import {
     CAMPAIGN_SESSIONS_JOB_ID,
     CAMPAIGN_SCENE_PREP_JOB_ID,
     CAMPAIGN_BATTLEMAPS_JOB_ID,
+    CAMPAIGN_ONE_SHOT_JOB_ID,
     CAMPAIGN_READY_JOB_ID,
     CAMPAIGN_ATLAS_JOB_ID,
     CAMPAIGN_COPIES_JOB_ID,
@@ -141,6 +142,7 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
             [CAMPAIGN_RECONCILE_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_BATTLEMAPS_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_READY_JOB_ID, { type: "interval", minutes: 1 }],
+            [CAMPAIGN_ONE_SHOT_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_COPIES_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_ATLAS_JOB_ID, { type: "interval", minutes: 1 }],
         ])

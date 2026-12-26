@@ -97,6 +97,7 @@ export const COPY_RULES = {
     campaign_history_items: "never",
     campaign_ready_marks: "reset",
     campaign_ready_runs: "reset",
+    campaign_one_shot_runs: "reset",
 
     // O que o grupo viveu
     campaign_members: "never",

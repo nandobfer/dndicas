@@ -56,7 +56,7 @@ it("a visão geral aberta acompanha a mesa, as cenas, as gravações e a anális
     expect(bound(m.unbind)).toBe(bound(m.bind))
     client.clear()
 })
-it("um rascunho de battlemap que mudou atualiza o assistente, os lugares e o Preparar tudo só da campanha do evento", async () => {
+it("um rascunho de battlemap que mudou atualiza o assistente, os lugares, o Preparar tudo e a one-shot só da campanha do evento", async () => {
     m.bind.mockClear()
     m.unbind.mockClear()
     const client = new QueryClient()
@@ -68,7 +68,7 @@ it("um rascunho de battlemap que mudou atualiza o assistente, os lugares e o Pre
     invalidate.mockClear()
     act(() => handlers[0]({ campaignId: "c" }))
     const keys = JSON.stringify(invalidate.mock.calls.map(([filter]) => filter?.queryKey))
-    for (const part of ["battlemaps", "scene-prep", "ready"]) expect(keys).toContain(`"${part}"`)
+    for (const part of ["battlemaps", "scene-prep", "ready", "oneshot"]) expect(keys).toContain(`"${part}"`)
     expect(keys).not.toContain('"outra"')
     hook.unmount()
     expect(m.unbind).toHaveBeenCalledWith(event, handlers[0])

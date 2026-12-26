@@ -15,7 +15,7 @@ import { openingPace, readPacing } from "@/features/campaigns/play/pacing"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import type { PrepContentOf } from "@/features/campaigns/session-prep/schema"
 import type { Campaign } from "@/features/campaigns/types"
-import { parsePreparation, preparationQuery } from "@/features/campaigns/world/links"
+import { parsePreparation, PREPARATION_START, preparationQuery } from "@/features/campaigns/world/links"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 const map = vi.hoisted(() => ({ tool: undefined as undefined | { start: (p: object, e: object) => boolean; move: (p: object, e: object) => void; finish: (p: object, e: object) => void } }))
@@ -104,7 +104,7 @@ beforeEach(() => {
 })
 
 const openPage = async (tab?: string) => {
-    renderWithQueryClient(<EncounterPage campaign={campaign} navigation={{ go } as unknown as PreparationNavigation} sessionId={S} blockId={B} />)
+    renderWithQueryClient(<EncounterPage campaign={campaign} navigation={{ go, location: PREPARATION_START } as unknown as PreparationNavigation} sessionId={S} blockId={B} />)
     await screen.findByText("Emboscada")
     if (tab) fireEvent.click(screen.getByRole("tab", { name: new RegExp(tab) }))
 }
@@ -213,7 +213,7 @@ describe("preparação do encontro", () => {
     })
     it("explica a falha ao abrir", async () => {
         http.get.mockRejectedValue(refused(502, "Encontro indisponível. Tente novamente.", "X"))
-        renderWithQueryClient(<EncounterPage campaign={campaign} navigation={{ go } as unknown as PreparationNavigation} sessionId={S} blockId={B} />)
+        renderWithQueryClient(<EncounterPage campaign={campaign} navigation={{ go, location: PREPARATION_START } as unknown as PreparationNavigation} sessionId={S} blockId={B} />)
         expect(await screen.findByText("Encontro indisponível. Tente novamente.")).toBeTruthy()
     })
     it("tem endereço próprio, que só vale com uma sessão aberta", () => {

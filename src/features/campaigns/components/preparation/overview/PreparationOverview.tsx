@@ -8,6 +8,7 @@ import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journ
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { lostAccess, usePreparationOverview } from "../../../hooks/useCampaignWorld"
 import { playDate } from "../../../play/when"
+import { isOneShot } from "../../../oneshot/rules"
 import { campaignRoutes } from "../../../routes"
 import type { Campaign } from "../../../types"
 import { WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/constants"
@@ -23,6 +24,7 @@ import { RegisterPlayButton } from "../../closing/RegisterPlayButton"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { ArcsSummary } from "../arcs/ArcsSummary"
+import { OneShotOverview } from "../oneshot/OneShotOverview"
 import { CoherenceSummary } from "../coherence/CoherenceSummary"
 import { DivergenceSummary } from "../timeline/compare/DivergenceSummary"
 import { OverviewSkeleton } from "../world/WorldSkeletons"
@@ -35,6 +37,7 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
     const summary = useCampaignJournalSummary(campaign.id)
     const data = overview.isError && lostAccess(overview.error) ? undefined : overview.data
     const adventure = campaign.kind === "adventure"
+    const oneShot = isOneShot(campaign)
     const retry = () => void Promise.all([overview.refetch(), summary.refetch()])
     return (
         <div className="pt-4">
@@ -55,14 +58,20 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                             </div>
                         )}
                         <CopiesPanel campaignId={campaign.id} />
-                        <NextStep campaign={campaign} data={data} navigation={navigation} />
-                        <DivergenceSummary campaignId={campaign.id} enabled={active}>
-                            <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "linha-do-tempo", compare: true, divergence: null, item: null })}>
-                                Comparar <ArrowRight aria-hidden />
-                            </Button>
-                        </DivergenceSummary>
-                        <ArcsSummary campaignId={campaign.id} enabled={active} navigation={navigation} />
-                        <CoherenceSummary campaignId={campaign.id} enabled={active} navigation={navigation} />
+                        {/* Na one-shot, o que vem do que já foi jogado continua aparecendo; o resto do caminho é o dela (DND-174). */}
+                        {(!oneShot || data.status === "archived" || data.next === "review") && <NextStep campaign={campaign} data={data} navigation={navigation} />}
+                        {oneShot && <OneShotOverview campaign={campaign} navigation={navigation} active={active} />}
+                        {!oneShot && (
+                            <>
+                                <DivergenceSummary campaignId={campaign.id} enabled={active}>
+                                    <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "linha-do-tempo", compare: true, divergence: null, item: null })}>
+                                        Comparar <ArrowRight aria-hidden />
+                                    </Button>
+                                </DivergenceSummary>
+                                <ArcsSummary campaignId={campaign.id} enabled={active} navigation={navigation} />
+                                <CoherenceSummary campaignId={campaign.id} enabled={active} navigation={navigation} />
+                            </>
+                        )}
                         <div className="grid items-start gap-4 lg:grid-cols-2">
                             <div className="min-w-0 space-y-4">
                                 {!adventure && summary.data && (
@@ -74,8 +83,12 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                                 <ReuseBlock campaign={campaign} navigation={navigation} />
                             </div>
                             <div className="min-w-0 space-y-4">
-                                <NextSession data={data} navigation={navigation} />
-                                <World data={data} navigation={navigation} />
+                                {!oneShot && (
+                                    <>
+                                        <NextSession data={data} navigation={navigation} />
+                                        <World data={data} navigation={navigation} />
+                                    </>
+                                )}
                                 <Entries icon={Compass} title="Mexidos por último" campaignId={campaign.id} items={data.recent} />
                             </div>
                         </div>

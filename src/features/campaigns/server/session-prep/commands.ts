@@ -28,7 +28,8 @@ async function requireAgent() {
     const { settings } = await loadCampaignStructurer()
     if (!(await structurerAvailability(settings)).available) throw new DomainError(409, PREP_FAILURES.unavailable, "AI_UNAVAILABLE")
 }
-const begin = () => ({ state: "running" as const, instance: instance(), attempts: 0, next: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), progress: { stage: "scope" as const, done: 0, total: 1 } })
+/** Todo início diz quem o pediu: o de agora apaga o de antes. */
+const begin = (by: string | null = null) => ({ state: "running" as const, by, instance: instance(), attempts: 0, next: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), progress: { stage: "scope" as const, done: 0, total: 1 } })
 const RELEASE = { failure: 1, claim: 1, until: 1 } as const
 const planNow = async (campaignId: string, session?: ClientSession) => contentOf(await planDocOf(campaignId, session))
 
@@ -43,7 +44,7 @@ export async function scopesOf(campaignId: string, content: PlanContent, { id, s
 }
 
 /** Uma sessão ou um lote: cada uma com o seu roteiro, e todas começam ou nenhuma começa. A de depois lê o que saiu da de antes. */
-export async function startPreps(master: Master, input: PrepStartInput) {
+export async function startPreps(master: Master, input: PrepStartInput, by?: string) {
     await requireAgent()
     const { campaignId, userId } = master
     const content = await planNow(campaignId)
@@ -57,7 +58,7 @@ export async function startPreps(master: Master, input: PrepStartInput) {
         for (const { id, revision } of input.sessions) {
             const at = order.indexOf(id)
             const fresh = {
-                ...begin(),
+                ...begin(by),
                 ownerId: userId,
                 config: { minutes: input.minutes, pace: input.pace, freedom: input.freedom, guidance: input.guidance, scopes: scopes.get(id)! },
                 batch,
@@ -86,11 +87,11 @@ export async function startPreps(master: Master, input: PrepStartInput) {
 }
 
 /** Continua de onde parou: o contexto é o mesmo, então o que já foi respondido não é pedido de novo. */
-export async function retryPrep(master: Master, sessionId: string, revision: number) {
+export async function retryPrep(master: Master, sessionId: string, revision: number, by?: string) {
     await requireAgent()
     const content = await planNow(master.campaignId)
     requireOpenSession(content, sessionId, await livedEntries(master.campaignId, content))
-    const saved = await sessionPreps().findOneAndUpdate({ _id: sessionId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE }, { projection: { rewrite: 1 } })
+    const saved = await sessionPreps().findOneAndUpdate({ _id: sessionId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(by), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE }, { projection: { rewrite: 1 } })
     if (!saved) throw prepConflict()
     countResume(operationOf(saved), "master")
     wakePreps()

@@ -14,7 +14,8 @@ import {
     type PreparationOperation,
     type PreparationRun,
 } from "@/features/campaigns/preparation-telemetry-catalog"
-import { claimed, countClassified, countFit, countItems, countMaterial, countPreparation, countPreparationAi, countRequest, countResume, countReusedAnswer, countSuggestions, materialEnded, observeCycle, runEnded, runStarted, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
+import { claimed, countClassified, countFit, countItems, countMaterial, countOneShotCost, countOneShotPause, countPreparation, countPreparationAi, countRequest, countResume, countReusedAnswer, countSuggestions, materialEnded, observeCycle, observeOneShot, runEnded, runStarted, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
+import { ONE_SHOT_STEPS } from "@/features/campaigns/oneshot/constants"
 import { FITS } from "@/features/campaigns/format/budget"
 import { MATERIAL_KINDS } from "@/features/campaigns/materials/constants"
 import type { Metered } from "@/features/campaigns/preparation-telemetry-catalog"
@@ -53,4 +54,7 @@ export function publishPreparation() {
         countReusedAnswer(origin)
     }
     observeCycle(Date.now() - 1000)
+    for (const step of ONE_SHOT_STEPS) countOneShotPause(step)
+    countOneShotCost({ charged: 0.1, estimated: 0.2, unknown: 1 })
+    observeOneShot(Date.now() - 1000)
 }

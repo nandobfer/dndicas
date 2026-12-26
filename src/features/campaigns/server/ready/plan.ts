@@ -19,10 +19,14 @@ const step = ({ key, name }: { key: string; name: string }): ReadyStep => ({ key
 /** Pode ter sido cobrada: só volta a ser pedida quando o mestre toca em "Tentar de novo" neste participante. */
 export const uncertain = ({ image }: Pick<CastMemberDoc, "image">) => image.state === "failed" && !!image.failure && CHARGEABLE.includes(image.failure)
 
+export const CHARGED_ART = "A arte do mapa pode ter sido cobrada. Tente de novo neste lugar se quiser gerar outra."
+
 export interface Scope {
     level: ReadyLevel
     scenes: readonly string[] | null
     only?: readonly string[]
+    /** Pedido da one-shot (`ReadyRunDoc.coordinated`). */
+    coordinated?: boolean
 }
 export async function selectSteps({ campaignId }: Master, sessionId: string, { items, sources, run }: Pick<ReadyState, "items" | "sources" | "run">, scope: Scope) {
     const images = LEVEL_IMAGES[scope.level]
@@ -42,7 +46,7 @@ export async function selectSteps({ campaignId }: Master, sessionId: string, { i
         const phase = sources.drafts.get(item.target ?? "")?.phase
         return phase && (scope.level === "full" || phase === "saved") ? drafts.get(item.target!) : undefined
     }
-    const places = found.filter((item) => item.kind === "place").map((item) => ({ ...step(item), ...held(item) }))
+    const places = found.filter((item) => item.kind === "place").map((item) => ({ ...step(item), ...held(item), ...(scope.coordinated && sources.drafts.get(item.target ?? "")?.charged ? { state: "skipped" as const, note: CHARGED_ART } : {}) }))
     // À espera do mestre ou em geração: nada a pedir agora, só continuar acompanhando.
     const waiting = items.flatMap((item): ReadyStep[] => {
         const open = item.kind === "place" && !item.canPrepare && !["ready", "adjust"].includes(item.state)

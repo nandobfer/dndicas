@@ -71,6 +71,7 @@ origem agrupadas), `GET matches?name=` e `POST links` (`X-Operation`). Respostas
 
 ## Tela (`components/preparation/`)
 
+- A one-shot tem barra de abas e Visão geral próprias: ver [One-shot](campaign-oneshot.md) (DND-174).
 - Página `/campanhas/[id]/preparacao` (`PreparationPage`, posição na URL) e a mesma central em janela na mesa
   (`CampaignTable`, posição em `sessionStorage` por usuário e campanha). Os dois entregam `navigation` ao
   `CampaignPreparation`; sem ela (lobby e combate) ficam as cinco abas de sempre, sem consulta ao mundo.
