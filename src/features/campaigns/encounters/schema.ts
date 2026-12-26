@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { objectId } from "../scenes/schema"
 import { point } from "../tokens/schema"
-import { AREA_KINDS, DIFFICULTIES, ENCOUNTER_LIMITS as L, INITIATIVES, OUTCOMES, SIDES, TERRAINS } from "./constants"
+import { ALTERNATIVE_KINDS, AREA_KINDS, DIFFICULTIES, ENCOUNTER_LIMITS as L, INITIATIVES, OUTCOMES, SIDES, TERRAINS } from "./constants"
 
 /** Contratos do plano do encontro (DND-137): o que a tela envia. */
 const text = (max: number) => z.string().trim().max(max, `Use até ${max} caracteres.`)
@@ -30,6 +30,23 @@ export const waveSchema = z.strictObject({
     entryId: z.uuid().nullable(),
 })
 export type WaveInput = z.infer<typeof waveSchema>
+
+/** Só o nome é obrigatório: o que falta aparece na própria saída e não impede usá-la. */
+export const alternativeSchema = z.strictObject({
+    id: z.uuid(),
+    kind: z.enum(ALTERNATIVE_KINDS),
+    title: text(L.name).min(1, "Dê um nome à saída."),
+    /** Quando oferecer. */
+    condition: text(L.text),
+    /** Como conduzir. */
+    how: text(L.text),
+    /** O que muda depois. */
+    consequences: text(L.text),
+    minutes: z.number().int().min(1).max(L.minutes).nullable(),
+    /** Só no reforço opcional. */
+    waveId: z.uuid().nullable(),
+})
+export type AlternativeInput = z.infer<typeof alternativeSchema>
 
 const keys = z
     .array(unitKey)
@@ -62,6 +79,10 @@ export const encounterCommandSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("area-remove"), id: z.uuid() }),
     z.strictObject({ type: z.literal("wave"), wave: waveSchema }),
     z.strictObject({ type: z.literal("wave-remove"), id: z.uuid() }),
+    z.strictObject({ type: z.literal("alternative"), alternative: alternativeSchema }),
+    /** Só o campo que mudou: dois campos salvos em seguida, ou em duas janelas, não se desfazem. */
+    z.strictObject({ type: z.literal("alternative-edit"), id: z.uuid(), patch: alternativeSchema.omit({ id: true }).partial() }),
+    z.strictObject({ type: z.literal("alternative-remove"), id: z.uuid() }),
 ])
 export type EncounterCommand = z.infer<typeof encounterCommandSchema>
 
@@ -79,9 +100,11 @@ export const startSchema = z.strictObject({
     benched: z.array(z.string().regex(/^(npc|character):[a-f0-9]{24}$/)).max(L.units + L.party),
 })
 export type StartInput = z.infer<typeof startSchema>
-export const waveRunSchema = z.strictObject({ operation, seen, waveId: z.uuid(), accept: z.boolean() })
+export const waveRunSchema = z.strictObject({ operation, seen, waveId: z.uuid(), accept: z.boolean(), /** A saída que levou a este pedido. */ alternativeId: z.uuid().optional() })
 export type WaveRunInput = z.infer<typeof waveRunSchema>
 export const revealSchema = z.strictObject({ operation, keys })
 export type RevealInput = z.infer<typeof revealSchema>
-export const outcomeSchema = z.strictObject({ outcome: z.strictObject({ kind: z.enum(OUTCOMES), note: text(L.text) }).nullable(), endCombat: z.boolean() })
+export const outcomeSchema = z.strictObject({ outcome: z.strictObject({ kind: z.enum(OUTCOMES), note: text(L.text) }).nullable(), endCombat: z.boolean(), alternativeId: z.uuid().optional(), operation: operation.optional() }).refine((value) => value.outcome || !value.alternativeId, "Reabrir não usa uma saída.")
 export type OutcomeInput = z.infer<typeof outcomeSchema>
+/** Pedir ou parar a preparação com IA. Ao parar, a operação é a que a tela mostrava. */
+export const draftSchema = z.strictObject({ operation })

@@ -18,6 +18,7 @@ export const CAMPAIGN_BROWSER_OPERATIONS = [
     { name: "campaigns.lobby.update", feature: "campaigns", side: "browser", label: "Mostrar no lobby quem está pronto", outcomes: ["ok"] },
     { name: "campaigns.sheet.fit", feature: "campaigns", side: "browser", label: "Abrir a ficha na mesa", outcomes: ["ok"] },
     { name: "campaigns.sheet.zoom", feature: "campaigns", side: "browser", label: "Usar o zoom manual da ficha", outcomes: ["ok"] },
+    { name: "campaigns.encounter.consult", feature: "campaigns", side: "browser", label: "Consultar as saídas do encontro", outcomes: ["ok"] },
 ] as const satisfies readonly TelemetryOperationDef[]
 
 /** Todo resultado possível. `refused`, `denied` e `conflict` são respostas esperadas; `error` é falha técnica, e `partial`, entrega com parte perdida por ela. */
@@ -80,6 +81,8 @@ export const CAMPAIGN_SERVER_OPERATIONS = {
     "pacing.use": ["ok"],
     /** Pedido de tempo ao Agente Opex até o rascunho (DND-176). Reaproveitar um rascunho não conta. */
     "pacing.improvise": ["ok", "refused", "error", "cancelled"],
+    /** Uma saída preparada foi usada: virou desfecho ou chamou um reforço (DND-177). */
+    "encounter.alternative": master,
 } as const satisfies Record<string, readonly CampaignResult[]>
 
 export type CampaignOperation = keyof typeof CAMPAIGN_SERVER_OPERATIONS
@@ -126,6 +129,10 @@ export type CampaignPaceRecovery = (typeof CAMPAIGN_PACE_RECOVERIES)[number]
 /** O que o mestre fez com uma opção de tempo (DND-176). `stale`: tentou usar um rascunho vencido. As que saem junto com a escolhida não contam. */
 export const CAMPAIGN_TIME_PROPOSALS = ["incorporated", "discarded", "stale"] as const
 export type CampaignTimeProposal = (typeof CAMPAIGN_TIME_PROPOSALS)[number]
+
+/** A luta durou menos (`shorter`) ou mais (`longer`) do que o meio da faixa estimada no início (DND-177), em minutos. */
+export const CAMPAIGN_ENCOUNTER_DIRECTIONS = ["shorter", "longer"] as const
+export const CAMPAIGN_ENCOUNTER_BUCKETS = [5, 10, 20, 40, 80] as const
 
 /** `oversize`: HTTP porque o comando não cabe na sala. `fallback`: HTTP porque a sala não respondeu. `http`: os demais. */
 export const CAMPAIGN_TRANSPORTS = ["ws", "http", "oversize", "fallback"] as const

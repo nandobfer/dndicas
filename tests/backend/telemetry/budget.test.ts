@@ -3,6 +3,7 @@ import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
     CAMPAIGN_BROWSER_OPERATIONS,
+    CAMPAIGN_ENCOUNTER_DIRECTIONS,
     CAMPAIGN_FORMAT_CHANGES,
     CAMPAIGN_LEFT_CHARACTERS,
     CAMPAIGN_READINESS_ENDS,
@@ -13,13 +14,14 @@ import {
     CAMPAIGN_ROOM_CLOSES,
     CAMPAIGN_SERVER_OPERATIONS,
     CAMPAIGN_STAGES,
+    CAMPAIGN_TIME_PROPOSALS,
     CAMPAIGN_TRANSPORTS,
     syncHeaders,
     type CampaignOperation,
 } from "@/features/campaigns/telemetry-catalog"
 import { STORY_CHOICES } from "@/features/campaigns/conclusion/constants"
 import { CAMPAIGN_FORMATS } from "@/features/campaigns/format/constants"
-import { countAiUsage, countBytes, countCampaign, countCommand, countFormat, countLeftBeforeReady, countLost, countPaceEnd, countPaceRecovery, countReadinessEnded, countRecovery, countRoomClosed, countRoomOpened, countStoryChoice, observeFirstReady, observeStage, observeStoryReview, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
+import { countAiUsage, countBytes, countCampaign, countCommand, countEncounterEnd, countFormat, countLeftBeforeReady, countLost, countPaceEnd, countPaceRecovery, countReadinessEnded, countRecovery, countRoomClosed, countRoomOpened, countStoryChoice, countTimeProposal, observeFirstReady, observeStage, observeStoryReview, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
 import { CAMPAIGN_SERIES_QUOTA, PREPARATION_SERIES_QUOTA, TELEMETRY_SCRAPE_SAMPLES_BUDGET, TELEMETRY_SCRAPE_SAMPLES_LIMIT, TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
 import { TELEMETRY_CATALOG } from "@/features/telemetry/catalog"
 import { telemetry } from "@/features/telemetry/server/telemetry"
@@ -62,6 +64,8 @@ beforeAll(async () => {
     }
     for (const left of [60_000, -60_000, null]) countPaceEnd(left)
     for (const outcome of CAMPAIGN_PACE_RECOVERIES) countPaceRecovery(outcome)
+    for (const difference of [10, -10]) countEncounterEnd(difference)
+    for (const outcome of CAMPAIGN_TIME_PROPOSALS) countTimeProposal(outcome)
     publishPreparation()
 })
 
@@ -100,6 +104,7 @@ it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
         "campaigns.lobby.update",
         "campaigns.sheet.fit",
         "campaigns.sheet.zoom",
+        "campaigns.encounter.consult",
     ])
     expect(operations).toEqual([
         "format.save", "invite.accept", "lobby.ready", "member.leave", "member.remove", "sheet.link", "npc.save", "pregen.release", "table.join", "table.move", "table.draw", "table.edit",
@@ -107,7 +112,7 @@ it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
         "recording.finish", "transcript.queue", "transcript.start", "transcript.retry", "transcript.finish", "analysis.queue", "analysis.start",
         "analysis.retry", "analysis.reprocess", "analysis.finish", "analysis.review", "analysis.publish", "journal.save", "journal.publish", "journal.consult",
         "story.close", "story.publish",
-        "pacing.use",
+        "pacing.use", "pacing.improvise", "encounter.alternative",
     ])
     const text = telemetry.render()
     expect(text).toMatch(/^app_operation_duration_seconds_count\{feature="campaigns",operation="campaigns\.table\.open",side="browser",outcome="ok",error_type="none"\} 0$/m)
@@ -122,7 +127,7 @@ it("só valores do catálogo viram rótulo", () => {
     const allowed = new Set<string>([
         ...operations, ...CAMPAIGN_RESULTS, ...TELEMETRY_CATALOG.names, ...CAMPAIGN_ROOM_CLOSES, ...CAMPAIGN_STAGES, ...CAMPAIGN_AI_AREAS,
         ...CAMPAIGN_TRANSPORTS, ...CAMPAIGN_RECOVERIES, "input", "output", "new", "repeated", "in", "out", "wait", "work", "charged", "estimated",
-        ...CAMPAIGN_FORMATS, ...CAMPAIGN_FORMAT_CHANGES, ...CAMPAIGN_PACE_DIRECTIONS, ...CAMPAIGN_PACE_RECOVERIES, ...STORY_CHOICES, ...CAMPAIGN_READINESS_ENDS, ...CAMPAIGN_LEFT_CHARACTERS, "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
+        ...CAMPAIGN_FORMATS, ...CAMPAIGN_FORMAT_CHANGES, ...CAMPAIGN_PACE_DIRECTIONS, ...CAMPAIGN_ENCOUNTER_DIRECTIONS, ...CAMPAIGN_PACE_RECOVERIES, ...CAMPAIGN_TIME_PROPOSALS, ...STORY_CHOICES, ...CAMPAIGN_READINESS_ENDS, ...CAMPAIGN_LEFT_CHARACTERS, "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
         "0", "1", "2", "3", "4", "5", "other",
     ])
     const values = samples(telemetry.render()).filter((line) => !isPreparation(line)).flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value))

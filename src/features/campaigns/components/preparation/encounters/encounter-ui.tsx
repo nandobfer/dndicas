@@ -47,14 +47,18 @@ export function IssueList({ issues, label }: { issues: readonly Issue[]; label: 
 }
 
 /** Texto que se grava ao sair do campo. Se a gravação falhar, o que foi digitado continua na tela. */
-export function SavedText({ label, value, onSave, max, multiline, placeholder, disabled, required }: { label: string; value: string; onSave: (text: string) => Promise<boolean>; max: number; multiline?: boolean; placeholder?: string; disabled?: boolean; required?: boolean }) {
+export function SavedText({ label, value, unsaved, onWrite, onSave, max, multiline, placeholder, disabled, required }: { label: string; value: string; /** O que ficou sem gravar antes de o campo sair da tela. */ unsaved?: string; /** Cada mudança do texto, gravada ou não. */ onWrite?: (text: string) => void; onSave: (text: string) => Promise<boolean>; max: number; multiline?: boolean; placeholder?: string; disabled?: boolean; required?: boolean }) {
     const id = useId()
-    const [text, write] = useState(value)
+    const [text, show] = useState(unsaved ?? value)
     const [seen, see] = useState(value)
     if (seen !== value) {
         see(value)
         // O que está sendo escrito vence a atualização que chega.
-        if (text === seen) write(value)
+        if (text === seen) show(value)
+    }
+    const write = (next: string) => {
+        show(next)
+        onWrite?.(next)
     }
     const field = {
         id,

@@ -19,7 +19,7 @@
 - [Elenco nas cenas](modules/campaign-cast-distribution.md): cada participante no rascunho da cena certa, sem IA ou com posicionamento por IA autorizado, sem desfazer o que o mestre ajustou (DND-157).
 - [Cenas na mesa](modules/campaign-scenes.md): ativar num toque por Cenas e pelo Escudo, edição da cena em jogo na hora, situação de cada cena e preparações antigas. **Leia ao criar caminho que grave numa cena** (DND-159).
 - [Preparação do lugar das cenas](modules/campaign-scene-prep.md): origem, recorte, segredos impressos, quem pode ver a imagem, prévia como jogador e vínculo ao roteiro (DND-136).
-- [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada e desfecho sem luta (DND-137).
+- [Encontros prontos para jogar](modules/campaign-encounters.md): dificuldade com a conta à mostra, posições conferidas no mapa, reforços, início sem duplicar nada, desfecho sem luta (DND-137), duração estimada e saídas (DND-177).
 - [Recompensas e documentos](modules/campaign-rewards.md): entrega com posse única refletida na ficha, transferir e desfazer, e documentos revelados por destinatário (DND-138).
 - [Conferência da sessão](modules/campaign-ready.md): o que está pronto, falta ou mudou, e "Preparar tudo para jogar" com custo, teto, retomada e abertura explícita da mesa (DND-138).
 - [Lobby da campanha](modules/campaign-lobby.md): apresentação da aventura no convite e no lobby, sugestão de sinopse por IA, "Estou pronto" e o que o mestre vê do grupo. **Leia ao criar um caminho que tire uma ficha da mesa ou encerre uma partida** (DND-171).

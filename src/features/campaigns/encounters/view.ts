@@ -1,5 +1,8 @@
 import type { EncounterDto } from "./dto"
+import type { AlternativeGap } from "./alternatives"
 import type { Gap, Suggestion, Warning } from "./difficulty"
+import type { Duration, Range } from "./duration"
+import type { Fit } from "./fit"
 import { entered } from "./lineup"
 import type { Issue } from "./placement"
 import type { Unit } from "./types"
@@ -64,6 +67,34 @@ export function issueText({ kind, name, other }: Issue): string {
 }
 
 export const suggestionText = ({ kind, names }: Suggestion) => `${kind === "out" ? "Deixe de fora" : "Traga de volta"}: ${listText(names.map(({ name, count }) => (count > 1 ? `${count}× ${name}` : name)))}`
+
+/** Sempre em faixa: um número só pareceria uma promessa. */
+export function rangeText({ min, max }: Range, atLeast = false): string {
+    if (atLeast) return min ? `pelo menos ${min} min` : "alguns minutos ou mais"
+    return min ? `${min} a ${max} min` : `até ${max} min`
+}
+export const MISSING_TEXT: Record<NonNullable<Duration["missing"]>, string> = {
+    party: "Sem o grupo, não há como estimar a duração.",
+    level: "Falta o nível de alguém do grupo para estimar a duração.",
+    enemies: "Sem inimigos com ficha, não há como estimar a duração.",
+}
+/** O aviso ao mestre quando a luta não cabe; nulo: cabe ou não dá para dizer. Não leva minutos, para só mudar com a situação. */
+export function fitAlert(fit: Fit): string | null {
+    if (fit.kind !== "tight" && fit.kind !== "over") return null
+    return `${fit.kind === "over" ? "Deve" : "Pode"} passar ${fit.target ? `da hora reservada para “${fit.target}”` : "do término combinado"}.`
+}
+const UNKNOWN_FIT: Record<Extract<Fit, { kind: "unknown" }>["why"], string | null> = {
+    play: null,
+    off: "O ritmo da partida não está sendo acompanhado, então não dá para dizer se a luta cabe no tempo.",
+    end: "Sem hora para terminar, não dá para dizer se a luta cabe no tempo.",
+    estimate: null,
+    partial: "Falta informação de alguma criatura, então não dá para dizer se a luta cabe no tempo.",
+}
+export const unknownFit = (fit: Fit) => (fit.kind === "unknown" ? UNKNOWN_FIT[fit.why] : null)
+export function alternativeGapText(gap: AlternativeGap): string {
+    if (gap.kind === "sheet") return `Sem ficha: ${listText(gap.names)}`
+    return { time: "Sem tempo previsto", condition: "Sem condição definida", wave: "Escolha o reforço" }[gap.kind]
+}
 
 /** O que falta para poder iniciar; nulo: já dá. */
 export function startBlocker({ scene, units, waves }: Pick<EncounterDto, "scene" | "units" | "waves">): string | null {

@@ -10,6 +10,7 @@ import { admissionProof, admittedUser } from "./admission-proof"
 import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
+    CAMPAIGN_ENCOUNTER_BUCKETS,
     CAMPAIGN_FORMAT_CHANGES,
     CAMPAIGN_LEFT_CHARACTERS,
     CAMPAIGN_READINESS_ENDS,
@@ -65,6 +66,7 @@ const stages = telemetry.histogram("dndicas_campaign_stage_seconds", { help: "Es
 const paceDifference = telemetry.histogram("dndicas_campaign_pacing_difference_minutes", { help: "Diferença entre o término combinado e o real da partida, em minutos", limits: CAMPAIGN_PACE_BUCKETS })
 const paceRecoveries = telemetry.counter("dndicas_campaign_pacing_recoveries_total", "Mudanças de ritmo que esperaram a conexão voltar, por desfecho")
 const timeProposals = telemetry.counter("dndicas_campaign_pacing_proposals_total", "Opções de tempo que o mestre usou, descartou ou tentou usar vencidas")
+const encounterDifference = telemetry.histogram("dndicas_campaign_encounter_difference_minutes", { help: "Diferença entre a duração real da luta e o meio da faixa estimada no início, em minutos", limits: CAMPAIGN_ENCOUNTER_BUCKETS })
 const aiCost = telemetry.counter("dndicas_campaign_ai_cost_usd_total", "Custo de IA das sessões, cobrado e estimado")
 const aiTokens = telemetry.counter("dndicas_campaign_ai_tokens_total", "Tokens das gerações de IA das sessões, de entrada e de saída")
 const aiUnknown = telemetry.counter("dndicas_campaign_ai_unknown_cost_total", "Gerações de IA das sessões sem custo cobrado conhecido")
@@ -163,7 +165,7 @@ export const measureCampaign = <T>(operation: CampaignOperation, run: () => Prom
  * Se este é o primeiro desfecho do pedido. A recusa e o cancelamento, ou o reenvio da mesma desistência, chegam em qualquer ordem e em
  * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha. Desligada, `false`.
  */
-export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "pace-stale", campaignId: string, operation: string): Promise<boolean> {
+export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "pace-stale" | "encounter", campaignId: string, operation: string): Promise<boolean> {
     if (!measuring()) return false
     if (mongoose.connection.readyState !== 1) return true
     const _id = `${scope}:${campaignId}:${operation}`.toLowerCase()
@@ -266,6 +268,8 @@ export function countPaceEnd(left: number | null) {
     countCampaign("pacing.use", "ok")
     if (left !== null) safely(() => paceDifference({ direction: left < 0 ? "late" : "early" }, Math.abs(left) / 60_000))
 }
+/** Uma luta estimada terminou. `difference`: minutos a mais, ou a menos, do que o meio da faixa. */
+export const countEncounterEnd = (difference: number) => safely(() => encounterDifference({ direction: difference < 0 ? "shorter" : "longer" }, Math.abs(difference)))
 export const countPaceRecovery = (outcome: CampaignPaceRecovery) => safely(() => paceRecoveries({ outcome }))
 export const countTimeProposal = (outcome: CampaignTimeProposal) => safely(() => timeProposals({ outcome }))
 export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))
