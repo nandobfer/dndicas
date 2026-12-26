@@ -40,5 +40,19 @@ export function Collected({ children, enabled = true }: { children?: ReactNode; 
     )
 }
 
+const COUNT = "app_operation_duration_seconds_count"
 /** O que o Prometheus lê de uma operação do navegador. */
-export const collected = (operation: string, outcome: string) => published("app_operation_duration_seconds_count", { operation, outcome })
+export const collected = (operation: string, outcome: string) => published(COUNT, { operation, outcome })
+/**
+ * Várias operações numa leitura só, por `operação/desfecho`. Dentro de um `waitFor`, uma leitura completa por operação ocupa o
+ * processo e atrasa a própria tela que se espera.
+ */
+export function collectedAll(operations: readonly string[], outcomes: readonly string[]) {
+    const totals = Object.fromEntries(operations.flatMap((operation) => outcomes.map((outcome) => [`${operation}/${outcome}`, 0])))
+    for (const row of telemetry.render().split("\n")) {
+        if (!row.startsWith(`${COUNT}{`)) continue
+        const key = `${/[{,]operation="([^"]*)"/.exec(row)?.[1]}/${/[{,]outcome="([^"]*)"/.exec(row)?.[1]}`
+        if (key in totals) totals[key]! += Number(row.slice(row.lastIndexOf(" ") + 1))
+    }
+    return totals
+}
