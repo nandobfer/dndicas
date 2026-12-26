@@ -25,9 +25,10 @@ import { DomainError } from "@/lib/api/route"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { collect, outcomes } from "../telemetry/signals"
 
-const m = vi.hoisted(() => ({ audit: vi.fn(), publish: vi.fn(), copy: vi.fn(), upload: vi.fn(), erase: vi.fn(), permission: vi.fn() }))
+const m = vi.hoisted(() => ({ audit: vi.fn(), publish: vi.fn(), copy: vi.fn(), upload: vi.fn(), erase: vi.fn(), permission: vi.fn(), fetch: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
 vi.mock("@/core/database/db", () => ({ default: vi.fn() }))
+vi.mock("@/lib/net/safe-fetch", async (original) => ({ ...(await original<object>()), safeFetch: m.fetch }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
 vi.mock("@/lib/storage/s3", () => ({
     copyFile: m.copy,
@@ -55,6 +56,7 @@ afterAll(async () => {
 beforeEach(async () => {
     vi.clearAllMocks()
     m.copy.mockReset()
+    m.fetch.mockReset().mockResolvedValue({ bytes: Buffer.from("89504e470d0a1a0a00000000", "hex"), contentType: "image/png" })
     m.permission.mockReset().mockImplementation(async (key: string) => {
         if (key !== "campaigns.play") throw new DomainError(403, "Sem acesso")
         return { id: uid[user] }
@@ -181,6 +183,21 @@ describe("o banco do mestre", () => {
         await ok(bank, "PATCH", `${row._id}/available`, { as: "master", body, confirm: true })
         expect(await listed("ana")).toHaveLength(1)
     })
+    it("sem conseguir copiar o retrato da ficha, não cria o personagem e diz o que fazer", async () => {
+        const sheet = await personal(),
+            body = { operation: uuid(), sourceSheetId: String(sheet._id) }
+        m.fetch.mockRejectedValueOnce(new Error("fora do ar"))
+        expect(await request(bank, "POST", "", { body })).toMatchObject({ status: 502, code: "PORTRAIT_UNAVAILABLE", error: expect.stringContaining("Minhas Fichas") })
+        // Endereço que o app não sabe copiar: nem tenta.
+        await CharacterSheet.updateOne({ _id: sheet._id }, { photo: "/api/outra/imagem.png" })
+        expect(await request(bank, "POST", "", { body })).toMatchObject({ status: 502, code: "PORTRAIT_UNAVAILABLE" })
+        expect(m.fetch).toHaveBeenCalledTimes(1)
+        expect(await listed("master")).toEqual([])
+        await CharacterSheet.updateOne({ _id: sheet._id }, { photo: "/api/upload?key=fichas/kael.png" })
+        const row = await ok(bank, "POST", "", { body })
+        expect(m.copy).toHaveBeenCalledWith("fichas/kael.png", expect.stringContaining(`campaigns/${id}/`))
+        expect(row.photo).toContain(`/pregens/${row._id}/portrait`)
+    })
     it("o personagem preparado não entra no grupo da campanha", async () => {
         await offered("Kael")
         expect(await ok(chars, "GET", "", { as: "master" })).toEqual([])
@@ -191,8 +208,11 @@ describe("a escolha", () => {
     it("disponibiliza seis e cria uma ficha jogável independente do modelo e da ficha original", async () => {
         const sheet = await personal()
         const kael = await release(await ok(bank, "POST", "", { body: { operation: uuid(), sourceSheetId: String(sheet._id) } }))
-        // O retrato do banco é um arquivo da campanha, e a cópia ganha o dela.
-        await Pregens.updateOne({ _id: kael._id }, { portraitKey: `campaigns/${id}/modelo` })
+        // O retrato externo vira um arquivo da campanha no banco, e a cópia do jogador ganha outro.
+        expect(m.fetch).toHaveBeenCalledWith("https://cdn.example/kael.png", expect.anything())
+        const modelKey = m.upload.mock.calls[0]![0] as string
+        expect(kael.photo).toContain(`/pregens/${kael._id}/portrait`)
+        expect(await ok(bank, "GET", `${kael._id}/portrait`)).toBe(modelKey)
         for (const name of ["Bia", "Caio", "Davi", "Eva", "Fred"]) await offered(name)
         expect(await listed("ana")).toHaveLength(6)
         const model = await Pregens.findById(kael._id).lean()
@@ -201,7 +221,10 @@ describe("a escolha", () => {
         expect(status).toBe(200)
         expect(copy).toMatchObject({ name: "Kael", level: 3, memberId: members.ana, pregenId: kael._id, canEdit: true, items: [{ name: "Espada" }], spells: [{ name: "Luz" }], attacks: [{ name: "Golpe" }] })
         expect(copy.photo).toContain(`/characters/${copy._id}/portrait`)
-        expect(m.copy).toHaveBeenCalledWith(`campaigns/${id}/modelo`, expect.stringMatching(new RegExp(`^campaigns/${id}/(?!modelo)`)))
+        const ownKey = await ok(chars, "GET", `${copy._id}/portrait`)
+        expect(m.copy.mock.calls).toEqual([[modelKey, ownKey]])
+        expect(ownKey).not.toBe(modelKey)
+        expect(JSON.stringify([kael, copy])).not.toContain("cdn.example")
         expect(copy.items[0]._id).not.toBe(String(model!.items[0]._id))
         expect(copy.resourceCharges).toEqual(JSON.parse(JSON.stringify(copy.resourceCharges).replaceAll(String(model!.items[0]._id), copy.items[0]._id)))
         expect((await listed("bia")).find((row: { _id: string }) => row._id === kael._id)).toMatchObject({ claimedBy: members.ana })
@@ -280,6 +303,18 @@ describe("a escolha", () => {
         for (const body of [{ sheet: { name: "Nova" } }, { sourceSheetId: String(mine._id) }]) await ok(chars, "POST", "", { as: "master", body: { operation: uuid(), ...body } })
         await expect(updateCampaign(id, uid.ana, { characterOptions: { create: true } })).rejects.toMatchObject({ status: 403 })
     })
+    it("com a modalidade desligada, só a repetição exata do pedido atendido devolve a ficha", async () => {
+        const kael = await offered("Kael"),
+            own = await CharacterSheet.create({ slug: uuid(), userId: uid.ana, name: "Minha" }),
+            bodies = [{ operation: uuid(), pregenId: kael._id }, { operation: uuid(), sourceSheetId: String(own._id) }]
+        const made = []
+        for (const body of bodies) made.push(await ok(chars, "POST", "", { as: "ana", body }))
+        await updateCampaign(id, uid.master, { characterOptions: { link: false, pregens: false } })
+        for (const [i, body] of bodies.entries()) {
+            expect((await ok(chars, "POST", "", { as: "ana", body }))._id).toBe(made[i]._id)
+            expect(await request(chars, "POST", "", { as: "ana", body: { ...body, operation: uuid() } })).toMatchObject({ status: 403, code: "OPTION_DISABLED" })
+        }
+    })
     it("não aceita escolhas numa campanha encerrada", async () => {
         const kael = await offered("Kael")
         await archiveCampaign(id, uid.master)
@@ -318,6 +353,40 @@ describe("trocar, devolver e sair", () => {
         await ok(chars, "DELETE", second._id, { revision: second.revision })
 
         expect((await claim("ana", kael._id)).data).toMatchObject({ _id: first._id, level: 4, history: "Diário de Ana" })
+    })
+    it("repetir uma escolha ou retomada já atendida não reocupa a vaga liberada depois", async () => {
+        const kael = await offered("Kael")
+        const free = async () => {
+            const row = (await listed("master"))[0],
+                { revision } = (await Characters.findById(row.characterId).lean())!
+            await ok(chars, "DELETE", row.characterId, { as: "master", revision })
+        }
+        const first = { operation: uuid(), pregenId: kael._id },
+            resume = { operation: uuid(), pregenId: kael._id }
+        const { _id } = await ok(chars, "POST", "", { as: "ana", body: first })
+        await free()
+        expect((await ok(chars, "POST", "", { as: "ana", body: resume }))._id).toBe(_id)
+        // Com a vaga ainda dela, a repetição só devolve a resposta perdida.
+        const { revision } = (await Characters.findById(_id).lean())!
+        expect((await ok(chars, "POST", "", { as: "ana", body: resume })).revision).toBe(revision)
+        await free()
+        for (const body of [first, resume]) expect(await request(chars, "POST", "", { as: "ana", body })).toMatchObject({ status: 409, code: "PREGEN_CHANGED" })
+        expect((await listed("bia"))[0]).toMatchObject({ claimedBy: null })
+        expect((await claim("ana", kael._id)).data).toMatchObject({ _id })
+    })
+    it("a troca que perdeu a validade não vira escolha simples", async () => {
+        const kael = await offered("Kael"),
+            lia = await offered("Lia")
+        const { data } = await claim("ana", kael._id)
+        await ok(chars, "DELETE", data._id, { as: "master", revision: data.revision })
+        for (const swap of [true, false]) {
+            await updateCampaign(id, uid.master, { characterOptions: { swap } })
+            expect(await claim("ana", lia._id, { replaces: data._id })).toMatchObject({ status: 409, code: "PREGEN_CHANGED" })
+        }
+        expect((await listed("ana")).map((row: { claimedBy: string | null }) => row.claimedBy)).toEqual([null, null])
+        // Revista a lista, a escolha simples continua valendo.
+        await ok(chars, "POST", "", { as: "ana", body: { operation: uuid(), pregenId: lia._id } })
+        expect(await claim("ana", lia._id, { replaces: data._id })).toMatchObject({ status: 409, code: "PREGEN_CHANGED" })
     })
     it("com a troca desligada, só o mestre libera a vaga", async () => {
         const kael = await offered("Kael"),

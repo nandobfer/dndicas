@@ -49,6 +49,8 @@ interface CharacterAggregate extends SheetAggregate {
     memberId: string
     /** Personagem preparado de onde esta cópia veio (DND-168). */
     pregenId?: string
+    /** Pedidos que reabriram esta cópia. Com `operation`, impedem que a repetição de um pedido já atendido valha de novo. */
+    reopenedBy: string[]
 }
 /** Campos do Mongoose para um `SheetAggregate`. */
 export const sheetFields = () => ({
@@ -66,6 +68,7 @@ const character = new Schema<CharacterAggregate>(
         ...sheetFields(),
         memberId: { type: String, required: true },
         pregenId: String,
+        reopenedBy: [String],
     },
     { timestamps: true, collection: "campaign_characters" },
 )

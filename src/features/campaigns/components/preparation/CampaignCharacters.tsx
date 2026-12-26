@@ -37,7 +37,7 @@ export function CampaignCharacters({ campaign, paused, active = true }: { campai
         [operation, setOperation] = useState(""),
         [open, setOpen] = useState<string>(),
         [remove, setRemove] = useState<Card>()
-    const { claim, pending: claiming, opened } = usePregenClaim(campaign)
+    const { claim, pending: claiming, opened, abandon } = usePregenClaim(campaign)
     const select = (s: CharacterSheet) => {
         setModal(undefined)
         setOpen(s._id)
@@ -204,6 +204,7 @@ export function CampaignCharacters({ campaign, paused, active = true }: { campai
             held={held}
             claim={claim}
             claiming={claiming}
+            abandon={abandon}
             claimed={(sheet) => setOpen(sheet._id)}
             giveBack={() => setRemove(held)}
         />

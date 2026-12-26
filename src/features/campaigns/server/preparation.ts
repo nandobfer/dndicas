@@ -44,6 +44,9 @@ export const objectId = z.string().regex(/^[a-f\d]{24}$/)
 export const operation = z.string().uuid()
 export const forbidden = () => new DomainError(403, "Sem permissão para esta ação.")
 export const conflict = () => new DomainError(409, "A ficha mudou. Guarde seu rascunho e reabra a ficha antes de continuar.")
+/** O preparado nunca fica com a imagem da ficha original: ou ganha um arquivo próprio, ou não é criado. */
+export const portraitLost = () =>
+    new DomainError(502, "Não foi possível copiar o retrato desta ficha. Tente de novo. Se continuar, troque ou remova a imagem da ficha original, em Minhas Fichas.", "PORTRAIT_UNAVAILABLE")
 export const invalid = () => new DomainError(400, "Dados inválidos. Confira os campos.")
 export interface Context {
     preflight: boolean
@@ -178,7 +181,12 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                         ? `campaigns/${check.id}/media/${choice.data.assetId}/variants/${randomUUID()}`
                         : `campaigns/${check.id}/${randomUUID()}`
                     if (choice?.data) await (await import("./media/files")).crop({ ...check, campaignId: check.id }, choice.data, portraitKey)
-                    else if (originalKey) await copyPortrait(originalKey, portraitKey)
+                    else if (originalKey)
+                        await copyPortrait(originalKey, portraitKey).catch((err: unknown) => {
+                            if (kind !== "pregens") throw err
+                            logger.warn({ err, campaignId: check.id }, "Falha ao copiar o retrato de um personagem preparado")
+                            throw portraitLost()
+                        })
                     else await uploadCampaignImage(req, portraitKey)
                 }
             }

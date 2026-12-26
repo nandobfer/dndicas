@@ -5,13 +5,23 @@ import { Characters } from "../models/preparation"
 import { Pregens, type PregenAggregate } from "../models/pregens"
 import { Assets } from "../models/media"
 import { missing } from "./access"
-import { type Context, type Result, checkVersion, conflict, forbidden, sourceKey } from "./preparation"
+import { type Context, type Result, checkVersion, conflict, forbidden, portraitLost, sourceKey } from "./preparation"
 import { SUMMARY_FIELDS, changedFields, copyRows, editSheet, freshSheet, personalRows, sheetCreation, sheetDto, sheetOrigin, sheetSummary, type SheetDoc, type SheetRows } from "./sheet-aggregate"
 
 type Pregen = InstanceType<typeof Pregens>
 type Character = InstanceType<typeof Characters>
 const availability = z.strictObject({ available: z.boolean() })
 const portraitUrl = (campaignId: string, id: unknown, version: number) => `/api/campaigns/${campaignId}/pregens/${id}/portrait?v=${version}`
+
+/** De onde copiar o retrato de uma ficha: arquivo público do app ou endereço externo. `undefined`: não há como copiar. */
+export function portraitSource(photo?: string | null) {
+    if (photo && /^https?:\/\//i.test(photo)) return photo
+    try {
+        return sourceKey(photo)
+    } catch {
+        return undefined
+    }
+}
 
 /** O jogador só alcança o que o mestre disponibilizou, e só enquanto a opção está ligada. */
 const visible = (ctx: Context) => ({ campaignId: ctx.id, active: true, ...(ctx.owner ? {} : { available: true }) })
@@ -54,10 +64,12 @@ async function create(ctx: Context): Promise<Result> {
         return { data: dto(existing, ctx), revision: existing.revision }
     }
     const original = await sheetOrigin(ctx, input)
-    if (ctx.preflight) return { data: null, sourceImage: sourceSheetId ? original.photo : null }
-    if (sourceSheetId && sourceKey(original.photo) !== ctx.originalKey) throw conflict()
+    const image = sourceSheetId ? portraitSource(original.photo) : undefined
+    if (sourceSheetId && original.photo && !image) throw portraitLost()
+    if (ctx.preflight) return { data: null, sourceKey: image }
+    if (image !== ctx.originalKey) throw conflict()
     const _id = new Types.ObjectId()
-    const photo = ctx.portraitKey ? portraitUrl(ctx.id, _id, 1) : sourceSheetId ? original.photo : null
+    const photo = ctx.portraitKey ? portraitUrl(ctx.id, _id, 1) : null
     const doc = new Pregens({
         _id,
         campaignId: ctx.id,
@@ -157,7 +169,11 @@ export async function claimable(ctx: Context, pregenId: string, replaces?: strin
     if (pregen.claimedBy && pregen.claimedBy !== memberId)
         throw new DomainError(409, `${pregen.sheet.name || "Este personagem"} acabou de ser escolhido. Escolha outro personagem.`, "PREGEN_TAKEN")
     const held = await Pregens.findOne({ campaignId, claimedBy: memberId, _id: { $ne: pregenId } }).session(session).lean()
-    if (!held) return { pregen, current: null }
+    if (!held) {
+        // A troca confirmada na tela já não existe: virar escolha simples seria decidir pela pessoa.
+        if (replaces) throw new DomainError(409, "O personagem que você ia trocar já não está com você. Confira a lista e escolha de novo.", "PREGEN_CHANGED")
+        return { pregen, current: null }
+    }
     requireSwap(ctx)
     if (replaces !== held.characterId)
         throw new DomainError(409, `Você já está com ${held.sheet.name || "um personagem preparado"}. Confira a lista e use Trocar.`, "PREGEN_HELD")

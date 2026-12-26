@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderWithQueryClient } from "../test-utils"
 import { CampaignCharacters } from "@/features/campaigns/components/preparation/CampaignCharacters"
 import { characterOptionsOf, type CharacterOptions } from "@/features/campaigns/character-options"
@@ -154,7 +155,7 @@ describe("jogador", () => {
         expect(within(await item(list, "Kael")).getByText("Escolhido por Bia")).toBeInTheDocument()
         expect(within(list).getByText("2 de 3 disponíveis")).toBeInTheDocument()
         await waitFor(() => expect(list).toHaveFocus())
-        expect(signal.error).toHaveBeenCalledTimes(1)
+        expect(signal.error.mock.calls).toEqual([["conflict"]])
         reply = claims
         press("Escolher Lia", list)
         press("Escolher", await dialog("Escolher Lia?"))
@@ -178,6 +179,32 @@ describe("jogador", () => {
         expect(await screen.findByText("Ficha de Kael (edição)")).toBeInTheDocument()
         expect(writes).toHaveLength(2)
         expect(writes[1].body).toEqual(writes[0].body)
+        // Uma escolha, uma medição: a resposta perdida não vira falha.
+        await waitFor(() => expect(signal.ok).toHaveBeenCalledTimes(1))
+        expect(signal.start).toHaveBeenCalledTimes(1)
+        expect(signal.error).not.toHaveBeenCalled()
+    })
+    it("quem desiste depois de falhas conta uma falha de rede, e a escolha seguinte é outra medição", async () => {
+        renderWithQueryClient(<CampaignCharacters campaign={campaign(ana)} active />)
+        const list = await offer()
+        press("Escolher Kael", list)
+        const window = await dialog("Escolher Kael?")
+        reply = () => new TypeError("rede")
+        for (const [i, name] of ["Escolher", "Tentar de novo"].entries()) {
+            const button = within(window).getByRole("button", { name })
+            await waitFor(() => expect(button).toBeEnabled())
+            fireEvent.click(button)
+            await waitFor(() => expect(writes).toHaveLength(i + 1))
+            await within(window).findByRole("alert")
+        }
+        expect(signal.error).not.toHaveBeenCalled()
+        press("Voltar", window)
+        expect(signal.error.mock.calls).toEqual([["network"]])
+        reply = () => ({ status: 409, body: { error: "O mestre acabou de mudar este personagem.", code: "PREGEN_CHANGED" } })
+        press("Escolher Lia", list)
+        press("Escolher", await dialog("Escolher Lia?"))
+        await waitFor(() => expect(signal.error.mock.calls).toEqual([["network"], ["validation"]]))
+        expect(signal.start).toHaveBeenCalledTimes(2)
     })
     it("troca devolvendo o atual no mesmo pedido", async () => {
         server.pregens[0].claimedBy = "a"
@@ -238,6 +265,30 @@ describe("jogador", () => {
         server.failing = false
         fireEvent.click(within(alert).getAllByRole("button", { name: /Tentar/ })[0])
         expect(await offer()).toBeInTheDocument()
+    })
+    it("se a atualização falhar com a lista na tela, avisa, segura a escolha e deixa tentar de novo", async () => {
+        const client = new QueryClient()
+        renderWithQueryClient(
+            <QueryClientProvider client={client}>
+                <CampaignCharacters campaign={campaign(ana)} active />
+            </QueryClientProvider>,
+        )
+        const list = await offer()
+        server.pregens[0].claimedBy = "b"
+        server.failing = true
+        void client.refetchQueries({ queryKey: ["campaigns", "ua", "c", "pregens"] })
+        const alert = await within(list).findByRole("alert")
+        expect(alert).toHaveTextContent("Não foi possível atualizar a disponibilidade.")
+        expect(within(list).getAllByText("Livre na última atualização")).toHaveLength(3)
+        expect(within(list).queryByRole("button", { name: /^Escolher/ })).toBeNull()
+        expect(within(list).getByRole("button", { name: "Ver ficha de Kael" })).toBeEnabled()
+        server.failing = false
+        const again = within(alert).getByRole("button", { name: "Tentar de novo" })
+        await waitFor(() => expect(again).toBeEnabled())
+        fireEvent.click(again)
+        expect(await within(list).findByText("Escolhido por Bia")).toBeInTheDocument()
+        expect(within(list).queryByRole("alert")).toBeNull()
+        expect(within(list).getByRole("button", { name: "Escolher Lia" })).toBeInTheDocument()
     })
     it("campanha arquivada só deixa consultar", async () => {
         renderWithQueryClient(<CampaignCharacters campaign={campaign(ana, {}, { status: "archived" })} active />)

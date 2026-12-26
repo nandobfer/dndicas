@@ -1,5 +1,5 @@
 "use client"
-import { useCallback, useRef } from "react"
+import { useCallback, useEffect, useRef } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTelemetry } from "@nandobfer/integracoes/telemetria/react"
 import type { TelemetryInteraction } from "@nandobfer/integracoes/telemetria/browser"
@@ -94,24 +94,45 @@ export interface Claim {
     replaces?: string
 }
 
-/** A escolha do jogador. A espera medida vai da confirmação até a ficha aberta: quem abre a ficha avisa por `opened`. */
+/** Só a vaga perdida para outra pessoa conta como `conflict`; as demais recusas são `validation`, e a resposta que não chegou, `network`. */
+const claimError = (error: unknown) => {
+    const { status, code } = error as Failure
+    return status === 409 ? (code === "PREGEN_TAKEN" ? "conflict" : "validation") : error instanceof TypeError ? "network" : error
+}
+
+/**
+ * A escolha do jogador. Uma medição por operação, da primeira confirmação até a ficha aberta: quem abre a ficha avisa por `opened`. A falha
+ * técnica não encerra a espera, porque tentar de novo repete a mesma operação; ela só conta se a pessoa desistir (`abandon`).
+ */
 export function usePregenClaim(campaign: Campaign) {
     const client = useQueryClient(),
         telemetry = useTelemetry<TelemetryOperation>(),
-        waiting = useRef<TelemetryInteraction>(undefined)
+        waiting = useRef<{ operation: string; timer: TelemetryInteraction; failure?: unknown }>(undefined)
     const { userId } = campaign.me
     const opened = useCallback((error?: unknown) => {
-        if (error) waiting.current?.error(error)
-        else waiting.current?.ok()
+        if (error) waiting.current?.timer.error(claimError(error))
+        else waiting.current?.timer.ok()
         waiting.current = undefined
     }, [])
+    const abandon = useCallback(() => {
+        if (waiting.current?.failure) opened(waiting.current.failure)
+    }, [opened])
+    useEffect(() => abandon, [abandon])
     const mutation = useMutation<CharacterSheet, Failure, Claim>({
         gcTime: 0,
         mutationFn: (body) => {
-            waiting.current = telemetry.start("campaigns.pregen.claim")
+            const { operation } = body
+            if (waiting.current?.operation !== operation) {
+                abandon()
+                waiting.current = { operation, timer: telemetry.start("campaigns.pregen.claim") }
+            } else waiting.current.failure = undefined
             return send(`${campaign.id}/characters`, { body })
         },
-        onError: opened,
+        onError: (error, { operation }) => {
+            if (waiting.current?.operation !== operation) return
+            if (isClaimRefused(error)) opened(error)
+            else waiting.current.failure = error
+        },
         // A resposta só chega à tela com as listas em dia: no conflito, a pessoa já vê quem continua livre.
         onSettled: () => {
             void client.invalidateQueries({ queryKey: campaignJournalKey(userId, campaign.id) })
@@ -122,7 +143,7 @@ export function usePregenClaim(campaign: Campaign) {
             ])
         },
     })
-    return { claim: mutation.mutateAsync, pending: mutation.isPending, opened }
+    return { claim: mutation.mutateAsync, pending: mutation.isPending, opened, abandon }
 }
 
 /** O que os jogadores podem fazer com personagens. Cada mudança vale na hora e volta atrás se não for salva. */

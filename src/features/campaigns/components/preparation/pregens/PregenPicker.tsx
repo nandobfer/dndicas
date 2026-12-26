@@ -1,9 +1,10 @@
 "use client"
 import { useEffect, useRef, useState } from "react"
-import { Eye, Undo2, UserCheck, UserRoundCheck } from "lucide-react"
+import { Eye, TriangleAlert, Undo2, UserCheck, UserRoundCheck } from "lucide-react"
 import { GlassButton } from "@/components/ui/glass-button"
 import { GlassSheetCard } from "@/components/ui/glass-sheet-card"
 import { ErrorState } from "@/components/ui/error-state"
+import { Button } from "@/core/ui/button"
 import { cn } from "@/core/utils"
 import type { CharacterSheet } from "@/features/character-sheets/types/character-sheet.types"
 import { characterOptionsOf } from "../../../character-options"
@@ -24,6 +25,7 @@ export function PregenPicker({
     held,
     claim,
     claiming,
+    abandon,
     claimed,
     giveBack,
 }: {
@@ -34,6 +36,8 @@ export function PregenPicker({
     held?: CharacterSheet & { pregenId?: string | null }
     claim: (claim: Claim) => Promise<CharacterSheet>
     claiming: boolean
+    /** A pessoa desistiu depois de uma falha. */
+    abandon: () => void
     claimed: (sheet: CharacterSheet) => void
     giveBack: () => void
 }) {
@@ -54,7 +58,9 @@ export function PregenPicker({
         // Quem também pode criar ou vincular não espera por uma lista que talvez nem exista.
         return query.isLoading && only ? <CharactersSkeleton /> : null
     }
-    const editable = campaign.status === "active" && !paused,
+    // Lista antiga: serve para consultar, mas não diz quem ainda está livre.
+    const stale = query.isError,
+        editable = campaign.status === "active" && !paused && !stale,
         me = campaign.me.id
     const rank = (p: Pregen) => (!p.claimedBy ? 0 : p.claimedBy === me ? 1 : 2)
     const sorted = [...rows].sort((a, b) => rank(a) - rank(b)),
@@ -94,9 +100,19 @@ export function PregenPicker({
                 filters={
                     <span className="text-sm tabular-nums text-white/70">
                         {free} de {rows.length} {rows.length === 1 ? "disponível" : "disponíveis"}
+                        {stale && " na última atualização"}
                     </span>
                 }
             />
+            {stale && (
+                <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+                    <TriangleAlert className="size-4 shrink-0" aria-hidden />
+                    <span className="mr-auto">Não foi possível atualizar a disponibilidade. Dá para ver as fichas, mas a escolha espera a lista ficar em dia.</span>
+                    <Button size="sm" variant="ghost" disabled={query.isFetching} onClick={() => void query.refetch()}>
+                        Tentar de novo
+                    </Button>
+                </div>
+            )}
             {notice && (
                 <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-100">
                     {notice}
@@ -133,7 +149,9 @@ export function PregenPicker({
                                         ) : taken ? (
                                             <span className={cn(badge, "bg-white/10 text-white")}>Escolhido por {ownerOf(p)}</span>
                                         ) : (
-                                            <span className={cn(badge, "bg-emerald-500/15 text-emerald-300")}>{p.resumes ? "Livre · você já jogou" : "Livre"}</span>
+                                            <span className={cn(badge, stale ? "bg-white/10 text-white/70" : "bg-emerald-500/15 text-emerald-300")}>
+                                                {stale ? "Livre na última atualização" : p.resumes ? "Livre · você já jogou" : "Livre"}
+                                            </span>
                                         )}
                                         <span className="ml-auto flex flex-wrap items-center gap-2">
                                             <GlassButton size="sm" variant="secondary" className="min-h-9 gap-1.5" aria-label={`Ver ficha de ${p.name}`} onClick={() => view(p._id)}>
@@ -191,7 +209,10 @@ export function PregenPicker({
                         view(undefined)
                         tell(message)
                     }}
-                    cancel={() => choose(undefined)}
+                    cancel={() => {
+                        abandon()
+                        choose(undefined)
+                    }}
                 />
             )}
         </section>

@@ -169,7 +169,7 @@ Séries do SDK: `app_operation_duration_seconds{feature="campaigns",operation,si
 | `campaigns.table.render` | Quadro completo mais lento do minuto | Fundo em vídeo desenhado sozinho; minuto sem desenho |
 | `campaigns.call.join` | "Entrar" → conectado | Revalidação de acesso, que reabre a conexão |
 | `campaigns.call.reconnect` | Queda → recuperação | Sair de propósito; remoção pelo mestre |
-| `campaigns.pregen.claim` | Confirmar a escolha → ficha aberta. `conflict` = outra pessoa escolheu antes. Cada **Tentar de novo** é outra espera | Fechar a página antes da resposta |
+| `campaigns.pregen.claim` | Primeira confirmação → ficha aberta. Uma medição por operação: **Tentar de novo** continua a mesma espera, e a falha técnica só conta se a pessoa desistir. `conflict` = outra pessoa escolheu antes; `validation` = as demais recusas 409; `network` = sem resposta | Fechar a página antes da resposta |
 | `campaigns.sheet.fit` | Ficha aberta na mesa → primeira escala válida. A contagem é o total de aberturas | Celular (`isPhone`: tela pequena em que o dedo é o ponteiro principal); sair antes |
 | `campaigns.sheet.zoom` | Primeira escala → primeiro zoom manual | Celular; usos seguintes na mesma abertura |
 

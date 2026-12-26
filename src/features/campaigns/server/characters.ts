@@ -6,7 +6,7 @@ import { lifeOf, recordHp } from "./combat-facts"
 import { followSheet } from "./world/links"
 import { missing } from "./access"
 import type { CharacterOption } from "../character-options"
-import { claimSlot, claimable, freeSlot, pregenRows, requireSwap, shelve } from "./pregens"
+import { claimSlot, claimable, freeSlot, portraitSource, pregenRows, requireSwap, shelve } from "./pregens"
 import { type Context, type Result, checkVersion, invalid, objectId, operation, conflict, sourceKey } from "./preparation"
 import { SUMMARY_FIELDS, changedFields, copyRows, editSheet, freshSheet, personalRows, sheetCreation, sheetDto, sheetOrigin, sheetSummary, type SheetDoc } from "./sheet-aggregate"
 
@@ -36,23 +36,29 @@ async function createCharacter(ctx: Context): Promise<Result> {
         filter = { campaignId: ctx.id, memberId: ctx.memberId }
     const sourceSheetId = "sourceSheetId" in input ? input.sourceSheetId : undefined,
         pregenId = "pregenId" in input ? input.pregenId : undefined
-    const existing = await Characters.findOne({ ...filter, operation: input.operation }).session(ctx.session)
-    if (existing && (!existing.active || existing.sourceSheetId !== sourceSheetId || existing.pregenId !== pregenId)) throw conflict()
-    let doc = existing ?? (sourceSheetId || pregenId ? await Characters.findOne({ ...filter, ...(pregenId ? { pregenId } : { sourceSheetId }) }).session(ctx.session) : null)
-    if (doc?.active) return { data: dto(doc, ctx), revision: doc.revision }
+    // Um pedido já atendido só devolve a ficha que criou ou reabriu. Se ela saiu da mesa depois, repetir não a traz de volta.
+    const existing = await Characters.findOne({ ...filter, $or: [{ operation: input.operation }, { reopenedBy: input.operation }] }).session(ctx.session)
+    if (existing) {
+        if (existing.sourceSheetId !== sourceSheetId || existing.pregenId !== pregenId) throw conflict()
+        if (!existing.active) throw pregenId ? new DomainError(409, "A sua escolha valeu, mas a vaga foi liberada depois. Confira a lista e escolha de novo.", "PREGEN_CHANGED") : conflict()
+        return { data: dto(existing, ctx), revision: existing.revision }
+    }
     requireOption(ctx, pregenId ? "pregens" : sourceSheetId ? "link" : "create")
+    let doc = sourceSheetId || pregenId ? await Characters.findOne({ ...filter, ...(pregenId ? { pregenId } : { sourceSheetId }) }).session(ctx.session) : null
+    if (doc?.active && !("replaces" in input && input.replaces)) return { data: dto(doc, ctx), revision: doc.revision }
     const claim = "pregenId" in input ? await claimable(ctx, input.pregenId, input.replaces) : null
     if (doc) {
         if (ctx.preflight) return { data: null }
         doc.active = true
+        doc.reopenedBy.push(input.operation)
         doc.revision++
     } else {
         const _id = new Types.ObjectId()
         const original = "pregenId" in input ? claim!.pregen.sheet : await sheetOrigin(ctx, input)
-        const copied = !!claim || !!sourceSheetId
-        const sourceImage = copied && !claim?.pregen.portraitKey ? original.photo : null
-        if (ctx.preflight) return { data: null, sourceImage, sourceKey: claim?.pregen.portraitKey }
-        if ((claim?.pregen.portraitKey ?? sourceKey(sourceImage)) !== ctx.originalKey)
+        const sourceImage = sourceSheetId ? original.photo : null,
+            pregenImage = claim ? (claim.pregen.portraitKey ?? portraitSource(original.photo)) : undefined
+        if (ctx.preflight) return { data: null, sourceImage, sourceKey: pregenImage }
+        if ((pregenImage ?? sourceKey(sourceImage)) !== ctx.originalKey)
             throw claim ? new DomainError(409, "O mestre acabou de mudar este personagem. Confira a ficha e escolha de novo.", "PREGEN_CHANGED") : conflict()
         doc = new Characters({
             ...filter,
