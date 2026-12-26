@@ -10,6 +10,7 @@ import { divergencesDto } from "./divergences"
 import type { DivergencesDto } from "@/features/campaigns/divergence/dto"
 import { improvisedId, originalCopyId } from "@/features/campaigns/divergence/compare"
 import { FRAME_MS } from "@/features/campaigns/divergence/playback"
+import { routesDto } from "../routes/build"
 import type { Campaign } from "@/features/campaigns/types"
 import type { CampaignPlanDto } from "@/features/campaigns/plan/types"
 import { applyPlan } from "@/features/campaigns/plan/commands"
@@ -59,6 +60,7 @@ beforeEach(() => {
     http.get.mockImplementation(async (url: string) => {
         if (url === "/campaigns/c1/plan") return ok(server)
         if (url === "/campaigns/c1/divergences") return ok(divergences)
+        if (url.includes("/session-routes/")) return ok(routesDto({ script: { scenes: [], blocks: [] } }))
         if (url === "/campaigns/c1/chapters") return ok({ campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, recent: null, party: null, runs: [] })
         if (url.endsWith("/plan/versions/1")) return ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: {}, ...original, entries: [], facts: [], scenes: [], images: [] })
         return ok({ items: [], more: false })

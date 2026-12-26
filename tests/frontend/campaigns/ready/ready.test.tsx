@@ -44,6 +44,7 @@ beforeEach(() => {
         title: "Descida",
         canEdit: true,
         lived: false,
+        route: null,
         scenes: [{ id: "c-1", title: "Portão", played: false, out: false }, { id: "c-2", title: "Altar", played: false, out: false }],
         items: [
             item("script", "script", "Roteiro", "ready"),
