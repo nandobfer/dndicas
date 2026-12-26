@@ -98,13 +98,14 @@ export interface EndedMembership {
     controlled: boolean
 }
 /**
- * Conta a saída de quem nunca ficou pronto. Chame depois do commit: a leitura serve só à medição, e falhar perde a amostra, não a saída.
+ * Conta a saída de quem nunca ficou pronto. Chame depois do commit e não espere: a leitura serve só à medição, e falhar ou demorar perde ou
+ * atrasa a amostra, não a saída. Nunca rejeita.
  * Quem rolou dados na mesa jogou, e não conta. Dos outros não se afirma que jogaram ou não: ter ficha durante uma partida não prova presença,
  * e não haver partida no Escudo não prova ausência. O que se registra é se tiveram personagem.
  */
 export async function countLeaving({ campaignId, memberId, joinedAt, leftAt, controlled }: EndedMembership): Promise<void> {
-    if (!measuring()) return
     try {
+        if (!measuring()) return
         const mine = { campaignId, memberId }
         const [rolled, sheet] = await Promise.all([
             DiceRolls.exists({ ...mine, createdAt: { $gte: joinedAt, $lte: leftAt } }).maxTimeMS(LEAVING_MS),

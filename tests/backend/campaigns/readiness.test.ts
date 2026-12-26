@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { PUT as readyRoute } from "@/app/api/campaigns/[id]/members/me/ready/route"
+import { POST as leaveRoute } from "@/app/api/campaigns/[id]/leave/route"
 import { GET as readinessRoute } from "@/app/api/campaigns/[id]/readiness/route"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
@@ -22,6 +23,19 @@ vi.mock("@/core/database/db", async () => (await import("./world/mocks")).coreDb
 vi.mock("@/lib/pusher/channels", async () => (await import("./world/mocks")).pusher)
 vi.mock("@/lib/storage/s3", async () => (await import("./world/mocks")).storage)
 vi.mock("@/features/auth/server/actor", async () => (await import("./world/mocks")).actor)
+/** A saída responde sem esperar a medição: os testes esperam por ela aqui. */
+const measurements = vi.hoisted(() => [] as Promise<void>[])
+vi.mock("@/features/campaigns/server/readiness", async (original) => {
+    const real = await original<typeof import("@/features/campaigns/server/readiness")>()
+    return {
+        ...real,
+        countLeaving: (ended: Parameters<typeof real.countLeaving>[0]) => {
+            const measured = real.countLeaving(ended)
+            measurements.push(measured)
+            return measured
+        },
+    }
+})
 
 setupWorld()
 beforeEach(collect)
@@ -150,6 +164,7 @@ describe("sair sem nunca ter confirmado", () => {
     const counted = async (run: () => Promise<unknown>) => {
         const before = [left("none"), left("had")]
         await run()
+        await Promise.all(measurements.splice(0))
         return { none: left("none") - before[0]!, had: left("had") - before[1]! }
     }
     const leaves = (as = U.A) =>
@@ -226,6 +241,25 @@ describe("sair sem nunca ter confirmado", () => {
         }
         expect(await MemberModel.findById(world.a).lean()).toMatchObject({ status: "left" })
         expect((await group()).members.map((row) => row.memberId)).toEqual([world.b])
+    })
+    it("a leitura da medição não responde: a saída já foi confirmada, e a amostra chega depois", async () => {
+        let answer!: (row: null) => void
+        const stuck = vi.spyOn(DiceRolls.collection, "findOne").mockReturnValue(new Promise<null>((resolve) => (answer = resolve)))
+        try {
+            const counts = await counted(async () => {
+                const before = left("none")
+                state.user = U.A
+                const req = new NextRequest(`http://localhost/api/campaigns/${world.id}/leave`, { method: "POST" })
+                expect(await read((leaveRoute as unknown as Handler)(req, { params: Promise.resolve({ id: world.id }) }))).toEqual({ status: "left" })
+                expect(await MemberModel.findById(world.a).lean()).toMatchObject({ status: "left" })
+                await vi.waitFor(() => expect(stuck).toHaveBeenCalledOnce())
+                expect(left("none")).toBe(before)
+                answer(null)
+            })
+            expect(counts).toEqual(without)
+        } finally {
+            stuck.mockRestore()
+        }
     })
 })
 

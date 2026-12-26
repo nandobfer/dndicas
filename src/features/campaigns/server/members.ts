@@ -125,8 +125,8 @@ export async function removeMember(requestId: string, userId: string, memberId?:
     const revoked = await measureCampaign(memberId === undefined ? "member.leave" : "member.remove", remove)
     if (revoked.released) countCampaign("pregen.release", "ok")
     if (revoked.wasReady) countReadinessEnded("left")
-    // Corre junto com os avisos, sem atrasá-los. Nunca rejeita.
-    const measured = revoked.unready && (await import("./readiness")).countLeaving(revoked.unready)
+    // Sem espera: a resposta não depende da medição, que trata as próprias falhas.
+    if (revoked.unready) void (await import("./readiness")).countLeaving(revoked.unready)
     clearTools(revoked.id)
     scheduleReview(revoked.id)
     await abortJournalAgentTurns(revoked.id, revoked.userId)
@@ -138,6 +138,5 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         "members",
         revoked.userId,
     )
-    await measured
     return { status }
 }
