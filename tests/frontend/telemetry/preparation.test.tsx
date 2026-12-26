@@ -7,7 +7,7 @@ import { PreparationPage } from "@/features/campaigns/components/preparation/Pre
 import { PREPARATION_BROWSER_OPERATIONS } from "@/features/campaigns/preparation-telemetry-catalog"
 import { trackCampaignAction } from "@/lib/observability/umami"
 import { add, P, plan } from "../../backend/campaigns/plan/build"
-import { Collected, client, collected, connectCollector, leavePage } from "./collector"
+import { Collected, client, collectedAll, connectCollector, leavePage } from "./collector"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), request: vi.fn() }))
 vi.mock("@/lib/observability/umami", () => ({ trackCampaignAction: vi.fn() }))
@@ -42,7 +42,7 @@ const openAt = (query: string) => {
     return render(page)
 }
 const uses = () => vi.mocked(trackCampaignAction).mock.calls.map(([action]) => action).sort()
-const count = () => Object.fromEntries(PREPARATION_BROWSER_OPERATIONS.flatMap(({ name }) => ["ok", "error"].map((outcome) => [`${name}/${outcome}`, collected(name, outcome)])))
+const count = () => collectedAll(PREPARATION_BROWSER_OPERATIONS.map(({ name }) => name), ["ok", "error"])
 let before: ReturnType<typeof count>
 const gained = async (expected: Record<string, number>) => {
     await waitFor(() => {
@@ -90,6 +90,7 @@ it("a rede que não carrega é uma abertura que falhou", async () => {
     openAt("")
     await screen.findByTestId("campaign-preparation-page")
     tab("Rede")
+    await screen.findByText("Não foi possível carregar a rede.")
     await gained({ "preparation.network.open/error": 1 })
     expect(uses()).toEqual([])
 })

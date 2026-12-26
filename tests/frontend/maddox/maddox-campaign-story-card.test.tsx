@@ -243,8 +243,8 @@ describe("card da história na página da campanha (DND-37)", () => {
         expect(toggle).toHaveAttribute("aria-expanded", "false")
         const region = document.getElementById(toggle.getAttribute("aria-controls")!)!
         expect(region).toHaveAttribute("data-expanded", "false")
-        // Já nasce recolhido (sem encolher a partir da altura inteira) e a parte cortada não recebe foco.
-        expect(region.style.height).toBe("240px")
+        // O Framer Motion aplica a altura recolhida no quadro seguinte à montagem. A parte cortada não recebe foco.
+        await waitFor(() => expect(region.style.height).toBe("240px"))
         expect(screen.getByTestId("journal-state-expand-content").hasAttribute("inert")).toBe(true)
 
         fireEvent.click(toggle)
