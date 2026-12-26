@@ -9,6 +9,8 @@ import { oneShotStages, type OneShotSources, type WorkState } from "../../onesho
 import { planTree } from "../../plan/tree"
 import type { PlanContent } from "../../plan/types"
 import { hasHappened } from "../../plan/view"
+import type { StepResult } from "../../ready/constants"
+import { stepResults } from "../../ready/rules"
 import { PREP_FAILURES } from "../../session-prep/constants"
 import { isSheet, STRUCTURE_FAILURES } from "../../structure/constants"
 import { planDocOf } from "../chapters/round"
@@ -27,6 +29,10 @@ async function resumeOf(master: Master, sessionId: string, state: Awaited<Return
     const { cast, documents, places, waiting } = await selectSteps(master, sessionId, state, { level, scenes: null, coordinated: true })
     return [...cast, ...documents, ...places, ...waiting].filter((step) => step.state !== "skipped").map((step) => step.key)
 }
+
+/** O que esta rodada, ou a última preparação da sessão, já pediu sem resultado. */
+const triedIn = (results: Record<string, StepResult> | undefined, doc: ReadyRunDoc | null | undefined) =>
+    Object.entries({ ...results, ...(doc ? stepResults(doc) : {}) }).flatMap(([key, result]) => (result === "made" || result === "reused" ? [] : [key]))
 
 /** O que falhou na preparação de uma sessão e outra rodada ainda pediria. O que pode ter sido cobrado fica de fora: é do mestre. */
 export const retryable = ({ resume }: Pick<OneShotSources["sessions"][number], "resume">, doc: Pick<ReadyRunDoc, "steps"> | undefined) => (doc?.steps ?? []).filter((step) => step.state === "failed" && resume.includes(step.key))
@@ -87,7 +93,7 @@ export async function loadOneShot(master: Master) {
                 const ready = has && !past ? await loadReady(master, node.id) : null
                 if (ready) await rememberReady(master, node.id, ready)
                 if (ready?.run) readyOf.set(node.id, ready.run)
-                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items.filter((item) => !item.out) ?? [], ready: ready?.run ? { state: ready.run.state } : null, resume: ready && run && run.state !== "done" ? await resumeOf(master, node.id, ready, run.level) : [] }
+                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items.filter((item) => !item.out) ?? [], ready: ready?.run ? { state: ready.run.state } : null, resume: ready && run && run.state !== "done" ? await resumeOf(master, node.id, ready, run.level) : [], tried: triedIn(run?.resources[node.id]?.results, ready?.run) }
             }),
         ),
     }

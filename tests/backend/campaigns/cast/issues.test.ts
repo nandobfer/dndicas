@@ -92,6 +92,33 @@ describe("acertar sozinho", () => {
         expect(master("Mais forte que a de 60 PV.")).toEqual([])
         expect(master("Mais forte.")).toEqual([])
     })
+    it("com duas criaturas no trecho, só vale o PV ligado ao nome", () => {
+        const of = (text: string, master = false) => statedLife([{ text, master }], "Mira")
+        for (const text of [
+            "Mira protege o ogro, que tem 60 PV.",
+            "Mira e o ogro têm 60 PV.",
+            "Mira, o ogro tem 60 PV.",
+            "O ogro de Mira tem 60 PV.",
+            "O cavalo de\nMira tem 60 PV.",
+            "Mira monta uma besta grande, PV 60.",
+            "Rainha Mira Negra tem 60 PV.",
+            "Mira\nProtege o ogro, que tem 60 PV.",
+            "Mira\nOgro\nClasse de Armadura 11\nPontos de Vida 60 (8d8 + 24)",
+        ]) {
+            expect(of(text), text).toEqual([])
+            expect(of(text, true), text).toEqual([])
+        }
+        for (const text of ["Protege o ogro, que tem 60 PV.", "Protege o ogro. Ele tem 60 PV.", "60 PV tem o ogro que ela protege.", "Luta ao lado de um ogro de 60 PV."]) expect(of(text, true), text).toEqual([])
+
+        expect(of("Mira tem 105 PV e protege o ogro, que tem 60 PV.")).toEqual([105])
+        expect(of("O ogro tem 60 PV. A Mira, que o protege, tem 105 PV.")).toEqual([105])
+        expect(of("O ogro tem 60 PV; Mira tem CA 15 e 105 PV.", true)).toEqual([105])
+        expect(of("# Mira\n*Humanoide (elfo) Médio, Leal e Bom*\n**Classe de Armadura** 15 (cota de malha)\n**Pontos de Vida** 105 (14d8 + 42)")).toEqual([105])
+        for (const text of ["Quero 105 PV.", "105 PV", "Tem CA 15 e 105 PV máximos.", "Mais forte. Mira tem 105 PV."]) expect(of(text, true), text).toEqual([105])
+        // O PV do ogro não prova nada: a mesma fórmula não encerra o conflito, e nada é pedido à IA.
+        const stated = of("Mira protege o ogro, que tem 60 PV.")
+        expect([provable(LIFE, stated), validFix(LIFE, "8d8 + 24", stated)]).toEqual([false, false])
+    })
     it("PV vindo do livro, do catálogo ou do pedido do mestre não muda sozinho", () => {
         for (const origin of ["material", "catalog", "master"] as const) expect(lifeProtected([{ field: "hitPointsFormula", origin }])).toBe(true)
         expect(lifeProtected([{ field: "hitPointsFormula", origin: "ai" }, { field: "armorClass", origin: "material" }])).toBe(false)

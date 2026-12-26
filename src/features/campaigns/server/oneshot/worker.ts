@@ -3,9 +3,10 @@ import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { oneShotRuns, type OneShotRunDoc } from "../../models/oneshot"
+import { readyRuns } from "../../models/ready"
 import { ONE_SHOT_LIMITS as L, type OneShotPause, type OneShotStep } from "../../oneshot/constants"
-import { stepResults } from "../../ready/rules"
 import { currentStage, sessionRows, undelivered, usable } from "../../oneshot/rules"
+import { stepResults } from "../../ready/rules"
 import { loadPlanning } from "../defaults"
 import { loadMaster, mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
@@ -133,12 +134,24 @@ async function roomLeft(run: OneShotRunDoc): Promise<number | null> {
     return Math.max(0, run.limitUsd - (unknown ? Math.max(usd, planned) : usd))
 }
 
+/**
+ * Guarda o que cada preparação de sessão deixou, em toda passada e antes de concluir: Continuar e a Conferência a trocam por outra, e a da
+ * sessão já jogada deixa de ser lida.
+ */
+async function keepResults({ resources }: OneShotRunDoc, { ready }: OneShotLoaded) {
+    for (const [id, mine] of Object.entries(resources)) {
+        const doc = ready.get(id) ?? (await readyRuns().findOne({ _id: id }))
+        if (doc?.operation === mine.operation) mine.results = { ...mine.results, ...stepResults(doc) }
+    }
+}
+
 async function pass(job: Job) {
     const { run, master, signal } = job
     // Parada pelo teto: só o mestre a solta.
     if (run.state === "waiting" && run.pause && run.pause.kind !== "review") return commit(run, { next: Date.now() + REST })
     const loaded = await loadOneShot(master)
     if (signal.aborted) throw new LostLease()
+    await keepResults(run, loaded)
     const current = currentStage(stagesOf({ ...loaded, run }))
     if (!current) return finish(run, loaded)
     const { step, stage } = current
@@ -199,8 +212,6 @@ async function runResources(job: Job, loaded: OneShotLoaded) {
         const mine = run.resources[session.id]
         if (mine && known?.operation === mine.operation) {
             mine.seen = true
-            // Guardado aqui: Continuar e a Conferência trocam a preparação da sessão por outra.
-            mine.results = { ...mine.results, ...stepResults(known) }
             if (known.state === "running") return follow(run, "resources")
             // Depois de Continuar, o que falhou nela é pedido de novo assim que ela para. O que ela esperava do mestre vai junto.
             if (!mine.again || !retryable(session, known).length) {

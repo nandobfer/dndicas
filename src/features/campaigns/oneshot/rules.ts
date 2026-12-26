@@ -27,7 +27,7 @@ export interface OneShotSources {
     chapters: { id: string; title: string; sessions: number; run: WorkState | null; applied: boolean; /** O que aplicar agora mudaria. */ changes: number }[]
     chaptersInPlan: number
     /** As sessões do plano, na ordem. */
-    sessions: { id: string; title: string; chapterId: string; chapter: string; lived: boolean; blocks: number; run: WorkState | null; /** Só das que ainda vão ser jogadas. */ items: ReadyItemDto[]; ready: { state: "running" | "waiting" | "done" | "canceled" } | null; /** Recursos que Continuar ainda pediria ou voltaria a acompanhar. */ resume: readonly string[] }[]
+    sessions: { id: string; title: string; chapterId: string; chapter: string; lived: boolean; blocks: number; run: WorkState | null; /** Só das que ainda vão ser jogadas. */ items: ReadyItemDto[]; ready: { state: "running" | "waiting" | "done" | "canceled" } | null; /** Recursos que Continuar ainda pediria ou voltaria a acompanhar. */ resume: readonly string[]; /** Recursos que já foram pedidos e ficaram sem resultado. */ tried: readonly string[] }[]
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
@@ -121,6 +121,9 @@ function resourcesStage({ sessions }: OneShotSources, level: ReadyLevel): OneSho
 export function oneShotStages(sources: OneShotSources, { level, ...reading }: { level: ReadyLevel } & OneShotReading): OneShotStageDto[] {
     return [materialsStage(sources, reading), storyStage(sources), chaptersStage(sources), scriptsStage(sources), resourcesStage(sources, level)]
 }
+/** Trabalho que a fila sabe fazer e ainda não tentou: repetir a busca que não achou nada não adianta. A ficha só aceita correção enquanto não houve tentativa. */
+export const untried = ({ sessions }: OneShotSources, level: ReadyLevel) =>
+    sessions.some((row) => !row.lived && hasScript(row) && wanted(row.items, { level, scenes: null }).some((item) => item.state === "decide" || !row.tried.includes(item.key)))
 export const stageIn = (stages: readonly OneShotStageDto[], step: OneShotStep) => stages.find((row) => row.step === step)!
 
 /** Estados que não seguram a etapa seguinte. Um ajuste sugerido é do mestre: nada pronto é refeito por causa dele. */
@@ -160,7 +163,7 @@ export const undelivered = (rows: readonly OneShotSessionDto[]) => rows.some((ro
 /** A Conferência ficou sem pendência antes de jogar: uma sessão que já aconteceu não prova que estava pronta. */
 export const usable = (rows: readonly OneShotSessionDto[]) => rows.some((row) => !row.lived) && readiness(rows).tableReady
 
-export function nextOneShotAction(stages: readonly OneShotStageDto[], rows: readonly OneShotSessionDto[], run: { state: OneShotRunState; pause: { kind: OneShotPause } | null } | null, resumable = false): OneShotAction | null {
+export function nextOneShotAction(stages: readonly OneShotStageDto[], rows: readonly OneShotSessionDto[], run: { state: OneShotRunState; pause: { kind: OneShotPause } | null } | null, { resumable = false, untried = false } = {}): OneShotAction | null {
     if (run?.state === "waiting" && run.pause && run.pause.kind !== "review") return "budget"
     const current = currentStage(stages)
     // Só as escolhas de lugar esperam alguém no meio da rodada. O resto se resolve na Conferência.
@@ -172,8 +175,8 @@ export function nextOneShotAction(stages: readonly OneShotStageDto[], rows: read
     if (run?.state === "running" || run?.state === "waiting" || current?.stage === "running") return current ? null : "check"
     if (halted && current) return "continue"
     if (!current) return rows.length ? "check" : "start"
-    // A rodada terminou, e o que sobrou nos recursos é da Conferência.
-    return current.step === "resources" && run?.state === "done" ? "check" : "start"
+    // A rodada terminou: o que ela já tentou nos recursos é da Conferência. O que ela não chegou a pedir ainda cabe em outra.
+    return current.step === "resources" && run?.state === "done" && !untried ? "check" : "start"
 }
 
 /** O que ainda falta em todas as sessões por jogar, na mesma conta da Conferência. */

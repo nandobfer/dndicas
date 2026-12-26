@@ -1,6 +1,6 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import type { OneShotDto, OneShotEstimateDto, OneShotRunDto } from "../../oneshot/dto"
-import { currentStage, laterSteps, nextOneShotAction, oneShotStages, readiness, sessionRows, usable } from "../../oneshot/rules"
+import { currentStage, laterSteps, nextOneShotAction, oneShotStages, readiness, sessionRows, untried, usable } from "../../oneshot/rules"
 import type { OneShotScope } from "../../oneshot/schema"
 import { READY_KINDS, STEP_RESULTS } from "../../ready/constants"
 import { stepResults } from "../../ready/rules"
@@ -12,7 +12,7 @@ import { estimateReady } from "../ready/queries"
 import { requireOneShot } from "./commands"
 import { markUsable } from "./milestone"
 import { requestOf } from "./requests"
-import { loadOneShot, needsStory, readingOf, stagesOf, type OneShotLoaded } from "./sources"
+import { DEFAULT_LEVEL, loadOneShot, needsStory, readingOf, stagesOf, type OneShotLoaded } from "./sources"
 import { spentOrUnknown } from "./spending"
 
 /** Leituras da one-shot (DND-174), só para o mestre. A posse, a ideia e o estado interno não saem do servidor. */
@@ -64,7 +64,7 @@ export async function readOneShot(master: Master): Promise<OneShotDto> {
         sessions,
         chapters: sources.chaptersInPlan,
         ...readiness(sessions),
-        next: nextOneShotAction(stages, sessions, run, sources.sessions.some((row) => row.resume.length > 0)),
+        next: nextOneShotAction(stages, sessions, run, { resumable: sources.sessions.some((row) => row.resume.length > 0), untried: untried(sources, run?.level ?? DEFAULT_LEVEL) }),
         run: run && (await runDto(run, loaded.ready)),
     }
 }
