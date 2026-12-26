@@ -72,7 +72,7 @@ beforeEach(() => {
 const sent = (index = 0) => http.request.mock.calls[index]![0] as { url: string; method: string; data: unknown; headers: Record<string, string> }
 const page = async () => {
     renderWithQueryClient(
-        <CampaignScope campaignId="c1">
+        <CampaignScope id="c1">
             <ConclusionPage campaignId="c1" />
         </CampaignScope>,
     )
@@ -163,7 +163,7 @@ describe("a página do final", () => {
     it("o jogador que abre o endereço não vê texto nenhum, nem os pede", async () => {
         campaign = { ...base, me: { ...me, role: "player" } }
         renderWithQueryClient(
-            <CampaignScope campaignId="c1">
+            <CampaignScope id="c1">
                 <ConclusionPage campaignId="c1" />
             </CampaignScope>,
         )

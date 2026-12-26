@@ -4,10 +4,11 @@ import { defaults } from "@/features/ai/campaign-structurer"
 import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import { logger } from "@/lib/logger"
 import { mergeProposals } from "../../conclusion/rules"
+import { CampaignModel } from "../../models"
 import { conclusionItems, conclusions, type ConclusionDoc } from "../../models/conclusion"
 import { instance } from "../materials/uploads"
 import { claimed, countItems, countResume, runEnded, runStarted } from "../preparation-telemetry"
-import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
+import { backoff, failureOf, free, LEASE, leased, LostLease, StageError } from "../structure/job"
 import { commit, type ConclusionJob } from "./job"
 import { notifyConclusion } from "./realtime"
 import { propose } from "./stages"
@@ -69,6 +70,8 @@ async function run(job: ConclusionJob) {
     const { proposals, left } = await propose(job)
     // As sugestões e o fim da rodada valem juntos: uma queda entre os dois não deixa sugestão repetida.
     const added = await mongoose.connection.transaction(async (session) => {
+        // A campanha pode ter sido arquivada enquanto a IA escrevia: arquivada, nada muda.
+        if (!(await CampaignModel.exists({ _id: doc._id, ownerId: doc.ownerId, status: "active" }).session(session))) throw new StageError("access", true)
         const now = Date.now()
         await commit(job, { state: "ready", left, attempts: 0, finishedAt: now, reviewing: now }, session)
         // Quem escreve à mão agora mesmo mexe no mesmo campo: um dos dois refaz.

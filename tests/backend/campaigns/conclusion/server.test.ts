@@ -410,15 +410,16 @@ describe("sugestões da IA", () => {
         expect(ai.generate).not.toHaveBeenCalled()
     })
 
-    it("arquivar durante a geração não publica nem grava sugestão", async () => {
+    it.each(["read", "write"])("arquivar durante a etapa %s não grava sugestão", async (during) => {
         await choose("conclude")
         await propose()
         ai.before = async (stage) => {
-            if (stage === "read") await archiveCampaign(world.id, U.gm)
+            if (stage === during) await archiveCampaign(world.id, U.gm)
         }
         await sweep()
         expect(await conclusionItems().countDocuments()).toBe(0)
-        expect(calls()).not.toContain("write")
+        expect(calls().filter((stage) => stage === "write")).toHaveLength(during === "write" ? 1 : 0)
+        expect(await conclusions().findOne({ _id: world.id })).toMatchObject({ state: "failed", failure: "access" })
     })
 })
 
