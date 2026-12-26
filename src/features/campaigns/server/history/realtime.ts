@@ -17,6 +17,12 @@ export async function notifyHistory(campaignId: string, ownerId: string) {
     }
 }
 
+/**
+ * Uma sessão importada já saiu desta campanha. A partida é apagada e nada mais guarda a data dela: a auditoria da retirada, gravada na mesma
+ * transação, é o que resta para saber que a primeira partida de hoje pode não ter sido a primeira.
+ */
+export const sessionWithdrawn = async (campaignId: string) => Boolean(await AuditLog.exists({ collectionName: "HistoricoCampanha", documentId: campaignId, "details.depois.action": "retirar", "details.depois.kind": "session" }))
+
 /** Auditoria só com ação e contagens: textos, nomes e citações nunca entram. Com `session`, entra na mesma transação da mudança. */
 export async function auditHistory(userId: string, campaignId: string, depois: Record<string, unknown>, session?: ClientSession) {
     if (session) {

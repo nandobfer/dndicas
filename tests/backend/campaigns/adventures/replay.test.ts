@@ -1,20 +1,24 @@
 import { randomUUID } from "node:crypto"
 import mongoose from "mongoose"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import AuditLog from "@/core/database/audit-log"
 import { GET as pregenRoute } from "@/app/api/campaigns/[id]/pregens/[[...path]]/route"
 import { idsOf } from "@/features/campaigns/adventures/refs"
 import type { CopyRequest } from "@/features/campaigns/adventures/schema"
 import type { CopyContentDto, CopyFilesDto, CopyPreviewDto, CopyTextDto, PendingTextsDto } from "@/features/campaigns/adventures/types"
 import type { TextUse } from "@/features/campaigns/adventures/constants"
 import { CampaignModel } from "@/features/campaigns/models"
+import { EMPTY_CONTENT } from "@/features/campaigns/history/types"
+import { historyItems } from "@/features/campaigns/models/history"
+import { historyRoute } from "@/features/campaigns/server/history/route"
 import { copies, copyGroups, copyPieces } from "@/features/campaigns/models/adventures"
 import { JournalEntries, JournalVersions } from "@/features/campaigns/models/journal"
 import { MapAssets, Maps } from "@/features/campaigns/models/maps"
-import { CampaignPlans } from "@/features/campaigns/models/plan"
+import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
 import { plays } from "@/features/campaigns/models/plays"
 import { Pregens } from "@/features/campaigns/models/pregens"
 import { Scenes } from "@/features/campaigns/models/scenes"
-import { sessionBlocks } from "@/features/campaigns/models/session-prep"
+import { sessionBlocks, sessionVersions } from "@/features/campaigns/models/session-prep"
 import { sessionRoutes } from "@/features/campaigns/models/session-routes"
 import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
 import { listMyCampaigns } from "@/features/campaigns/server/dto"
@@ -79,7 +83,7 @@ beforeEach(async () => {
     storage.copyFile.mockReset().mockResolvedValue(undefined)
     storage.deleteFile.mockReset().mockResolvedValue(undefined)
     storage.headFile.mockReset().mockResolvedValue({})
-    await clear()
+    await Promise.all([clear(), AuditLog.deleteMany({})])
     s = await seed()
     hero = await prepareMore()
     vi.clearAllMocks()
@@ -401,6 +405,129 @@ describe("textos do primeiro grupo", () => {
             await plays().updateMany({ campaignId: world.id }, { $set: { startedAt: Date.now() + 3600_000 } })
             await burn("O salão queimou.")
             expect((await preview(replay({ sourceId: base }))).texts.filter((row) => row.reason !== "name")).toEqual([])
+        })
+
+        describe("quando a data do primeiro jogo não prova o que é de antes", () => {
+            const HOUR = 3600_000
+            const now = Date.now()
+            const ago = (hours: number) => new Date(now - hours * HOUR)
+            const history = caller("history", historyRoute as unknown as Handler)
+            const SEALED = "O grupo selou a passagem."
+            /** O registro como ele ficou, com o que foi trocado e quando cada texto tinha sido salvo. */
+            const write = async (body: string, saved: Date, past: [body: string, saved: Date][] = [], created = ago(9)) => {
+                const { draft } = (await JournalEntries.findById(s.duke).lean())!
+                await JournalVersions.deleteMany({ entryId: s.duke })
+                await JournalVersions.create(past.map(([old, at], i) => ({ campaignId: world.id, entryId: s.duke, version: i + 1, snapshot: { ...draft, kind: "npc", body: old }, visibility: { mode: "party", memberIds: [] }, publishedBy: U.gm, publishedAt: at })) as never)
+                await JournalEntries.collection.updateOne({ _id: new mongoose.Types.ObjectId(s.duke) }, { $set: { "draft.body": body, createdAt: created, updatedAt: saved } })
+            }
+            const post = (path: string, body: object, operation = op()) => read(history(path, "POST", body, { operation }))
+            /** Duas sessões aprovadas pela reconstrução do histórico, há 6 e há 2 horas. */
+            const importTwo = async () => {
+                await plays().deleteMany({ campaignId: world.id })
+                const ids = [randomUUID(), randomUUID()]
+                await historyItems().insertMany(ids.map((_id, i) => ({ _id, campaignId: world.id, pos: i, updatedAt: 1, kind: "session" as const, fingerprint: _id, status: "pending" as const, certainty: "certain" as never, machine: { ...EMPTY_CONTENT, title: `Sessão ${i + 1}`, text: "Resumo.", order: i, at: ago(6 - 4 * i).getTime(), when: { precision: "day", text: "" } as never }, edit: null, sources: [], target: null, options: [], chosen: false, choice: null, alerts: [], update: null, applied: null, revision: 1 })))
+                await post("approve", { items: ids.map((id) => ({ id, revision: 1 })), seen: { plan: 4, state: 0 } })
+                expect((await plays().find({ campaignId: world.id }).sort({ startedAt: 1 }).toArray()).map((play) => play.startedAt)).toEqual([ago(6).getTime(), ago(2).getTime()])
+                return ids
+            }
+            const withdraw = async (id: string) => {
+                await post("withdraw", { item: { id, revision: (await historyItems().findOne({ _id: id }))!.revision } })
+                expect(await plays().findOne({ _id: id })).toBeNull()
+            }
+            const body = (texts: readonly CopyTextDto[]) => texts.filter((row) => row.title === "Duque Varn" && row.field === "Texto")
+
+            it("a primeira sessão foi retirada: o que veio dela não passa por texto de antes, e a cópia espera o mestre", async () => {
+                const [first] = await importTwo()
+                await write(SEALED, ago(4), [["A passagem está aberta.", ago(8)]])
+                const base = await old()
+                const saved = await dump(base)
+                await write("A passagem foi reaberta.", ago(1), [["A passagem está aberta.", ago(8)], [SEALED, ago(4)]])
+                await withdraw(first!)
+
+                const { texts } = await preview(replay({ sourceId: base }))
+                expect(body(texts)).toMatchObject([{ reason: "unknown", excerpt: SEALED, name: null }])
+                const rest = decide(texts.filter((row) => !body(texts).includes(row)))
+                const { id, target } = await ask(replay({ sourceId: base, review: rest }))
+                await settle()
+                expect(await status(id)).toMatchObject({ state: "failed", failure: { code: "review" } })
+                expect(await CampaignModel.exists({ _id: target.id })).toBeNull()
+                const pending = ((await read(api(`copies/${id}/texts`))) as PendingTextsDto).texts
+                expect(pending).toMatchObject([{ title: "Duque Varn", excerpt: SEALED }])
+                await read(api(`copies/${id}/retry`, "POST", { review: decide(pending, () => "omit") }))
+                await settle()
+                expect((await status(id)).state).toBe("ready")
+                expect(text(await dump(target.id))).not.toContain(SEALED)
+                expect(await dump(base)).toEqual(saved)
+            })
+
+            it("vale também para o texto que não mudou mais e quando todas as sessões saíram", async () => {
+                const ids = await importTwo()
+                await write(SEALED, ago(4), [["A passagem está aberta.", ago(8)]])
+                const base = await old()
+                await withdraw(ids[0]!)
+                expect(body((await preview(replay({ sourceId: base }))).texts)).toMatchObject([{ reason: "unknown" }])
+                await withdraw(ids[1]!)
+                expect(body((await preview(replay({ sourceId: base }))).texts)).toMatchObject([{ reason: "unknown" }])
+            })
+
+            it("a retirada depois da prévia para a cópia", async () => {
+                const [first] = await importTwo()
+                await write("A passagem está aberta.", ago(8))
+                const base = await old()
+                const body = await checked({ sourceId: base })
+                await withdraw(first!)
+                const { id, target } = await ask(body)
+                await settle()
+                expect(await status(id)).toMatchObject({ state: "failed", failure: { code: "review" } })
+                expect(await CampaignModel.exists({ _id: target.id })).toBeNull()
+            })
+
+            it("sem retirada, só vale como prova o que foi salvo antes da primeira partida", async () => {
+                await importTwo()
+                await write("A passagem está aberta.", ago(8))
+                const early = await old()
+                await write(SEALED, ago(4), [], ago(4))
+                const late = await old(request(adventure("Guardada depois")))
+                await write("A passagem foi reaberta.", ago(1), [["A passagem está aberta.", ago(8)], [SEALED, ago(4)]])
+                expect(body((await preview(replay({ sourceId: early }))).texts)).toEqual([])
+                // O registro nasceu durante o jogo: o texto mais antigo dele não é de antes.
+                await write("A passagem foi reaberta.", ago(1), [[SEALED, ago(4)]], ago(4))
+                expect(body((await preview(replay({ sourceId: late }))).texts)).toMatchObject([{ reason: "unknown", excerpt: SEALED }])
+            })
+
+            it("uma sessão importada com data só estimada também não prova o que veio antes dela", async () => {
+                const [first] = await importTwo()
+                await write("A passagem está aberta.", ago(8))
+                const base = await old()
+                expect(body((await preview(replay({ sourceId: base }))).texts)).toEqual([])
+                await plays().updateOne({ _id: first! }, { $set: { when: { precision: "approximate", text: "no verão" } } })
+                expect(body((await preview(replay({ sourceId: base }))).texts)).toMatchObject([{ reason: "unknown" }])
+            })
+
+            it("o roteiro guardado quando a primeira partida começa prova o que era de antes; o de uma registrada depois, não", async () => {
+                const base = await old()
+                const rows = await sessionBlocks().find({ campaignId: world.id }).toArray()
+                const start = (await plays().findOne({ campaignId: world.id }))!.startedAt
+                await sessionVersions().deleteMany({ campaignId: world.id })
+                await sessionVersions().insertOne({ _id: randomUUID(), campaignId: world.id, sessionId: P("Noite 1"), version: 1, kind: "play", name: "", scenes: [{ id: P("Salão"), title: "Salão", summary: "", involved: [] }], blocks: rows.map(({ _id: id, sessionId, sceneId, order, content, trace, alerts, edited, locked, removed }) => ({ id, sessionId, sceneId, order, content, trace, alerts, edited, locked, removed })), createdAt: start + 5 } as never)
+                await plays().updateOne({ _id: s.played }, { $set: { sessionId: P("Noite 1"), versions: [{ version: 1, at: start, summary: "" }] } })
+                await sessionBlocks().updateOne({ _id: s.guide }, { $set: { "content.title": "Duque queimado" } })
+                const guide = async () => (await preview(replay({ sourceId: base }))).texts.filter((row) => row.area === "script" && row.excerpt === "Duque")
+                expect(await guide()).toEqual([])
+                await plays().updateOne({ _id: s.played }, { $set: { origin: "manual" } })
+                expect(await guide()).toMatchObject([{ reason: "unknown" }])
+            })
+
+            it("um plano original guardado com o jogo já em andamento também não prova nada", async () => {
+                const base = await old()
+                await burn("O salão queimou.")
+                const hall = async () => (await preview(replay({ sourceId: base }))).texts.filter((row) => row.title === "Salão" && row.field === "Resumo")
+                const start = (await plays().findOne({ campaignId: world.id }))!.startedAt
+                await CampaignPlanVersions.collection.updateOne({ campaignId: world.id }, { $set: { createdAt: new Date(start - HOUR) } })
+                expect(await hall()).toEqual([])
+                await CampaignPlanVersions.collection.updateOne({ campaignId: world.id }, { $set: { createdAt: new Date(start + HOUR) } })
+                expect(await hall()).toMatchObject([{ reason: "unknown", excerpt: "O salão do duque." }])
+            })
         })
 
         it("atravessa duas cópias antigas, e o que nasce delas já guarda as marcas", async () => {

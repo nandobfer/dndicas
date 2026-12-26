@@ -39,6 +39,12 @@ substitui "Criar campanha". Três passos: **Versão**, **O que vai junto** e **N
   - **Cópia de antes da DND-179** (sem `traced` em `campaign_copies`): não guardou as marcas. `past.ts` as lê na campanha de onde ela saiu, que
     precisa ser do mesmo mestre, refaz os ids pela própria cópia e segue a cadeia se houver outra antes. Um texto que não bate com a origem, ou
     cuja origem não abre, é apontado como `unknown` e pede revisão. O que foi jogado só depois da cópia não conta. Nada é gravado na aventura.
+    - Um texto anterior da origem só prova que o da aventura é limpo se foi **gravado antes da primeira partida** (`dated`). Vale
+      também o roteiro guardado no instante em que ela começou.
+    - Uma sessão reconstruída com data aproximada ou desconhecida não serve de marco: todos os textos que vieram da origem pedem revisão.
+    - Se uma sessão importada foi retirada da origem, a data do primeiro jogo se perdeu: a primeira partida de hoje pode ter sido a segunda. Aí
+      nada da origem prova que um texto é limpo, e todos os que vieram dela pedem revisão. O sinal é a auditoria da retirada
+      (`sessionWithdrawn`), que entra na mesma transação que apaga a partida: **não a apague nem mude o formato dela sem trocar essa consulta**.
   - A busca por nome não é uma garantia, e a tela diz isso. A campanha nova nasce só para o mestre.
 - **Referência.** `copiedVersion` guarda a versão, a revisão do plano da origem e quando ela foi lida, só para comparar depois. Não há
   sincronização.

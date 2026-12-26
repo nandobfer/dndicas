@@ -98,7 +98,7 @@ const LIGHT = [
     "campaign_sound_tracks",
 ] as const satisfies readonly Light[]
 
-export type PlayFact = Pick<PlayDoc, "_id" | "sessionId" | "startedAt" | "versions">
+export type PlayFact = Pick<PlayDoc, "_id" | "sessionId" | "startedAt" | "versions" | "origin" | "when">
 export interface Source {
     campaignId: string
     ownerId: string
@@ -167,7 +167,7 @@ async function readAll(campaignId: string, session: ClientSession): Promise<Sour
 
     const [plan = null] = await all<CampaignPlanDoc>("campaign_plans")
     const [original = null] = plan?.originalVersion ? await all<CampaignPlanVersionDoc>("campaign_plan_versions", { version: plan.originalVersion }) : []
-    const plays = (await all<PlayFact>("campaign_plays", {}, { sessionId: 1, startedAt: 1, versions: 1 })).sort((a, b) => a.startedAt - b.startedAt)
+    const plays = (await all<PlayFact>("campaign_plays", {}, { sessionId: 1, startedAt: 1, versions: 1, origin: 1, when: 1 })).sort((a, b) => a.startedAt - b.startedAt)
 
     const own = new Set<string>()
     for (const name of LIGHT) for (const row of read[name]) for (const id of idsOf(row._id)) own.add(id)

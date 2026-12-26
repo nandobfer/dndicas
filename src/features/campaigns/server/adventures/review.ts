@@ -96,6 +96,8 @@ interface Carrier {
     of?: string
     /** Como estava antes do jogo. Ausente: não se sabe. */
     before?: unknown
+    /** Há prova de que `before` foi gravado antes da primeira partida. */
+    dated?: boolean
     /** Mudou, e não há como dizer o quê. */
     lost?: boolean
 }
@@ -115,11 +117,14 @@ function eachText(source: Source, graph: Graph, choice: Pick<CopyChoice, "going"
     const texts = new Map([...graph.texts].map(([id, text]) => {
         if (!going.has(id)) return [id, text]
         const past = entryBaseline(docs.get(id)!, source.entryVersions.get(id) ?? [], firstPlay, "original")
-        const carrier: Carrier = { area: "entry", id, title: text.content.title, before: past.change === "play" ? past.before.content : undefined, lost: past.change === "lost" }
+        const carrier: Carrier = { area: "entry", id, title: text.content.title, before: past.change === "play" ? past.before.content : undefined, dated: past.dated, lost: past.change === "lost" }
         return [id, { ...text, content: run(text.content, carrier) }]
     }))
 
     const original = revised ? source.original?.content : undefined
+    /** O plano original e o roteiro de uma partida podem ter sido guardados com o jogo já em andamento. */
+    const early = (at: number) => firstPlay !== null && at <= firstPlay
+    const dated = Boolean(original && early(source.original!.createdAt.getTime()))
     const nodesBefore = new Map((original?.nodes ?? []).map((node) => [node.id, node]))
     const arcsBefore = new Map((original?.arcs ?? []).map((arc) => [arc.id, arc]))
     const content = {
@@ -127,14 +132,16 @@ function eachText(source: Source, graph: Graph, choice: Pick<CopyChoice, "going"
         // De um item que só dá lugar a outro, vão o nome e o resumo.
         nodes: graph.content.nodes.map((node) => {
             if (!going.has(node.id)) return node
-            const carrier: Carrier = { area: "plan", id: node.id, title: node.title, before: nodesBefore.get(node.id) }
+            const carrier: Carrier = { area: "plan", id: node.id, title: node.title, before: nodesBefore.get(node.id), dated }
             return shells.has(node.id) ? { ...node, ...run({ title: node.title, summary: node.summary }, carrier) } : run(node, carrier)
         }),
         paths: graph.content.paths.map((path) => (going.has(path.from) && going.has(path.to) ? run(path, { area: "plan", id: path.id, of: path.from, title: `${titleOf(path.from)} → ${titleOf(path.to)}` }) : path)),
-        arcs: graph.content.arcs.map((arc) => run(arc, { area: "plan", id: arc.id, title: arc.title, before: arcsBefore.get(arc.id) })),
-        story: graph.content.story && run(graph.content.story, { area: "plan", id: "story", title: "História da campanha", before: original?.story ?? undefined }),
+        arcs: graph.content.arcs.map((arc) => run(arc, { area: "plan", id: arc.id, title: arc.title, before: arcsBefore.get(arc.id), dated })),
+        story: graph.content.story && run(graph.content.story, { area: "plan", id: "story", title: "História da campanha", before: original?.story ?? undefined, dated }),
     }
 
+    // O roteiro da primeira partida é guardado no instante em que ela começa; o de uma registrada depois, não.
+    const opening = source.plays[0] && !source.plays[0].origin ? source.plays[0].sessionId : null
     const played = new Map(revised ? blocksFor(source, "original").map((block) => [block._id, block]) : [])
     const blockGoing = (id: string, holder: string, fight: boolean) => (fight ? going.has(id) : opened(holder))
     const blocks = graph.blocks.map((block) => {
@@ -142,7 +149,7 @@ function eachText(source: Source, graph: Graph, choice: Pick<CopyChoice, "going"
         if (!blockGoing(block._id, holder, block.content.kind === "encounter")) return block
         const { content: written, suggestion, alerts } = block
         const was = played.get(block._id)
-        return { ...block, ...run({ content: written, suggestion, alerts }, { area: "script", id: block._id, title: titleOf(holder), before: was && { content: was.content } }) }
+        return { ...block, ...run({ content: written, suggestion, alerts }, { area: "script", id: block._id, title: titleOf(holder), before: was && { content: was.content }, dated: was && (early(was.updatedAt) || (opening !== null && was.sessionId === opening)) }) }
     })
 
     const mapIn = <T extends { _id: unknown }>(list: T[], goes: (row: T) => boolean, area: TextArea, title: (row: T) => string) => list.map((row) => (goes(row) ? run(row, { area, id: String(row._id), title: title(row) }) : row))
@@ -230,7 +237,7 @@ export interface Review {
     /** O que continua falando do grupo depois das decisões, com os ids da origem. */
     trail: { names: string[]; marks: (GroupTrail["marks"][number] & { id: string })[] }
 }
-/** Um texto visto na passada. `reason`: por que ele é apontado, se for. `before`: o de antes do jogo, quando não fala do grupo. */
+/** Um texto visto na passada. `reason`: por que ele é apontado, se for. `before`: o de antes do jogo, quando há prova de que é mesmo de antes e ele não fala do grupo. */
 export type SeenText = { key: string; text: string; reason: GroupTrail["marks"][number]["reason"] | null; before: string | null }
 interface ReviewOptions {
     decisions?: readonly TextDecision[]
@@ -261,7 +268,7 @@ export function reviewTexts(source: Source, graph: Graph, choice: Pick<CopyChoic
         return undefined
     }
 
-    const run: Rewrite = (value, { area, id, of = id, title, before, lost }) => {
+    const run: Rewrite = (value, { area, id, of = id, title, before, dated, lost }) => {
         const past = new Map<string, string>()
         if (before) mapTexts(before, (text, { path }) => (past.set(path, text), text))
         return mapTexts(value, (text, { path, field }) => {
@@ -275,7 +282,7 @@ export function reviewTexts(source: Source, graph: Graph, choice: Pick<CopyChoic
             const old = was !== undefined && was !== text ? readable(was) : null
             const changed = old !== null || (Boolean(lost) && field === "body") || marked === "play"
             const found = named || linked ? "name" as const : changed ? "play" as const : marked === "unknown" ? marked : null
-            seen?.({ key, text, reason: found, before: old !== null && !find(old).length && !pointed(was!) ? was! : null })
+            seen?.({ key, text, reason: found, before: dated && old !== null && !find(old).length && !pointed(was!) ? was! : null })
             // O mestre confere os dois textos: a decisão cai se o de agora ou o de antes do jogo mudar.
             const print = textPrint(old === null ? text : `${text}\0${was}`)
             const decision = decided.get(key)

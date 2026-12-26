@@ -1,5 +1,6 @@
 import { CampaignModel } from "../../models"
 import { copies, copyOrigins, type CopyDoc, type GroupTrail } from "../../models/adventures"
+import { sessionWithdrawn } from "../history/realtime"
 import { buildGraph } from "./graph"
 import { readSource, type Source } from "./read"
 import { createRemap } from "./remap"
@@ -43,6 +44,8 @@ async function trace(copy: CopyDoc, { ownerId }: Source, items: ReadonlySet<stri
     if (!sources.has(sourceId)) sources.set(sourceId, readSource(sourceId))
     const origin = await sources.get(sourceId)!
     const before = await readPast(origin, path, sources)
+    // Sem a data certa do primeiro jogo, um texto que hoje parece anterior a ele pode ter vindo do que já se jogou: nada da origem prova o contrário.
+    const undated = origin.plays.some(({ when }) => when && when.precision !== "day") || (await sessionWithdrawn(sourceId))
 
     // O que foi jogado só depois da cópia não está nela.
     const until = copy.finishedAt ?? copy.updatedAt
@@ -56,9 +59,9 @@ async function trace(copy: CopyDoc, { ownerId }: Source, items: ReadonlySet<stri
     const seen = ({ key, text, reason, before: was }: SeenText) => {
         const place = remap.doc({ key }).key
         if (reason) marked.set(place, { text: gist(text), reason })
-        clean.set(place, new Set([...(reason ? [] : [gist(text)]), ...(was === null ? [] : [gist(was)])]))
+        if (!undated) clean.set(place, new Set([...(reason ? [] : [gist(text)]), ...(was === null ? [] : [gist(was)])]))
     }
     reviewTexts(then, graph, { going: new Set(graph.items.keys()), shells: new Set() }, { pasts: before, seen })
-    const suspect = played || before.length > 0 || origin.marks.size > 0
+    const suspect = played || undated || before.length > 0 || origin.marks.size > 0
     return { names: [...origin.heroes, ...before.flatMap((past) => past.names)], marked, clean, came: suspect ? came : () => false }
 }
