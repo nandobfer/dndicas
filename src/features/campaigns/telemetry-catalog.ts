@@ -81,6 +81,8 @@ export const CAMPAIGN_SERVER_OPERATIONS = {
     "pacing.use": ["ok"],
     /** Pedido de tempo ao Agente Opex até o rascunho (DND-176). Reaproveitar um rascunho não conta. */
     "pacing.improvise": ["ok", "refused", "error", "cancelled"],
+    /** Mudar o restante da partida com o que já estava preparado (DND-178). Repetir o pedido não conta. */
+    "pacing.adapt": ["ok", "conflict", "refused", "error"],
     /** Uma saída preparada foi usada: virou desfecho ou chamou um reforço (DND-177). */
     "encounter.alternative": master,
 } as const satisfies Record<string, readonly CampaignResult[]>

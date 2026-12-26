@@ -54,6 +54,8 @@ export interface Route {
     key: RouteKey
     plan: RoutePlan | null
     added: readonly string[]
+    /** Mudado durante a partida, e só nela (DND-178). `key` continua a do caminho em que ela começou. */
+    adapted?: true
 }
 export const PLANNED: Route = { key: "planned", plan: null, added: [] }
 

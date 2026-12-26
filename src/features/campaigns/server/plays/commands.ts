@@ -8,6 +8,7 @@ import { playNotes, plays, type PlayDoc, type PlayVersion } from "../../models/p
 import { emptyClosing, type PlayClosing } from "../../play/closing"
 import type { ClosingInput } from "../../play/closing-schema"
 import { NOTE_KIND_LABELS, PLAY_LIMITS as L } from "../../play/constants"
+import { carriedRoute, clueHomes, openScenes, strandedClues } from "../../play/adapt"
 import { commandTime, openingPace, PACE_LIMITS, tracked } from "../../play/pacing"
 import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
 import type { PlayActivation } from "../../play/schema"
@@ -24,7 +25,9 @@ import { contentOf } from "../plan/plan"
 import { keepPlayed } from "../plan/versions"
 import { blockMissing, requireSession } from "../session-prep/access"
 import { ensurePrep, readScript, snapshotPrep } from "../session-prep/versions"
-import { playRoute } from "../session-routes/access"
+import { cluesOf } from "../../session-routes/effective"
+import type { Route } from "../../session-routes/types"
+import { loadRoutes, playRoute } from "../session-routes/access"
 import { requireUsableRoute } from "../session-routes/context"
 import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScript } from "./access"
 import { checkedSettings, endDifference, initialPace, paceOf } from "./pacing"
@@ -72,13 +75,14 @@ export const handOver = (id: string) => queuePlayAnalysis(id).catch(() => logger
 /** Mudou o que a análise lê depois de ela existir: volta à fila, que só a marca como desatualizada. */
 const reread = (play: Pick<PlayDoc, "status" | "analysisId">): Partial<PlayDoc> => (play.status === "closed" && play.analysisId ? { analyze: randomUUID() } : {})
 
-/** Guarda o roteiro e o plano de agora como as versões que a partida usa. Sem nada escrito, não há versão do roteiro. */
-export async function keepScript(viewer: JournalViewer, sessionId: string, session: ClientSession) {
+/** Guarda o roteiro e o plano de agora como as versões que a partida usa. Sem nada escrito, não há versão do roteiro. `used`: o caminho da partida, que continua se o mestre o adaptou (DND-178). */
+export async function keepScript(viewer: JournalViewer, sessionId: string, session: ClientSession, used?: Route) {
     const planDoc = await planDocOf(viewer.campaignId, session)
     const content = contentOf(planDoc)
     const node = requireSession(content, sessionId)
-    const route = await playRoute(viewer.campaignId, sessionId, content, session)
-    const script = { ...(await readScript(viewer.campaignId, sessionId, content, session)), ...(route ? { route } : {}) }
+    const read = await readScript(viewer.campaignId, sessionId, content, session)
+    const route = used?.adapted ? carriedRoute(used, read, (await loadRoutes(viewer.campaignId, sessionId, session))?.added ?? []) : await playRoute(viewer.campaignId, sessionId, content, session)
+    const script = { ...read, ...(route ? { route } : {}) }
     const written = script.scenes.length > 0 || script.blocks.some((block) => !block.removed)
     return {
         node,
@@ -162,18 +166,25 @@ export async function closingOf(viewer: JournalViewer, { _id: playId, closing = 
     }
 }
 
-/** O roteiro de agora ao lado do que a partida usa. `same`: não há o que trocar. O caminho não entra: com a partida aberta, ele não muda. */
+/** O roteiro de agora ao lado do que a partida usa. `same`: não há o que trocar. O caminho não entra: com a partida aberta, só o mestre o muda, ao adaptar o restante. */
 export async function compareScript(play: PlayDoc, viewer: JournalViewer, session: ClientSession) {
     // Só a partida registrada depois fica fora do plano, e ela já nasce encerrada.
     if (play.status === "closed" || play.sessionId === null) throw playClosed()
-    const now = await keepScript(viewer, play.sessionId, session)
+    const used = await usedScript(play, session)
+    const now = await keepScript(viewer, play.sessionId, session, used.route)
     const { summary } = play.versions.at(-1)!
-    return { ...now, same: sameScript({ ...(await usedScript(play, session)), summary }, { ...now.script, summary: now.node.summary }) }
+    return { ...now, used, same: sameScript({ ...used, summary }, { ...now.script, summary: now.node.summary }) }
 }
 /** O que muda na partida para ela usar o roteiro de agora, na transação de quem chama. `false`: já usa. */
 export async function adoptedScript(play: PlayDoc, viewer: JournalViewer, session: ClientSession): Promise<Partial<PlayDoc> | false> {
-    const { node, script, save, same } = await compareScript(play, viewer, session)
+    const { node, script, used, save, same } = await compareScript(play, viewer, session)
     if (same) return false
+    if (used.route?.adapted && script.route) {
+        const before = { homes: clueHomes(used, used.route), open: openScenes(used, used.route, play) }
+        const lost = new Set(strandedClues(before, { homes: clueHomes(script, script.route), open: openScenes(script, script.route, play) }, play.clues))
+        const clue = cluesOf(script.blocks).find((block) => lost.has(block.id))
+        if (clue) throw new DomainError(409, `Você adaptou esta partida, e no roteiro de agora “${clue.content.title}” ficaria sem lugar nela. Dê à pista uma cena que ainda vai acontecer e tente de novo.`, "ADAPT_CLUE_LOST")
+    }
     if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais. Encerre-a e comece outra.", "PLAY_LIMIT")
     const saved = await save()
     // Uma cena que saiu do roteiro não pode continuar em jogo.

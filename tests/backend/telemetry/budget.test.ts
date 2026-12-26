@@ -112,7 +112,7 @@ it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
         "recording.finish", "transcript.queue", "transcript.start", "transcript.retry", "transcript.finish", "analysis.queue", "analysis.start",
         "analysis.retry", "analysis.reprocess", "analysis.finish", "analysis.review", "analysis.publish", "journal.save", "journal.publish", "journal.consult",
         "story.close", "story.publish",
-        "pacing.use", "pacing.improvise", "encounter.alternative",
+        "pacing.use", "pacing.improvise", "pacing.adapt", "encounter.alternative",
     ])
     const text = telemetry.render()
     expect(text).toMatch(/^app_operation_duration_seconds_count\{feature="campaigns",operation="campaigns\.table\.open",side="browser",outcome="ok",error_type="none"\} 0$/m)

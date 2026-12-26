@@ -60,6 +60,7 @@
       {"value": "story.publish", "label": "Publicar o final da história", "feature": "Campanhas"},
       {"value": "pacing.use", "label": "Acompanhar o ritmo da partida", "feature": "Campanhas"},
       {"value": "pacing.improvise", "label": "Improvisar no tempo com o Agente Opex", "feature": "Campanhas"},
+      {"value": "pacing.adapt", "label": "Adaptar o restante da partida", "feature": "Campanhas"},
       {"value": "encounter.alternative", "label": "Usar uma saída do encontro", "feature": "Campanhas"}
     ]
   },
@@ -118,6 +119,7 @@
     "story.publish": ["DND-173"],
     "pacing.use": ["DND-172"],
     "pacing.improvise": ["DND-176"],
+    "pacing.adapt": ["DND-178"],
     "encounter.alternative": ["DND-177"],
     "campaigns.table.open": ["DND-87", "DND-107", "DND-110"],
     "campaigns.table.scene": ["DND-87", "DND-107"],
@@ -165,6 +167,7 @@
     "DND-172": {"issue": 542, "epic": "DND-166"},
     "DND-173": {"issue": 543, "epic": "DND-166"},
     "DND-176": {"issue": 546, "epic": "DND-166"},
-    "DND-177": {"issue": 547, "epic": "DND-166"}
+    "DND-177": {"issue": 547, "epic": "DND-166"},
+    "DND-178": {"issue": 548, "epic": "DND-166"}
   }
 }

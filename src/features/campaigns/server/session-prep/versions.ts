@@ -46,7 +46,8 @@ export async function ensurePrep(campaignId: string, ownerId: string, sessionId:
 }
 
 interface Script {
-    scenes: readonly PlanNode[]
+    /** As do plano, ou as que uma partida já tinha copiado (DND-178). */
+    scenes: readonly (PlanNode | SessionVersionDoc["scenes"][number])[]
     blocks: readonly PrepBlock[]
     route?: Route
 }

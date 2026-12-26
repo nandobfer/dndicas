@@ -75,6 +75,33 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
 - O relógio da tela é local (`usePlayPacing`), corrigido pelo `now` das respostas, e não faz pedidos.
 - Limitação: se o mestre esquecer de pausar, o intervalo conta como jogado. Não há como corrigir o tempo depois.
 
+## Adaptar o restante (DND-178)
+
+**Ajustar cenas**, na faixa do ritmo, muda o que falta da noite só com o que já foi preparado, **sem IA**. Vale para one-shot e campanha.
+
+- `play/adapt.ts` é puro e roda nos dois lados: que mudanças existem (`adaptBoard`), quais servem para o tempo de agora (`offeredOptions`), o novo
+  término (`previewOf`), para onde vão as pistas (`clueNeeds`) e o caminho resultante (`adaptRoute`).
+- **Conta**: `withOptional`, o término com **todas** as cenas que faltam. `projected` só soma as obrigatórias e esconderia o ganho de tirar uma opcional.
+- **Aviso** na faixa: a partir de 5 min de atraso ou 15 de folga (`ADAPT_FROM`), e nunca junto com o do clímax ou o de fim do tempo. Faltando estimativa,
+  o término é um mínimo: o atraso é avisado, a folga não. Sem término combinado não há aviso, mas o painel abre.
+- **Para ganhar tempo**, nesta ordem: condensar como no Essencial, pular opcional, pular o que o Essencial pula. **Para usar a folga**: devolver o que
+  saiu, ampliar e acrescentar as cenas do Estendido, só o que cabe. Trocar o restante pelo Essencial ou pelo Estendido marca tudo de uma vez.
+- Não entram: cena em jogo, já visitada ou marcada; pular o clímax; encolher ou tirar cena com trecho bloqueado; proposta escrita para outro texto da cena
+  (`print`). A que outra cena exige aparece com o motivo, sem poder ser usada.
+- **Pistas**: a que ainda não foi encontrada e perderia o último lugar precisa de uma cena que ainda vai acontecer. A sugestão vem do destino do
+  caminho preparado e, sem ele, de outra cena com a mesma fonte; morto, destruído ou desaparecido no diário não é sugerido. Sem sugestão, o mestre escolhe, e
+  até lá não dá para aplicar. A que ficou numa cena já pulada na mesa também pode ganhar lugar, sem ser obrigatório.
+- **Só esta partida muda** (`server/plays/adapt.ts`): grava outra versão com as cenas e os trechos que ela **já usava** e o caminho novo (`route.adapted`).
+  Edição da preparação ainda não levada continua de fora, e marcas, pistas encontradas, registros e linha do tempo não são tocados. As cenas do Estendido
+  usadas entram no plano com o mesmo id, na mesma transação.
+- **Sugestão vencida**: `basis` é a impressão de tudo o que a conta leu, menos o relógio. Se mudou, `409 ADAPT_STALE`, nada é gravado, e a tela refaz a
+  conta, mantém o que ainda serve e diz o que não serve mais. Quem acrescentar uma entrada à conta precisa incluí-la na impressão.
+- **Usar o roteiro atual** e incorporar um improviso mantêm a adaptação (`carriedRoute`). Se no roteiro novo uma pista ficar sem lugar, recusa com
+  `ADAPT_CLUE_LOST`.
+- Não entra na fila sem conexão: espera a fila esvaziar e a mesa voltar. Se a resposta se perder, a tela diz
+  que não sabe se valeu, e **Tentar de novo** repete o mesmo pedido com a mesma `X-Operation`.
+- Limite: a unidade é a **cena**. Um encontro opcional dentro de uma cena obrigatória só encurta se houver uma versão condensada dela.
+
 ## Dados
 
 - `campaign_plays` (`models/plays.ts`): título e capítulo copiados (a partida continua legível se a sessão sair do plano), `versions`,
@@ -113,7 +140,7 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
 ## API (`/api/campaigns/[id]/plays/[[...path]]` → `server/plays/route.ts`)
 
 `GET /`, `GET script?session=`, `GET :id`, `POST /`, `POST :id/current`, `:id/scenes/:cena`, `:id/clues/:trecho`, `:id/notes`,
-`POST :id/pace/clock` (pausar e retomar), `:id/pace/settings`, `:id/pace/dismiss`,
+`POST :id/pace/clock` (pausar e retomar), `:id/pace/settings`, `:id/pace/dismiss`, `GET|POST :id/adapt`,
 `PATCH|DELETE :id/notes/:nota`, `POST :id/script`, `POST|DELETE :id/recordings/:gravação`, `POST :id/end`, `GET|POST :id/closing`,
 `POST :id/plan` (troca a sessão do plano) e `POST manual`.
 

@@ -57,7 +57,7 @@ function requestOf(command: PlayCommand): { method: string; path: string; data?:
 }
 
 /** Sem resposta, sessão vencida ou servidor indisponível: vale tentar de novo. O resto é uma recusa. */
-function temporary(error: unknown) {
+export function temporary(error: unknown) {
     const status = isAxiosError(error) ? (error.response?.status ?? 0) : 0
     return status === 0 || status === 401 || status === 408 || status === 429 || status >= 500
 }
