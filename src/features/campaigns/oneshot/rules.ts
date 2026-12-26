@@ -98,14 +98,14 @@ function scriptsStage({ sessions }: OneShotSources): OneShotStageDto {
     return { step: "scripts", stage: stageOf(parts), detail: parts.length ? `${done} de ${plural(parts.length, "sessão com roteiro.", "sessões com roteiro.")}` : "Tudo já foi jogado.", parts }
 }
 
-const RESOURCE: Partial<Record<ReadyState, OneShotStage>> = { failed: "failed", adjust: "adjust", blocked: "review", missing: "todo", review: "review", running: "running" }
+const RESOURCE: Partial<Record<ReadyState, OneShotStage>> = { failed: "failed", adjust: "adjust", review: "review", running: "running" }
 /** O que falta e nenhuma fila sabe fazer sozinha, no nível escolhido, é decisão do mestre. */
 function resourcesStage({ sessions }: OneShotSources, level: ReadyLevel): OneShotStageDto {
     const open = sessions.filter((row) => !row.lived)
     const parts = open.map((row): OneShotPart => {
         const items = row.items.filter((item) => item.kind !== "script" && item.state !== "ready")
         const asked = new Set(wanted(items, { level, scenes: null }).map((item) => item.key))
-        const stages = items.map((item) => (item.state === "missing" && !asked.has(item.key) ? "review" : RESOURCE[item.state]!))
+        const stages = items.map((item) => (item.state === "missing" || item.state === "blocked" ? (asked.has(item.key) ? "todo" : "review") : RESOURCE[item.state]!))
         const stage: OneShotStage = !hasScript(row) ? "todo" : row.ready?.state === "running" ? "running" : (ORDER.find((value) => stages.includes(value)) ?? "done")
         return { id: row.id, title: row.title, stage, detail: !hasScript(row) ? "Depende do roteiro." : items.length ? plural(items.length, "recurso com pendência.", "recursos com pendência.") : "Tudo pronto." }
     })
@@ -155,11 +155,9 @@ export function readiness(rows: readonly OneShotSessionDto[]): { scriptReady: bo
 export function nextOneShotAction(stages: readonly OneShotStageDto[], rows: readonly OneShotSessionDto[], run: { state: OneShotRunState; pause: { kind: OneShotPause } | null } | null): OneShotAction | null {
     if (run?.state === "waiting" && run.pause && run.pause.kind !== "review") return "budget"
     const current = currentStage(stages)
-    if (current?.stage === "review") {
-        if (current.step !== "resources") return current.step === "materials" ? "materials" : current.step === "story" ? "story" : "chapters"
-        // Só as escolhas de lugar esperam alguém no meio da rodada. O resto se resolve na Conferência.
-        return run?.state === "waiting" && rows.some((row) => !row.lived && row.pending.some((item) => item.kind === "place" && (item.state === "review" || item.state === "blocked"))) ? "maps" : "check"
-    }
+    // Só as escolhas de lugar esperam alguém no meio da rodada. O resto se resolve na Conferência.
+    if (current?.step === "resources" && run?.state === "waiting" && rows.some((row) => !row.lived && row.pending.some((item) => item.kind === "place" && (item.state === "review" || item.state === "blocked")))) return "maps"
+    if (current?.stage === "review") return current.step === "materials" || current.step === "story" ? current.step : current.step === "resources" ? "check" : "chapters"
     if (run?.state === "running" || run?.state === "waiting" || current?.stage === "running") return current ? null : "check"
     if ((run?.state === "failed" || run?.state === "canceled") && current) return "continue"
     if (!current) return rows.length ? "check" : "start"

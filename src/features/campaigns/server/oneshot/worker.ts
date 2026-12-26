@@ -68,7 +68,9 @@ export async function unbilled(run: Pick<OneShotRunDoc, "_id" | "startedAt" | "b
     const spent = await spentSince(run._id, run.startedAt).catch(() => null)
     if (!spent) return { billed: run.billed, count: () => undefined }
     const billed = { charged: spent.charged, estimated: spent.estimated, unknown: spent.uncharged }
-    return { billed, count: () => countOneShotCost({ charged: billed.charged - run.billed.charged, estimated: billed.estimated - run.billed.estimated, unknown: billed.unknown - run.billed.unknown }) }
+    // Calculado agora: gravar a rodada troca `run.billed` antes de contar.
+    const added = { charged: billed.charged - run.billed.charged, estimated: billed.estimated - run.billed.estimated, unknown: billed.unknown - run.billed.unknown }
+    return { billed, count: () => countOneShotCost(added) }
 }
 
 const shown = ({ state, step, pause, asked, resources }: OneShotRunDoc) => JSON.stringify([state, step, pause, asked, resources])

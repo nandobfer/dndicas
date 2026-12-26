@@ -44,7 +44,8 @@ export async function startOneShot(master: Master, operation: string, { level, s
     // A proposta que já existe continua: refazê-la é uma decisão da tela Estruturar.
     const kept = fresh ? story : null
     const current = currentStage(oneShotStages(loaded.sources, { level, ...readingOf(kept ? { story: kept, unread: false } : null, loaded.structure) }))
-    if (!current) throw new DomainError(409, "Nada aqui precisa ser preparado. Confira o que falta na Conferência.", "NOTHING_TO_DO")
+    // Nos recursos, o que só espera o mestre se resolve na Conferência.
+    if (!current || (current.step === "resources" && current.stage === "review")) throw new DomainError(409, "Nada aqui precisa ser preparado. Confira o que falta na Conferência.", "NOTHING_TO_DO")
     if (current.step !== "resources") await requireAgent()
     const now = Date.now()
     const run: OneShotRunDoc = {
