@@ -186,6 +186,7 @@ copiados outra vez. Por isso, use sempre a chave gravada no documento, nunca uma
 `GET copies/:id/texts`, `POST copies/:id/{cancel,retry}`, `GET|PUT party/:campaignId`. Sem chave nova no [Perfix](perfix.md): `campaigns.play` e propriedade.
 Jogador e simulação de usuário recebem recusa sem nome nem contagem. `campaigns.copies.changed` vai só ao mestre, com o id da cópia.
 Auditoria (`CopiaPreparacao`) e logs levam ids, contagens, versão e código do erro, nunca texto nem nome de arquivo.
+A comparação entre execuções (`timing/:id`) está em [duração real](campaign-timing.md) (DND-180) e depende da origem que a cópia grava em `campaign_copy_origins`.
 Coleta: `adventure.run`, `adventure.save`, `adventure.start` e `adventure.replay`, em [telemetria da preparação](preparation-telemetry.md).
 
 ## Telas (`components/adventures/`)

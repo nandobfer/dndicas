@@ -9,6 +9,7 @@ import { CHAPTER_PACE_LABELS } from "../../../chapters/constants"
 import { useCampaignCast } from "../../../hooks/useCampaignCast"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import { readiness } from "../../../session-prep/resources"
+import { TimingSummary } from "../../adventures/timing/TimingSummary"
 import { timeText, timingWarning } from "../../../session-prep/timing"
 import { castOf, missingRecords, recordItems } from "../../../session-prep/view"
 import { ROUTE_LABELS } from "../../../session-routes/constants"
@@ -70,6 +71,7 @@ export function ScriptSide() {
                         <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> {warning}
                     </p>
                 )}
+                <TimingSummary campaignId={dto.campaignId} />
             </Part>
             <Part title="Recursos da mesa">
                 <p>{table.total ? `${table.ready} de ${table.total} prontos. O detalhe está no fim de cada cena.` : "Nenhuma cena pede recursos ainda."}</p>

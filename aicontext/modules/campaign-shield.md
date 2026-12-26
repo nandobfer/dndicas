@@ -72,6 +72,7 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
 - **Aplicar mesmo assim** num ajuste recusado leva só os campos que o mestre mudou (`base` do comando, `rebased`): o que a outra janela mudou fica.
 - Voltar a uma cena depois de outra conta como nova vez; pausar e retomar na mesma cena, não.
 - Partida aberta antes desta entrega (`legacy`): o total vem do começo dela, e o tempo por cena, da primeira mudança. A encerrada não mostra ritmo.
+- Encerrada a partida, a linha do tempo alimenta a [comparação entre execuções](campaign-timing.md) (DND-180), que lê também as marcas das cenas.
 - O relógio da tela é local (`usePlayPacing`), corrigido pelo `now` das respostas, e não faz pedidos.
 - Limitação: se o mestre esquecer de pausar, o intervalo conta como jogado. Não há como corrigir o tempo depois.
 

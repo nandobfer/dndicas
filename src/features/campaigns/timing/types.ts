@@ -76,6 +76,7 @@ export interface TimingTarget {
 }
 export interface TimingDto {
     campaignId: string
+    name: string
     kind: "adventure" | "campaign"
     oneShot: boolean
     canEdit: boolean

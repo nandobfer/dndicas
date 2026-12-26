@@ -35,6 +35,7 @@ import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CopiesPanel } from "./adventures/CopyProgress"
 import { CopyWizard } from "./adventures/CopyWizard"
 import { ReplayButton } from "./adventures/ReplayButton"
+import { TimingSummary } from "./adventures/timing/TimingSummary"
 import { askCharacter, askSheet, type CharacterRequest } from "./lobby/character-request"
 import { GroupReadiness } from "./lobby/GroupReadiness"
 import { LobbyPresentation } from "./lobby/LobbyPresentation"
@@ -235,6 +236,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                             ))}
                         </p>
                     ) : null}
+                    {owner && <TimingSummary campaignId={id} />}
                 </section>
             )}
             {adventure && <CopiesPanel campaignId={id} />}

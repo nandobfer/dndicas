@@ -1,4 +1,6 @@
 import { PLAN_LIMITS } from "../plan/constants"
+import { timingOf, type PrepTiming } from "../session-prep/timing"
+import { emptyBlock } from "../session-prep/types"
 import { TIMING } from "./constants"
 import type { TimingDto, TimingEncounter, TimingFight, TimingSample, TimingScene, TimingSession, TimingSummaryDto } from "./types"
 
@@ -142,6 +144,15 @@ export const suggestionsIn = (sessions: readonly TimingSession[], without: Witho
             const stats = scene.played ? null : sceneStats(scene, without)
             return stats?.suggestion ? [{ session: { id, title }, scene, stats, minutes: stats.suggestion }] : []
         }),
+    )
+
+/** A soma da sessão com estas durações no lugar das de agora. */
+export const sessionTiming = ({ scenes, target }: Pick<TimingSession, "scenes" | "target">, oneShot: boolean, minutes: ReadonlyMap<string, number> = new Map()): PrepTiming =>
+    timingOf(
+        scenes.map((scene) => scene.id),
+        scenes.map((scene) => ({ sceneId: scene.id, removed: false, content: { ...emptyBlock("pace"), required: scene.required, minutes: minutes.get(scene.id) ?? scene.minutes } })),
+        { minutes: target },
+        oneShot,
     )
 
 export const summaryOf = ({ sessions, runs }: Pick<TimingDto, "sessions" | "runs">): TimingSummaryDto => ({

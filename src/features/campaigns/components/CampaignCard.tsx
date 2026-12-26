@@ -9,6 +9,7 @@ import { defaultsSummary } from "../format/view"
 import type { Campaign } from "../types"
 import { campaignRoutes } from "../routes"
 import { ReplayButton } from "./adventures/ReplayButton"
+import { TimingButton } from "./adventures/timing/TimingSummary"
 
 export function CampaignBadges({ campaign }: { campaign: Campaign }) {
     const owner = campaign.me.role === "owner",
@@ -62,7 +63,12 @@ export function CampaignCard({ campaign, index }: { campaign: Campaign; index: n
                         </p>
                     ))}
                     {/* Fora do link do cartão, que fica por baixo e não recebe este clique. */}
-                    {campaign.me.role === "owner" && (campaign.concluded || campaign.adventure?.played) && <ReplayButton source={campaign} size="sm" variant="outline" className="pointer-events-auto relative z-10 mt-2 h-auto min-h-8 whitespace-normal" />}
+                    {campaign.me.role === "owner" && (campaign.concluded || campaign.adventure?.played) && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                            <ReplayButton source={campaign} size="sm" variant="outline" className="pointer-events-auto relative z-10 h-auto min-h-8 whitespace-normal" />
+                            <TimingButton campaignId={campaign.id} variant="outline" className="pointer-events-auto relative z-10 h-auto min-h-8 whitespace-normal" />
+                        </div>
+                    )}
                 </div>
             }
             avatar={(m) => <StaticMemberAvatar key={m.id} name={m.name} color={m.primaryColor} imageUrl={m.avatarUrl} />}

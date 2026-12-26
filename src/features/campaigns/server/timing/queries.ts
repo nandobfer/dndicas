@@ -85,6 +85,7 @@ export async function readTiming(master: Master): Promise<TimingDto> {
     const settled = master.status !== "active" || result.every((session) => session.scenes.every((scene) => scene.played))
     return {
         campaignId,
+        name: relatives.find((row) => row.campaignId === campaignId)?.name ?? "",
         kind: master.kind === "adventure" ? "adventure" : "campaign",
         oneShot: format === "one_shot",
         canEdit: master.status === "active",

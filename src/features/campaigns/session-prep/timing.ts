@@ -40,7 +40,7 @@ export function placeOf(content: Pick<PlanContent, "nodes">, sessionId: string, 
 /** Folga antes de avisar: estimativa de mesa não é cronômetro. */
 const SLACK = 0.1
 
-export function timingOf(sceneIds: readonly string[], blocks: readonly PrepBlock[], pacing: Pick<PlanPacing, "minutes">, oneShot = false): PrepTiming {
+export function timingOf(sceneIds: readonly string[], blocks: readonly Pick<PrepBlock, "sceneId" | "removed" | "content">[], pacing: Pick<PlanPacing, "minutes">, oneShot = false): PrepTiming {
     const pace = new Map(blocks.flatMap((block) => (block.sceneId && !block.removed && block.content.kind === "pace" ? [[block.sceneId, block.content] as const] : [])))
     const timing: PrepTiming = { required: 0, optional: 0, target: pacing.minutes, missing: 0, fit: null }
     for (const id of sceneIds) {
