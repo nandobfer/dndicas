@@ -33,6 +33,7 @@ beforeEach(() => {
         if (lobby) return lobby
         if (path === "/campaigns") return ok(campaigns)
         if (path.endsWith("/copies") || path.endsWith("/sources") || path.endsWith("/pregens")) return ok([])
+        if (path.endsWith("/pregen-drafts")) return ok({ canEdit: false, ai: { available: false, reason: null }, images: false, defaults: { count: 1, level: 1 }, batches: [], drafts: [], balance: null })
         if (path.endsWith("/invite")) return ok({ token: "abc" })
         return ok(campaigns[0])
     })

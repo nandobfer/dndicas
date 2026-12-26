@@ -32,6 +32,8 @@ export const COPY_RULES = {
     campaign_characters: "never",
     // Personagens preparados (DND-168): as vagas e as cópias são deste grupo
     campaign_pregens: "never",
+    campaign_pregen_batches: "never",
+    campaign_pregen_drafts: "never",
     // Apresentação do lobby (DND-171): foi escrita para aquele grupo
     campaign_presentations: "reset",
     campaign_hp_previews: "never",

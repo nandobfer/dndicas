@@ -189,7 +189,8 @@ async function run(j: Row) {
                     signal,
                     preferredAspectRatio: input.ratio,
                     referenceImages,
-                    consumptionOrigin: "campaign-image",
+                    // O retrato criado junto com a ficha tem custo próprio (DND-170).
+                    consumptionOrigin: j.operation.startsWith("pregen:") ? "campaign-pregen-image" : "campaign-image",
                     consumptionSubject: `${campaignId}/${id}`,
                     prompt: [
                         input.kind === "scene"

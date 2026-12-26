@@ -24,6 +24,7 @@ import { encounterIndexes } from "@/features/campaigns/models/encounters"
 import { rewardIndexes } from "@/features/campaigns/models/rewards"
 import { readyIndexes } from "@/features/campaigns/models/ready"
 import { castIndexes } from "@/features/campaigns/models/cast"
+import { pregenDraftIndexes } from "@/features/campaigns/models/pregen-drafts"
 import { distributionIndexes } from "@/features/campaigns/models/cast-distribution"
 import { arcIndexes } from "@/features/campaigns/models/arcs"
 import { coherenceIndexes } from "@/features/campaigns/models/coherence"
@@ -77,7 +78,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         MapPlaybacks.createIndexes(),
         Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(), countedOutcomeIndexes(),
-        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), distributionIndexes(), encounterIndexes(), encounterRunIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), presentationIndexes(), wallReviewIndexes(), playIndexes(), improvisationIndexes(), rewardIndexes(), readyIndexes(), atlasIndexes(), divergenceIndexes(), arcIndexes(), reconcileIndexes(), coherenceIndexes(), conclusionIndexes(), assemblyIndexes(), adventureIndexes(),
+        materialIndexes(), structureIndexes(), historyIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), pregenDraftIndexes(), distributionIndexes(), encounterIndexes(), encounterRunIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), presentationIndexes(), wallReviewIndexes(), playIndexes(), improvisationIndexes(), rewardIndexes(), readyIndexes(), atlasIndexes(), divergenceIndexes(), arcIndexes(), reconcileIndexes(), coherenceIndexes(), conclusionIndexes(), assemblyIndexes(), adventureIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

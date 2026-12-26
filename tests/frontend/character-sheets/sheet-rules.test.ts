@@ -12,6 +12,7 @@ import {
     buildWeaponAttackAutofill,
     collectTraitMentionsUpTo,
     getLevelOneHpMax,
+    isSpellAttack,
     mapSpellSlotsForLevel,
     parseMentionsFromHtml,
     rolledHpGain,
@@ -58,6 +59,24 @@ describe("sheet-rules (servidor) x ficha (navegador)", () => {
         expect(averageHpGain("d6", -5)).toBe(1)
         expect(rolledHpGain(7, 2)).toBe(9)
         expect(rolledHpGain(1, -3)).toBe(1)
+    })
+
+    it("ataque com arma: munição usa Destreza, acuidade usa o maior e o resto usa Força", () => {
+        const calc = { profBonus: { value: 2 }, attrMods: { strength: { value: 1 }, dexterity: { value: 3 } } } as unknown as Parameters<typeof buildWeaponAttackAutofill>[1]
+        const weapon = (...properties: string[]) => ({ damageDice: { quantidade: 1, tipo: "d8" }, damageType: "perfurante", properties: properties.map((name) => ({ name })) }) as unknown as Parameters<typeof buildWeaponAttackAutofill>[0]
+        const bow = buildWeaponAttackAutofill(weapon("Munição", "Duas mãos"), calc)
+        expect(bow.attackBonus).toBe("+5")
+        expect(bow.damageType).toContain("3")
+        expect(buildWeaponAttackAutofill(weapon("Acuidade"), calc).attackBonus).toBe("+5")
+        // Arremesso sem acuidade continua na Força.
+        expect(buildWeaponAttackAutofill(weapon("Arremesso"), calc).attackBonus).toBe("+3")
+    })
+
+    it("reconhece no texto a magia que pede jogada de ataque", () => {
+        expect(isSpellAttack("<p>Faça um <strong>ataque à distância com magia</strong> contra o alvo.</p>")).toBe(true)
+        expect(isSpellAttack("Faça um ataque mágico corpo a corpo.")).toBe(true)
+        expect(isSpellAttack("Cada criatura faz uma salvaguarda de Destreza.")).toBe(false)
+        expect(isSpellAttack(null)).toBe(false)
     })
 
     it("traços até o nível: só as menções de habilidade, sem repetir", () => {

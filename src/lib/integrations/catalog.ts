@@ -160,6 +160,8 @@ export const CAMPAIGN_CHAPTERS_JOB_ID = "campaign-chapters-recovery"
 export const CAMPAIGN_SESSIONS_JOB_ID = "campaign-sessions-recovery"
 /** Elenco da sessão (DND-135): retoma as fichas e os retratos que pararam no meio. */
 export const CAMPAIGN_CAST_JOB_ID = "campaign-cast-recovery"
+/** Personagens preparados pela IA (DND-170): retoma os que pararam no meio. */
+export const CAMPAIGN_PREGENS_JOB_ID = "campaign-pregens-recovery"
 /** Distribuição do elenco nas cenas (DND-157): retoma as que pararam no meio. */
 export const CAMPAIGN_DISTRIBUTION_JOB_ID = "campaign-distribution-recovery"
 /** Preparação dos lugares das cenas (DND-136): retoma as que pararam no meio. */
@@ -264,6 +266,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: CAMPAIGN_CAST_JOB_ID,
         label: "Retomar a preparação do elenco das sessões",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_PREGENS_JOB_ID,
+        label: "Retomar a criação de personagens preparados",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,

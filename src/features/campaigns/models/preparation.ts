@@ -5,6 +5,7 @@ import { CharacterSpell } from "@/features/character-sheets/models/character-spe
 import { CharacterAttack } from "@/features/character-sheets/models/character-attack"
 import { CharacterTrait } from "@/features/character-sheets/models/character-trait"
 import { CharacterFeat } from "@/features/character-sheets/models/character-feat"
+import type { PregenBrief } from "../pregens/types"
 
 const common = {
     conditions: [String],
@@ -44,6 +45,8 @@ export interface SheetAggregate {
     attacks: Types.DocumentArray<InstanceType<typeof CharacterAttack>>
     traits: Types.DocumentArray<InstanceType<typeof CharacterTrait>>
     feats: Types.DocumentArray<InstanceType<typeof CharacterFeat>>
+    /** O que acompanha a ficha, separado por quem lê (DND-170). */
+    brief?: PregenBrief
 }
 interface CharacterAggregate extends SheetAggregate {
     memberId: string
@@ -62,6 +65,7 @@ export const sheetFields = () => ({
     attacks: [embedded(CharacterAttack.schema)],
     traits: [embedded(CharacterTrait.schema)],
     feats: [embedded(CharacterFeat.schema)],
+    brief: Schema.Types.Mixed,
 })
 const character = new Schema<CharacterAggregate>(
     {
