@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/opex/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { apiErrorMessage } from "@/lib/api"
 import { CONCLUSION_LIMITS as L, CONCLUSION_SECTION_LABELS, type ConclusionSection } from "../../conclusion/constants"
+import { slotOf } from "../../conclusion/rules"
 import type { ConclusionSubject } from "../../conclusion/schema"
 import type { ConclusionItemDto } from "../../conclusion/types"
 import type { ConclusionActions } from "../../hooks/useConclusion"
@@ -21,24 +22,38 @@ export interface TextStart {
 }
 
 /** Escrever ou corrigir um texto do final. O que foi digitado só se perde se o mestre descartar. */
-export function TextDialog({ start, item, npcs, actions, onClose }: { start: TextStart; /** Como está agora: outra janela pode ter mudado. */ item?: ConclusionItemDto; /** Os que ainda não têm um destino escrito. */ npcs: { id: string; name: string }[]; actions: ConclusionActions; onClose: () => void }) {
+export function TextDialog({ start, items, npcs, actions, onClose }: { start: TextStart; /** Como estão agora: outra janela pode ter mudado um deles, e uma rodada da IA troca as sugestões. */ items: ConclusionItemDto[]; /** Os que ainda não têm um destino escrito. */ npcs: { id: string; name: string }[]; actions: ConclusionActions; onClose: () => void }) {
     const id = useId()
     const { section, subject } = start
-    const [base, setBase] = useState({ title: start.item?.title ?? "", body: start.item?.body ?? "", revision: start.item?.revision ?? 0 })
+    const [base, setBase] = useState({ id: start.item?.id ?? null, title: start.item?.title ?? "", body: start.item?.body ?? "", revision: start.item?.revision ?? 0 })
     const [title, setTitle] = useState(base.title || (subject && section === "epilogue" ? `Epílogo de ${subject.name}` : ""))
     const [first] = useState(title)
     const [body, setBody] = useState(base.body)
     const [npc, setNpc] = useState("")
     const busy = actions.isPending
     const dirty = body !== base.body || title !== (base.title || first) || npc !== ""
-    const picking = section === "npc" && !start.item
+    const item = items.find((row) => row.id === base.id)
+    const picking = section === "npc" && !start.item && base.id === null
+    const target: ConclusionSubject | null = picking ? (npc ? { kind: "npc", id: npc } : null) : subject ? { kind: subject.kind, id: subject.id } : null
     const behind = Boolean(item && item.revision !== base.revision) && !busy
+    // Uma rodada nova troca a sugestão que estava aberta, ou ocupa o lugar do texto que o mestre está escrevendo.
+    const slot = slotOf({ section, subject: target })
+    const next = !item && !busy && slot ? items.find((row) => row.status !== "discarded" && slotOf(row) === slot) : undefined
+    const replaced = !item && !busy && (base.id !== null || Boolean(next))
     const missing = (picking && !npc) || !title.trim() || !body.trim()
+    /** O texto do mestre passa a valer sobre o que existe agora. Só grava quando ele salvar. */
+    const rebase = (onto: { id: string | null; title: string; body: string; revision: number }, adopt = false) => {
+        setBase({ id: onto.id, title: onto.title, body: onto.body, revision: onto.revision })
+        if (adopt) {
+            setTitle(onto.title)
+            setBody(onto.body)
+        }
+        actions.reset()
+    }
     const save = () => {
-        if (missing || behind) return
+        if (missing || behind || replaced) return
         const text = { title: title.trim(), body: body.trim() }
-        const target: ConclusionSubject | null = picking ? { kind: "npc", id: npc } : subject ? { kind: subject.kind, id: subject.id } : null
-        actions.mutate(start.item ? { type: "edit", id: start.item.id, revision: base.revision, input: text } : { type: "write", input: { section, subject: target, ...text } }, { onSuccess: onClose })
+        actions.mutate(base.id ? { type: "edit", id: base.id, revision: base.revision, input: text } : { type: "write", input: { section, subject: target, ...text } }, { onSuccess: onClose })
     }
     return (
         <GuardedModal title={subject && section !== "npc" ? `${CONCLUSION_SECTION_LABELS[section]}: ${subject.name}` : CONCLUSION_SECTION_LABELS[section]} description="Só você vê, até publicar." dirty={dirty} busy={busy} onClose={onClose}>
@@ -80,22 +95,38 @@ export function TextDialog({ start, item, npcs, actions, onClose }: { start: Tex
                         </label>
                         <Textarea id={`${id}-body`} rows={10} value={body} maxLength={L.body} disabled={busy} onChange={(event) => setBody(event.target.value)} />
                     </div>
-                    {behind ? (
+                    {replaced ? (
+                        <FormError>
+                            <p>{next ? `Este lugar do final agora é de “${next.title}”.` : "Uma nova rodada tirou esta sugestão da lista."} O que você escreveu continua aqui.</p>
+                            <div className="flex flex-wrap gap-2">
+                                {next ? (
+                                    <>
+                                        <Button type="button" size="sm" variant="outline" onClick={() => rebase(next)}>
+                                            Manter o meu
+                                        </Button>
+                                        <Button type="button" size="sm" variant="ghost" onClick={() => rebase(next, true)}>
+                                            Usar o que está lá
+                                        </Button>
+                                    </>
+                                ) : (
+                                    <Button type="button" size="sm" variant="outline" onClick={() => rebase({ id: null, title: "", body: "", revision: 0 })}>
+                                        Guardar como um texto novo
+                                    </Button>
+                                )}
+                            </div>
+                        </FormError>
+                    ) : behind ? (
                         <FormError>
                             <p>Este texto mudou em outra janela. O que você escreveu continua aqui.</p>
                             <div className="flex flex-wrap gap-2">
-                                <Button type="button" size="sm" variant="outline" onClick={() => setBase({ ...base, revision: item!.revision })}>
+                                <Button type="button" size="sm" variant="outline" onClick={() => rebase({ ...base, revision: item!.revision })}>
                                     Manter o meu
                                 </Button>
                                 <Button
                                     type="button"
                                     size="sm"
                                     variant="ghost"
-                                    onClick={() => {
-                                        setBase({ title: item!.title, body: item!.body, revision: item!.revision })
-                                        setTitle(item!.title)
-                                        setBody(item!.body)
-                                    }}
+                                    onClick={() => rebase(item!, true)}
                                 >
                                     Usar o da outra janela
                                 </Button>
@@ -112,7 +143,7 @@ export function TextDialog({ start, item, npcs, actions, onClose }: { start: Tex
                         <Button type="button" variant="ghost" disabled={busy} onClick={close}>
                             Cancelar
                         </Button>
-                        <Button type="submit" disabled={busy || missing || behind || Boolean(start.item && !dirty)}>
+                        <Button type="submit" disabled={busy || missing || behind || replaced || Boolean(base.id && !dirty)}>
                             {busy && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />} Salvar
                         </Button>
                     </DialogActions>

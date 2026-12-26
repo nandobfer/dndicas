@@ -1,6 +1,8 @@
 /** @vitest-environment happy-dom */
+import { useEffect } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { renderWithQueryClient } from "../../test-utils"
 import { CampaignScope } from "@/features/campaigns/components/call/CampaignCallProvider"
@@ -70,9 +72,20 @@ beforeEach(() => {
     http.request.mockImplementation(async ({ url, data }: { url: string; data?: { choice?: StoryDto["choice"] } }) => ok(url.endsWith("/choice") ? (story = { ...story, status: data!.choice === "conclude" ? "concluded" : "ongoing", choice: data!.choice!, revision: story.revision + 1 }) : dto))
 })
 const sent = (index = 0) => http.request.mock.calls[index]![0] as { url: string; method: string; data: unknown; headers: Record<string, string> }
+let client: QueryClient
+const Client = () => {
+    const current = useQueryClient()
+    useEffect(() => {
+        client = current
+    }, [current])
+    return null
+}
+/** O tempo real avisou: a tela relê o final com a janela aberta. */
+const refresh = () => act(() => client.invalidateQueries())
 const page = async () => {
     renderWithQueryClient(
         <CampaignScope id="c1">
+            <Client />
             <ConclusionPage campaignId="c1" />
         </CampaignScope>,
     )
@@ -208,6 +221,59 @@ describe("a página do final", () => {
         expect(sent(1).headers["X-Operation"]).not.toBe(sent(0).headers["X-Operation"])
     })
 
+    describe("a rodada nova troca a sugestão que está sendo corrigida", () => {
+        const wave = itemOf({ id: "i3", section: "consequence", title: "Ravena isolada", body: "Ninguém cruza o rio.", origin: "ai" })
+        const edit = async (title: string, items: ConclusionItemDto[]) => {
+            dto = dtoOf({ items: [lia, wave] })
+            await page()
+            fireEvent.click(await screen.findByRole("button", { name: `Corrigir ${title}` }))
+            fireEvent.change(dialog().getByLabelText("Texto"), { target: { value: "O meu." } })
+            dto = dtoOf({ items })
+            await refresh()
+            expect((await screen.findByRole("alert")).textContent).toContain("continua aqui")
+            expect(dialog().getByLabelText<HTMLTextAreaElement>("Texto").value).toBe("O meu.")
+            expect(dialog().getByRole<HTMLButtonElement>("button", { name: "Salvar" }).disabled).toBe(true)
+        }
+        const next = { ...lia, id: "i9", title: "Lia parte", body: "Lia some no mar.", revision: 4 }
+
+        it("o epílogo é salvo no lugar da sugestão nova, só depois de o mestre confirmar", async () => {
+            await edit("Lia volta ao mar", [next, wave])
+            fireEvent.click(dialog().getByRole("button", { name: "Manter o meu" }))
+            fireEvent.click(dialog().getByRole("button", { name: "Salvar" }))
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            expect(http.request).toHaveBeenCalledTimes(1)
+            expect(sent()).toMatchObject({ url: "/campaigns/c1/story/items/i9", method: "put", data: { title: "Lia volta ao mar", body: "O meu." }, headers: { "If-Match": "4" } })
+        })
+
+        it("ou o mestre fica com a sugestão nova", async () => {
+            await edit("Lia volta ao mar", [next, wave])
+            fireEvent.click(dialog().getByRole("button", { name: "Usar o que está lá" }))
+            expect(dialog().getByLabelText<HTMLTextAreaElement>("Texto").value).toBe("Lia some no mar.")
+            expect(http.request).not.toHaveBeenCalled()
+        })
+
+        it("sem uma sugestão no mesmo lugar, o texto é guardado como novo", async () => {
+            await edit("Ravena isolada", [lia, { ...wave, id: "i8", title: "O rio sobe" }])
+            fireEvent.click(dialog().getByRole("button", { name: "Guardar como um texto novo" }))
+            fireEvent.click(dialog().getByRole("button", { name: "Salvar" }))
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            expect(sent()).toMatchObject({ url: "/campaigns/c1/story/items", method: "post", data: { section: "consequence", subject: null, title: "Ravena isolada", body: "O meu." } })
+        })
+    })
+
+    it("a rodada nova ocupa o lugar do texto que o mestre escreve do zero: ele escolhe qual fica", async () => {
+        dto = dtoOf({ items: [] })
+        await page()
+        fireEvent.click(await screen.findByRole("button", { name: "Escrever o de Lia" }))
+        fireEvent.change(dialog().getByLabelText("Texto"), { target: { value: "O meu." } })
+        dto = dtoOf({ items: [lia] })
+        await refresh()
+        fireEvent.click(await screen.findByRole("button", { name: "Manter o meu" }))
+        fireEvent.click(dialog().getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect(sent()).toMatchObject({ url: "/campaigns/c1/story/items/i2", method: "put", data: { title: "Epílogo de Lia", body: "O meu." }, headers: { "If-Match": "1" } })
+    })
+
     it("a IA falhou: diz o motivo, oferece nova tentativa e não trava os textos", async () => {
         dto = dtoOf({ run: { ...dtoOf().run, state: "failed", failure: "provider", round: 1 } })
         await page()
@@ -289,6 +355,62 @@ describe("publicar", () => {
         fireEvent.click(modal.getByRole("button", { name: "Publicar 2 textos" }))
         await waitFor(() => expect(http.request).toHaveBeenCalledTimes(2))
         expect(sent(1).headers["X-Operation"]).toBe(sent(0).headers["X-Operation"])
+    })
+})
+
+describe("publicar, com a lista mudando", () => {
+    const open = async () => {
+        await page()
+        fireEvent.click(await screen.findByRole("button", { name: "Publicar vários (2)" }))
+        return dialog()
+    }
+    const submit = (name = "Publicar 2 textos") => dialog().getByRole<HTMLButtonElement>("button", { name })
+    type Sent = { items: { id: string; revision: number; audience: { mode: string; memberIds: string[] } }[] }
+
+    it("um texto mudado em outra janela é conferido ali mesmo, e as escolhas ficam", async () => {
+        const modal = await open()
+        fireEvent.click(modal.getByRole("checkbox", { name: "Caio lê Lia volta ao mar" }))
+        dto = dtoOf({ items: [itemOf({ title: "O fim de tudo", body: "A ponte sumiu.", revision: 2 }), lia] })
+        http.request.mockRejectedValueOnce(failure(409, "Mudou.", "REVISION_CONFLICT"))
+        fireEvent.click(submit())
+        const confirm = await modal.findByRole("button", { name: "Publicar a versão atual de O fim de tudo" })
+        expect(modal.getByText("A ponte sumiu.")).toBeTruthy()
+        expect(submit().disabled).toBe(true)
+        fireEvent.click(confirm)
+        await waitFor(() => expect(modal.queryByRole("alert")).toBeNull())
+        fireEvent.click(submit())
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect((sent(1).data as Sent).items).toEqual([
+            { id: "i1", revision: 2, audience: { mode: "party", memberIds: [] } },
+            { id: "i2", revision: 1, audience: { mode: "members", memberIds: [BIA, CAIO] } },
+        ])
+    })
+
+    it("o que não dá mais para publicar sai do lote quando o mestre o desmarca", async () => {
+        const modal = await open()
+        dto = dtoOf({ items: [itemOf({ status: "discarded", revision: 2 }), lia] })
+        await refresh()
+        expect(await modal.findByText(/Este texto não está mais entre os rascunhos/)).toBeTruthy()
+        expect(submit().disabled).toBe(true)
+        fireEvent.click(modal.getByRole("checkbox", { name: "Publicar O fim" }))
+        fireEvent.click(submit("Publicar"))
+        await waitFor(() => expect(http.request).toHaveBeenCalled())
+        expect((sent().data as Sent).items.map((item) => item.id)).toEqual(["i2"])
+    })
+
+    it("um destinatário que saiu segura o lote até o mestre tirá-lo", async () => {
+        const modal = await open()
+        fireEvent.click(modal.getByRole("checkbox", { name: "Caio lê Lia volta ao mar" }))
+        dto = dtoOf({ players: [{ id: BIA, name: "Bia" }] })
+        await refresh()
+        expect(await modal.findByText(/Caio saiu da campanha/)).toBeTruthy()
+        expect(submit().disabled).toBe(true)
+        fireEvent.submit(submit().closest("form")!)
+        expect(http.request).not.toHaveBeenCalled()
+        fireEvent.click(modal.getByRole("checkbox", { name: "Caio lê Lia volta ao mar" }))
+        fireEvent.click(submit())
+        await waitFor(() => expect(http.request).toHaveBeenCalled())
+        expect((sent().data as Sent).items[1]!.audience).toEqual({ mode: "members", memberIds: [BIA] })
     })
 })
 

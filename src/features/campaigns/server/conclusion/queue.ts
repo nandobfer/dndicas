@@ -1,3 +1,4 @@
+import type { ClientSession } from "mongoose"
 import { conclusions } from "../../models/conclusion"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
@@ -35,10 +36,21 @@ export async function proposeConclusion(master: Master, operation: string) {
     wakeConclusion()
 }
 
-/** Os textos já escritos ficam; o que estava no caminho não é gravado. */
+/**
+ * Encerra a rodada em andamento: os textos já escritos ficam, e o que estava no caminho não é gravado. Arquivar chama daqui, na própria
+ * transação: as duas gravações disputam este registro, e as sugestões nunca entram numa campanha já arquivada.
+ */
+export async function interruptConclusion(campaignId: string, session?: ClientSession): Promise<boolean> {
+    const saved = await conclusions().updateOne({ _id: campaignId, state: "running" }, { $set: { state: "idle", updatedAt: Date.now() }, $inc: { generation: 1 }, $unset: { claim: 1, until: 1 } }, { session })
+    return saved.matchedCount > 0
+}
+/** A rodada interrompida pelo arquivamento, depois de confirmada. */
+export async function conclusionArchived(campaignId: string, userId: string) {
+    runsCancelled("story.propose")
+    await notifyConclusion(campaignId, userId)
+}
 export async function stopConclusion({ campaignId, userId }: Master) {
-    const saved = await conclusions().updateOne({ _id: campaignId, state: "running" }, { $set: { state: "idle", updatedAt: Date.now() }, $inc: { generation: 1 }, $unset: { claim: 1, until: 1 } })
-    if (!saved.matchedCount) return
+    if (!(await interruptConclusion(campaignId))) return
     runsCancelled("story.propose")
     await auditConclusion(userId, campaignId, { action: "parar-sugestoes" })
     await notifyConclusion(campaignId, userId)

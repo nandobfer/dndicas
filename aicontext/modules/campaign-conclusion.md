@@ -30,6 +30,8 @@ O mestre decide se a história continua, terminou ou vira campanha, e publica os
   `happened: true`. **Depois disso, a entrada é a única cópia**: corrigir, mudar quem vê e excluir é no Diário. Excluída a entrada, o texto volta a ser
   rascunho do mestre (`withdrawn`, calculado na leitura).
 - Um lote vale inteiro ou não vale: texto mudado em outra janela ou destinatário que saiu recusa todos.
+- A janela mostra a mudança com ela aberta e **não tira ninguém sozinha**: o texto mudado pede para conferir a versão atual, e quem saiu da campanha
+  segura o lote até o mestre desmarcá-lo. As outras escolhas ficam.
 - Destinatário sugerido: o epílogo, para o jogador do personagem; os outros, para o grupo. Personagem sem jogador fica **sem** sugestão, e o mestre escolhe.
 - A confirmação lista por pessoa o que ela vai ler e avisa quando o texto se baseia em algo que ela ainda não lê (`hiddenSources`) ou em anotação de
   sessão (`fromMasterNotes`). O aviso depende da origem citada: um texto escrito à mão não tem origem.
@@ -54,9 +56,12 @@ Só quando o mestre pede. Usa o Estruturador de campanhas, na origem `campaign-c
 - Fato sem citação conferida é descartado, e texto sem fato também. A exceção é o epílogo, que é criação, e a tela diz isso.
 - Passando de `CONCLUSION_LIMITS.facts`, os fatos mais antigos ficam de fora, e a tela diz quantos.
 - Pedir de novo troca só as sugestões em que o mestre não tocou (`mergeProposals`). O descartado não volta igual.
+- Se a rodada trocar a sugestão que está aberta para corrigir, ou ocupar o lugar do texto que o mestre escreve, a janela guarda o que foi digitado e
+  oferece mantê-lo no lugar da nova, usar a nova ou, se o lugar estiver livre, guardar como um texto novo.
 - As entradas criadas pelo final **não voltam como fonte** (`sources.ts`): a IA leria a própria sugestão como fato.
 - Fila e posse em `campaign_conclusions`. Cada resposta fica em `campaign_structure_stages`: tentar de novo ou retomar não paga duas vezes.
-- Continuar a história, virar campanha, parar ou arquivar no meio interrompe sem gravar sugestão.
+- Continuar a história, virar campanha, parar ou arquivar no meio interrompe sem gravar sugestão. Arquivar encerra a rodada na própria
+  transação (`interruptConclusion`): só conferir a situação da campanha antes de gravar deixaria passar um arquivamento simultâneo.
 - Retomada na subida do servidor, na leitura da tela e na rotina `campaign-conclusion-recovery`.
 
 ## Dados, acesso e telemetria

@@ -29,10 +29,14 @@ export const storyRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const path = (params as { path?: string[] }).path ?? []
     const [first, id, action] = path
     const route = `${req.method} ${path.join("/")}`.trim()
-    const account = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
-    // Simulação de outro usuário nunca abre a preparação de alguém.
-    if (account.realUserId && account.realUserId !== account.id) throw missing()
-    const master = () => loadMaster(params.id, account.id)
+    const identify = async () => {
+        const account = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
+        // Simulação de outro usuário nunca abre a preparação de alguém.
+        if (account.realUserId && account.realUserId !== account.id) throw missing()
+        return account.id
+    }
+    let userId: string | undefined
+    const master = async () => loadMaster(params.id, (userId ??= await identify()))
     const writable = async () => {
         const loaded = await master()
         requireWritable(loaded)
@@ -49,7 +53,7 @@ export const storyRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             await import("./recovery").then(({ resumeConclusion }) => resumeConclusion(loaded.campaignId))
             return reply(await readConclusion(loaded))
         }
-        // O acesso é conferido dentro da medida: a recusa também conta.
+        // O acesso inteiro, da permissão à posse, é conferido dentro da medida: a recusa também conta.
         if (route === "POST choice") {
             await measureCampaign("story.close", async () => {
                 const loaded = await writable()

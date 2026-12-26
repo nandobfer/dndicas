@@ -4,9 +4,10 @@ import { useState } from "react"
 import { EyeOff, Loader2, Users } from "lucide-react"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Button } from "@/components/ui/opex/button"
+import { JournalText } from "@/features/campaign-shared/journal/JournalLists"
 import { apiErrorMessage } from "@/lib/api"
 import { CONCLUSION_LIMITS as L, CONCLUSION_SECTION_LABELS } from "../../conclusion/constants"
-import { fromMasterNotes, hiddenSources, readingByPlayer, suggestedAudience } from "../../conclusion/rules"
+import { fromMasterNotes, hiddenSources, isDraft, readingByPlayer, suggestedAudience } from "../../conclusion/rules"
 import type { ConclusionAudience, ConclusionItemDto } from "../../conclusion/types"
 import type { ConclusionActions } from "../../hooks/useConclusion"
 import { CheckboxField } from "../CheckboxField"
@@ -14,33 +15,39 @@ import { DialogActions, FormError, GuardedModal } from "../closing/ClosingDialog
 
 type Player = { id: string; name: string }
 interface Row {
-    /** Como o mestre leu ao abrir: se mudou em outra janela, nada é publicado. */
+    /** Como o mestre leu: se mudou em outra janela, ele confere a versão atual antes de publicar. */
     item: ConclusionItemDto
     on: boolean
     mode: ConclusionAudience["mode"] | null
-    memberIds: string[]
+    /** Com o nome de quando foi escolhido: quem sair da campanha continua na linha, até o mestre tirar. */
+    readers: Player[]
 }
 const NAMES = new Intl.ListFormat("pt-BR", { type: "conjunction" })
 
 const start = (item: ConclusionItemDto, players: Player[]): Row => {
     const audience = suggestedAudience(item, players)
-    return { item, on: true, mode: audience?.mode ?? null, memberIds: audience?.memberIds ?? [] }
+    return { item, on: true, mode: audience?.mode ?? null, readers: players.filter((player) => audience?.memberIds.includes(player.id)) }
 }
 
 /** Publicar (DND-173): quem lê o quê, antes de qualquer pessoa ler. Os textos fora da lista continuam só do mestre. */
-export function PublishDialog({ items, players, actions, onClose }: { items: ConclusionItemDto[]; players: Player[]; actions: ConclusionActions; onClose: () => void }) {
+export function PublishDialog({ items, current, players, actions, onClose }: { items: ConclusionItemDto[]; /** Como estão agora. */ current: ConclusionItemDto[]; players: Player[]; actions: ConclusionActions; onClose: () => void }) {
     const [initial] = useState(() => items.slice(0, L.batch).map((item) => start(item, players)))
     const [rows, setRows] = useState(initial)
     const busy = actions.isPending
     const set = (id: string, change: Partial<Row>) => setRows((now) => now.map((row) => (row.item.id === id ? { ...row, ...change } : row)))
     const chosen = rows.filter((row) => row.on)
-    // Quem saiu enquanto a janela estava aberta não conta como destinatário.
-    const readers = (row: Row) => row.memberIds.filter((id) => players.some((player) => player.id === id))
-    const complete = chosen.every((row) => row.mode === "party" || (row.mode === "members" && readers(row).length > 0))
-    const plans = chosen.flatMap((row) => (row.mode ? [{ item: row.item, audience: { mode: row.mode, memberIds: row.mode === "members" ? readers(row) : [] } }] : []))
+    const changeOf = (row: Row) => {
+        if (busy) return null
+        const now = current.find((item) => item.id === row.item.id)
+        if (!now || !isDraft(now)) return "gone"
+        return now.revision === row.item.revision ? null : now
+    }
+    // Nada sai do lote sem o mestre ver: um texto mudado ou um destinatário que saiu seguram a publicação.
+    const complete = chosen.every((row) => !changeOf(row) && (row.mode === "party" || (row.mode === "members" && row.readers.length > 0 && !leftOf(row, players).length)))
+    const plans = chosen.flatMap((row) => (row.mode ? [{ item: row.item, audience: audienceOf(row, row.mode) }] : []))
     const reading = readingByPlayer(plans, players)
     const send = () => {
-        if (!plans.length || !complete) return
+        if (busy || !plans.length || !complete) return
         actions.mutate({ type: "publish", input: { items: plans.map(({ item, audience }) => ({ id: item.id, revision: item.revision, audience })) } }, { onSuccess: onClose })
     }
     return (
@@ -61,8 +68,9 @@ export function PublishDialog({ items, players, actions, onClose }: { items: Con
                                 <CheckboxField checked={row.on} disabled={busy} label={`Publicar ${row.item.title}`} onChange={(on) => set(row.item.id, { on })}>
                                     <span className="font-semibold text-white">{row.item.title}</span> <span className="text-white/60">· {CONCLUSION_SECTION_LABELS[row.item.section]}</span>
                                 </CheckboxField>
+                                {row.on && <Changed change={changeOf(row)} disabled={busy} onAccept={(item) => (set(row.item.id, { item }), actions.reset())} />}
                                 {row.on && <Audience row={row} players={players} disabled={busy} onChange={(change) => set(row.item.id, change)} />}
-                                {row.on && row.mode && <Warnings plan={{ item: row.item, audience: { mode: row.mode, memberIds: readers(row) } }} players={players} />}
+                                {row.on && row.mode && <Warnings plan={{ item: row.item, audience: audienceOf(row, row.mode) }} players={players} />}
                             </li>
                         ))}
                     </ul>
@@ -102,8 +110,36 @@ export function PublishDialog({ items, players, actions, onClose }: { items: Con
     )
 }
 
+const audienceOf = (row: Row, mode: ConclusionAudience["mode"]): ConclusionAudience => ({ mode, memberIds: mode === "members" ? row.readers.map((reader) => reader.id) : [] })
+/** Escolhidos que saíram da campanha com a janela aberta. */
+const leftOf = (row: Row, players: Player[]) => row.readers.filter((reader) => !players.some((player) => player.id === reader.id))
+
+/** O texto mudou com a janela aberta: conferir a versão atual não mexe em quem lê. */
+function Changed({ change, disabled, onAccept }: { change: ConclusionItemDto | "gone" | null; disabled: boolean; onAccept: (item: ConclusionItemDto) => void }) {
+    if (!change) return null
+    return (
+        <FormError>
+            {change === "gone" ? (
+                <p>Este texto não está mais entre os rascunhos: foi publicado, descartado ou trocado por outra sugestão. Desmarque-o para publicar os outros.</p>
+            ) : (
+                <>
+                    <p>Este texto mudou em outra janela. Confira como está agora:</p>
+                    <div className="max-h-60 overflow-y-auto rounded-lg border border-white/10 p-2 text-white/85" tabIndex={0} role="group" aria-label={`Versão atual de ${change.title}`}>
+                        <p className="font-semibold text-white">{change.title}</p>
+                        <JournalText>{change.body}</JournalText>
+                    </div>
+                    <Button type="button" size="sm" variant="outline" disabled={disabled} aria-label={`Publicar a versão atual de ${change.title}`} onClick={() => onAccept(change)}>
+                        Publicar a versão atual
+                    </Button>
+                </>
+            )}
+        </FormError>
+    )
+}
+
 function Audience({ row, players, disabled, onChange }: { row: Row; players: Player[]; disabled: boolean; onChange: (change: Partial<Row>) => void }) {
-    const { item, mode, memberIds } = row
+    const { item, mode, readers } = row
+    const left = leftOf(row, players)
     return (
         <div role="group" aria-label={`Quem lê ${item.title}`} className="space-y-2 pl-6">
             <GlassSelector
@@ -119,14 +155,19 @@ function Audience({ row, players, disabled, onChange }: { row: Row; players: Pla
             />
             {mode === "members" && (
                 <div className="grid gap-1.5 sm:grid-cols-2">
-                    {players.map((player) => (
-                        <CheckboxField key={player.id} checked={memberIds.includes(player.id)} disabled={disabled} label={`${player.name} lê ${item.title}`} onChange={(on) => onChange({ memberIds: on ? [...memberIds, player.id] : memberIds.filter((id) => id !== player.id) })}>
+                    {[...players, ...left].map((player) => (
+                        <CheckboxField key={player.id} checked={readers.some(({ id }) => id === player.id)} disabled={disabled} label={`${player.name} lê ${item.title}`} onChange={(on) => onChange({ readers: on ? [...readers, player] : readers.filter(({ id }) => id !== player.id) })}>
                             {player.name}
                         </CheckboxField>
                     ))}
                 </div>
             )}
-            {(!mode || (mode === "members" && !memberIds.some((id) => players.some((player) => player.id === id)))) && <p className="text-xs text-amber-300">{item.section === "epilogue" && !mode ? "Este personagem está sem jogador. Escolha quem lê." : "Escolha ao menos um destinatário."}</p>}
+            {mode === "members" && left.length > 0 && (
+                <p role="alert" className="text-xs text-amber-300">
+                    {NAMES.format(left.map((reader) => reader.name))} {left.length > 1 ? "saíram" : "saiu"} da campanha. Desmarque para publicar.
+                </p>
+            )}
+            {(!mode || (mode === "members" && !readers.length)) && <p className="text-xs text-amber-300">{item.section === "epilogue" && !mode ? "Este personagem está sem jogador. Escolha quem lê." : "Escolha ao menos um destinatário."}</p>}
         </div>
     )
 }

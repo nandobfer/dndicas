@@ -41,12 +41,14 @@ export async function publishItems(master: Master, { items }: ConclusionPublishI
             await conclusionItems().updateOne({ _id: id, campaignId }, { $set: { status: "published", entryId, published: operation, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
             made.push({ entryId, item })
         }
-        if (reviewing) await conclusions().updateOne({ _id: campaignId }, { $unset: { reviewing: 1 } }, { session })
-        return { viewer, made, reviewing }
+        // Só a primeira sugestão publicada encerra a medida: um texto escrito à mão não diz nada sobre a revisão.
+        const suggested = made.filter(({ item }) => item.origin === "ai" && !item.entryId)
+        if (reviewing && suggested.length) await conclusions().updateOne({ _id: campaignId }, { $unset: { reviewing: 1 } }, { session })
+        return { viewer, made, suggested, reviewing }
     })
     if (!done) return { repeated: true }
     for (const { entryId } of done.made) await entryCreated(done.viewer, entryId)
-    const suggested = done.made.filter(({ item }) => item.origin === "ai" && !item.entryId)
+    const { suggested } = done
     const adjusted = suggested.filter(({ item }) => item.edited).length
     countSuggestions("conclusion", "accepted", suggested.length - adjusted)
     countSuggestions("conclusion", "adjusted", adjusted)

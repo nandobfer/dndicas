@@ -22,11 +22,12 @@ import { getCampaignDetail } from "@/features/campaigns/server/dto"
 import { loadReading } from "@/features/campaigns/server/history/sources"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
+import { DomainError } from "@/lib/api/route"
 import { deployment } from "@/lib/integrations/deployment"
 import { fresh, outcomes, preparation, published, results } from "../../telemetry/signals"
 import { add, plan } from "../plan/build"
 import { addCharacter, addEntry, caller, happen, journal, op, party, read, setupWorld, world, type Handler } from "../world/fixture"
-import { audit, publish, state, U } from "../world/mocks"
+import { actor, audit, publish, state, U } from "../world/mocks"
 import { ai, BRIDGE, calls, PACT, promptsOf, resetTale } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -419,7 +420,32 @@ describe("sugestões da IA", () => {
         await sweep()
         expect(await conclusionItems().countDocuments()).toBe(0)
         expect(calls().filter((stage) => stage === "write")).toHaveLength(during === "write" ? 1 : 0)
-        expect(await conclusions().findOne({ _id: world.id })).toMatchObject({ state: "failed", failure: "access" })
+        expect(await conclusions().findOne({ _id: world.id })).toMatchObject({ state: "idle" })
+        expect(results("story.propose")).toEqual({ cancelled: 1 })
+    })
+
+    it("arquivar com a gravação das sugestões já aberta também a descarta", async () => {
+        await choose("conclude")
+        await propose()
+        const transaction = mongoose.connection.transaction.bind(mongoose.connection)
+        let armed = false
+        ai.before = (stage) => void (armed = stage === "write")
+        const spy = vi.spyOn(mongoose.connection, "transaction").mockImplementation(((run: (session: mongoose.ClientSession) => Promise<unknown>) =>
+            transaction(async (session) => {
+                if (armed) {
+                    armed = false
+                    // A transação do worker já enxerga a campanha ativa quando o arquivamento é confirmado.
+                    expect(await CampaignModel.findById(world.id).session(session).lean()).toMatchObject({ status: "active" })
+                    await archiveCampaign(world.id, U.gm)
+                }
+                return run(session)
+            })) as never)
+        await sweep()
+        spy.mockRestore()
+        expect(calls()).toContain("write")
+        expect(await CampaignModel.findById(world.id).lean()).toMatchObject({ status: "archived" })
+        expect(await conclusionItems().countDocuments()).toBe(0)
+        expect(await conclusions().findOne({ _id: world.id })).toMatchObject({ state: "idle" })
     })
 })
 
@@ -440,6 +466,36 @@ describe("telemetria", () => {
         const after = total("story.close")
         expect(after.ok! - (close.ok ?? 0)).toBe(2)
         expect(Object.values(after).reduce((a, b) => a + b, 0) - Object.values(close).reduce((a, b) => a + b, 0)).toBe(3)
+    })
+
+    it("quem perdeu a permissão de jogar, ou simula outra pessoa, também conta como recusa", async () => {
+        await choose("conclude")
+        const [close, publish] = [total("story.close"), total("story.publish")]
+        const attempt = async (status: number) => {
+            await read(api("choice", "POST", { choice: "continue" }), status)
+            await read(api("publish", "POST", { items: [] }), status)
+        }
+        const guard = vi.spyOn(actor, "requirePermissionActor").mockRejectedValue(new DomainError(403, "Você não tem permissão.", "FORBIDDEN"))
+        await attempt(403)
+        guard.mockRestore()
+        state.realUserId = U.admin
+        await attempt(404)
+        state.realUserId = undefined
+        expect(total("story.close")).toEqual(plus(close, { denied: 2 }))
+        expect(total("story.publish")).toEqual(plus(publish, { denied: 2 }))
+        expect((await story()).status).toBe("concluded")
+    })
+
+    it("publicar antes um texto escrito à mão não gasta a medida da revisão das sugestões", async () => {
+        await suggest()
+        const reviews = seconds()
+        await write({ section: "moment", title: "O brinde", body: "Todos brindaram." })
+        await release([["O brinde", party]])
+        expect(seconds() - reviews).toBe(0)
+        await release([["O fim da ponte", party]])
+        expect(seconds() - reviews).toBe(1)
+        await release([["Ravena isolada", party]])
+        expect(seconds() - reviews).toBe(1)
     })
 
     it("publicar conta uma vez, com a parcela aproveitada e o tempo de revisão em segundos", async () => {

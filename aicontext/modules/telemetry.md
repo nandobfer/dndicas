@@ -104,8 +104,8 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `journal.save` | Gravar no Diário (Só mestre) | Criar ou editar sem mudar o que os jogadores leem | `journal/entries.ts` | DND-102 |
 | `journal.publish` | Publicar no Diário | Mudou o que algum jogador lê, por qualquer caminho: tela, revelação no Escudo, análise | `journal/entries.ts`, `journal/realtime.ts` | DND-102 |
 | `journal.consult` | Consultar o Diário | Busca na tela e cada ferramenta do agente | `journal/route.ts`, `agent-tools.ts` | DND-102 |
-| `story.close` | Decidir o rumo da história | Continuar, concluir ou virar campanha. Encerrar uma partida não conta. Quem não é o mestre = `denied`; repetir o pedido não conta | `conclusion/commands.ts` | DND-173 |
-| `story.publish` | Publicar o final da história | Um pedido, com quantos textos levar. Cada entrada criada também conta em `journal.publish` | `conclusion/publish.ts` | DND-173 |
+| `story.close` | Decidir o rumo da história | Continuar, concluir ou virar campanha. Encerrar uma partida não conta. Sem `campaigns.play`, em simulação ou quem não é o mestre = `denied`; repetir o pedido não conta | `conclusion/commands.ts` | DND-173 |
+| `story.publish` | Publicar o final da história | Um pedido, com quantos textos levar. As recusas de acesso contam como em `story.close`. Cada entrada criada também conta em `journal.publish` | `conclusion/publish.ts` | DND-173 |
 
 `CAMPAIGN_UNTIMED` lista as operações sem tempo: pôr na fila não tem espera a medir, e o fim das etapas passa do que cabe no SDK e está nas
 etapas longas.

@@ -72,7 +72,8 @@ export async function updateCampaign(id: string, userId: string, input: Campaign
 
 export async function archiveCampaign(id: string, userId: string) {
     await dbConnect()
-    await mongoose.connection.transaction(async (session) => {
+    const { interruptConclusion, conclusionArchived } = await import("./conclusion/queue")
+    const interrupted = await mongoose.connection.transaction(async (session) => {
         const c = await requireCampaignOwner(id, userId, session)
         const {sessions}=await import('../models/recordings')
         const {deployment}=await import('@/lib/integrations/deployment')
@@ -83,7 +84,9 @@ export async function archiveCampaign(id: string, userId: string) {
         c.status = "archived"
         c.archivedAt = new Date()
         await c.save({ session })
+        return interruptConclusion(String(c._id), session)
     })
+    if (interrupted) await conclusionArchived(id.toLowerCase(), userId)
     clearTokenGestures(id.toLowerCase())
     clearTools(id.toLowerCase())
     ;(await import('@/features/livekit/server/events')).scheduleReview(id.toLowerCase())

@@ -23,6 +23,9 @@ interface Existing extends Written {
 /** Sugestão em que o mestre não mexeu: é a única coisa que uma nova rodada troca. */
 export const untouched = (item: Pick<Existing, "origin" | "status" | "edited">) => item.origin === "ai" && item.status === "draft" && !item.edited
 
+/** Ainda não publicado, ou com a entrada excluída no Diário: é do mestre, e pode ser corrigido ou publicado. */
+export const isDraft = ({ status }: Pick<ConclusionItemDto, "status">) => status === "draft" || status === "withdrawn"
+
 /** O que sai e o que entra com as sugestões novas. O que o mestre escreveu, corrigiu ou publicou guarda o lugar; o que ele descartou não volta igual. */
 export function mergeProposals<T extends Written>(existing: readonly Existing[], proposed: readonly T[]): { remove: string[]; add: T[] } {
     const kept = existing.filter((item) => !untouched(item))
