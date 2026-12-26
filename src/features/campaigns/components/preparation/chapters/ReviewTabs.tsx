@@ -12,19 +12,23 @@ import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { SearchInput } from "@/components/ui/search-input"
 import { cn } from "@/lib/utils"
-import { CAST_KINDS, CHAPTER_PART_LABELS, isCast, type CastKind } from "../../../chapters/constants"
+import { CAST_KINDS, CHAPTER_LIMITS, CHAPTER_PART_LABELS, isCast, type CastKind } from "../../../chapters/constants"
 import type { ChapterPartDto, ChaptersDto } from "../../../chapters/dto"
+import { lackingParts, partNeeding, timedParts } from "../../../chapters/timing"
+import { orderUnits, plannedSplit } from "../../../chapters/sessions"
 import type { SessionOption } from "../../../chapters/types"
 import { partKindLabel, partTitle } from "../../../chapters/view"
 import { nameKey } from "../../../journal/aliases"
 import { KIND_ICONS } from "../../../journal/entity-visuals"
 import { PLAN_LIMITS, PLAN_SECTION_LABELS, PLAN_SECTIONS, type PlanSection } from "../../../plan/constants"
-import { plainText } from "../../../structure/view"
+import { isEssentialBeat } from "../../../structure/constants"
+import { plainText, sourceCount } from "../../../structure/view"
 import { plural } from "../materials/materials-ui"
 import { OriginSummary, ProposalMention, Segments, SegmentView } from "../structure/ProposalText"
 import { CAST_GRID } from "../structure/StructureSkeletons"
 import { useTimeline } from "../timeline/timeline-context"
 import { useChapter } from "./chapter-context"
+import { BudgetPanel, NoTime, StaleTime, type BudgetRow } from "../budget/BudgetPanel"
 import { PacingFields } from "./PacingFields"
 import { PartAlerts, PartBadge } from "./PartPanel"
 import { SessionBoard, type BoardSession } from "./SessionBoard"
@@ -269,14 +273,17 @@ export function CastTab({ selected }: { selected: string | null }) {
 
 const ORIGINS: Record<SessionOption["origin"], string> = { suggested: "", current: "como está no plano", mine: "a sua" }
 
-export function SessionsTab({ recent, planned }: Pick<ChaptersDto, "recent" | "planned">) {
+export function SessionsTab({ recent, planned, onPrepare }: Pick<ChaptersDto, "recent" | "planned"> & { onPrepare: () => void }) {
     const { dto, editable, running, busy, command, open } = useChapter()
     const { tree } = useTimeline()
     const [editing, setEditing] = useState<string | null>(null)
     const option = dto.options.find((row) => row.id === dto.chosen) ?? dto.options[0]
     const free = editable && !running
     const { minutes, pace } = dto.config
+    const { oneShot } = dto
+    const slack = oneShot && minutes !== null && oneShot.session !== null ? minutes - oneShot.session : undefined
     const kinds = new Map(dto.parts.map((part) => [part.id, part.kind]))
+    const later = new Set(dto.parts.filter((part) => part.content.required === false).map((part) => part.id))
     const titles = new Map(dto.units.map((unit) => [unit.id, unit.title]))
     const sessions = (option?.sessions ?? []).map((session): BoardSession => {
         const estimate = dto.estimates[session.id]
@@ -287,23 +294,37 @@ export function SessionsTab({ recent, planned }: Pick<ChaptersDto, "recent" | "p
             summary: session.summary,
             minutes: estimate?.minutes ?? null,
             size: estimate?.size ?? null,
-            covers: session.covers.map((id) => ({ id, title: titles.get(id) ?? tree.byId.get(id)?.title ?? "Situação", minutes: spent.get(id) ?? null, milestone: kinds.get(id) === "milestone" })),
+            optional: session.covers.reduce((sum, id) => sum + (later.has(id) ? (spent.get(id) ?? 0) : 0), 0),
+            covers: session.covers.map((id) => ({ id, title: titles.get(id) ?? tree.byId.get(id)?.title ?? "Situação", minutes: spent.get(id) ?? null, milestone: kinds.get(id) === "milestone", required: !later.has(id) })),
         }
     })
     const done = async (sent: ReturnType<typeof command>) => (await sent) === "saved"
     const edited = sessions.find((session) => session.id === editing)
+    /** Na one-shot, a quantidade prevista vem primeiro, e a que o tempo pede, ao lado. */
+    const originOf = (row: SessionOption) => (oneShot?.sessions && row.origin === "suggested" ? (row.sessions.length === oneShot.sessions ? "o previsto" : "pelo tempo estimado") : ORIGINS[row.origin])
+    const split = oneShot?.sessions && dto.units.length ? { wanted: plural(oneShot.sessions, ["sessão", "sessões"]), ...plannedSplit(orderUnits(dto.units), oneShot.sessions) } : null
+    const few =
+        split?.short === "limit"
+            ? `Cada capítulo tem até ${CHAPTER_LIMITS.sessions} sessões, e o previsto são ${split.wanted}.`
+            : split?.short === "parts"
+              ? `O previsto são ${split.wanted}, e só há ${plural(dto.units.length, ["parte", "partes"])} para dividir. Nada foi repartido à força.`
+              : split?.short === "ending"
+                ? `O previsto são ${split.wanted}, mas o fim da aventura começa cedo demais para isso: com o clímax e a conclusão juntos na última, dá para dividir em até ${split.count}. Escolha essa divisão, reparta as sessões do seu jeito ou mude o tempo de jogo.`
+                : null
     return (
         <div className="space-y-4">
+            {oneShot ? <ChapterBudget onPrepare={onPrepare} /> : dto.planning.format === "one_shot" && <NoTime busy={!free || busy} onUpdate={onPrepare} />}
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                <PacingFields value={{ minutes, pace }} recent={recent} planned={planned} disabled={!free || busy} onChange={(pacing) => void command({ type: "pacing", ...pacing })} />
+                <PacingFields value={{ minutes, pace }} recent={recent} planned={planned} sessions={oneShot ? { value: oneShot.defaults.sessions, onChange: (sessions) => void command({ type: "pacing", pace, sessions }) } : undefined} disabled={!free || busy} onChange={(next) => void command({ type: "pacing", pace: next.pace, ...(oneShot && next.minutes === minutes ? {} : { minutes: next.minutes }) })} />
             </div>
+            {few && <p className="text-xs text-amber-200">{few}</p>}
             {dto.options.length > 1 && (
                 <OptionTabs
                     aria-label="Formas de dividir em sessões"
                     className="flex-wrap sm:flex-nowrap"
                     value={option!.id}
                     disabled={!free || busy}
-                    options={dto.options.map((row) => ({ value: row.id, label: [plural(row.sessions.length, ["sessão", "sessões"]), ORIGINS[row.origin]].filter(Boolean).join(" · ") }))}
+                    options={dto.options.map((row) => ({ value: row.id, label: [plural(row.sessions.length, ["sessão", "sessões"]), originOf(row)].filter(Boolean).join(" · ") }))}
                     onChange={(id) => void command({ type: "choose", option: id })}
                 />
             )}
@@ -311,6 +332,7 @@ export function SessionsTab({ recent, planned }: Pick<ChaptersDto, "recent" | "p
                 <SessionBoard
                     sessions={sessions}
                     target={minutes}
+                    slack={slack}
                     editable={free}
                     busy={busy}
                     onMerge={(id) => done(command({ type: "session-merge", id }))}
@@ -325,6 +347,41 @@ export function SessionsTab({ recent, planned }: Pick<ChaptersDto, "recent" | "p
             {minutes !== null && sessions.length > 0 && <p className="text-xs text-white/50">Os tempos são estimativas: a mesa pode levar mais ou menos.</p>}
             {edited && <SessionDialog session={edited} pending={busy} onSave={(title, summary) => done(command({ type: "session-edit", id: edited.id, title, summary }))} onClose={() => setEditing(null)} />}
         </div>
+    )
+}
+
+/** O tempo que cabe a este capítulo da one-shot (DND-169), no ritmo do grupo. */
+function ChapterBudget({ onPrepare }: { onPrepare: () => void }) {
+    const { dto, parts, editable, running, busy, command, open } = useChapter()
+    const { config, planning } = dto
+    const shot = dto.oneShot!
+    const time = { sessions: shot.defaults.sessions, minutes: config.minutes }
+    const free = editable && !running
+    const alive = dto.parts.filter((part) => part.status !== "rejected")
+    const rows = timedParts(dto.units, dto.parts, config.pace).map((row): BudgetRow => {
+        const part = parts.get(row.id)
+        return { ...row, beat: part?.content.beat ?? null, sources: part ? sourceCount(part.content.segments) : 0, movable: part?.status === "pending" && !isEssentialBeat(part.content.beat) && partNeeding(alive, row.id) === null }
+    })
+    return (
+        <BudgetPanel
+            title="Duração do capítulo"
+            hint={shot.total !== null && !(dto.ends.first && dto.ends.last) ? "O tempo da aventura, menos o que os outros capítulos já usam." : undefined}
+            rows={rows}
+            time={time}
+            total={shot.total}
+            slack={shot.session !== null && shot.sessions !== null ? (config.minutes! - shot.session) * shot.sessions : null}
+            lacking={lackingParts(dto.parts, dto.ends)}
+            source={config.freedom === "faithful"}
+            editable={free}
+            busy={busy}
+            selected={null}
+            reserveLabel="Tirar do capítulo"
+            notice={free && <StaleTime made={time} compared={time} planned={planning.defaults} oneShot={planning.format === "one_shot"} busy={busy} onRecalculate={() => void command({ type: "pacing", pace: config.pace, sessions: planning.defaults.sessions, minutes: planning.defaults.minutes })} onUpdate={onPrepare} />}
+            onOpen={open}
+            onTime={(next) => command({ type: "pacing", pace: config.pace, ...next })}
+            onDefer={(id) => command({ type: "edit", id, changes: { required: false } })}
+            onReserve={(id) => command({ type: "reject", ids: [id] })}
+        />
     )
 }
 

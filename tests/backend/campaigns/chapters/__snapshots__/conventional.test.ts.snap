@@ -1,0 +1,36 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`pedidos do capítulo de uma campanha convencional > continuam iguais, letra por letra (balanced, 120 min) 1`] = `
+[
+  "0 read 482150e94d92ad9c",
+  "1 situations 94ede9d08311d1f1",
+  "2 cast 6205a4ee635e0809",
+  "3 routes 83af689141791ccd",
+  "4 minutes 4c346df725f7a9a4",
+  "5 names 6335de07018a738e",
+  "6 redo daf0c05cc89fa222",
+  "7 redo ac46f5e9122b35b1",
+]
+`;
+
+exports[`pedidos do capítulo de uma campanha convencional > continuam iguais, letra por letra (balanced, null min) 1`] = `
+[
+  "0 read 482150e94d92ad9c",
+  "1 situations 94ede9d08311d1f1",
+  "2 cast 6205a4ee635e0809",
+  "3 routes 83af689141791ccd",
+  "4 minutes 4c346df725f7a9a4",
+  "5 names ecfec8f5d5ee76cb",
+  "6 redo daf0c05cc89fa222",
+  "7 redo ac46f5e9122b35b1",
+]
+`;
+
+exports[`pedidos do capítulo de uma campanha convencional > continuam iguais, letra por letra (faithful, 120 min) 1`] = `
+[
+  "0 read 482150e94d92ad9c",
+  "1 situations fe59149c29944d71",
+  "2 check db4b2992a22503eb",
+  "3 routes 41cf9304d0f675f7",
+]
+`;

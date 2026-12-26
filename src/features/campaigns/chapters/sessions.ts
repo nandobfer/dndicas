@@ -4,8 +4,9 @@ import { planIssues } from "../plan/reachability"
 import type { PlanChanges, PlanCommand, PlanSession } from "../plan/schema"
 import { planTree } from "../plan/tree"
 import type { PlanContent, PlanNode } from "../plan/types"
+import type { MilestoneBeat } from "../structure/constants"
 import { CHAPTER_LIMITS, type ChapterPace } from "./constants"
-import type { PlanPacing, SessionDraft } from "./types"
+import type { ChapterPacing, PlanPacing, SessionDraft } from "./types"
 import { hasHappened, type LivedEntries } from "../plan/view"
 
 /**
@@ -21,6 +22,11 @@ export interface SessionUnit {
     /** Quão bom é parar logo depois: 0 (no meio da ação) a 3 (gancho perfeito). */
     stop: number
     requires: readonly string[]
+    /** Só na one-shot (DND-169). */
+    required?: boolean
+    beat?: MilestoneBeat | null
+    /** Só na one-shot: ninguém estimou, e `minutes` é um valor comum que serve apenas para dividir. */
+    guess?: true
 }
 
 const PACE_FACTOR: Record<ChapterPace, number> = { calm: 1.25, normal: 1, intense: 0.8 }
@@ -36,7 +42,15 @@ export const minutesOf = (covers: readonly string[], units: ReadonlyMap<string, 
 /** O que o plano guarda: sem a duração do grupo, só o tamanho, sem nenhum número. */
 export function estimateOf(covers: readonly string[], units: ReadonlyMap<string, SessionUnit>, { minutes, pace }: PlanPacing): PlanSession {
     const total = minutesOf(covers, units, pace)
-    return { minutes: minutes && total ? Math.min(PLAN_LIMITS.minutes, total) : null, size: total ? sizeOf(total) : null, covers: covers.slice(0, PLAN_LIMITS.covers).map((id) => ({ id, minutes: minutes && units.has(id) ? paced(units.get(id)!.minutes, pace) : null })) }
+    const known = minutesOf(covers.filter((id) => !units.get(id)?.guess), units, pace)
+    return {
+        minutes: minutes && known ? Math.min(PLAN_LIMITS.minutes, known) : null,
+        size: total ? sizeOf(total) : null,
+        covers: covers.slice(0, PLAN_LIMITS.covers).map((id) => {
+            const unit = units.get(id)
+            return { id, minutes: minutes && unit && !unit.guess ? paced(unit.minutes, pace) : null, ...(unit?.required === undefined ? {} : { required: unit.required }) }
+        }),
+    }
 }
 
 /** A ordem da IA, adiando o que depende de algo que ainda não veio. */
@@ -54,13 +68,9 @@ export function orderUnits(units: readonly SessionUnit[]): SessionUnit[] {
     return out
 }
 
-/** Até duas divisões, da que tem menos para a que tem mais sessões. Cada uma é uma lista de grupos de unidades, na ordem. */
-export function suggest(ordered: readonly SessionUnit[], { minutes, pace }: PlanPacing): string[][][] {
+/** A melhor divisão para cada quantidade de sessões. `endAt`: a última sessão começa nesta unidade ou antes. */
+function divider(ordered: readonly SessionUnit[], sums: readonly number[], target: number, endAt = Infinity) {
     const n = ordered.length
-    if (!n) return []
-    const target = minutes ?? USUAL
-    const sums = [0]
-    for (const unit of ordered) sums.push(sums.at(-1)! + paced(unit.minutes, pace))
     const price = (from: number, to: number) => ((sums[to]! - sums[from]! - target) / target) ** 2 + (to < n ? (STOP_WEIGHT * (3 - ordered[to - 1]!.stop)) / 3 : 0)
     const most = Math.min(n, CHAPTER_LIMITS.sessions)
     /** `best[k][i]`: menor custo das `i` primeiras unidades em `k` sessões, e onde a última começa. */
@@ -69,7 +79,7 @@ export function suggest(ordered: readonly SessionUnit[], { minutes, pace }: Plan
         best.push(
             Array.from({ length: n + 1 }, (_, to) => {
                 let found = { cost: Infinity, from: 0 }
-                for (let from = k - 1; from < to; from++) {
+                for (let from = k - 1; from < to && (to < n || from <= endAt); from++) {
                     const cost = best[k - 1]![from]!.cost + price(from, to)
                     if (cost < found.cost) found = { cost, from }
                 }
@@ -77,14 +87,10 @@ export function suggest(ordered: readonly SessionUnit[], { minutes, pace }: Plan
             }),
         )
     }
-    const cost = (k: number) => best[k]?.[n]!.cost ?? Infinity
-    const counts = Array.from({ length: most }, (_, i) => i + 1)
-    const first = counts.reduce((a, b) => (cost(b) < cost(a) ? b : a))
-    // A outra opção é a vizinha mais próxima do desejado, desde que as sessões dela ainda façam sentido.
-    const second = [first - 1, first + 1].filter((k) => k >= 1 && k <= most && sums[n]! / k >= target * 0.5 && sums[n]! / k <= target * 1.7).sort((a, b) => cost(a) - cost(b))[0]
-    return [first, ...(second ? [second] : [])]
-        .sort((a, b) => a - b)
-        .map((count) => {
+    return {
+        most,
+        cost: (k: number) => best[k]?.[n]!.cost ?? Infinity,
+        groups: (count: number) => {
             const groups: string[][] = []
             for (let k = count, to = n; k > 0; k--) {
                 const { from } = best[k]![to]!
@@ -92,7 +98,58 @@ export function suggest(ordered: readonly SessionUnit[], { minutes, pace }: Plan
                 to = from
             }
             return groups
-        })
+        },
+    }
+}
+const bestCount = ({ most, cost }: ReturnType<typeof divider>) => Array.from({ length: most }, (_, i) => i + 1).reduce((a, b) => (cost(b) < cost(a) ? b : a))
+
+/** Até duas divisões, da que tem menos para a que tem mais sessões. Cada uma é uma lista de grupos de unidades, na ordem. */
+export function suggest(ordered: readonly SessionUnit[], { minutes, pace, oneShot }: ChapterPacing): string[][][] {
+    const n = ordered.length
+    if (!n) return []
+    if (oneShot) return suggestShot(ordered, pace, oneShot)
+    const target = minutes ?? USUAL
+    const sums = [0]
+    for (const unit of ordered) sums.push(sums.at(-1)! + paced(unit.minutes, pace))
+    const division = divider(ordered, sums, target)
+    const { cost, groups, most } = division
+    const first = bestCount(division)
+    // A outra opção é a vizinha mais próxima do desejado, desde que as sessões dela ainda façam sentido.
+    const second = [first - 1, first + 1].filter((k) => k >= 1 && k <= most && sums[n]! / k >= target * 0.5 && sums[n]! / k <= target * 1.7).sort((a, b) => cost(a) - cost(b))[0]
+    return [first, ...(second ? [second] : [])].sort((a, b) => a - b).map(groups)
+}
+
+/** Onde o fim da aventura começa: no clímax ou, sem ele, na conclusão. */
+function endOf(ordered: readonly SessionUnit[]): number {
+    const climax = ordered.findIndex((unit) => unit.beat === "climax")
+    return climax < 0 ? ordered.findIndex((unit) => unit.beat === "conclusion") : climax
+}
+
+/**
+ * Em quantas das sessões previstas dá para dividir, com o fim da aventura inteiro na última. `short`: o que impede chegar ao previsto
+ * (o limite de sessões, poucas partes ou poucas partes antes do fim).
+ */
+export function plannedSplit(ordered: readonly SessionUnit[], sessions: number): { count: number; short: "limit" | "parts" | "ending" | null } {
+    const end = endOf(ordered)
+    const room = end < 0 ? ordered.length : end + 1
+    const count = Math.min(sessions, room, CHAPTER_LIMITS.sessions)
+    return { count, short: count === sessions ? null : count === CHAPTER_LIMITS.sessions ? "limit" : count === ordered.length ? "parts" : "ending" }
+}
+
+/**
+ * One-shot (DND-169): primeiro a divisão na quantidade de sessões prevista, depois a que o tempo do essencial pede, se for outra. O
+ * clímax e o que vem depois dele ficam juntos, na última sessão, sempre. Quando não dá para chegar ao previsto (`plannedSplit`), saem
+ * menos sessões e a tela diz por quê.
+ */
+function suggestShot(ordered: readonly SessionUnit[], pace: ChapterPace, { sessions, session }: NonNullable<ChapterPacing["oneShot"]>): string[][][] {
+    const sums = [0]
+    for (const unit of ordered) sums.push(sums.at(-1)! + (unit.required === false ? 0 : paced(unit.minutes, pace)))
+    const end = endOf(ordered)
+    const planned = sessions && plannedSplit(ordered, sessions).count
+    // Sem a duração, a quantidade prevista divide o conteúdo por igual.
+    const division = divider(ordered, sums, session ?? (planned ? Math.max(1, sums.at(-1)! / planned) : USUAL), end < 0 ? undefined : end)
+    const free = planned && session === null ? planned : bestCount(division)
+    return [...new Set([planned || free, free])].map(division.groups)
 }
 
 const wrong = (message: string) => new PlanError("INVALID_PLAN", message)

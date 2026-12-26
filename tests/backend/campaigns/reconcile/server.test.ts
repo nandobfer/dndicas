@@ -31,6 +31,7 @@ import { decide as decideOnServer } from "@/features/campaigns/server/reconcile/
 import { reconcileRoute } from "@/features/campaigns/server/reconcile/route"
 import { holdReconcileWorker } from "@/features/campaigns/server/reconcile/wake"
 import { sweepReconcile } from "@/features/campaigns/server/reconcile/worker"
+import { sessionPrepRoute } from "@/features/campaigns/server/session-prep/route"
 import { emptyBlock, type PrepBlock } from "@/features/campaigns/session-prep/types"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, all, connect, P, plan } from "../plan/build"
@@ -54,6 +55,7 @@ setupWorld()
 const api = caller("reconcile", reconcileRoute as unknown as Handler)
 const playApi = caller("plays", playsRoute as unknown as Handler)
 const divergences = caller("divergences", divergencesRoute as unknown as Handler)
+const scriptApi = caller("session-prep", sessionPrepRoute as unknown as Handler)
 const T = 1_700_000_000_000
 const MAP = "c00000000000000000000001"
 const [ONE, TWO] = [P("Noite 1"), P("Noite 2")]
@@ -191,6 +193,27 @@ describe("cenário da issue", () => {
         expect(await pastOf()).toBe(past)
         expect(back.applications[0]).toMatchObject({ undone: { left: 0 }, undo: null })
         expect(target(back, "Ponte").item).toMatchObject({ state: "open" })
+    })
+
+    it("adaptar e desfazer não responde à dúvida de cena que a sugestão pendente da pista tem", async () => {
+        const letter = () => sessionBlocks().findOne({ _id: P("Carta") })
+        const { content } = (await letter())!
+        const piece = (title: string) => ({ content: { ...content, title }, trace: [], alerts: ["scene"] })
+        const suggestion = { ...piece("Outra carta"), reason: "alternative", more: [piece("Outra carta (continuação)")] }
+        await sessionBlocks().updateOne({ _id: P("Carta") }, { $set: { locked: false, alerts: ["scene"], suggestion } as never })
+        await play()
+        await propose([TWO])
+        await sweep()
+        const before = await everything()
+        await decide("accept", ["Carta"])
+        await apply(["Carta"])
+        expect(await letter()).toMatchObject({ content: { truth: "Brakka é guia do rei." }, suggestion })
+        await undo()
+        expect(await everything()).toEqual(before)
+
+        await read(scriptApi(`${TWO}/blocks/${P("Carta")}`, "POST", { type: "suggestion", use: true }, { rev: (await letter())!.revision }))
+        const used = await sessionBlocks().find({ "content.title": /^Outra carta/ } as never).toArray()
+        expect(used.map((row) => row.alerts)).toEqual([["scene"], ["scene"]])
     })
 
     it("a comparação deixa de contar o que foi tratado, e volta a contar se desfizer", async () => {

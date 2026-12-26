@@ -1,6 +1,8 @@
 import { z } from "zod"
+import { campaignDefaultsSchema } from "../format/schema"
+import { ENDING_OUTCOMES, PLAN_LIMITS } from "../plan/constants"
 import { planLevelsSchema } from "../plan/schema"
-import { SHEET_KINDS, STRUCTURE_FREEDOMS, STRUCTURE_LIMITS as L } from "./constants"
+import { AI_CUT_KINDS, MILESTONE_BEATS, SHEET_KINDS, STRUCTURE_FREEDOMS, STRUCTURE_LIMITS as L } from "./constants"
 
 /** Contratos da estruturação (DND-128): o que a tela envia e o que a IA pode devolver. */
 
@@ -8,6 +10,7 @@ const uuid = z.uuid()
 const id = z.string().regex(/^(?:[a-f0-9]{24}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/, "Identificador inválido.")
 const long = (max: number) => z.string().trim().max(max, `Use até ${max} caracteres.`)
 
+export const playTimeSchema = campaignDefaultsSchema.pick({ sessions: true, minutes: true })
 export const structureStartSchema = z
     .strictObject({
         materials: z.array(uuid).max(L.materials, `Escolha até ${L.materials} materiais.`),
@@ -16,6 +19,8 @@ export const structureStartSchema = z
         freedom: z.enum(STRUCTURE_FREEDOMS),
         levels: planLevelsSchema.nullable(),
         chapters: z.number().int().min(1).max(L.chapters).nullable(),
+        /** Só numa one-shot: o tempo que o mestre confirmou ao começar. */
+        time: playTimeSchema.optional(),
     })
     .refine((value) => value.materials.length > 0 || value.idea.length > 0, "Escolha um material ou escreva uma ideia.")
     .refine((value) => value.materials.length > 0 || value.freedom !== "faithful", "O modo Fiel precisa de ao menos um material.")
@@ -63,6 +68,11 @@ export const structureCommandSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("dismiss"), id: z.string().max(80) }),
     /** Duas fichas que podem ser a mesma coisa. */
     z.strictObject({ type: z.literal("identity"), id: z.string().max(80), same: z.boolean() }),
+    /** Tempo da one-shot (DND-169), sem chamar a IA: o de um marco, tirar um marco, trazer um trecho reservado e o tempo de jogo. */
+    z.strictObject({ type: z.literal("estimate"), id, minutes: z.number().int().min(1).max(PLAN_LIMITS.minutes).nullable(), required: z.boolean() }),
+    z.strictObject({ type: z.literal("reserve"), id }),
+    z.strictObject({ type: z.literal("restore"), id: z.string().max(80) }),
+    z.strictObject({ type: z.literal("retime"), ...playTimeSchema.shape }),
 ])
 export type StructureCommand = z.infer<typeof structureCommandSchema>
 
@@ -177,6 +187,39 @@ export type MilestonesOutput = z.infer<typeof milestonesOutput>
 /** Refazer um item só: a forma de cada tipo. */
 const titled = z.object({ title: name(), text: segments })
 export const redoOutput = { story: z.object({ text: segments }), ending: titled, arc: titled, chapter, milestone, sheet: sheet.extend({ title: name(), aliases: every(name(80)) }) }
+
+/* One-shot (DND-169): as mesmas respostas com o tempo, o tipo de desfecho e o que não coube. Formas à parte: a convencional não muda. */
+
+/** Um tempo ou rótulo estranho não derruba o texto: fica sem estimativa. */
+export const mark = <const T extends readonly [string, ...string[]]>(values: T) => z.enum(values).nullish().catch(null).transform((value) => value ?? null)
+export const estimate = z.coerce.number().transform((value) => Math.round(value)).refine((value) => value >= 1 && value <= PLAN_LIMITS.minutes).nullish().catch(null).transform((value) => value ?? null)
+const timed = milestone.extend({ minutes: estimate, required: z.boolean().nullish().catch(null).transform((value) => value ?? true), beat: mark(MILESTONE_BEATS) })
+const outcome = titled.extend({ outcome: mark(ENDING_OUTCOMES) })
+const cut = z.object({ kind: z.enum(AI_CUT_KINDS).catch("reserved"), title: name(), reason: word(L.segment), facts: cites, minutes: estimate })
+export type AiTimed = Partial<Pick<z.infer<typeof timed>, "minutes" | "required" | "beat">>
+export type AiCut = z.infer<typeof cut>
+const cuts = every(cut)
+type Outcome = Partial<Pick<z.infer<typeof outcome>, "outcome">>
+/** As respostas que mudam com o formato, com o que só a one-shot traz como opcional. */
+export interface StageShapes {
+    foundation: z.ZodType<Omit<FoundationOutput, "endings"> & { endings: (FoundationOutput["endings"][number] & Outcome)[] }>
+    story: z.ZodType<Omit<z.infer<typeof storyOutput>, "endings"> & { endings: (FoundationOutput["endings"][number] & Outcome)[] }>
+    outline: z.ZodType<OutlineOutput & { cuts?: AiCut[] }>
+    outlineMore: z.ZodType<OutlineOutput & { cuts?: AiCut[] }>
+    milestones: z.ZodType<{ milestones: (MilestonesOutput["milestones"][number] & AiTimed)[] }>
+    ending: z.ZodType<z.infer<typeof titled> & Outcome>
+    milestone: z.ZodType<AiMilestone & AiTimed>
+}
+export const CAMPAIGN_SHAPES: StageShapes = { foundation: foundationOutput, story: storyOutput, outline: outlineOutput, outlineMore: outlineMoreOutput, milestones: milestonesOutput, ending: redoOutput.ending, milestone: redoOutput.milestone }
+export const ONE_SHOT_SHAPES: StageShapes = {
+    foundation: foundationOutput.extend({ endings: every(outcome) }),
+    story: storyOutput.extend({ endings: every(outcome) }),
+    outline: outlineOutput.extend({ cuts }),
+    outlineMore: outlineMoreOutput.extend({ cuts }),
+    milestones: z.object({ milestones: z.array(timed.extend({ is: same, chapter: z.string() })) }),
+    ending: outcome,
+    milestone: timed,
+}
 
 /** Conferência do modo Fiel: os números dos trechos que a fonte sustenta. O que não vier na lista não vale. */
 export const supportOutput = z.object({ supported: z.array(z.coerce.number().int()) })

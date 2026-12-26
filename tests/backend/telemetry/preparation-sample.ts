@@ -3,6 +3,7 @@ import {
     PREPARATION_AI_ORIGINS,
     PREPARATION_BROWSER_OPERATIONS,
     PREPARATION_DECISIONS,
+    PREPARATION_FIT_AREAS,
     PREPARATION_ITEMS,
     PREPARATION_REQUESTS,
     PREPARATION_RESUMES,
@@ -13,7 +14,8 @@ import {
     type PreparationOperation,
     type PreparationRun,
 } from "@/features/campaigns/preparation-telemetry-catalog"
-import { claimed, countClassified, countItems, countMaterial, countPreparation, countPreparationAi, countRequest, countResume, countReusedAnswer, countSuggestions, materialEnded, observeCycle, runEnded, runStarted, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
+import { claimed, countClassified, countFit, countItems, countMaterial, countPreparation, countPreparationAi, countRequest, countResume, countReusedAnswer, countSuggestions, materialEnded, observeCycle, runEnded, runStarted, seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
+import { FITS } from "@/features/campaigns/format/budget"
 import { MATERIAL_KINDS } from "@/features/campaigns/materials/constants"
 import type { Metered } from "@/features/campaigns/preparation-telemetry-catalog"
 
@@ -38,6 +40,7 @@ export function publishPreparation() {
     }
     for (const [area, kinds] of Object.entries(PREPARATION_ITEMS)) for (const kind of kinds) countItems(area as PreparationArea, kind as never, 1)
     for (const area of PREPARATION_SUGGESTIONS) for (const decision of PREPARATION_DECISIONS) countSuggestions(area, decision)
+    for (const area of PREPARATION_FIT_AREAS) for (const fit of FITS) countFit(area, fit)
     for (const kind of MATERIAL_KINDS) for (const bytes of [1, 5e6, 3e7, 1e8]) countMaterial(kind, bytes)
     for (const kind of MATERIAL_KINDS) {
         for (const result of ["ok", "partial"] as const) materialEnded(kind, {}, result)

@@ -231,6 +231,7 @@
     "dndicas_preparation_failures_total": {"read": "prometheus", "by": "operation"},
     "dndicas_preparation_items_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_suggestions_total": {"read": "prometheus", "by": "area"},
+    "dndicas_preparation_duration_fit_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_ai_cost_usd_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_ai_tokens_total": {"read": "prometheus", "by": "area"},
     "dndicas_preparation_ai_unknown_cost_total": {"read": "prometheus", "by": "area"},

@@ -6,7 +6,7 @@ import type { PrepBlockDto, PrepEstimateDto, PrepRunDto, PrepVersionDetailDto, P
 import { PREP_FAILURES, PREP_STAGES } from "../../session-prep/constants"
 import type { PrepRef, PrepStartInput } from "../../session-prep/schema"
 import { resourcesOf, type TableStock } from "../../session-prep/resources"
-import { timingOf } from "../../session-prep/timing"
+import { placeOf, timingOf } from "../../session-prep/timing"
 import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { materials, versions } from "../../models/materials"
@@ -24,7 +24,7 @@ import { catalogImages, catalogNames } from "../journal/catalog"
 import { mentionDtos } from "../journal/dto"
 import { journalLinkTargets } from "../journal/markdown"
 import { loadViewer } from "../journal/visibility"
-import { pacingOf } from "../defaults"
+import { loadPlanning, pacingOf } from "../defaults"
 import type { Master } from "../materials/access"
 import { LISTED } from "../materials/queries"
 import { castPlaces } from "../cast/places"
@@ -84,6 +84,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
         sessionBlocks().find({ campaignId, removed: false }, { projection: { sessionId: 1, sceneId: 1, "content.kind": 1, "content.required": 1, "content.minutes": 1 } }).toArray(),
     ])
     const { pacing, planned } = await pacingOf(campaignId, plan?.pacing)
+    const { format } = await loadPlanning(campaignId)
     const content = contentOf(plan)
     const tree = planTree(content)
     const lived = await livedEntries(campaignId, content)
@@ -118,7 +119,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
                 lived: isLived(content, node.id, lived),
                 scenes: scenes.length,
                 blocks: own.length,
-                timing: timingOf(scenes, own as unknown as PrepBlock[], { minutes: minutesOf(doc?.config, pacing) }),
+                timing: timingOf(scenes, own as unknown as PrepBlock[], { minutes: minutesOf(doc?.config, pacing) }, format === "one_shot"),
                 scopes: last?.map(({ lost: _lost, ...scope }) => scope) ?? null,
                 lost: (last ?? []).flatMap(({ materialId, version, lost }) => (lost ? [{ materialId, version }] : [])),
                 run: doc ? runDto({ ...doc, context: null }, paid, waiting) : null,
@@ -173,6 +174,7 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
     const gaps = doc?.gaps ?? []
     const titles = new Map((await materials().find({ campaignId, _id: { $in: gaps.map((gap) => gap.materialId) } }, { projection: { title: 1 } }).toArray()).map((row) => [row._id, row.title]))
     const { pacing } = await pacingOf(campaignId, plan?.pacing)
+    const { format, defaults } = await loadPlanning(campaignId)
     const config = { ...(doc?.config ?? { pace: pacing?.pace ?? "normal", freedom: "balanced" as const, guidance: "", scopes: [] }), minutes: minutesOf(doc?.config, pacing) }
     const traces = blocks.flatMap((block) => [...block.trace, ...(block.suggestion ? [block.suggestion, ...(block.suggestion.more ?? [])].flatMap((row) => row.trace) : [])])
     return {
@@ -186,7 +188,8 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
         trimmed: doc?.trimmed ?? 0,
         scenes: scenes.map((scene) => ({ id: scene.id, title: scene.title, summary: scene.summary, involved: scene.involved, played: isPlayed(content, scene.id, lived), resources: resourcesOf(scene, blocks, stock) })),
         blocks: blocks.map(blockDto),
-        timing: timingOf(scenes.map((scene) => scene.id), blocks, config),
+        timing: timingOf(scenes.map((scene) => scene.id), blocks, config, format === "one_shot"),
+        place: format === "one_shot" ? placeOf(content, sessionId, defaults.sessions) : null,
         entries: cited.entries,
         catalog: cited.catalog,
         images: cited.images,

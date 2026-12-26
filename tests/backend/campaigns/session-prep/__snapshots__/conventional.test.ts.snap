@@ -1,0 +1,31 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`pedidos do roteiro de uma campanha convencional > continuam iguais, letra por letra (120 min) 1`] = `
+[
+  "0 outline 0b8b5144ca7b1c49",
+  "1 scene 528bbbc249b6bf69",
+  "2 scene 92630832cd05629d",
+  "3 scene 1f157a3a48699c27",
+  "4 frame 1217a20808736156",
+  "5 outline f9a9bca9c2079314",
+  "6 scene e0c3d992801a39a8",
+  "7 scene f61e64b2f94d3c5e",
+  "8 scene 54385530f5570fa0",
+  "9 frame db630c5ac4cb579d",
+]
+`;
+
+exports[`pedidos do roteiro de uma campanha convencional > continuam iguais, letra por letra (null min) 1`] = `
+[
+  "0 outline fc4abe7b26e70f7c",
+  "1 scene 528bbbc249b6bf69",
+  "2 scene 92630832cd05629d",
+  "3 scene 1f157a3a48699c27",
+  "4 frame 1217a20808736156",
+  "5 outline 35c4e0fe6626c80c",
+  "6 scene e0c3d992801a39a8",
+  "7 scene f61e64b2f94d3c5e",
+  "8 scene 54385530f5570fa0",
+  "9 frame db630c5ac4cb579d",
+]
+`;

@@ -12,6 +12,7 @@ import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import { KIND_ICONS, KIND_TONES } from "../../../journal/entity-visuals"
 import { parseJournalLink } from "../../../journal/links"
 import { STRUCTURE_ORIGIN_LABELS, type StructureOrigin } from "../../../structure/constants"
+import type { StructureDto } from "../../../structure/dto"
 import type { Segment, SourceRef } from "../../../structure/types"
 import { CatalogMentionBadge } from "../../journal/entity/CatalogMentionBadge"
 import { JournalMentionBadge } from "../../journal/entity/JournalMentionBadge"
@@ -68,11 +69,12 @@ export function ProposalText({ children }: { children: string }) {
 }
 
 const sourceKey = (ref: SourceRef) => `${ref.materialId}:${ref.version}:${ref.part}`
+/** Material e página de uma fonte, em palavras. */
+export const sourceNames = ({ titles, labels }: StructureDto["sources"], ref: SourceRef) => ({ title: titles[ref.materialId], label: labels[sourceKey(ref)] ?? `Parte ${ref.part}` })
 
 function Source({ source }: { source: SourceRef }) {
     const { sources, openSource } = useProposalText()
-    const title = sources.titles[source.materialId]
-    const label = sources.labels[sourceKey(source)] ?? `Parte ${source.part}`
+    const { title, label } = sourceNames(sources, source)
     return (
         <li className="space-y-1.5 border-white/10 not-first:border-t not-first:pt-2">
             <p className="text-xs font-medium text-white">

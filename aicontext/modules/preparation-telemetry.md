@@ -93,6 +93,7 @@ Prefixo `dndicas_preparation_`. Tempo em segundos, sem amostragem. O denominador
 | `failures_total{operation,code}` | Motivo do que não terminou ou terminou em parte: `provider`, `timeout`, `limit`, `invalid`, `access`, `internal`. Inclui as recusas |
 | `items_total{area,kind}` | `created`, `reused`, `deduplicated` (repetição evitada), `preserved` (travado ou protegido), `new` (divergência inédita), `kept` (ficou ao desfazer ou retirar) |
 | `suggestions_total{area,decision}` | Sugestão da IA `accepted`, `adjusted` ou `discarded`. A que ficou parada não conta |
+| `duration_fit_total{area,fit}` | One-shot preparada, por como coube no tempo previsto: `fits`, `over`, `spare`, `incomplete`, `unknown`. Áreas `structure` e `chapters`. Uma vez por rodada concluída: refazer um item, editar ou mudar o tempo não conta (DND-169) |
 | `materials_total{type,size}` | Materiais recebidos, por tipo e faixa (`1mb`, `10mb`, `50mb`, `200mb`) |
 | `material_extraction_total{type,result}` | Extração do conteúdo, por tipo |
 | `material_classification_total{type,result}` | Classificação pela IA, por tipo. A que falha não derruba a leitura |
@@ -191,6 +192,10 @@ histogram_quantile(0.95, sum by (le) (rate(app_operation_duration_seconds_bucket
 sum by (area) (increase(dndicas_preparation_suggestions_total{decision=~"accepted|adjusted"}[7d]))
   / sum by (area) (increase(dndicas_preparation_suggestions_total[7d]))
 
+# One-shots cujo essencial não coube, entre as que dava para comparar
+sum by (area) (increase(dndicas_preparation_duration_fit_total{fit="over"}[30d]))
+  / sum by (area) (increase(dndicas_preparation_duration_fit_total{fit=~"fits|over|spare"}[30d]))
+
 # Custo cobrado por área e quantas respostas ficaram sem custo
 sum by (area) (increase(dndicas_preparation_ai_cost_usd_total{kind="charged"}[30d]))
 sum by (area) (increase(dndicas_preparation_ai_unknown_cost_total[30d]))
@@ -221,7 +226,7 @@ e `tests/backend/telemetry/preparation-opex.test.ts` os confere com o que o dndi
 | `series` | Onde ler cada série complementar: `opex`, com grupo próprio, ou `prometheus`, pelas consultas acima. `by` diz qual rótulo leva à entrega: `operation` (`deliveries`) ou `area` (`areas`) |
 | `events` | Entrega de cada evento de uso. O Opex mostra os eventos no comportamento do projeto e não os vincula a tarefas: a ligação é esta tabela |
 
-Pedidos, retomadas, falhas, espera, itens, sugestões e custo ficam em `prometheus`: não são desfechos, e o Opex os somaria como se fossem.
+Pedidos, retomadas, falhas, espera, itens, sugestões, duração da one-shot e custo ficam em `prometheus`: não são desfechos, e o Opex os somaria como se fossem.
 
 ## Limitações
 

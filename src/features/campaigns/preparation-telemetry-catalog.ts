@@ -211,6 +211,10 @@ export type PreparationDecision = (typeof PREPARATION_DECISIONS)[number]
 export const PREPARATION_SUGGESTIONS = ["structure", "chapters", "sessions", "cast", "pregens", "divergence", "reconcile", "history", "conclusion"] as const satisfies readonly PreparationArea[]
 export type SuggestionArea = (typeof PREPARATION_SUGGESTIONS)[number]
 
+/** Como a one-shot coube no tempo previsto ao fim de cada rodada (DND-169). As situações são as de `format/budget.ts`. */
+export const PREPARATION_FIT_AREAS = ["structure", "chapters"] as const satisfies readonly PreparationArea[]
+export type FitArea = (typeof PREPARATION_FIT_AREAS)[number]
+
 /** Como terminou a extração do conteúdo e a classificação pela IA, por tipo de material. A desistência não tem tipo: fica só em `material.import`. */
 export const MATERIAL_STAGES = { extraction: ["ok", "partial", "refused", "error"], classification: ["ok", "error"] } as const satisfies Record<string, readonly CampaignResult[]>
 

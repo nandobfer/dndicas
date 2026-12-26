@@ -151,4 +151,9 @@ export const STRUCTURE_FIELD_LABELS: Record<keyof StructureContent, string> = {
     reward: "Recompensa",
     location: "Local",
     relations: "Relações",
+    time: "Tempo de mesa",
+    outcome: "Tipo de desfecho",
 }
+
+/** Em quantos lugares diferentes dos materiais um texto se apoia. */
+export const sourceCount = (segments: readonly Segment[]) => new Set(segments.flatMap(({ sources }) => sources.map((ref) => `${ref.materialId}:${ref.version}:${ref.part}`))).size

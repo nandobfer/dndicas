@@ -71,6 +71,28 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - Rotina `campaign-sessions-recovery` (1 min), subida do servidor e leitura da tela retomam as paradas.
 - Consumo: origem `campaign-sessions`, com o agente `campaign-structurer`. O gasto aparece por rodada e por etapa.
 
+## One-shot (DND-169)
+
+- O roteiro sabe qual sessão é (`placeOf`: "sessão N de M"), congelado no contexto. Um capítulo seguinte ainda sem sessões também é continuação.
+- Sessão que não é a última termina numa **pausa**, com gancho para a próxima. A última traz os três desfechos, e o gancho é opcional.
+- `timing.slack` guarda a [folga](campaign-structure.md#one-shot-dnd-169): as cenas obrigatórias precisam caber sem ela.
+- Sem a duração, `timing.fit` é `unknown`: a soma aparece, a tela diz que não dá para comparar e nenhum pedido presume uma noite comum.
+- Cada item de `<previsto>` vai com os minutos e a prioridade que o mestre deixou no capítulo (`covers`): o que é "se der tempo" vira cena opcional.
+  Se a lista não couber no pedido, só os textos são resumidos: código, nome, minutos e prioridade vão sempre inteiros (`plannedFor`).
+- Se nem os códigos e nomes couberem, `<previsto>` vai em partes, uma depois da outra (`divide` em `prepare`). Cada parte recebe as cenas já prontas
+  e pode somar minutos e resumo a uma delas ou pôr uma nova no lugar certo (`joinOutline`). Só somam cenas da **mesma prioridade**: a essencial e a
+  opcional de mesmo nome continuam duas, mesmo que a resposta cite o código da outra. A mesma pista em duas partes é uma só, com todas as origens.
+- Nessas partes, a pista diz as cenas prontas pelo código; o título vale para as da própria resposta. Se o título serve a mais de uma cena, nada é
+  escolhido por prioridade nem ordem: a pista não entra no pedido de nenhuma, é gravada na primeira delas com o aviso `scene`, mesmo sem ser
+  importante, e o mestre a leva para a certa. Levar para outra cena, ou editar, tira o aviso.
+- Enquanto a pista tem o aviso `scene`, a forma de descobrir que a IA sugere sem um código de cena válido fica **sem cena**, em vez de herdar a
+  provisória: mover a pista não muda a cena das formas dela. Refazer só a pista segue a mesma regra e mantém o aviso.
+- Usar uma sugestão traz os avisos dela, inclusive o `scene`: aceitar o texto não escolhe a cena. Levar a pista para outra cena responde ao aviso
+  dela e ao da sugestão que já esperava (`settledPlace`); editar no roteiro a pista que tem o aviso também. Editar uma pista sem o aviso não
+  responde à dúvida que só a sugestão trouxe, e uma rodada futura pode trazer uma dúvida nova. Os Ajustes da preparação e a incorporação de um
+  improviso mudam o texto sem mexer na sugestão pendente: ela e os avisos dela ficam como estavam, também depois de desfazer.
+- Os pedidos ficam em `server/session-prep/one-shot.ts`; os da campanha convencional não mudam.
+
 ## Edição e versões
 
 - `If-Match` de um trecho leva a revisão **do trecho**: mexer no vizinho não atrapalha. Cena leva a do plano; início, parada, refação e
@@ -122,5 +144,5 @@ que gravam várias sessões e o plano juntos. A versão `reconcile` guarda o rot
 
 ## Testes
 
-`tests/backend/campaigns/session-prep/` (regras, servidor e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
+`tests/backend/campaigns/session-prep/` (regras, servidor, one-shot e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
 Conferência no navegador em `docs/campaigns/validacao-dnd-130.md`.

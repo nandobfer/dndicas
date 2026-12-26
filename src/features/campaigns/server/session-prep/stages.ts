@@ -8,13 +8,13 @@ import { PLAN_LIMITS } from "../../plan/constants"
 import { ALOUD_BLOCKS, PREP_BLOCK_LABELS, PREP_LIMITS as L, SCENE_TYPE_LABELS, isTextBlock, type TextBlockKind } from "../../session-prep/constants"
 import { deepened } from "../../session-prep/merge"
 import { clueWaysOutput, frameOutput, recapOutput, rewriteOutput, sceneOutlineMoreOutput, sceneOutlineOutput, sceneOutput, type AiProse, type ClueOutline, type PrepContent, type RewriteInput, type SceneOutput } from "../../session-prep/schema"
-import { settleScenes, type ProposedScene } from "../../session-prep/scenes"
+import { joinOutline, readyScene, settleScenes, type ProposedScene } from "../../session-prep/scenes"
 import { timeText } from "../../session-prep/timing"
 import { emptyBlock, independentRoutes, isBlank, type BlockDraft, type PrepBlock } from "../../session-prep/types"
 import { STRUCTURE_LIMITS } from "../../structure/constants"
 import { plainRefs, refBook, type RefBook, type RefKind, type RefTarget } from "../../structure/refs"
 import type { AiSegment } from "../../structure/schema"
-import type { Context } from "../structure/prompts"
+import { join, type Context } from "../structure/prompts"
 import { contextRoom, digested, factsFor, fitTexts, outlineRoom } from "../chapters/fit"
 import { readScope } from "../chapters/scope"
 import { continued, textPages } from "../chapters/stages"
@@ -28,6 +28,7 @@ import { blockLine } from "./context"
 import { aloudBook, blockWriter, clueDraft, codeIn, encounterDraft, joinClues, loadNames, namesIn, npcDraft, rewardDraft, splitClue, wayOf, type Names, type Place } from "./drafts"
 import { asks, progress, type PrepJob } from "./job"
 import type { z } from "zod"
+import { coverTime, oneShotFrame, oneShotOutline, oneShotOutlinePart, outlinePart, sessionTable } from "./one-shot"
 import { clueWaysInstructions, clueWaysPrompt, frameInstructions, framePrompt, outlineInstructions, outlinePrompt, recapInstructions, recapPrompt, rewriteInstructions, rewritePrompt, sceneInstructions, scenePrompt, type RewriteShape } from "./prompts"
 
 /** Etapas da preparação de uma sessão (DND-130): do trecho das fontes às cenas escritas. Nada é gravado aqui. */
@@ -101,6 +102,24 @@ async function settleDesk(job: PrepJob, stage: WriteStage): Promise<Desk & { gap
     return { context, reading: digested(own, ask), gaps, names: (book, ...texts) => listFor(book, roles, listRoom(own.budget), mentionedIn(...texts, ...TEXTS.map((key) => context[key] ?? ""))) }
 }
 const outlineFor = (job: PrepJob, { reading }: Desk, stage: WriteStage, rows: string) => shorten(reading, condenser(asks(job), stage), rows, outlineRoom(reading.budget))
+
+/**
+ * `<previsto>`. Na one-shot só o texto é resumido: o tempo e a prioridade que o mestre revisou vão sempre como estão (DND-169).
+ * `check` lança se um texto deste tamanho não couber no pedido, antes de pagar o resumo: quem pede divide a lista.
+ */
+async function plannedFor(job: PrepJob, desk: Desk, book: RefBook, covers: readonly PrepContext["covers"][number][], check: (planned: string) => Promise<unknown>): Promise<string> {
+    const { place } = desk.context
+    const room = outlineRoom(desk.reading.budget)
+    const heads = covers.map((row) => `${book.codeOf(row.id)} | ${row.label} | ${row.title} | ${coverTime(row)}`)
+    const whole = covers.map((row, i) => `${heads[i]}${row.text}`).join("\n")
+    if (!place || whole.length <= room) return outlineFor(job, desk, "outline", whole)
+    const fixed = heads.map((head) => head.replace(/ \| $/, "")).join("\n")
+    const texts = covers.flatMap((row) => (row.text ? [`${book.codeOf(row.id)} ${row.title}: ${row.text}`] : [])).join("\n")
+    const withTexts = (short: string) => (texts ? `${fixed}\n\nResumo dos textos:\n${short}` : fixed)
+    const space = Math.max(room / 2, room - fixed.length)
+    await check(withTexts(" ".repeat(Math.min(texts.length, space))))
+    return withTexts(await shorten(desk.reading, condenser(asks(job), "outline"), texts, space))
+}
 
 /* ------------------------------------------------------------------ uma cena */
 
@@ -202,9 +221,11 @@ async function routeClues(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[
             const clue = draft && clueIn(draft)
             if (!draft || !clue) continue
             const out = blockWriter(reading, book)
+            // A pista que espera a escolha do mestre está numa cena provisória: o caminho que não diz a cena não herda essa.
+            const home = draft.alerts.includes("scene") ? null : draft.sceneId
             const sceneOf = (code: string | null) => {
                 const target = code ? book.get(codeIn(code)) : undefined
-                return target?.kind === "scene" ? target.id : draft.sceneId
+                return target?.kind === "scene" ? target.id : home
             }
             clue.ways = [...clue.ways, ...row.ways.flatMap((way) => wayOf(out, book, way, sceneOf(way.scene)))]
             draft.trace.push(...out.trace)
@@ -244,7 +265,8 @@ async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], dr
     const book = refBook([...characters, ...recordTargets(context).filter((target) => target.kind !== "character"), ...sceneTargets(scenes)])
     const told = await fitTexts(reading, ask, Object.fromEntries(context.characters.map((row) => [row.id, row.text])), context.characters.map((row) => row.id), outlineRoom(reading.budget))
     const rows = context.characters.map((row) => `${book.codeOf(row.id)} | ${row.name}${row.low ? " | pouco presente" : ""}${told[row.id] ? `\n${told[row.id]}` : ""}`)
-    const instructions = frameInstructions(job.settings.structurer.instructions, job.doc.config.freedom)
+    const [own, freedom] = [job.settings.structurer.instructions, job.doc.config.freedom]
+    const instructions = context.place ? oneShotFrame(own, freedom, context.place.last) : frameInstructions(own, freedom)
     const outline = await outlineFor(job, desk, "frame", outlineText(scenes, drafts))
     const input = {
         list: desk.names(book, outline, ...rows),
@@ -254,11 +276,11 @@ async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], dr
         guidance: job.doc.config.guidance,
     }
     const about = { names: [context.session.title, ...context.characters.map((row) => row.name)] }
-    const facts = await factsFor(reading, instructions, (facts) => framePrompt(context, facts, input), (room) => gather(reading, ask, about, room), reading.budget.share)
+    const facts = await factsFor(reading, instructions, (facts) => placed(job, framePrompt(context, facts, input)), (room) => gather(reading, ask, about, room), reading.budget.share)
     const output = await inSlices<FrameOutput, Context["facts"][number]>(FRAME_FIELDS, {
         facts: facts.facts,
         total: reading.budget.total,
-        request: (rows, slice) => ({ instructions, prompt: framePrompt(context, { ...facts, facts: rows }, { ...input, ...slice }) }),
+        request: (rows, slice) => ({ instructions, prompt: placed(job, framePrompt(context, { ...facts, facts: rows }, { ...input, ...slice })) }),
         send: (request) => writeStage(asks(job), reading, book, "frame", frameOutput, request),
     })
     const session = (kind: Parameters<typeof proseDraft>[2], row: AiProse, sceneId: string | null = null) => proseDraft(reading, book, kind, sceneId, row)
@@ -273,9 +295,25 @@ async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], dr
 
 /* ------------------------------------------------------------------ a sessão inteira */
 
-const timeOf = ({ minutes, pace }: SessionPrepDoc["config"]) => `${minutes ? timeText(minutes) : "duração não informada; pense em uma noite comum de 3 a 4 h"}, ritmo ${CHAPTER_PACE_LABELS[pace].toLowerCase()}.`
+/** Na one-shot, a duração que o mestre não disse continua desconhecida: nenhuma noite comum entra no lugar. */
+const timeOf = ({ minutes, pace }: SessionPrepDoc["config"], oneShot: boolean) => `${minutes ? timeText(minutes) : oneShot ? "duração não informada, não presuma nenhuma" : "duração não informada; pense em uma noite comum de 3 a 4 h"}, ritmo ${CHAPTER_PACE_LABELS[pace].toLowerCase()}.`
+
+/** O lugar desta sessão na one-shot, na frente do pedido. Na convencional, ele sai igual ao que era (DND-169). */
+const placed = ({ doc: { context, config } }: PrepJob, prompt: string) => (context?.place ? join(sessionTable(context.place, config.minutes), prompt) : prompt)
 
 type Outline = z.infer<typeof sceneOutlineMoreOutput>
+type OutlineScene = Outline["scenes"][number] & { id: string; claimed: string | null }
+/** A mesma pista em duas partes do previsto é uma só. Os trechos seguem todos: a mesma frase pode vir de páginas diferentes, e quem escreve a pista junta as origens. */
+function joinClueRows(before: readonly ClueOutline[], rows: readonly ClueOutline[]): ClueOutline[] {
+    const out = [...before]
+    for (const row of rows) {
+        const at = before.findIndex((old) => nameKey(old.title) === nameKey(row.title))
+        const old = out[at]
+        if (!old) out.push(row)
+        else out[at] = { ...old, important: old.important || row.important, scenes: [...new Set([...old.scenes, ...row.scenes])], truth: [...old.truth, ...row.truth] }
+    }
+    return out
+}
 export async function prepare(job: PrepJob): Promise<Generated> {
     const { doc, settings } = job
     const { config } = doc
@@ -284,37 +322,88 @@ export async function prepare(job: PrepJob): Promise<Generated> {
 
     /* cenas e pistas */
     await progress(job, "outline", 0, 1)
-    const book = refBook([...recordTargets(context), ...context.covers.map((row) => place(row.id, "situation", row.title)), ...context.scenes.map((scene) => place(scene.id, "scene", scene.title))])
+    const targets = [...recordTargets(context), ...context.covers.map((row) => place(row.id, "situation", row.title)), ...context.scenes.map((scene) => place(scene.id, "scene", scene.title))]
+    let book = refBook(targets)
     const present = new Set(context.scenes.map((scene) => scene.id))
-    const rules = outlineInstructions(settings.structurer.instructions, config.freedom)
-    const planned = await outlineFor(job, desk, "outline", context.covers.map((row) => `${book.codeOf(row.id)} | ${row.label} | ${row.title} | ${row.text}`).join("\n"))
     const existing = await outlineFor(job, desk, "outline", context.scenes.map((scene) => `${book.codeOf(scene.id)} | ${scene.title}${scene.mine ? " | do mestre" : ""}${scene.summary ? ` | ${scene.summary}` : ""}`).join("\n"))
-    const input = {
-        list: desk.names(book, planned, existing, config.guidance, ...reading.facts.map((fact) => fact.text)),
-        planned,
-        existing,
-        // A cena que a IA escreveu e não está mais na sessão foi tirada pelo mestre.
-        out: doc.wrote.filter((row) => !present.has(row.id)).map((row) => row.title),
-        time: timeOf(config),
-        guidance: config.guidance,
+    const told: { scenes: OutlineScene[]; clues: ClueOutline[] } = { scenes: [], clues: [] }
+    /** Na ordem em que vieram: o código de uma cena é o mesmo nos pedidos seguintes. */
+    const born: RefTarget[] = []
+    let seen = 0
+    /** Um pedido de cenas, para todo o previsto ou, na one-shot, para a parte dele que couber. */
+    const outlineScenes = async (covers: readonly PrepContext["covers"][number][]) => {
+        const partial = covers.length < context.covers.length
+        const now = (book = refBook([...targets, ...born]))
+        const instructions = (partial ? oneShotOutlinePart : context.place ? oneShotOutline : outlineInstructions)(settings.structurer.instructions, config.freedom)
+        const part = partial && outlinePart({
+            from: seen,
+            count: covers.length,
+            of: context.covers.length,
+            required: told.scenes.reduce((sum, scene) => sum + (scene.required ? scene.minutes : 0), 0),
+            scenes: told.scenes.map((scene) => `${now.codeOf(scene.id)} | ${scene.title} | ${SCENE_TYPE_LABELS[scene.type]} | ${scene.required ? "obrigatória" : "opcional"} | ${scene.minutes} min`),
+            clues: told.clues.map((clue) => plainRefs(clue.title, now)),
+            room: outlineRoom(reading.budget),
+        })
+        // Em partes, o código e o nome já vão em <previsto> e em <cenas_prontas>: a lista não os repete.
+        const apart = new Set([...context.covers, ...born].map((row) => row.id))
+        const listed = partial ? { ...now, rows: now.rows.filter(({ target }) => !apart.has(target.id)) } : now
+        const inputOf = (planned: string) => ({
+            list: desk.names(listed, planned, existing, config.guidance, ...reading.facts.map((fact) => fact.text)),
+            planned,
+            existing,
+            // A cena que a IA escreveu e não está mais na sessão foi tirada pelo mestre.
+            out: doc.wrote.filter((row) => !present.has(row.id)).map((row) => row.title),
+            time: timeOf(config, !!context.place),
+            guidance: config.guidance,
+        })
+        const promptOf = (...args: Parameters<typeof outlinePrompt>) => placed(job, join(part, outlinePrompt(...args)))
+        const factsWith = (input: ReturnType<typeof inputOf>, pick: (room: number) => Promise<Context>) => factsFor(reading, instructions, (facts) => promptOf(context, facts, input), pick)
+        const input = inputOf(await plannedFor(job, desk, now, covers, (planned) => factsWith(inputOf(planned), async () => reading.context)))
+        const whole = await factsWith(input, (room) => overview(reading, condenser(asks(job), "outline"), room))
+        const { value } = await complete<Outline>(
+            (earlier, known) =>
+                inSlices<Outline, Context["facts"][number]>(["scenes", "clues"], {
+                    facts: whole.facts,
+                    total: reading.budget.total,
+                    earlier,
+                    known,
+                    request: (rows, slice) => ({ instructions, prompt: promptOf(context, { ...whole, facts: rows }, { ...input, ...slice }) }),
+                    send: (request, { done }) => writeStage(asks(job), reading, now, "outline", done.length ? sceneOutlineMoreOutput : sceneOutlineOutput, request),
+                }),
+            [{ key: "clues", max: L.clues }],
+        )
+        const sceneIn = (code: string | null) => {
+            const target = code ? now.get(codeIn(code)) : undefined
+            return target?.kind === "scene" ? target.id : null
+        }
+        const used = new Set(told.scenes.map((scene) => scene.id))
+        const rows = value.scenes.map((row) => {
+            const claimed = sceneIn(row.is)
+            const id = claimed && !used.has(claimed) ? claimed : randomUUID()
+            used.add(id)
+            return { ...row, id, claimed, title: plainRefs(row.title, now).slice(0, PLAN_LIMITS.title), after: nameKey(row.after ?? "") === "inicio" ? "first" : sceneIn(row.after) }
+        })
+        const before = told.scenes
+        told.scenes = joinOutline<OutlineScene>(before, rows)
+        const kept = new Set(told.scenes.map((scene) => scene.id))
+        born.push(...rows.filter((row) => kept.has(row.id) && !present.has(row.id)).map((row) => place(row.id, "scene", row.title)))
+        // Pelo título, a pista fala de uma cena desta resposta; as prontas têm código. Com duas de mesmo nome, ninguém escolhe aqui: o título segue como veio.
+        const landed = rows.map((row) => ({ title: row.title, id: readyScene(before, row)?.id ?? row.id }))
+        const ready = [...before, ...context.scenes.filter((scene) => !before.some((row) => row.id === scene.id))]
+        const sceneOf = (name: string) => {
+            const same = (list: readonly { id: string; title: string }[]) => new Set(list.filter((row) => nameKey(row.title) === nameKey(plainRefs(name, now))).map((row) => row.id))
+            const own = same(landed)
+            const [id, ...tied] = own.size ? own : same(ready)
+            return id && !tied.length && kept.has(id) ? id : name
+        }
+        told.clues = joinClueRows(told.clues, context.place ? value.clues.map((clue) => ({ ...clue, scenes: clue.scenes.map((name) => (sceneIn(name) ? name : sceneOf(name))) })) : value.clues)
+        seen += covers.length
     }
-    const whole = await factsFor(reading, rules, (facts) => outlinePrompt(context, facts, input), (room) => overview(reading, condenser(asks(job), "outline"), room))
-    const { value: told } = await complete<Outline>(
-        (earlier, known) =>
-            inSlices<Outline, Context["facts"][number]>(["scenes", "clues"], {
-                facts: whole.facts,
-                total: reading.budget.total,
-                earlier,
-                known,
-                request: (rows, slice) => ({ instructions: rules, prompt: outlinePrompt(context, { ...whole, facts: rows }, { ...input, ...slice }) }),
-                send: (request, { done }) => writeStage(asks(job), reading, book, "outline", done.length ? sceneOutlineMoreOutput : sceneOutlineOutput, request),
-            }),
-        [{ key: "clues", max: L.clues }],
-    )
-    const settled = settleScenes(context.scenes, told.scenes.map((row) => {
-        const target = row.is ? book.get(codeIn(row.is)) : undefined
-        return { ...row, title: plainRefs(row.title, book).slice(0, PLAN_LIMITS.title), claimed: target?.kind === "scene" ? target.id : null }
-    }), randomUUID)
+    if (context.place) await divide(context.covers, outlineScenes)
+    else await outlineScenes(context.covers)
+    const settled = settleScenes(context.scenes, told.scenes, randomUUID)
+    /** O id que cada cena da lista ganhou no plano. */
+    const settledIds = new Map(settled.flatMap(({ id, row }) => (row ? [[row.id, id] as const] : [])))
     const known = new Map(context.scenes.map((scene) => [scene.id, scene]))
     /** O resumo que passa do que o plano aceita continua nas anotações da cena. */
     const more: BlockDraft[] = []
@@ -337,14 +426,22 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     })
     // Nos pedidos seguintes os códigos são outros: o resumo vai sem links.
     const setups: SceneSetup[] = scenes.map((scene) => ({ id: scene.id, title: scene.title, summary: text(scene.summary), pace: scene.pace, cites: scene.cites }))
-    const byTitle = new Map(setups.map((scene) => [nameKey(scene.title), scene.id]))
-    const scenesFor = (clue: ClueOutline) => clue.scenes.flatMap((name) => {
-        const target = book.get(codeIn(name))
-        return (target?.kind === "scene" ? target.id : byTitle.get(nameKey(plainRefs(name, book)))) ?? []
-    })
-    const truthOf = (clue: ClueOutline) => plain(reading, book, clue.truth)
+    /** As cenas de uma pista. `tied`: na one-shot, as que têm o mesmo título que ela diz, sem como saber qual é. */
+    const scenesFor = (clue: ClueOutline) => {
+        const [sure, tied]: [string[], string[]] = [[], []]
+        for (const name of clue.scenes) {
+            const target = book.get(codeIn(name))
+            const id = settledIds.get(name) ?? (target?.kind === "scene" ? (settledIds.get(target.id) ?? target.id) : null)
+            const same = id ? [id] : setups.filter((scene) => nameKey(scene.title) === nameKey(plainRefs(name, book))).map((scene) => scene.id)
+            if (context.place && same.length > 1) tied.push(...same)
+            else sure.push(...same.slice(-1))
+        }
+        return { sure, tied }
+    }
+    /** Para ler, a frase que veio de mais de uma parte aparece uma vez. */
+    const truthOf = ({ truth }: ClueOutline) => (context.place ? [...new Set(truth.map((piece) => plain(reading, book, [piece])))].filter(Boolean).join(" ") : plain(reading, book, truth))
     const titleOf = (clue: ClueOutline) => plainRefs(clue.title, book).slice(0, L.title)
-    const cluesIn = (sceneId: string) => told.clues.filter((clue) => scenesFor(clue).includes(sceneId)).map((clue) => `- ${titleOf(clue)}${clue.important ? " (importante)" : ""}: ${truthOf(clue)}`).join("\n")
+    const cluesIn = (sceneId: string) => told.clues.filter((clue) => scenesFor(clue).sure.includes(sceneId)).map((clue) => `- ${titleOf(clue)}${clue.important ? " (importante)" : ""}: ${truthOf(clue)}`).join("\n")
 
     /* cada cena */
     let done = 0
@@ -359,13 +456,17 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     const found = joinClues(answers.flatMap((answer) => joinClues(sceneDrafts(reading, names, answer))))
     const important = new Set(told.clues.filter((clue) => clue.important).map((clue) => nameKey(titleOf(clue))))
     for (const draft of found) if (draft.content.kind === "clue" && important.has(nameKey(draft.content.title))) draft.content.important = true
-    // Uma pista importante que nenhuma cena escreveu não some: fica com a verdade e sem caminho.
+    // Uma pista importante que nenhuma cena escreveu não some: fica com a verdade e sem caminho. Nem a que não se sabe de que cena é: o mestre escolhe.
     const lost: BlockDraft[] = []
     for (const clue of told.clues) {
-        const sceneId = scenesFor(clue)[0] ?? setups[0]?.id
-        if (!clue.important || !sceneId || found.some((draft) => draft.content.kind === "clue" && nameKey(draft.content.title) === nameKey(titleOf(clue)))) continue
-        const drafts = clueDraft({ reading, book, names, sceneId }, { is: null, name: clue.code ?? clue.title, important: true, truth: clue.truth, reveals: [], ways: [] })
-        lost.push(...written(drafts))
+        const { sure, tied } = scenesFor(clue)
+        const asked: BlockDraft["alerts"] = tied.length ? ["scene"] : []
+        const already = found.filter((draft) => draft.content.kind === "clue" && nameKey(draft.content.title) === nameKey(titleOf(clue)))
+        for (const draft of already) draft.alerts = [...draft.alerts, ...asked]
+        const sceneId = sure[0] ?? tied[0] ?? setups[0]?.id
+        if ((!clue.important && !tied.length) || !sceneId || already.length) continue
+        const drafts = clueDraft({ reading, book, names, sceneId }, { is: null, name: clue.code ?? clue.title, important: clue.important, truth: clue.truth, reveals: [], ways: [] })
+        lost.push(...written(drafts).map((draft) => ({ ...draft, alerts: [...draft.alerts, ...asked] })))
     }
     found.push(...joinClues(lost))
     const drafts = [...(await routeClues(job, desk, setups, outline, found)), ...more]
@@ -424,8 +525,8 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
     const current = text(blockLine(block!))
     const wanted = { kind: content.kind, title: content.title, current, outline, list: desk.names(book, outline, current, guidance), guidance }
     const about = { codes: factCodes(origins([block!])), names: [content.title, scene?.title ?? context.session.title].filter(Boolean), also: () => true }
-    const facts = await factsFor(reading, instructions, (facts) => rewritePrompt(context, facts, wanted), (room) => gather(reading, condenser(asks(job), stage), about, room), reading.budget.share)
-    const request = { instructions, prompt: rewritePrompt(context, facts, wanted) }
+    const facts = await factsFor(reading, instructions, (facts) => placed(job, rewritePrompt(context, facts, wanted)), (room) => gather(reading, condenser(asks(job), stage), about, room), reading.budget.share)
+    const request = { instructions, prompt: placed(job, rewritePrompt(context, facts, wanted)) }
     const run = asks(job)
     const at = async (names: readonly string[]): Promise<Place> => ({ reading, book, names: await loadNames(job.doc.campaignId, context, reading, names), sceneId })
     const drafts = await (async (): Promise<BlockDraft[]> => {
@@ -435,7 +536,9 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
         }
         if (shape === "clue") {
             const row = await writeStage(run, reading, book, stage, rewriteOutput.clue, request)
-            return routeClues(job, desk, setups, outline, clueDraft(await at([]), row))
+            // A cena de uma pista com o aviso é provisória: os caminhos novos ficam sem cena.
+            const home = block!.alerts.includes("scene") ? null : sceneId
+            return routeClues(job, desk, setups, outline, clueDraft({ ...(await at([])), sceneId: home }, row))
         }
         if (shape === "encounter") {
             const row = await writeStage(run, reading, book, stage, rewriteOutput.encounter, request)

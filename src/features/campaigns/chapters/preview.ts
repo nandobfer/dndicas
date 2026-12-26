@@ -67,7 +67,7 @@ export function unitsOf(parts: readonly ChapterPart[], places: ReadonlyMap<strin
     const closing = (id: string) => milestones.filter((row) => row.content.parent === id)
     const known = new Set(situations.map((row) => row.part.id))
     const ordered = [...situations.flatMap((row) => [row, ...closing(row.part.id)]), ...milestones.filter((row) => !known.has(row.content.parent ?? ""))]
-    return ordered.map(({ part, content }) => ({ id: part.id, title: content.title, minutes: content.minutes ?? USUAL_UNIT, stop: content.stop, requires: content.requires }))
+    return ordered.map(({ part, content }) => ({ id: part.id, title: content.title, minutes: content.minutes ?? USUAL_UNIT, stop: content.stop, requires: content.requires, ...(content.required === undefined ? {} : { required: content.required, beat: content.beat, ...(content.minutes ? {} : { guess: true as const }) }) }))
 }
 
 export interface ChapterPreview {

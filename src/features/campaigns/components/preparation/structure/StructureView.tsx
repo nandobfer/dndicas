@@ -222,12 +222,14 @@ function Review({ campaign, navigation: { location, go }, focused, onUpdate }: {
     const selected = item?.id ?? null
     // A proposta só tem mapa e lista: `visao=linha` é da linha do tempo.
     const view = location.view === "linha" ? null : location.view
+    /** Aberto pelo painel de duração: a linha dele é que recebe o foco de volta. */
+    const budget = useRef<string | null>(null)
     const close = () => {
         const from = selected
         open(null)
         // Quem fechou pelo teclado volta para o item de onde veio.
         requestAnimationFrame(() => {
-            const row = root.current?.querySelector<HTMLElement>(`[data-proposal="${from}"], [data-plan-row="${from}"]`) ?? root.current?.querySelector<HTMLElement>("[role=application]")
+            const row = (budget.current === from ? root.current?.querySelector<HTMLElement>(`[data-budget-row="${from}"]`) : null) ?? root.current?.querySelector<HTMLElement>(`[data-proposal="${from}"], [data-plan-row="${from}"]`) ?? root.current?.querySelector<HTMLElement>("[role=application]")
             row?.focus({ preventScroll: true })
             row?.scrollIntoView({ block: "nearest" })
         })
@@ -243,9 +245,9 @@ function Review({ campaign, navigation: { location, go }, focused, onUpdate }: {
                     onChange={(value) => go({ section: value, proposal: null })}
                 />
                 <div className={cn("grid items-start gap-3", wide && item && "grid-cols-[minmax(0,1fr)_24rem]")}>
-                    <div className="min-w-0" hidden={!wide && Boolean(item)}>
+                    <div className="min-w-0" hidden={!wide && Boolean(item)} onClickCapture={({ target }) => (budget.current = (target as Element).closest("[data-budget-row]")?.getAttribute("data-budget-row") ?? null)}>
                         {section === "historia" && <StoryTab selected={selected} />}
-                        {section === "linha" && <RouteTab campaign={campaign} mode={view ?? (wide ? "mapa" : "lista")} onMode={(view) => go({ view })} selected={selected} />}
+                        {section === "linha" && <RouteTab campaign={campaign} mode={view ?? (wide ? "mapa" : "lista")} onMode={(view) => go({ view })} selected={selected} onUpdate={onUpdate} />}
                         {section === "elenco" && <CastTab selected={selected} />}
                         {section === "decisoes" && <DecisionsTab onUpdate={onUpdate} />}
                     </div>

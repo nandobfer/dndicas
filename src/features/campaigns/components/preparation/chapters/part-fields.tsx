@@ -10,6 +10,7 @@ import { randomId } from "@/lib/random-id"
 import { CHAPTER_LIMITS, CHAPTER_PART_LABELS, isCast } from "../../../chapters/constants"
 import type { ChapterPartDto } from "../../../chapters/dto"
 import type { PartEdit } from "../../../chapters/schema"
+import { isEssentialPart } from "../../../chapters/timing"
 import type { PartContent } from "../../../chapters/types"
 import { durationText, fieldLabel, fieldsOf, isShared, partKindLabel, partTitle, type PartField, type PartForm } from "../../../chapters/view"
 import { QUEST_SCOPE_LABELS, QUEST_SCOPES } from "../../../journal/details"
@@ -66,6 +67,8 @@ function partValue(field: PartField, content: PartContent): ReactNode {
             return content.entry && <ProposalMention id={content.entry} />
         case "minutes":
             return content.minutes && `Cerca de ${durationText(content.minutes)}`
+        case "required":
+            return content.required === undefined ? null : content.required ? "Essencial" : "Se der tempo"
         case "scope":
             return content.scope && QUEST_SCOPE_LABELS[content.scope]
         case "participants":
@@ -99,6 +102,10 @@ export function PartCompare({ part, fields, before, after, labels }: { part: Cha
     return <CompareFields rows={fields.map((field) => ({ label: fieldLabel(field, part), sides: [partValue(field, before), partValue(field, after)] }))} labels={labels} />
 }
 
+export const PRIORITIES = [
+    { value: "yes" as const, label: "Essencial" },
+    { value: "no" as const, label: "Se der tempo" },
+]
 type WayRow = NonNullable<PartEdit["ways"]>[number]
 
 /** Os campos de uma parte: os da estruturação e os que só a preparação de um capítulo tem. */
@@ -156,6 +163,14 @@ export function PartFields({ part, timed, form, picked, onChange }: { part: Chap
                         <Input id={fid(field)} type="number" inputMode="numeric" min={5} max={CHAPTER_LIMITS.minutes.max} step={5} className="w-28" value={(form.minutes === undefined ? content.minutes : form.minutes) ?? ""} onChange={(event) => onChange({ minutes: event.target.value ? Math.trunc(Number(event.target.value)) : null })} />
                     </Field>
                 )
+            case "required": {
+                const fixed = isEssentialPart(content)
+                return (
+                    <Section title={label} hint={fixed ? "Sem este momento a aventura não começa ou não termina: ele é sempre essencial." : undefined}>
+                        <OptionTabs aria-label={label} size="sm" disabled={fixed} value={(form.required ?? content.required) ? "yes" : "no"} options={PRIORITIES} onChange={(value) => onChange({ required: value === "yes" })} />
+                    </Section>
+                )
+            }
             case "scope":
                 return (
                     <Section title={label}>

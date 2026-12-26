@@ -1,4 +1,6 @@
+import type { CampaignDefaults } from "../format/schema"
 import type { PlanSection } from "../plan/constants"
+import type { MilestoneBeat } from "../structure/constants"
 import { emptyContent, type Clause, type StructureContent, type StructureItem } from "../structure/types"
 import type { ChapterAlert, ChapterPace, ChapterPartKind } from "./constants"
 
@@ -7,6 +9,16 @@ export interface PlanPacing {
     minutes: number | null
     pace: ChapterPace
 }
+/** O tempo da one-shot que cabe a um capítulo (DND-169), fixado quando a preparação dele começa. Nulo é "o mestre não disse". */
+export interface ChapterShot {
+    /** O previsto para a aventura inteira. */
+    defaults: CampaignDefaults
+    sessions: number | null
+    /** Minutos de conteúdo, já sem a folga: de uma sessão e do capítulo. */
+    session: number | null
+    total: number | null
+}
+export type ChapterPacing = PlanPacing & { oneShot?: ChapterShot }
 
 /** Abordagem de uma situação ou forma de chegar a uma descoberta; `entry` é quem ou o que leva a ela. */
 export type PartWay = Clause & { entry: string | null }
@@ -23,6 +35,9 @@ export interface PartContent extends StructureContent {
     scope: "main" | "side" | null
     /** Encontros: quem participa. */
     participants: string[]
+    /** Situações e marcos da one-shot: essencial, ou só se der tempo, e o momento da aventura. Ausentes no resto. */
+    required?: boolean
+    beat?: MilestoneBeat | null
 }
 export const emptyPart = (title: string, order = 0): PartContent => ({ ...emptyContent(title, order), ways: [], entry: null, minutes: null, stop: 1, scope: null, participants: [] })
 

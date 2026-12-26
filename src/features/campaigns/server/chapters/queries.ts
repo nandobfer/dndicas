@@ -10,7 +10,9 @@ import { materials } from "../../models/materials"
 import { sessions as recordings } from "../../models/recordings"
 import type { PlanContent } from "../../plan/types"
 import type { StructureRecordDto } from "../../structure/dto"
-import { pacingOf } from "../defaults"
+import { shotOf } from "../../chapters/timing"
+import { loadPlanning, pacingOf } from "../defaults"
+import { planTree } from "../../plan/tree"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
 import { settleBudget } from "../structure/capacity"
@@ -86,6 +88,7 @@ export async function readChapters(master: Master): Promise<ChaptersDto> {
         canEdit: master.status === "active",
         ai: { available: ai.available, reason: ai.available ? null : CHAPTER_FAILURES.unavailable },
         ...(await pacingOf(campaignId, plan?.pacing)),
+        planning: await loadPlanning(campaignId),
         recent,
         party,
         runs: docs.filter((doc) => alive.has(doc._id)).map((doc) => runDto(doc, paid, runningIn(docs, doc.batch))),
@@ -125,6 +128,7 @@ export async function readChapter(master: Master, chapterId: string): Promise<Ch
     const { parts, places, records, units, options, chosen, estimates, preview } = state
 
     const wanted = new Set(parts.flatMap((part) => [...part.options, ...(part.target ? [part.target] : [])]))
+    const chapters = planTree(content).childrenOf(null).filter((node) => node.kind === "chapter")
     const contents = parts.flatMap((part) => [part.machine, part.edit ?? {}, part.update ?? {}])
     const cited = new Set([...contents.flatMap(citedIn), ...parts.flatMap((part) => part.applied?.entryId ?? [])])
     // Só o que está na proposta: o que o mestre recusou não pede nada de ninguém.
@@ -138,6 +142,9 @@ export async function readChapter(master: Master, chapterId: string): Promise<Ch
         title: chapter.title,
         run: runDto(doc, paid, runningIn(mates, doc.batch)),
         config: { minutes: doc.config.minutes, pace: doc.config.pace, freedom: doc.config.freedom, guidance: doc.config.guidance, scopes: await scopeDtos(campaignId, doc.config.scopes) },
+        oneShot: doc.config.oneShot ?? null,
+        ends: { first: chapters[0]?.id === chapterId, last: chapters.at(-1)?.id === chapterId },
+        planning: await loadPlanning(campaignId),
         gaps: doc.gaps.map((gap) => ({ ...gap, title: materialTitles.get(gap.materialId) ?? "Material excluído" })),
         trimmed: doc.trimmed,
         parts: parts.map((part) => partDto(part, places.get(part.id)!)),
@@ -189,6 +196,7 @@ export async function estimateChapters(master: Master, input: ChapterStartInput)
     const [{ settings }, plan, party] = await Promise.all([loadCampaignStructurer(), planDocOf(campaignId), partyDto(campaignId)])
     const content = contentOf(plan)
     const own = settings.structurer.instructions
+    const { format, defaults } = await loadPlanning(campaignId)
     const budget = await settleBudget(undefined, settings)
     const rows = await Promise.all(
         input.chapters.map(async (chapter) => {
@@ -196,7 +204,7 @@ export async function estimateChapters(master: Master, input: ChapterStartInput)
             const scopes = await scopesOf(campaignId, content, chapter)
             const { blocks } = await scopeBlocks(campaignId, scopes)
             const { reads, size } = await estimateReads(campaignId, blocks, own, "scope")
-            const config = { ...input, scopes }
+            const config = { ...input, scopes, ...(format === "one_shot" ? { oneShot: shotOf(content, chapter.id, { ...defaults, minutes: input.minutes, ...(input.sessions === undefined ? {} : { sessions: input.sessions }) }) } : {}) }
             // O que a rodada vai levar além do trecho: o contexto da campanha e o que já se sabe do resto dos materiais.
             const context = await buildContext({ _id: chapter.id, campaignId, config }, settings).then(({ context }) => context).catch(uncounted)
             const condensed = context ? estimateCondensed(size, context.sources.facts, TEXTS.map((key) => context[key] ?? ""), contextRoom(budget), budget) : []
