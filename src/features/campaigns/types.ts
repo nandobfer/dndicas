@@ -28,6 +28,8 @@ export interface Campaign {
     kind?: CampaignKind
     /** Ausente nas aventuras (DND-167). */
     format?: CampaignFormat
+    /** O mestre concluiu a história (DND-173). Só para ele. */
+    concluded?: true
     /** O previsto para o jogo, só para o dono da campanha. */
     defaults?: CampaignDefaults
     /** Só nas aventuras, para o dono. */

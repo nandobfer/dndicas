@@ -38,20 +38,26 @@ export async function createCampaign(input: CampaignInput, userId: string) {
     return getCampaignDetail(id, userId)
 }
 
+/** Muda o formato e o previsto para o jogo no documento aberto na transação, sem gravar. Virar campanha (DND-173) usa a mesma regra. */
+export function setPlanning(campaign: InstanceType<typeof CampaignModel>, input: Pick<CampaignEdit, "format" | "defaults">) {
+    if (campaign.kind === "adventure") throw new DomainError(400, "Uma aventura da biblioteca não tem formato: ele é escolhido na campanha que nasce dela.", "ADVENTURE_FORMAT")
+    const before = planningOf(campaign)
+    if (input.format !== undefined) campaign.format = input.format
+    if (input.defaults !== undefined) campaign.defaults = { ...before.defaults, ...input.defaults }
+    const { format, defaults } = planningOf(campaign)
+    const moved = format !== before.format
+    return { format, moved, same: !moved && sameDefaults(defaults, before.defaults) }
+}
+
 export async function updateCampaign(id: string, userId: string, input: CampaignEdit) {
     await dbConnect()
     const planning = input.format !== undefined || input.defaults !== undefined
     const save = () => mongoose.connection.transaction(async (session) => {
         const c = await requireCampaignOwner(id, userId, session)
-        if (planning && c.kind === "adventure") throw new DomainError(400, "Uma aventura da biblioteca não tem formato: ele é escolhido na campanha que nasce dela.", "ADVENTURE_FORMAT")
-        const before = planningOf(c)
+        const { format, moved, same } = planning ? setPlanning(c, input) : { format: planningOf(c).format, moved: false, same: true }
         if (input.name !== undefined) c.name = input.name
         if (input.description !== undefined) c.description = input.description
-        if (input.format !== undefined) c.format = input.format
-        if (input.defaults !== undefined) c.defaults = { ...before.defaults, ...input.defaults }
-        const { format, defaults } = planningOf(c)
-        const moved = format !== before.format
-        const done = { format, moved, repeated: !moved && sameDefaults(defaults, before.defaults), shown: c.isModified("name") || c.isModified("description") }
+        const done = { format, moved, repeated: same, shown: c.isModified("name") || c.isModified("description") }
         await c.save({ session })
         return done
     })

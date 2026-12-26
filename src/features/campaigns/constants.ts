@@ -40,6 +40,8 @@ export const CAMPAIGN_EVENTS = {
     reconcile: 'campaigns.reconcile.changed',
     /** Verificação de coerência e simulação: só do mestre. */
     coherence: 'campaigns.coherence.changed',
+    /** A decisão sobre a história e os textos do final: só do mestre. */
+    conclusion: 'campaigns.conclusion.changed',
     /** Andamento de uma cópia de preparação: só de quem a pediu. */
     copies: 'campaigns.copies.changed',
     tools:'campaigns.tools.changed',

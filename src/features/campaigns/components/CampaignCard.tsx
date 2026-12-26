@@ -18,6 +18,7 @@ export function CampaignBadges({ campaign }: { campaign: Campaign }) {
             {campaign.kind === "adventure" && <RarityChip color={rarityColors.veryRare}>Aventura</RarityChip>}
             {campaign.format && <RarityChip color={campaign.format === "one_shot" ? rarityColors.artifact : rarityColors.common}>{CAMPAIGN_FORMAT_LABELS[campaign.format]}</RarityChip>}
             {(campaign.kind !== "adventure" || !active) && <RarityChip color={active ? rarityColors.uncommon : rarityColors.common}>{active ? "Ativa" : "Arquivada"}</RarityChip>}
+            {campaign.concluded && <RarityChip color={rarityColors.artifact}>História concluída</RarityChip>}
             <RarityChip color={owner ? rarityColors.legendary : rarityColors.veryRare}>
                 {owner ? (
                     <>

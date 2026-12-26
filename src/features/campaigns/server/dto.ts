@@ -4,6 +4,7 @@ import { dbConnect } from "@/lib/db"
 import { CampaignModel, MemberModel } from "../models"
 import type { Campaign, CampaignMember } from "../types"
 import { missing, requireCampaignMember } from "./access"
+import { conclusions } from "../models/conclusion"
 import { libraryInfo } from "./adventures/library"
 import { planningOf } from "./defaults"
 
@@ -25,6 +26,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
         .lean()
     const labels = await userLabels(rows.map((row) => row.userId))
     const { info, origins } = await libraryInfo(campaigns, userId)
+    const concluded = new Set((await conclusions().find({ _id: { $in: ids }, ownerId: userId, status: "concluded" }, { projection: { _id: 1 } }).toArray()).map((row) => row._id))
     const groups = new Map<string, CampaignMember[]>()
     for (const row of rows) {
         const id = String(row.campaignId)
@@ -60,6 +62,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
                 me,
                 ...(c.kind === "adventure" ? { kind: "adventure" as const, adventure: info.get(id) } : { format, ...(me.role === "owner" ? { defaults } : {}) }),
                 ...(origin ? { origin } : {}),
+                ...(me.role === "owner" && concluded.has(id) ? { concluded: true as const } : {}),
             },
         ]
     })

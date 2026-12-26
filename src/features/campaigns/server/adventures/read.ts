@@ -6,6 +6,7 @@ import type { AtlasMarkDoc, AtlasNodeDoc } from "../../models/atlas"
 import type { BarrierRow } from "../../models/barriers"
 import type { CastMemberDoc } from "../../models/cast"
 import type { OccurrenceDoc } from "../../models/cast-distribution"
+import { conclusionEntryIds } from "../../models/conclusion"
 import type { EncounterDoc } from "../../models/encounters"
 import type { PassageRow, PlaceRow, TransitionRow } from "../../models/floors"
 import type { JournalEntryDoc, JournalVersionDoc } from "../../models/journal"
@@ -167,6 +168,9 @@ async function readAll(campaignId: string, session: ClientSession): Promise<Sour
     for (const member of members) own.add(hexOf(member._id))
     const master = members.find((member) => member.role === "owner")
     if (!master) throw missing()
+    // O final é deste grupo, mesmo sem partida nem personagem ligados a ele.
+    const ending = new Set(await conclusionEntryIds(campaignId, session))
+    read.campaign_journal_entries = read.campaign_journal_entries.filter((row) => !ending.has(String(row._id)))
     const characters = new Set((await all<{ _id: unknown }>("campaign_characters", {}, { _id: 1 })).map((row) => hexOf(row._id)))
 
     return {
