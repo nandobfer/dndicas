@@ -70,10 +70,16 @@ const collection = <T extends { _id: string }>(name: string) => mongoose.connect
 export const histories = () => collection<HistoryDoc>("campaign_histories"),
     historyItems = () => collection<HistoryItemDoc>("campaign_history_items")
 
+/** Auditoria da retirada de uma sessão importada: é o que resta da data dela (DND-179). O índice parcial e a consulta usam o mesmo filtro. */
+const WITHDRAWN_SESSION = { collectionName: "HistoricoCampanha", "details.depois.action": "retirar", "details.depois.kind": "session" }
+export const withdrawnSessionOf = (campaignId: string) => ({ ...WITHDRAWN_SESSION, documentId: campaignId })
+
 export async function historyIndexes() {
     await Promise.all([
         histories().createIndex({ instance: 1, state: 1, next: 1 }),
         historyItems().createIndex({ campaignId: 1, pos: 1 }),
         historyItems().createIndex({ campaignId: 1, "applied.entry.id": 1 }),
+        // A trilha é do site inteiro e o modelo dela é do core: aqui entram só as retiradas, sem pesar nas outras gravações.
+        mongoose.connection.collection("auditlogs").createIndex({ documentId: 1 }, { partialFilterExpression: WITHDRAWN_SESSION, name: "campaign_session_withdrawn" }),
     ])
 }

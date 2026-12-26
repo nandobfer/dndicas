@@ -9,7 +9,7 @@ import type { CopyContentDto, CopyFilesDto, CopyPreviewDto, CopyTextDto, Pending
 import type { TextUse } from "@/features/campaigns/adventures/constants"
 import { CampaignModel } from "@/features/campaigns/models"
 import { EMPTY_CONTENT } from "@/features/campaigns/history/types"
-import { historyItems } from "@/features/campaigns/models/history"
+import { historyItems, withdrawnSessionOf } from "@/features/campaigns/models/history"
 import { historyRoute } from "@/features/campaigns/server/history/route"
 import { copies, copyGroups, copyPieces } from "@/features/campaigns/models/adventures"
 import { JournalEntries, JournalVersions } from "@/features/campaigns/models/journal"
@@ -458,6 +458,22 @@ describe("textos do primeiro grupo", () => {
                 expect((await status(id)).state).toBe("ready")
                 expect(text(await dump(target.id))).not.toContain(SEALED)
                 expect(await dump(base)).toEqual(saved)
+            })
+
+            it("procurar uma retirada não percorre a auditoria do site", async () => {
+                const row = (documentId: string, collectionName: string, depois: object) => ({ action: "ATUALIZAR", collectionName, documentId, details: { depois } })
+                await AuditLog.insertMany([
+                    ...Array.from({ length: 50 }, (_, i) => row(world.id, i % 2 ? "HistoricoCampanha" : "PlanoCampanha", { action: i % 2 ? "aprovar" : "retirar", kind: "session" })),
+                    row(world.id, "HistoricoCampanha", { action: "retirar", kind: "event" }),
+                    row(world.other, "HistoricoCampanha", { action: "retirar", kind: "session" }),
+                ])
+                const cost = async (id: string) => {
+                    const { executionStats, queryPlanner } = await AuditLog.collection.find(withdrawnSessionOf(id)).explain("executionStats") as { executionStats: { totalDocsExamined: number; nReturned: number }; queryPlanner: { winningPlan: object } }
+                    expect(text(queryPlanner.winningPlan)).toContain("campaign_session_withdrawn")
+                    return [executionStats.totalDocsExamined, executionStats.nReturned]
+                }
+                expect(await cost(world.id)).toEqual([0, 0])
+                expect(await cost(world.other)).toEqual([1, 1])
             })
 
             it("vale também para o texto que não mudou mais e quando todas as sessões saíram", async () => {

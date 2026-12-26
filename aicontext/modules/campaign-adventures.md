@@ -45,6 +45,7 @@ substitui "Criar campanha". Três passos: **Versão**, **O que vai junto** e **N
     - Se uma sessão importada foi retirada da origem, a data do primeiro jogo se perdeu: a primeira partida de hoje pode ter sido a segunda. Aí
       nada da origem prova que um texto é limpo, e todos os que vieram dela pedem revisão. O sinal é a auditoria da retirada
       (`sessionWithdrawn`), que entra na mesma transação que apaga a partida: **não a apague nem mude o formato dela sem trocar essa consulta**.
+      Ela usa o índice parcial `campaign_session_withdrawn`, criado por `historyIndexes()` na migração `ensure-campaign-indexes`.
   - A busca por nome não é uma garantia, e a tela diz isso. A campanha nova nasce só para o mestre.
 - **Referência.** `copiedVersion` guarda a versão, a revisão do plano da origem e quando ela foi lida, só para comparar depois. Não há
   sincronização.
