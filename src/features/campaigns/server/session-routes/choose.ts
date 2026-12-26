@@ -33,8 +33,8 @@ import { checkInputOf, loadRouteContext, type RouteContext } from "./context"
 
 export const playingNow = () => new DomainError(409, "Há uma partida em andamento nesta sessão. Encerre-a antes de trocar o caminho.", "PLAY_OPEN")
 
-/** As cenas novas do Estendido entram no plano com o id que já tinham, no lugar em que o caminho as mostra. */
-async function addExtras(viewer: JournalViewer, sessionId: string, context: RouteContext, route: Route, extras: readonly RouteExtra[], session: ClientSession) {
+/** As cenas novas do Estendido entram no plano com o id que já tinham, no lugar em que o caminho as mostra. Também durante a partida (DND-178). */
+export async function addExtras(viewer: JournalViewer, sessionId: string, context: RouteContext, route: Route, extras: readonly RouteExtra[], session: ClientSession) {
     const { campaignId } = viewer
     const editing = await openScript(viewer, session, sessionId, { keep: true })
     if (editing.scenes.length + extras.length > PREP_LIMITS.scenes * 2) throw new DomainError(400, `Uma sessão aceita até ${PREP_LIMITS.scenes * 2} cenas.`, "PREP_LIMIT")

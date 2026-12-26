@@ -40,6 +40,15 @@ export type AlertKind = "climax" | "end"
 /** Um aviso é um só enquanto o ajuste for o mesmo: reconectar não o repete, e mudar o ajuste o rearma. */
 export const alertKey = (kind: AlertKind, { settingsRevision }: Pick<PlayPace, "settingsRevision">) => `${kind}:${settingsRevision}`
 export const isAlertKey = (key: string, pace: Pick<PlayPace, "settingsRevision">) => key === alertKey("climax", pace) || key === alertKey("end", pace)
+/** Ignorar a sugestão de adaptar o restante (DND-178) vale enquanto a mesma cena estiver em jogo. */
+export type PaceAdvice = "late" | "spare"
+export const ignoredKey = ({ current }: Pick<PlayState, "current">, advice: PaceAdvice) => `adapt-${advice}:${current.revision}`
+export const adviceIn = (key: string): PaceAdvice | null => (["late", "spare"] as const).find((advice) => key.startsWith(`adapt-${advice}:`)) ?? null
+/** A chave ignora a sugestão de agora, e não a de uma cena que já passou. */
+export const isIgnoredKey = (key: string, state: Pick<PlayState, "current">) => {
+    const advice = adviceIn(key)
+    return advice !== null && key === ignoredKey(state, advice)
+}
 
 export interface PaceScene {
     id: string

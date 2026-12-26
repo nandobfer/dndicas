@@ -6,7 +6,7 @@ import { ROUTE_LABELS } from "../../session-routes/constants"
 import { minutesText, RouteModeBadge } from "../preparation/routes/routes-ui"
 import { useShield } from "./shield-context"
 
-/** O caminho de duração em que a noite começou (DND-175). No Escudo ele é só para consulta: a troca é na preparação. */
+/** O caminho de duração em que a noite começou (DND-175), e se o mestre já adaptou o restante (DND-178). Escolher outro caminho inteiro é na preparação. */
 export function ShieldRoute() {
     const { route } = useShield().script
     if (!route) return null
@@ -15,6 +15,7 @@ export function ShieldRoute() {
             <Timer className="size-3.5 shrink-0" aria-hidden />
             <span>
                 Caminho <strong className="font-semibold text-white">{ROUTE_LABELS[route.key]}</strong>
+                {route.adapted && ", adaptado"}
                 {route.target !== null && ` · ${timeText(route.target)}`}
             </span>
         </p>

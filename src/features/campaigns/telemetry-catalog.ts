@@ -81,6 +81,8 @@ export const CAMPAIGN_SERVER_OPERATIONS = {
     "pacing.use": ["ok"],
     /** Pedido de tempo ao Agente Opex até o rascunho (DND-176). Reaproveitar um rascunho não conta. */
     "pacing.improvise": ["ok", "refused", "error", "cancelled"],
+    /** Mudar o restante da partida com o que já estava preparado (DND-178). Repetir o pedido não conta. */
+    "pacing.adapt": ["ok", "conflict", "refused", "error"],
     /** Uma saída preparada foi usada: virou desfecho ou chamou um reforço (DND-177). */
     "encounter.alternative": master,
 } as const satisfies Record<string, readonly CampaignResult[]>
@@ -129,6 +131,11 @@ export type CampaignPaceRecovery = (typeof CAMPAIGN_PACE_RECOVERIES)[number]
 /** O que o mestre fez com uma opção de tempo (DND-176). `stale`: tentou usar um rascunho vencido. As que saem junto com a escolhida não contam. */
 export const CAMPAIGN_TIME_PROPOSALS = ["incorporated", "discarded", "stale"] as const
 export type CampaignTimeProposal = (typeof CAMPAIGN_TIME_PROPOSALS)[number]
+/** O que o mestre decidiu sobre um ajuste do restante da partida, e os tipos de mudança dele (DND-178). A pista só muda de cena num ajuste: a sugestão não a oferece sozinha. `none`: ignorou só o aviso, sem ajustes à vista. */
+const ADAPT_CHANGES = ["condense", "skip", "restore", "expand", "extra"] as const
+export const CAMPAIGN_ADAPT_DECISIONS = { applied: [...ADAPT_CHANGES, "clue"], ignored: [...ADAPT_CHANGES, "none"], undone: [...ADAPT_CHANGES, "clue"] } as const
+export type CampaignAdaptDecision = keyof typeof CAMPAIGN_ADAPT_DECISIONS
+export type CampaignAdaptChange = (typeof CAMPAIGN_ADAPT_DECISIONS)[CampaignAdaptDecision][number]
 
 /** A luta durou menos (`shorter`) ou mais (`longer`) do que o meio da faixa estimada no início (DND-177), em minutos. */
 export const CAMPAIGN_ENCOUNTER_DIRECTIONS = ["shorter", "longer"] as const

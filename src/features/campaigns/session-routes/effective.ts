@@ -43,8 +43,10 @@ function rowOf(route: Route, id: string, fixed: RouteSceneView["fixed"]): RouteS
 }
 const isOut = (script: RouteScript, route: Route, scene: ScriptScene) => {
     if (scene.played) return false
-    if (route.key !== "extended" && route.added.includes(scene.id)) return true
-    return rowOf(route, scene.id, fixedBy(scene, script.blocks))?.mode === "skip"
+    const row = rowOf(route, scene.id, fixedBy(scene, script.blocks))
+    // Adaptada durante a partida (DND-178), uma cena do Estendido entra em qualquer caminho: a linha dela diz isso.
+    if (route.key !== "extended" && route.added.includes(scene.id) && !(route.adapted && row)) return true
+    return row?.mode === "skip"
 }
 /** Cenas do roteiro que este caminho não usa. */
 export const skippedIn = (script: RouteScript, route: Route) => new Set(script.scenes.flatMap((scene) => (isOut(script, route, scene) ? [scene.id] : [])))
@@ -66,7 +68,7 @@ export interface CluePlace {
 }
 /**
  * Onde cada pista fica: na cena dela, na cena de outra forma de descobrir, ou para onde o mestre a levou. A bloqueada não é levada, mesmo
- * que o bloqueio venha depois.
+ * que o bloqueio venha depois. Na partida adaptada (DND-178), a escolha do mestre vale mesmo com a cena dela mantida: ele pode tê-la pulado.
  */
 export function cluePlaces(script: RouteScript, route: Route): Map<string, CluePlace> {
     const out = skippedIn(script, route)
@@ -79,8 +81,8 @@ export function cluePlaces(script: RouteScript, route: Route): Map<string, ClueP
             const ways = content.ways.filter((way) => here.has(at(way)))
             const kept = here.has(sceneId)
             const open = ways.length > 0 || (kept && !content.ways.length)
-            const to: RouteClue | undefined = locked || (kept && open) ? undefined : route.plan?.clues.find((row) => row.id === id && here.has(row.sceneId))
-            if (to) return [id, { sceneId: to.sceneId, ways: [{ id, text: to.text, source: to.source, sceneId: to.sceneId }, ...ways], lost: false }]
+            const to: RouteClue | undefined = locked || (kept && open && !route.adapted) ? undefined : route.plan?.clues.find((row) => row.id === id && here.has(row.sceneId))
+            if (to) return [id, { sceneId: to.sceneId, ways: [{ id, text: to.text, source: to.source, sceneId: to.sceneId }, ...ways.filter((way) => at(way) !== to.sceneId || way.text !== to.text)], lost: false }]
             return [id, { sceneId: kept || locked ? sceneId : ways.length ? at(ways[0]!) : null, ways, lost: !open }]
         }),
     )

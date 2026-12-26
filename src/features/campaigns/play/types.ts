@@ -1,3 +1,4 @@
+import type { AdaptType } from "./adapt"
 import type { NoteKind, SceneMark } from "./constants"
 
 /** O que muda durante a partida (DND-131). Cada item tem revisão própria: mexer num não atrapalha quem mexe em outro. */
@@ -60,5 +61,5 @@ export type PlayCommand =
     | { type: "pace-clock"; paused: boolean; revision: number }
     /** `base`: o ajuste que a tela mostrava, para reaplicar só o que o mestre mudou nele. Não vai para o servidor. */
     | { type: "pace-set"; settings: PaceSettings; base?: PaceSettings; revision: number }
-    /** Sem revisão: a chave já diz de qual ajuste é o aviso. `setting`: a operação do ajuste, se ele ainda estava na fila; ausente, já valia no servidor. Não vai para lá. */
-    | { type: "pace-dismiss"; key: string; setting?: string }
+    /** Sem revisão: a chave já diz de qual ajuste é o aviso. `setting`: a operação do ajuste, se ele ainda estava na fila; ausente, já valia no servidor. Não vai para lá. `offered`: ao ignorar uma sugestão de ajuste, os tipos que estavam à vista (vazio: só o aviso). */
+    | { type: "pace-dismiss"; key: string; setting?: string; offered?: AdaptType[] }

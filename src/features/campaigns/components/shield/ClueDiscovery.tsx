@@ -20,7 +20,7 @@ export function ClueDiscovery({ block, sceneId, onClose }: { block: PrepBlockDto
     if (content.kind !== "clue" || !play) return null
     if (entryId) {
         const scene = script.scenes.find(({ id }) => id === sceneId)?.title
-        return <KnowledgeDialog campaignId={campaign.id} entryId={entryId} start={{ text: content.reveals, to: [PARTY], discovery: { how: scene ? `Na cena “${scene}”`.slice(0, 300) : "", session: play.play.id, by: [] } }} onClose={onClose} />
+        return <KnowledgeDialog campaignId={campaign.id} entryId={entryId} clue={block.id} start={{ text: content.reveals, to: [PARTY], discovery: { how: scene ? `Na cena “${scene}”`.slice(0, 300) : "", session: play.play.id, by: [] } }} onClose={onClose} />
     }
     return (
         <GlassModal open onOpenChange={(open) => !open && onClose()}>

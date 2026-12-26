@@ -71,11 +71,15 @@ mesmos registros, e o que o mestre muda no roteiro aparece nos três.
 | --- | --- |
 | [Conferência](campaign-ready.md) | O que só aparece em cenas de fora vai para "Fora do caminho": não é pendência, e "Preparar tudo" só o prepara se o mestre pedir por ele |
 | [Ritmo da partida](campaign-shield.md#ritmo-da-partida-dnd-172) | Duração, minutos e cenas do caminho |
-| [Escudo](campaign-shield.md) | Nome e tempo no cabeçalho, instruções na cena e as demais em "Fora deste caminho", todas ainda consultáveis. **Só leitura** |
+| [Escudo](campaign-shield.md) | Nome e tempo no cabeçalho, instruções na cena e as demais em "Fora deste caminho", todas ainda consultáveis. Muda só ao adaptar o restante |
 | [Linha do tempo](campaign-timeline.md) | Seletor e o que falta preparar no painel, e marcas nas três visões, sem mover a câmera nem mudar o plano. Somem ao comparar com a história |
 | [Improviso](campaign-improvisation.md) e [análise](campaign-session-analysis.md) | A cena de fora chega marcada, e a análise não a dá por prevista |
 
-A partida usa o caminho com que começou. Trocar ou adaptar **durante o jogo** é da DND-178.
+A partida usa o caminho com que começou. Durante o jogo, o mestre pode [adaptar o restante](campaign-shield.md#adaptar-o-restante-dnd-178) (DND-178):
+
+- O caminho da partida mantém a `key` e ganha `adapted: true`. Um Planejado adaptado também tem diferenças (`plan`), e `check.ts` o trata como os outros: o
+  que ele quebrou impede. Não teste `key === "planned"` para saber se há diferenças.
+- A adaptação fica só na partida. O caminho em uso na preparação, as propostas e o texto das cenas não mudam.
 
 ## Acesso e sigilo
 

@@ -75,6 +75,8 @@ export interface PlayRouteDto {
     key: RouteKey
     target: number | null
     scenes: RouteSceneView[]
+    /** O mestre adaptou o restante durante a partida (DND-178). */
+    adapted?: true
 }
 
 export const planStarted = (plan: RoutePlan | undefined) => !!plan && (plan.scenes.length > 0 || plan.extras.length > 0 || plan.clues.length > 0)

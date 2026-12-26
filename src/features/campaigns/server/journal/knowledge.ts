@@ -132,7 +132,7 @@ async function settle({ viewer, id, acao, action, before, after, corrected, rele
     await notifyJournal(campaignId, ownerId, { kind: "knowledge", readers: visibility, before, after, corrected })
 }
 
-export async function createKnowledge(campaignId: string, userId: string, entryId: string, operation: string, input: KnowledgeInput, release: number | null): Promise<EntryKnowledgeDto> {
+export async function createKnowledge(campaignId: string, userId: string, entryId: string, operation: string, input: KnowledgeInput, release: number | null, clue: string | null = null): Promise<EntryKnowledgeDto> {
     requireId(entryId)
     const settled = await ownerTransaction(campaignId, userId, async (viewer, session): Promise<Settled | null> => {
         const repeated = await JournalKnowledge.findOne({ campaignId: viewer.campaignId, createdBy: userId, operation }).select({ entryId: 1 }).session(session).lean()
@@ -144,7 +144,7 @@ export async function createKnowledge(campaignId: string, userId: string, entryI
         if ((await JournalKnowledge.countDocuments({ campaignId: viewer.campaignId, entryId, deletedAt: null }).session(session)) >= KNOWLEDGE_LIMITS.perEntry) throw new DomainError(400, `Cada entrada guarda até ${KNOWLEDGE_LIMITS.perEntry} informações. Exclua alguma para registrar outra.`, "LIMIT")
         const fields = await fieldsFrom(viewer, entry, input, null, session)
         const released = release !== null && fields.grants.length ? await releaseEntry(viewer, entry, fields.grants, release, session) : null
-        const [doc] = await JournalKnowledge.create([{ campaignId: viewer.campaignId, entryId, ...fields, history: [historyOf(viewer, "create", operation, null, fields)], revision: 1, createdBy: userId, updatedBy: userId, operation }], { session })
+        const [doc] = await JournalKnowledge.create([{ campaignId: viewer.campaignId, entryId, ...fields, history: [historyOf(viewer, "create", operation, null, fields)], revision: 1, createdBy: userId, updatedBy: userId, operation, ...(clue ? { clue } : {}) }], { session })
         return { viewer, id: String(doc!._id), acao: "CRIAR", action: "create", before: [], after: recipients(fields.grants), corrected: false, released, entry }
     })
     if (settled) await settle(settled)

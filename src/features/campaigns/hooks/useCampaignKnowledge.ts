@@ -74,7 +74,7 @@ export function useKnowledgeActions(campaignId: string, entryId: string) {
     }
     return {
         busy: isPending,
-        create: (knowledge: KnowledgeInput, release: number | null) => run({ method: "post", body: { knowledge, release } }),
+        create: (knowledge: KnowledgeInput, release: number | null, clue?: string) => run({ method: "post", body: { knowledge, release, ...(clue ? { clue } : {}) } }),
         update: (target: Target, knowledge: KnowledgeInput, release: number | null) => run({ method: "patch", body: { knowledge, release }, target }),
         revoke: (target: Target, from: "all" | string[]) => run({ method: "post", end: "/revoke", body: { from }, target }),
         remove: (target: Target) => run({ method: "delete", target }),
