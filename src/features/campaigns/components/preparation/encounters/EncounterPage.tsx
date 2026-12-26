@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { ArrowLeft, Gauge, Map as MapIcon, ScrollText, Swords } from "lucide-react"
+import { ArrowLeft, DoorOpen, Gauge, Map as MapIcon, ScrollText, Swords } from "lucide-react"
 import { ErrorState } from "@/components/ui/error-state"
 import { Button } from "@/components/ui/opex/button"
 import { apiErrorMessage } from "@/lib/api"
@@ -9,24 +9,28 @@ import { OUTCOME_LABELS } from "../../../encounters/constants"
 import { stageOf } from "../../../encounters/lineup"
 import { startBlocker } from "../../../encounters/view"
 import { useCampaignEncounter, useEncounterActions } from "../../../hooks/useCampaignEncounters"
+import { useExitDrafts } from "../../../hooks/useExitDrafts"
 import type { Campaign } from "../../../types"
 import { StartEncounter } from "../../shield/StartEncounterDialog"
 import { WindowTabs } from "../../window"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { PreparationToolbar } from "../PreparationToolbar"
+import { AlternativesPanel } from "./AlternativesPanel"
 import { ConductPanel } from "./ConductPanel"
 import { DifficultyPanel } from "./DifficultyPanel"
 import { EncounterMap } from "./EncounterMap"
 import { EncounterSkeleton } from "./EncounterSkeleton"
 
-type Tab = "dificuldade" | "mapa" | "conducao"
+type Tab = "dificuldade" | "mapa" | "conducao" | "saidas"
 
-/** Um encontro do roteiro pronto para jogar (DND-137): dificuldade, posições, condução e o início, com ou sem o Escudo aberto. */
+/** Um encontro do roteiro pronto para jogar (DND-137): dificuldade, posições, condução, saídas e o início, com ou sem o Escudo aberto. */
 export function EncounterPage({ campaign, navigation, sessionId, blockId }: { campaign: Campaign; navigation: PreparationNavigation; sessionId: string; blockId: string }) {
     const query = useCampaignEncounter(campaign.id, sessionId, blockId)
     const actions = useEncounterActions(campaign.id, sessionId, blockId)
     const [tab, select] = useState<Tab>("dificuldade")
     const { data: dto } = query
+    // Aqui, e não na aba: trocar de aba não perde o que ficou sem gravar.
+    const drafts = useExitDrafts(dto?.alternatives ?? [])
     const leave = () => navigation.go({ encounter: null })
     const back = (
         <Button size="sm" variant="ghost" onClick={leave}>
@@ -68,6 +72,7 @@ export function EncounterPage({ campaign, navigation, sessionId, blockId }: { ca
                     { id: "dificuldade", label: "Dificuldade", Icon: Gauge, content: <DifficultyPanel {...panel} openCast={() => navigation.go({ encounter: null, cast: true })} /> },
                     { id: "mapa", label: "Mapa", Icon: MapIcon, badge: dto.issues.length, content: <EncounterMap {...panel} running={stage === "running"} /> },
                     { id: "conducao", label: "Condução", Icon: ScrollText, content: <ConductPanel {...panel} openScript={leave} /> },
+                    { id: "saidas", label: "Duração e saídas", Icon: DoorOpen, content: <AlternativesPanel {...panel} drafts={drafts} /> },
                 ]}
             />
         </div>

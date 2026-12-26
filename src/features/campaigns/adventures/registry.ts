@@ -23,6 +23,8 @@ export const COPY_RULES = {
     campaign_session_blocks: "copy",
     campaign_session_versions: "never",
     campaign_encounters: "copy",
+    // Só o andamento da IA: as saídas escritas estão no encontro.
+    campaign_encounter_runs: "reset",
     campaign_cast_members: "copy",
     campaign_cast_occurrences: "copy",
     campaign_distributions: "reset",

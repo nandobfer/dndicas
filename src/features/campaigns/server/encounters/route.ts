@@ -4,10 +4,11 @@ import { ok } from "@/lib/api/responses"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
-import { encounterCommandSchema, outcomeSchema, revealSchema, startSchema, waveRunSchema } from "../../encounters/schema"
+import { draftSchema, encounterCommandSchema, outcomeSchema, revealSchema, startSchema, waveRunSchema } from "../../encounters/schema"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
 import { editEncounter, settleEncounter } from "./commands"
+import { startDraft, stopDraft } from "./draft"
 import { readEncounter } from "./queries"
 import { applyWave, revealUnits, startEncounter } from "./start"
 
@@ -41,6 +42,8 @@ export const encounterRoute = withRoute<{ id: string }>(async ({ req, params }) 
         const at = [master, sessionId, blockId, revision] as const
         if (action === "edit") await editEncounter(...at, encounterCommandSchema.parse(body), playId)
         else if (action === "outcome") await settleEncounter(...at, outcomeSchema.parse(body), playId)
+        else if (action === "draft") await startDraft(master, sessionId, blockId, draftSchema.parse(body).operation, playId)
+        else if (action === "draft-stop") await stopDraft(master, blockId, draftSchema.parse(body).operation)
         else if (action === "start" || action === "wave" || action === "reveal") {
             const result = action === "start" ? await startEncounter(...at, startSchema.parse(body), playId) : action === "wave" ? await applyWave(...at, waveRunSchema.parse(body), playId) : await revealUnits(...at, revealSchema.parse(body), playId)
             return reply({ result, encounter: await readEncounter(master, sessionId, blockId, playId) })

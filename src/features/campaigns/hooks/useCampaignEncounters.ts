@@ -12,6 +12,8 @@ import type { EncounterCommand, OutcomeInput, RevealInput, StartInput, WaveRunIn
 export const campaignEncountersKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "encounters"] as const
 const pathOf = (campaignId: string, sessionId: string, blockId: string) => `/campaigns/${campaignId}/encounters/${sessionId}/${blockId}`
 
+const REFRESH_MS = 3000
+
 /** `playId`: a partida do Escudo, que lê o encontro na versão do roteiro que ela usa. */
 export function useCampaignEncounter(campaignId: string, sessionId: string, blockId: string, playId: string | null = null) {
     const { userId } = useAuth()
@@ -19,6 +21,8 @@ export function useCampaignEncounter(campaignId: string, sessionId: string, bloc
         queryKey: [...campaignEncountersKey(userId, campaignId), sessionId, blockId, playId],
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<EncounterDto>>(pathOf(campaignId, sessionId, blockId), { signal, ...(playId ? { params: { play: playId } } : {}) })).data),
         retry: false,
+        // Sem o aviso em tempo real, a resposta da IA ainda chega.
+        refetchInterval: ({ state }) => (state.data?.draft.generating ? REFRESH_MS : false),
     })
 }
 
@@ -63,6 +67,8 @@ export function useEncounterActions(campaignId: string, sessionId: string, block
         /** Quem confirma mostra o erro na própria janela. */
         start: (input: StartInput) => send("start", input),
         wave: (input: WaveRunInput) => send("wave", input),
+        draft: (operation: string) => send("draft", { operation }),
+        stopDraft: (operation: string) => told("draft-stop", { operation }),
     }
 }
 export type EncounterActions = ReturnType<typeof useEncounterActions>

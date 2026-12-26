@@ -58,7 +58,8 @@
       {"value": "journal.consult", "label": "Consultar o Diário", "feature": "Campanhas"},
       {"value": "story.close", "label": "Decidir o rumo da história", "feature": "Campanhas"},
       {"value": "story.publish", "label": "Publicar o final da história", "feature": "Campanhas"},
-      {"value": "pacing.use", "label": "Acompanhar o ritmo da partida", "feature": "Campanhas"}
+      {"value": "pacing.use", "label": "Acompanhar o ritmo da partida", "feature": "Campanhas"},
+      {"value": "encounter.alternative", "label": "Usar uma saída do encontro", "feature": "Campanhas"}
     ]
   },
   "sdkNames": [
@@ -72,7 +73,8 @@
     {"value": "campaigns.pregen.claim", "label": "Escolher um personagem preparado", "feature": "Campanhas"},
     {"value": "campaigns.lobby.update", "label": "Mostrar no lobby quem está pronto", "feature": "Campanhas"},
     {"value": "campaigns.sheet.fit", "label": "Abrir a ficha na mesa", "feature": "Campanhas"},
-    {"value": "campaigns.sheet.zoom", "label": "Usar o zoom manual da ficha", "feature": "Campanhas"}
+    {"value": "campaigns.sheet.zoom", "label": "Usar o zoom manual da ficha", "feature": "Campanhas"},
+    {"value": "campaigns.encounter.consult", "label": "Consultar as saídas do encontro", "feature": "Campanhas"}
   ],
   "deliveries": {
     "format.save": ["DND-167"],
@@ -114,6 +116,7 @@
     "story.close": ["DND-173"],
     "story.publish": ["DND-173"],
     "pacing.use": ["DND-172"],
+    "encounter.alternative": ["DND-177"],
     "campaigns.table.open": ["DND-87", "DND-107", "DND-110"],
     "campaigns.table.scene": ["DND-87", "DND-107"],
     "campaigns.table.reconnect": ["DND-87", "DND-110"],
@@ -124,7 +127,8 @@
     "campaigns.pregen.claim": ["DND-168"],
     "campaigns.lobby.update": ["DND-171"],
     "campaigns.sheet.fit": ["DND-165"],
-    "campaigns.sheet.zoom": ["DND-165"]
+    "campaigns.sheet.zoom": ["DND-165"],
+    "campaigns.encounter.consult": ["DND-177"]
   },
   "tasks": {
     "DND-84": {"issue": 354, "epic": "DND-83"},
@@ -157,6 +161,7 @@
     "DND-168": {"issue": 538, "epic": "DND-166"},
     "DND-171": {"issue": 541, "epic": "DND-166"},
     "DND-172": {"issue": 542, "epic": "DND-166"},
-    "DND-173": {"issue": 543, "epic": "DND-166"}
+    "DND-173": {"issue": 543, "epic": "DND-166"},
+    "DND-177": {"issue": 547, "epic": "DND-166"}
   }
 }

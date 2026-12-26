@@ -86,7 +86,7 @@ export async function aliveFor(campaignId: string, nodes: readonly PlanNode[], s
 const encounterPlans = async (campaignId: string, blocks: readonly PrepBlock[], session: ClientSession): Promise<ReconcileShelfDoc["encounters"]> => {
     const ids = blocks.flatMap((block) => (block.content.kind === "encounter" ? [block.id] : []))
     const rows = ids.length ? await encounters().find({ campaignId, _id: { $in: ids } }, { session }).toArray() : []
-    return rows.map(({ _id, target, terrain, initiative, sceneId, mapKey, units, party, areas, waves }) => ({ blockId: _id, target, terrain, initiative, sceneId, mapKey, units, party, areas, waves }))
+    return rows.map(({ _id, target, terrain, initiative, sceneId, mapKey, units, party, areas, waves, alternatives }) => ({ blockId: _id, target, terrain, initiative, sceneId, mapKey, units, party, areas, waves, ...(alternatives ? { alternatives } : {}) }))
 }
 /** Guarda inteiro o que sai da preparação: a cena com o que está nela, ou um encontro. */
 export async function shelve(viewer: JournalViewer, content: PlanContent, blocks: readonly PrepBlock[], id: string, application: string, session: ClientSession, /** As cenas que saem nesta aplicação. */ leaving: readonly string[] = [id]) {
