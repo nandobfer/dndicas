@@ -7,7 +7,7 @@ import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { changed } from "./realtime"
 import { Npcs } from "../models/preparation"
 import { clearTools } from "./tool-realtime"
-import { countCampaign, countLeftBeforeReady, countReadinessEnded, measureCampaign } from "./telemetry"
+import { countCampaign, countReadinessEnded, measureCampaign } from "./telemetry"
 
 export async function setMyColor(id: string, userId: string, primaryColor: string) {
     await dbConnect()
@@ -59,7 +59,7 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         campaign.accessVersion++
         await campaign.save({ session })
         const wasReady = !!target.readiness,
-            gaveUp = status === "left" && !target.readiedAt && !(await (await import("./readiness")).hasPlayed(id, target, session))
+            neverReady = status === "left" && !target.readiedAt
         target.status = status
         target.set({ readiness: undefined })
         if (status === "left") target.leftAt = new Date()
@@ -120,12 +120,13 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             { session },
         )
         await (await import("./exploration")).exploreFloors(campaign, session)
-        return { id, userId: target.userId, controls, released, wasReady, gaveUp }
+        return { id, userId: target.userId, controls, released, wasReady, unready: neverReady ? { campaignId: id, memberId: gone, joinedAt: target.joinedAt, leftAt: target.leftAt!, controlled: controls.length > 0 } : null }
     })
     const revoked = await measureCampaign(memberId === undefined ? "member.leave" : "member.remove", remove)
     if (revoked.released) countCampaign("pregen.release", "ok")
     if (revoked.wasReady) countReadinessEnded("left")
-    if (revoked.gaveUp) countLeftBeforeReady()
+    // Corre junto com os avisos, sem atrasá-los. Nunca rejeita.
+    const measured = revoked.unready && (await import("./readiness")).countLeaving(revoked.unready)
     clearTools(revoked.id)
     scheduleReview(revoked.id)
     await abortJournalAgentTurns(revoked.id, revoked.userId)
@@ -137,5 +138,6 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         "members",
         revoked.userId,
     )
+    await measured
     return { status }
 }

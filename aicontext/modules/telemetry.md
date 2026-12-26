@@ -41,7 +41,7 @@ nem outra instância: a chave do SDK é uma só por processo.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
 - Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 513 séries, com as do próprio SDK; Preparação, 849. A DND-165 passou 16 da Preparação para Campanhas, e a DND-167, 12.
+- Cotas: Campanhas, 514 séries, com as do próprio SDK; Preparação, 849. A DND-165 passou 16 da Preparação para Campanhas, e a DND-167, 12.
   A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
   A DND-171 pediu 33 (16 em Campanhas, 17 na Preparação), pelo mesmo motivo.
 
@@ -120,7 +120,7 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | `dndicas_campaign_format_saves_total{format,change}` | Adoção de cada formato. `created`: campanha nova, do zero ou ao concluir a cópia da biblioteca. `changed`: trocou de formato. `kept`: mudou só o previsto para o jogo |
 | `dndicas_campaign_ready_seconds` | Da entrada na campanha até a primeira prontidão, uma vez por participação. Faixas de 1 minuto a 14 dias |
 | `dndicas_campaign_readiness_ended_total{reason}` | Quem deixou de estar pronto. `player`: voltou atrás. `character`: a ficha saiu da mesa. `left`: saiu ou foi removido. O fim da partida não conta |
-| `dndicas_campaign_left_before_ready_total` | Desistência: saiu por conta própria sem nunca ter ficado pronto **nem jogado** naquela participação. Ser removido não conta. Jogou (`hasPlayed`, em `server/readiness.ts`): rolou dados na mesa, ou o mestre conduziu ou registrou uma partida enquanto a pessoa tinha ficha na campanha. Limites: sem rolagem nem partida no Escudo, não há como saber que jogou; e quem tinha ficha e faltou à partida não conta como desistência |
+| `dndicas_campaign_left_before_ready_total{character}` | Saiu por conta própria sem nunca ter ficado pronto naquela participação. Ser removido não conta, nem quem rolou dados na mesa: esse jogou. `none`: não teve ficha nem controlava NPC ao sair; é o abandono na etapa do personagem. `had`: teve, e o desfecho é **indeterminado**, porque não há registro de quem compareceu a cada sessão. **Não some `had` às desistências.** A leitura é feita depois da saída; se falhar, a amostra se perde (`countLeaving`, em `server/readiness.ts`) |
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
 | `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |
 | `dndicas_campaign_sync_unsettled_total` | Comandos que o navegador desistiu de conferir. É diagnóstico: o servidor pode ter contado o desfecho e só a resposta ter se perdido. **Não some com os desfechos** |

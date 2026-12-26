@@ -99,6 +99,9 @@ export type CampaignFormatChange = (typeof CAMPAIGN_FORMAT_CHANGES)[number]
 /** Por que alguém deixou de estar pronto (DND-171). O fim da partida não conta: ali a prontidão cumpriu o papel. */
 export const CAMPAIGN_READINESS_ENDS = ["player", "character", "left"] as const
 export type CampaignReadinessEnd = (typeof CAMPAIGN_READINESS_ENDS)[number]
+/** Quem saiu sem nunca ficar pronto chegou a ter personagem? Diz só isso: não há registro de quem compareceu a cada sessão. */
+export const CAMPAIGN_LEFT_CHARACTERS = ["none", "had"] as const
+export type CampaignLeftCharacter = (typeof CAMPAIGN_LEFT_CHARACTERS)[number]
 /** Da entrada até a primeira prontidão, em segundos: de um minuto a duas semanas. */
 export const CAMPAIGN_READY_BUCKETS = [60, 300, 900, 3_600, 21_600, 86_400, 604_800, 1_209_600] as const
 

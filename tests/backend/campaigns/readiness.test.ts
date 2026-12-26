@@ -5,6 +5,8 @@ import { GET as readinessRoute } from "@/app/api/campaigns/[id]/readiness/route"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
 import { plays, type PlayDoc } from "@/features/campaigns/models/plays"
+import { Npcs } from "@/features/campaigns/models/preparation"
+import { CharacterSheet } from "@/features/character-sheets/models/character-sheet"
 import type { ReadinessDto } from "@/features/campaigns/readiness/types"
 import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 import { inviteLink, joinByInvite, rotateInvite } from "@/features/campaigns/server/invites"
@@ -12,7 +14,7 @@ import { removeMember } from "@/features/campaigns/server/members"
 import { loadViewer } from "@/features/campaigns/server/journal/visibility"
 import { endPlay } from "@/features/campaigns/server/plays/commands"
 import { collect, outcomes, published } from "../telemetry/signals"
-import { characters, op, read, setupWorld, world, type Handler } from "./world/fixture"
+import { addNpc, characters, op, read, setupWorld, world, type Handler } from "./world/fixture"
 import { publish, state, U } from "./world/mocks"
 
 vi.mock("@/lib/db", async () => (await import("./world/mocks")).db)
@@ -139,78 +141,91 @@ describe("deixar de estar pronto", () => {
     })
 })
 
-it("conta uma vez a desistência de quem nunca ficou pronto, e só a de quem saiu por conta própria", async () => {
-    const count = () => published("dndicas_campaign_left_before_ready_total")
-    const before = count()
-    await sheet("Mira")
-    await ready()
-    await ready(U.A, false)
-    await removeMember(world.id, U.A)
-    expect(count() - before).toBe(0)
-    const token = (await inviteLink(world.id, U.gm)).token ?? (await rotateInvite(world.id, U.gm)).token
-    // Outra participação: o que valeu na anterior não conta.
-    await joinByInvite(token!, U.A)
-    await removeMember(world.id, U.A)
-    await expect(removeMember(world.id, U.A)).rejects.toMatchObject({ status: 404 })
-    expect(count() - before).toBe(1)
-    await removeMember(world.id, U.gm, world.b)
-    expect(count() - before).toBe(1)
-})
-
 describe("sair sem nunca ter confirmado", () => {
-    const count = () => published("dndicas_campaign_left_before_ready_total")
+    const left = (character: string) => published("dndicas_campaign_left_before_ready_total", { character })
     const HOUR = 3_600_000
-    const play = (over: object = {}) => plays().insertOne({ _id: op(), campaignId: world.id, sessionId: op(), startedAt: Date.now(), endedAt: null, revision: 1, operations: [], status: "open", ...over } as unknown as PlayDoc)
+    const ago = (hours: number) => new Date(Date.now() - hours * HOUR)
     const roll = (memberId: string, createdAt = new Date()) => DiceRolls.collection.insertOne({ campaignId: world.id, operation: op(), rollId: op(), sequence: Math.random(), memberId, createdAt } as never)
-    const leaves = async (as = U.A) => {
-        const before = count()
-        await removeMember(world.id, as)
-        await expect(removeMember(world.id, as)).rejects.toMatchObject({ status: 404 })
-        return count() - before
+    /** O que a saída somou em cada caso. */
+    const counted = async (run: () => Promise<unknown>) => {
+        const before = [left("none"), left("had")]
+        await run()
+        return { none: left("none") - before[0]!, had: left("had") - before[1]! }
     }
+    const leaves = (as = U.A) =>
+        counted(async () => {
+            await removeMember(world.id, as)
+            await expect(removeMember(world.id, as)).rejects.toMatchObject({ status: 404 })
+        })
+    const back = async () => joinByInvite(((await inviteLink(world.id, U.gm)).token ?? (await rotateInvite(world.id, U.gm)).token)!, U.A)
+    const nothing = { none: 0, had: 0 },
+        without = { none: 1, had: 0 },
+        undetermined = { none: 0, had: 1 }
     beforeEach(async () => {
         await DiceRolls.deleteMany({})
-        await MemberModel.updateMany({ campaignId: world.id }, { $set: { joinedAt: new Date(Date.now() - HOUR) } })
+        await MemberModel.updateMany({ campaignId: world.id }, { $set: { joinedAt: ago(1) } })
     })
 
-    it("quem jogou não conta; quem não conseguiu ficha e saiu, conta uma vez", async () => {
+    it("quem nem personagem teve conta uma vez, como saída sem personagem; ser removido não conta", async () => {
+        expect(await leaves()).toEqual(without)
+        expect(await counted(() => removeMember(world.id, U.gm, world.b))).toEqual(nothing)
+    })
+    it("quem já ficou pronto não conta; em outra participação, recomeça", async () => {
         await sheet("Mira")
+        await ready()
+        await ready(U.A, false)
+        expect(await leaves()).toEqual(nothing)
+        await back()
+        expect(await leaves()).toEqual(undetermined)
+    })
+    it("com ficha e sem rolagem nem partida registrada, não dá para dizer que desistiu", async () => {
+        await sheet("Mira")
+        expect(await leaves()).toEqual(undetermined)
+    })
+    it("retirar a ficha antes de sair não a transforma em quem nunca teve", async () => {
+        const { _id, revision } = await sheet("Mira")
+        await read(characters(_id, "DELETE", undefined, { as: U.A, rev: revision }))
+        expect(await leaves()).toEqual(undetermined)
+    })
+    it("retirar, haver partida, reabrir e sair: a partida jogada sem ela não a faz passar por quem jogou", async () => {
+        const sourceSheetId = await CharacterSheet.create({ userId: U.A, name: "Mira", slug: op() }).then(({ _id }) => String(_id))
+        const linkSheet = () => read(characters("", "POST", { operation: op(), sourceSheetId }, { as: U.A })) as Promise<{ _id: string; revision: number }>
+        const first = await linkSheet()
+        await read(characters(first._id, "DELETE", undefined, { as: U.A, rev: first.revision }))
         const id = op()
-        await play({ _id: id })
+        await plays().insertOne({ _id: id, campaignId: world.id, sessionId: op(), startedAt: Date.now(), endedAt: null, revision: 1, operations: [], status: "open" } as unknown as PlayDoc)
         await endPlay(await loadViewer(world.id, U.gm), id, op())
-        expect(await leaves()).toBe(0)
-        // A mesma partida aconteceu com ela na campanha, mas sem personagem.
-        expect(await leaves(U.B)).toBe(1)
+        expect((await linkSheet())._id).toBe(first._id)
+        expect(await leaves()).toEqual(undetermined)
     })
-    it("sair com a partida aberta também é depois de jogar", async () => {
-        await sheet("Mira")
-        await play()
-        expect(await leaves()).toBe(0)
-    })
-    it("retirar a ficha depois da partida não apaga que jogou", async () => {
-        const { _id, revision } = await sheet("Mira")
-        await play({ status: "closed", endedAt: Date.now() + 1 })
-        await read(characters(_id, "DELETE", undefined, { as: U.A, rev: revision }))
-        expect(await leaves()).toBe(0)
-    })
-    it("a partida que começou depois de a ficha sair não conta como jogada", async () => {
-        const { _id, revision } = await sheet("Mira")
-        await read(characters(_id, "DELETE", undefined, { as: U.A, rev: revision }))
-        await play({ startedAt: Date.now() + HOUR })
-        expect(await leaves()).toBe(1)
-    })
-    it("rolar dados na mesa basta, sem partida no Escudo; a rolagem de outra pessoa não vale", async () => {
+    it("quem rolou dados na mesa jogou; a rolagem de outra pessoa não vale", async () => {
         await roll(world.a)
-        expect(await leaves()).toBe(0)
-        expect(await leaves(U.B)).toBe(1)
+        expect(await leaves()).toEqual(nothing)
+        expect(await leaves(U.B)).toEqual(without)
     })
-    it("o que foi jogado em outra participação ou importado do passado não vale", async () => {
-        await sheet("Mira")
-        await roll(world.a, new Date(Date.now() - 2 * HOUR))
-        await play({ status: "closed", startedAt: Date.now() - 3 * HOUR, endedAt: Date.now() - 2 * HOUR })
-        await play({ status: "closed", origin: "manual", startedAt: Date.now() - 3 * HOUR })
-        await play({ status: "closed", origin: "import", endedAt: Date.now() + HOUR })
-        expect(await leaves()).toBe(1)
+    it("a ficha e a rolagem de uma participação anterior não valem nesta", async () => {
+        const { _id, revision } = await sheet("Mira")
+        await read(characters(_id, "DELETE", undefined, { as: U.A, rev: revision }))
+        await roll(world.a)
+        await leaves()
+        await back()
+        expect(await leaves()).toEqual(without)
+    })
+    it("quem controlava um NPC podia jogar sem ficha", async () => {
+        const { id } = await addNpc("Lobo")
+        await Npcs.updateOne({ _id: id }, { $set: { controllerMemberId: world.a } })
+        expect(await leaves()).toEqual(undetermined)
+    })
+    it("a leitura da medição falha: a pessoa sai do mesmo jeito, só a amostra se perde", async () => {
+        const failing = vi.spyOn(DiceRolls.collection, "findOne").mockRejectedValue(new Error("tempo esgotado"))
+        try {
+            expect(await leaves()).toEqual(nothing)
+            expect(failing).toHaveBeenCalledOnce()
+        } finally {
+            failing.mockRestore()
+        }
+        expect(await MemberModel.findById(world.a).lean()).toMatchObject({ status: "left" })
+        expect((await group()).members.map((row) => row.memberId)).toEqual([world.b])
     })
 })
 

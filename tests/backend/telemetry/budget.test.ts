@@ -4,6 +4,7 @@ import {
     CAMPAIGN_AI_ORIGINS,
     CAMPAIGN_BROWSER_OPERATIONS,
     CAMPAIGN_FORMAT_CHANGES,
+    CAMPAIGN_LEFT_CHARACTERS,
     CAMPAIGN_READINESS_ENDS,
     CAMPAIGN_RECOVERIES,
     CAMPAIGN_RESULTS,
@@ -40,7 +41,7 @@ beforeAll(async () => {
     for (const transport of CAMPAIGN_TRANSPORTS) for (const repeated of [true, false]) countCommand(transport, repeated)
     for (const format of CAMPAIGN_FORMATS) for (const change of CAMPAIGN_FORMAT_CHANGES) countFormat(format, change)
     for (const reason of CAMPAIGN_READINESS_ENDS) countReadinessEnded(reason)
-    countLeftBeforeReady()
+    for (const character of CAMPAIGN_LEFT_CHARACTERS) countLeftBeforeReady(character)
     observeFirstReady(new Date())
     for (const direction of ["in", "out"] as const) countBytes(direction, 10)
     vi.stubEnv("AUTH_SECRET", "segredo-de-teste")
@@ -112,7 +113,7 @@ it("só valores do catálogo viram rótulo", () => {
     const allowed = new Set<string>([
         ...operations, ...CAMPAIGN_RESULTS, ...TELEMETRY_CATALOG.names, ...CAMPAIGN_ROOM_CLOSES, ...CAMPAIGN_STAGES, ...CAMPAIGN_AI_AREAS,
         ...CAMPAIGN_TRANSPORTS, ...CAMPAIGN_RECOVERIES, "input", "output", "new", "repeated", "in", "out", "wait", "work", "charged", "estimated",
-        ...CAMPAIGN_FORMATS, ...CAMPAIGN_FORMAT_CHANGES, ...CAMPAIGN_READINESS_ENDS, "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
+        ...CAMPAIGN_FORMATS, ...CAMPAIGN_FORMAT_CHANGES, ...CAMPAIGN_READINESS_ENDS, ...CAMPAIGN_LEFT_CHARACTERS, "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
         "0", "1", "2", "3", "4", "5", "other",
     ])
     const values = samples(telemetry.render()).filter((line) => !isPreparation(line)).flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value))

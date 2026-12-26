@@ -1,6 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { dbConnect } from "@/lib/db"
+import { logger } from "@/lib/logger"
 import { CampaignModel, MemberModel } from "../models"
 import { DiceRolls } from "../models/dice-rolls"
 import { plays } from "../models/plays"
@@ -12,7 +13,10 @@ import { requirePlayable } from "./adventures/playable"
 import { hold } from "./hold"
 import { invitedCharacters } from "./presentation/queries"
 import { changed } from "./realtime"
-import { countReadinessEnded, measureCampaign, observeFirstReady } from "./telemetry"
+import { countLeftBeforeReady, countReadinessEnded, measureCampaign, measuring, observeFirstReady } from "./telemetry"
+
+/** Teto das leituras que só servem à medição. */
+const LEAVING_MS = 2_000
 
 /** Prontidão do grupo (DND-171): avisa o mestre e o grupo. Não bloqueia nada nem liga ninguém à chamada. */
 
@@ -85,25 +89,32 @@ export async function setReady(campaignId: string, userId: string, ready: boolea
     return readReadiness(done.id, userId)
 }
 
+export interface EndedMembership {
+    campaignId: string
+    memberId: string
+    joinedAt: Date
+    leftAt: Date
+    /** Tinha NPC sob controle ao sair: podia jogar sem ficha. */
+    controlled: boolean
+}
 /**
- * A pessoa já jogou nesta participação? Não depende de ela ter confirmado prontidão, que é opcional. Vale uma rolagem dela na mesa ou
- * uma partida conduzida ou registrada pelo mestre enquanto ela tinha ficha na campanha. O histórico importado não conta.
+ * Conta a saída de quem nunca ficou pronto. Chame depois do commit: a leitura serve só à medição, e falhar perde a amostra, não a saída.
+ * Quem rolou dados na mesa jogou, e não conta. Dos outros não se afirma que jogaram ou não: ter ficha durante uma partida não prova presença,
+ * e não haver partida no Escudo não prova ausência. O que se registra é se tiveram personagem.
  */
-export async function hasPlayed(campaignId: string, member: { _id: unknown; joinedAt: Date }, session: ClientSession): Promise<boolean> {
-    const memberId = String(member._id)
-    if (await DiceRolls.exists({ campaignId, memberId, createdAt: { $gte: member.joinedAt } }).session(session)) return true
-    const sheets = await Characters.find({ campaignId, memberId }).select("active createdAt updatedAt").session(session).lean<{ active: boolean; createdAt: Date; updatedAt: Date }[]>()
-    if (!sheets.length) return false
-    const during = sheets.map(({ active, createdAt, updatedAt }) => {
-        const since = Math.max(+member.joinedAt, +createdAt)
-        return {
-            // A partida registrada depois pode não ter a hora do fim: sem ela, vale o começo.
-            $or: [{ status: "open" as const }, { endedAt: { $gt: since } }, { startedAt: { $gt: since } }],
-            // Fora da mesa: a última mudança da ficha foi a retirada.
-            ...(active ? {} : { startedAt: { $lte: +updatedAt } }),
-        }
-    })
-    return !!(await plays().findOne({ campaignId, origin: { $ne: "import" }, $or: during }, { session, projection: { _id: 1 } }))
+export async function countLeaving({ campaignId, memberId, joinedAt, leftAt, controlled }: EndedMembership): Promise<void> {
+    if (!measuring()) return
+    try {
+        const mine = { campaignId, memberId }
+        const [rolled, sheet] = await Promise.all([
+            DiceRolls.exists({ ...mine, createdAt: { $gte: joinedAt, $lte: leftAt } }).maxTimeMS(LEAVING_MS),
+            // Uma ficha que já estava fora da mesa antes desta participação não foi mudada desde então.
+            Characters.exists({ ...mine, createdAt: { $lte: leftAt }, $or: [{ active: true }, { updatedAt: { $gte: joinedAt } }] }).maxTimeMS(LEAVING_MS),
+        ])
+        if (!rolled) countLeftBeforeReady(sheet || controlled ? "had" : "none")
+    } catch (error) {
+        logger.warn({ reason: (error as Error)?.name }, "Saída da campanha sem medição: a leitura falhou")
+    }
 }
 
 /** A ficha saiu da mesa: na mesma transação, a pessoa deixa de estar pronta. Reabrir a ficha não devolve. `true`: ela estava. */
