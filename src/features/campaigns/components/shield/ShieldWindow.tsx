@@ -14,7 +14,7 @@ import { clockOffset, usePlay, usePlayActions, usePlays, usePlayScript, type Pla
 import { usePlayPacing } from "../../hooks/usePlayPacing"
 import type { SetShield, ShieldState } from "../../hooks/useShieldState"
 import type { PlayDto, PlayScriptDto } from "../../play/dto"
-import { preview, queueOf, type Refused } from "../../play/queue"
+import { preview, queueOf, shownSetting, type Refused } from "../../play/queue"
 import { emptyPlay, renew } from "../../play/rules"
 import type { PlayCommand } from "../../play/types"
 import { commandText, shieldTarget } from "../../play/view"
@@ -100,7 +100,8 @@ function ShieldBody({ campaign, paused, view, set, queue, openScript, openScenes
     const state = useMemo(() => (saved ? preview(saved, own, offset) : emptyPlay()), [saved, own, offset])
     const pacing = usePlayPacing(dto, state, offset)
     const send = (command: PlayCommand) => {
-        if (id) queue.add(id, command)
+        // O aviso dispensado é o do ajuste que está na tela: um da fila, ou o que o servidor já confirmou.
+        if (id) queue.add(id, command.type === "pace-dismiss" && saved ? { ...command, setting: shownSetting(saved, own) } : command)
     }
     const running = canEdit && dto?.play.status === "open"
     const shield: Shield = { campaign, script, play: dto, state, pacing, running, writable: canEdit && dto !== null, paused, unsent: own.pending.length > 0, view, set, send, openScript, openScenes }

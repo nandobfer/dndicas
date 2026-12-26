@@ -352,6 +352,32 @@ describe("aviso do clímax", () => {
         expect(play.state.pace!.dismissed).toEqual([])
     })
 
+    it("o aviso da outra janela, dispensado antes de chegar a recusa do ajuste daqui, fica dispensado", async () => {
+        vi.setSystemTime(at(21, 30))
+        await open()
+        const panel = await details()
+        const online = http.request.getMockImplementation()!
+        let answer = () => {}
+        http.request.mockImplementationOnce(() => new Promise((_, reject) => (answer = () => reject(conflict()))))
+        const reserve = panel.getByLabelText("Minutos reservados para Ritual")
+        fireEvent.change(reserve, { target: { value: "90" } })
+        fireEvent.blur(reserve)
+        const region = within(await strip())
+        await waitFor(() => expect(region.getByRole("status").textContent).toContain("1 h 45 min reservados"))
+        http.request.mockImplementation(online)
+        // O estado novo chega antes da recusa: a tela já mostra o aviso da outra janela.
+        await elsewhere({ type: "pace-set", settings: agreed({ reserves: { [P("Ritual")]: 120 } }), revision: 0 })
+        await waitFor(() => expect(region.getByRole("status").textContent).toContain("2 h 15 min reservados"))
+        fireEvent.click(region.getByRole("button", { name: "Dispensar" }))
+        expect(region.getByRole("status").textContent).toBe("")
+        expect(sent("/pace/dismiss")).toHaveLength(0)
+        await act(async () => answer())
+        await screen.findByRole("list", { name: "Não foi salvo" })
+        await waitFor(() => expect(play.state.pace!.dismissed).toEqual(["climax:1"]))
+        expect(sent("/pace/dismiss")).toMatchObject([{ data: { key: "climax:1" } }])
+        expect(region.getByRole("status").textContent).toBe("")
+    })
+
     it("com o escudo fechado, o botão avisa, sem mostrar nada na mesa", async () => {
         vi.setSystemTime(at(21, 45))
         mount()

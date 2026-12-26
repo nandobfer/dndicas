@@ -64,7 +64,8 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
   tempo que resta é só o do clímax, das outras cenas com reserva e do epílogo, e some se uma delas entrar em jogo. Outro avisa que o tempo acabou.
 - Dispensar vale enquanto o ajuste for o mesmo (`tipo:settingsRevision`): reconectar não repete o aviso, e mudar o ajuste o rearma. Com o Escudo
   fechado, só o botão avisa: um texto na mesa apareceria para quem vê a tela do mestre.
-- A dispensa feita sobre um ajuste que foi recusado sai da fila com ele: a mesma revisão pode ser a do ajuste de outra janela.
+- A dispensa guarda de qual ajuste era o aviso (`setting`, a operação na fila; ausente, um já salvo). Recusado o ajuste, só a dispensa dele sai da
+  fila: a mesma revisão pode ser a do ajuste de outra janela. A do ajuste já salvo é enviada.
 - **Aplicar mesmo assim** num ajuste recusado leva só os campos que o mestre mudou (`base` do comando, `rebased`): o que a outra janela mudou fica.
 - Voltar a uma cena depois de outra conta como nova vez; pausar e retomar na mesma cena, não.
 - Partida aberta antes desta entrega (`legacy`): o total vem do começo dela, e o tempo por cena, da primeira mudança. A encerrada não mostra ritmo.

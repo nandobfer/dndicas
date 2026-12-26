@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { alertKey, alertText, clockText, commandTime, legacyPace, nextClock, nextTick, openingPace, paceScenes, playedText, projectionText, readPacing, rowText, suggestedPace, timeOf, tracked, unpredictable, type PaceScene } from "@/features/campaigns/play/pacing"
-import { preview, refuse, enqueue, EMPTY_QUEUE, type Pending } from "@/features/campaigns/play/queue"
+import { preview, refuse, enqueue, shownSetting, EMPTY_QUEUE, type Pending } from "@/features/campaigns/play/queue"
 import { applyPlay, emptyPlay, isFresh, renew } from "@/features/campaigns/play/rules"
 import type { PaceSettings, PlayCommand, PlayState } from "@/features/campaigns/play/types"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
@@ -153,7 +153,7 @@ describe("pausa, revisita e reconexão", () => {
         const item = (operation: string, command: PlayCommand): Pending => ({ operation, playId: "p", at: at(21), command })
         const mine = settings({ epilogue: 60 })
         const set = item("set", { type: "pace-set", settings: mine, base: settings(), revision: 0 })
-        const dismiss = item("dismiss", { type: "pace-dismiss", key: "climax:1" })
+        const dismiss = item("dismiss", { type: "pace-dismiss", key: "climax:1", setting: shownSetting(start(), enqueue(EMPTY_QUEUE, set)) })
         const queue = [item("before", { type: "pace-dismiss", key: "climax:0" }), set, dismiss, item("scene", { type: "current", sceneId: "a", revision: 0, sceneRevision: null })].reduce(enqueue, EMPTY_QUEUE)
         expect(preview(start(), queue).pace!.dismissed).toEqual(["climax:1"])
         const theirs = applyPlay(start(), { type: "pace-set", settings: settings({ epilogue: 90 }), revision: 0 }, at(21))
@@ -164,6 +164,27 @@ describe("pausa, revisita e reconexão", () => {
         // O ajuste já valeu e só a confirmação não chegou: a dispensa continua sendo dele.
         const saved = applyPlay(start(), set.command, at(21))
         expect(preview(saved, queue).pace!.dismissed).toEqual(["climax:1"])
+    })
+
+    it("o aviso do ajuste já salvo por outra janela, dispensado antes da recusa do daqui, continua dispensado", () => {
+        const item = (operation: string, command: PlayCommand): Pending => ({ operation, playId: "p", at: at(21), command })
+        const waiting = enqueue(EMPTY_QUEUE, item("set", { type: "pace-set", settings: settings({ epilogue: 60 }), base: settings(), revision: 0 }))
+        expect(shownSetting(start(), waiting)).toBe("set")
+        const theirs = applyPlay(start(), { type: "pace-set", settings: settings({ epilogue: 90 }), revision: 0 }, at(21))
+        expect(shownSetting(theirs, waiting)).toBeUndefined()
+        const queue = enqueue(waiting, item("dismiss", { type: "pace-dismiss", key: "climax:1", setting: shownSetting(theirs, waiting) }))
+        expect(preview(theirs, queue).pace!.dismissed).toEqual(["climax:1"])
+        const next = refuse(queue, "set", "Mudou")
+        expect([next.pending.map((row) => row.operation), next.refused.map((row) => row.operation)]).toEqual([["dismiss"], ["set"]])
+        expect(preview(theirs, next).pace!.dismissed).toEqual(["climax:1"])
+    })
+
+    it("com dois ajustes na fila, a dispensa é do último, e sai com ele quando o primeiro é recusado", () => {
+        const item = (operation: string, command: PlayCommand): Pending => ({ operation, playId: "p", at: at(21), command })
+        const sets = [item("one", { type: "pace-set", settings: settings({ epilogue: 60 }), revision: 0 }), item("two", { type: "pace-set", settings: settings({ epilogue: 70 }), revision: 1 })].reduce(enqueue, EMPTY_QUEUE)
+        expect(shownSetting(start(), sets)).toBe("two")
+        const next = refuse(enqueue(sets, item("dismiss", { type: "pace-dismiss", key: "climax:2", setting: "two" })), "one", "Mudou")
+        expect([next.pending, next.refused.map((row) => row.operation)]).toEqual([[], ["one", "two"]])
     })
 })
 

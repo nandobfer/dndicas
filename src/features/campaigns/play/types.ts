@@ -60,5 +60,5 @@ export type PlayCommand =
     | { type: "pace-clock"; paused: boolean; revision: number }
     /** `base`: o ajuste que a tela mostrava, para reaplicar só o que o mestre mudou nele. Não vai para o servidor. */
     | { type: "pace-set"; settings: PaceSettings; base?: PaceSettings; revision: number }
-    /** Sem revisão: a chave já diz de qual ajuste é o aviso. */
-    | { type: "pace-dismiss"; key: string }
+    /** Sem revisão: a chave já diz de qual ajuste é o aviso. `setting`: a operação do ajuste, se ele ainda estava na fila; ausente, já valia no servidor. Não vai para lá. */
+    | { type: "pace-dismiss"; key: string; setting?: string }
