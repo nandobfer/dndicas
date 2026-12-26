@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderWithQueryClient } from "../test-utils"
@@ -11,7 +11,7 @@ import type { PartyDto, PartyEncounterDto } from "@/features/campaigns/adventure
 import type { MasterPresentation, PresentationDto, PublicPresentation } from "@/features/campaigns/presentation/types"
 import type { ReadinessDto } from "@/features/campaigns/readiness/types"
 import { encountersReading } from "@/features/campaigns/readiness/encounters"
-import { campaignReadinessKey } from "@/features/campaigns/hooks/useCampaignReadiness"
+import { campaignReadinessKey, LOBBY_REFRESH_MS } from "@/features/campaigns/hooks/useCampaignReadiness"
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
@@ -52,6 +52,7 @@ beforeEach(() => {
         return ok(server.campaign)
     })
 })
+afterEach(() => void vi.useRealTimers())
 const button = (name: string | RegExp) => screen.findByRole("button", { name })
 const open = () => renderWithQueryClient(<CampaignPage campaignId="c1" />)
 
@@ -172,6 +173,16 @@ describe("mestre", () => {
         expect(screen.getByText("1 encontro fora da dificuldade que você quer: “Emboscada”.")).toBeTruthy()
         for (const write of [api.post, api.put, api.patch]) expect(write).not.toHaveBeenCalled()
     })
+    it("sem tempo real, a conta dos encontros acompanha a ficha escolhida em outro navegador", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        server.party = { ...EMPTY_PARTY, items: [encounter({})], total: 1 } satisfies PartyDto
+        open()
+        expect(await screen.findByText(/Ainda sem fichas de jogadores/)).toBeTruthy()
+        server.party = { ...EMPTY_PARTY, heroes, items: [encounter({ rating: "high" })], total: 1 } satisfies PartyDto
+        await act(() => vi.advanceTimersByTimeAsync(LOBBY_REFRESH_MS))
+        expect(await screen.findByText("Contando Lia (nível 3).")).toBeTruthy()
+        expect(screen.getByText(/1 encontro fora da dificuldade/)).toBeTruthy()
+    })
 })
 
 it("a leitura dos encontros separa o que está fora, o que falta e o que ainda não foi lido", () => {
@@ -179,6 +190,9 @@ it("a leitura dos encontros separa o que está fora, o que falta e o que ainda n
     expect(encountersReading([party({ planned: { size: 4, level: 3 } as PartyDto["planned"] })])).toEqual({ any: false, group: "Ainda sem fichas de jogadores: vale o grupo previsto, 4 de nível 3.", lines: ["Nenhum encontro preparado ainda."] })
     expect(encountersReading([party({ heroes, items: [encounter({}), encounter({})], total: 2 })]).lines).toEqual(["Os 2 encontros estão na dificuldade que você quer."])
     expect(encountersReading([party({ heroes, items: [encounter({ gap: "Falta o nível", rating: null, title: "Ponte" })], total: 5 })]).lines).toEqual(["1 encontro sem dados suficientes para calcular: “Ponte”.", "Esta leitura cobre 1 dos 5 encontros. Veja os demais em “Ver ajustes”."])
+    // Sem fichas, a meta é a dificuldade escolhida para o grupo previsto, a mesma dos ajustes.
+    expect(encountersReading([party({ items: [encounter({ goal: "high" })], total: 1 })]).lines).toEqual(["1 encontro fora da dificuldade que você quer: “Emboscada”."])
+    expect(encountersReading([party({ items: [encounter({ goal: "high", rating: "high" })], total: 1 })]).lines).toEqual(["O encontro está na dificuldade que você quer."])
 })
 
 describe("apresentação pelo mestre", () => {
@@ -238,6 +252,39 @@ describe("apresentação pelo mestre", () => {
         await waitFor(() => expect(api.put).toHaveBeenLastCalledWith("/campaigns/c1/presentation", expect.objectContaining({ synopsis: "O meu" }), { headers: { "If-Match": 2 } }))
         await waitFor(() => expect(view.queryByText(/mudou em outra janela/)).toBeNull())
         expect(view.getByLabelText<HTMLTextAreaElement>("Sinopse").value).toBe("O meu")
+    })
+    it("o que é escrito enquanto o pedido anda continua na tela e é salvo depois", async () => {
+        show()
+        let answer = () => {}
+        api.put.mockImplementationOnce((_path: string, body: typeof draft) => new Promise((resolve) => (answer = () => resolve(ok(show({ revision: 1, draft: body }))))))
+        api.put.mockImplementationOnce(async (_path: string, body: typeof draft) => ok(show({ revision: 2, draft: body })))
+        const view = await dialog()
+        const text = () => view.getByLabelText<HTMLTextAreaElement>("Sinopse").value
+        const saveButton = () => view.getByRole<HTMLButtonElement>("button", { name: "Salvar rascunho" })
+        type(view, "Uma frase.")
+        fireEvent.click(saveButton())
+        await waitFor(() => expect(saveButton().disabled).toBe(true))
+        type(view, "Uma frase. Outra frase.")
+        await act(async () => answer())
+        await waitFor(() => expect(saveButton().disabled).toBe(false))
+        expect(text()).toBe("Uma frase. Outra frase.")
+        fireEvent.click(saveButton())
+        await waitFor(() => expect(api.put).toHaveBeenLastCalledWith("/campaigns/c1/presentation", expect.objectContaining({ synopsis: "Uma frase. Outra frase." }), { headers: { "If-Match": 1 } }))
+        await waitFor(() => expect(saveButton().disabled).toBe(true))
+        expect(text()).toBe("Uma frase. Outra frase.")
+    })
+    it("publicar não fecha a janela por cima do que foi escrito durante o pedido", async () => {
+        const saved = { ...draft, synopsis: "A ilha some." }
+        show({ revision: 1, draft: saved, pending: true })
+        let answer = () => {}
+        api.post.mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve(ok(show({ revision: 1, draft: saved }, { ...published, synopsis: saved.synopsis }))))))
+        const view = await dialog()
+        fireEvent.click(view.getByRole("button", { name: "Publicar" }))
+        await waitFor(() => expect(api.post).toHaveBeenCalledOnce())
+        type(view, "A ilha some. E volta.")
+        await act(async () => answer())
+        await waitFor(() => expect(view.getByRole<HTMLButtonElement>("button", { name: "Publicar mudanças" }).disabled).toBe(false))
+        expect(view.getByLabelText<HTMLTextAreaElement>("Sinopse").value).toBe("A ilha some. E volta.")
     })
     it("a sugestão da IA espera a escolha do mestre e nada é publicado sozinho", async () => {
         show({ revision: 1, draft: { ...draft, synopsis: "Meu texto" }, suggestion: { synopsis: "Texto da IA", style: "suspense" } })

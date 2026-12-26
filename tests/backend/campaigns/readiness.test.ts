@@ -6,6 +6,7 @@ import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { plays, type PlayDoc } from "@/features/campaigns/models/plays"
 import type { ReadinessDto } from "@/features/campaigns/readiness/types"
 import { archiveCampaign } from "@/features/campaigns/server/campaigns"
+import { inviteLink, joinByInvite, rotateInvite } from "@/features/campaigns/server/invites"
 import { removeMember } from "@/features/campaigns/server/members"
 import { loadViewer } from "@/features/campaigns/server/journal/visibility"
 import { endPlay } from "@/features/campaigns/server/plays/commands"
@@ -135,6 +136,24 @@ describe("deixar de estar pronto", () => {
         expect(ended("left") - before).toBe(1)
         expect((await MemberModel.findById(world.a).lean())!.readiness).toBeUndefined()
     })
+})
+
+it("conta uma vez a desistência de quem nunca ficou pronto, e só a de quem saiu por conta própria", async () => {
+    const count = () => published("dndicas_campaign_left_before_ready_total")
+    const before = count()
+    await sheet("Mira")
+    await ready()
+    await ready(U.A, false)
+    await removeMember(world.id, U.A)
+    expect(count() - before).toBe(0)
+    const token = (await inviteLink(world.id, U.gm)).token ?? (await rotateInvite(world.id, U.gm)).token
+    // Outra participação: o que valeu na anterior não conta.
+    await joinByInvite(token!, U.A)
+    await removeMember(world.id, U.A)
+    await expect(removeMember(world.id, U.A)).rejects.toMatchObject({ status: 404 })
+    expect(count() - before).toBe(1)
+    await removeMember(world.id, U.gm, world.b)
+    expect(count() - before).toBe(1)
 })
 
 it("mostra ao jogador quantos preparados há, só quando o mestre oferece", async () => {

@@ -14,7 +14,7 @@ import { presentationRoute } from "@/features/campaigns/server/presentation/rout
 import { fresh, preparation, results } from "../telemetry/signals"
 import { seedPlayers } from "./accounts"
 import { plan } from "./plan/build"
-import { addEntry, addNpc, op, party, read, setupWorld, world, type Handler } from "./world/fixture"
+import { addEntry, addNpc, link, op, party, read, setupWorld, world, type Handler } from "./world/fixture"
 import { audit, publish, state, U } from "./world/mocks"
 
 const ai = vi.hoisted(() => ({ available: true, generate: vi.fn() }))
@@ -166,6 +166,31 @@ describe("o que não pode sair", () => {
         expect(again.details.names).toEqual(["Duque Varn", "Strahd"])
         await publishAt(2, 200, again.details.stamp)
         expect((await seen(U.A)).published?.synopsis).toContain("Strahd")
+    })
+})
+
+describe("ficha vinculada no Diário", () => {
+    const linked = async (npc: string, entry: object) => addEntry({ visibility: party, subject: { kind: "npc", id: (await addNpc(npc)).id }, ...entry })
+    const asked = async (name: string) => {
+        expect(await publishAt(1, 409)).toMatchObject({ code: "MASTER_ONLY", details: { names: [name] } })
+        expect(await seen(U.A)).toEqual({ published: null })
+    }
+    it("o vínculo que o Diário esconde não libera o nome secreto", async () => {
+        await linked("Duque Varn", { title: "O conselheiro", aliases: [{ name: "Duque Varn", secret: true }] })
+        await save({ synopsis: "O conselheiro é o Duque Varn." })
+        await asked("Duque Varn")
+    })
+    it("o vínculo que o mestre ainda não mostrou ao grupo também não", async () => {
+        const { id } = await addNpc("Duque Varn")
+        const entry = await addEntry({ title: "O conselheiro", visibility: party })
+        await read(link("npc", id, { id: entry.id, revision: entry.revision }), 201)
+        await save({ synopsis: "O conselheiro é o Duque Varn." })
+        await asked("Duque Varn")
+    })
+    it("o nome da ficha que o grupo já lê não pede confirmação", async () => {
+        await linked("Strahd", { title: "O conde" })
+        await save({ synopsis: "Strahd recebe vocês." })
+        await publishAt(1)
     })
 })
 

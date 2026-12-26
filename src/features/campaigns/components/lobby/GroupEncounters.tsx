@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/ui/error-state"
 import { Button } from "@/components/ui/opex/button"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { useParty } from "../../hooks/useAdventures"
+import { LOBBY_REFRESH_MS } from "../../hooks/useCampaignReadiness"
 import { encountersReading } from "../../readiness/encounters"
 import type { Campaign } from "../../types"
 import { preparationHref } from "../../world/links"
@@ -15,7 +16,8 @@ import { PartyDialog } from "../adventures/PartyPanel"
 /** Os encontros preparados lidos para o grupo de agora, pela mesma conta da Preparação. Só mostra: ajustar é decisão do mestre. */
 export function GroupEncounters({ campaign }: { campaign: Campaign }) {
     const router = useRouter()
-    const query = useParty(campaign.id)
+    // No ritmo da prontidão: sem o aviso em tempo real, a conta acompanha as fichas da lista.
+    const query = useParty(campaign.id, LOBBY_REFRESH_MS)
     const [open, show] = useState(false)
     const pages = query.data?.pages
     const reading = pages && encountersReading(pages)

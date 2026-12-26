@@ -118,13 +118,15 @@ export function useCopyActions() {
 }
 export type CopyActions = ReturnType<typeof useCopyActions>
 
-export function useParty(campaignId: string) {
+/** `refreshMs`: relê sozinha, para a tela que fica aberta enquanto o grupo muda. */
+export function useParty(campaignId: string, refreshMs?: number) {
     const { userId } = useAuth()
     return useInfiniteQuery({
         queryKey: partyKey(userId, campaignId),
         queryFn: ({ signal, pageParam }) => read<PartyDto>(`party/${campaignId}`, signal, { skip: pageParam }),
         initialPageParam: 0,
         getNextPageParam: (last, pages) => (pages.length * COPY_LIMITS.encounters < last.total ? pages.length * COPY_LIMITS.encounters : undefined),
+        refetchInterval: refreshMs,
         retry: false,
     })
 }

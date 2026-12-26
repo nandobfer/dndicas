@@ -20,7 +20,8 @@ export function encountersReading(pages: readonly PartyDto[]): { any: boolean; g
           : "Ainda sem fichas de jogadores nem grupo previsto."
     if (!total) return { any: false, group, lines: ["Nenhum encontro preparado ainda."] }
     const missing = rows.filter(({ gap, rating }) => gap || !rating)
-    const off = rows.filter(({ gap, rating, target }) => !gap && rating && rating !== target)
+    // `goal`, e não `target`: é a dificuldade que “Ver ajustes” persegue, inclusive a escolhida para o grupo previsto.
+    const off = rows.filter(({ gap, rating, goal }) => !gap && rating && rating !== goal)
     const lines = [
         ...(off.length ? [`${encounters(off.length)} fora da dificuldade que você quer: ${titles(off)}.`] : []),
         ...(missing.length ? [`${encounters(missing.length)} sem dados suficientes para calcular: ${titles(missing)}.`] : []),

@@ -14,7 +14,7 @@ import { CAMPAIGN_EVENTS } from "../constants"
 import type { ReadinessDto } from "../readiness/types"
 import type { Campaign } from "../types"
 
-const REFRESH_MS = 30_000
+export const LOBBY_REFRESH_MS = 30_000
 export const campaignReadinessKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "readiness"] as const
 
 /** Quem está pronto (DND-171). O tempo real avisa; a releitura periódica cobre o aviso que não chegou. */
@@ -28,7 +28,7 @@ export function useCampaignReadiness(campaign: Campaign | undefined, enabled = t
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<ReadinessDto>>(`/campaigns/${id}/readiness`, { signal })).data),
         enabled,
         retry: false,
-        refetchInterval: REFRESH_MS,
+        refetchInterval: LOBBY_REFRESH_MS,
         refetchOnReconnect: true,
     })
     const { mutate, isPending } = useMutation({

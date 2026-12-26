@@ -1,7 +1,8 @@
 "use client"
 
-import { useId, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { Loader2, Megaphone, Sparkles, Square } from "lucide-react"
+import { toast } from "sonner"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -30,6 +31,12 @@ type Question = { kind: "discard" | "withdraw" } | { kind: "exposure"; names: st
 export function PresentationDialog({ state, master, close }: { state: PresentationState; master: MasterPresentation; close: () => void }) {
     const id = useId()
     const [edit, setEdit] = useState<Edit | null>(null)
+    /** O que está na tela agora: os pedidos demoram, e a pessoa continua escrevendo. */
+    const latest = useRef<Edit | null>(null)
+    const write = (next: Edit | null) => {
+        latest.current = next
+        setEdit(next)
+    }
     const [problem, tell] = useState<string | null>(null)
     const [conflict, setConflict] = useState(false)
     const [question, ask] = useState<Question | null>(null)
@@ -39,7 +46,7 @@ export function PresentationDialog({ state, master, close }: { state: Presentati
     const dirty = !!edit && !sameDraft(edit.draft, master.draft)
     const preview = presentationOf(draft, forecast)
     const offered = !generation && suggestion && (suggestion.synopsis !== draft.synopsis.trim() || suggestion.style !== draft.style.trim()) ? suggestion : null
-    const change = (part: Partial<PresentationDraft>) => setEdit({ draft: { ...draft, ...part }, base: edit?.base ?? master.revision })
+    const change = (part: Partial<PresentationDraft>) => write({ draft: { ...draft, ...part }, base: edit?.base ?? master.revision })
     const leave = () => (busy ? undefined : dirty ? ask({ kind: "discard" }) : close())
 
     function settle(outcome: Outcome) {
@@ -54,16 +61,20 @@ export function PresentationDialog({ state, master, close }: { state: Presentati
         if (!edit || !dirty) return master.revision
         const outcome = await state.save(edit.draft, base ?? edit.base)
         if (!settle(outcome)) return null
+        const revision = (outcome.ok && outcome.master?.revision) || 0
         setConflict(false)
-        setEdit(null)
-        return (outcome.ok && outcome.master?.revision) || 0
+        // O que foi escrito depois do envio continua na tela, sobre a revisão recém-salva.
+        write(latest.current && latest.current !== edit ? { draft: latest.current.draft, base: revision } : null)
+        return revision
     }
     async function publish(revision: number, stamp?: string) {
         const outcome = await state.publish(revision, stamp)
         const exposure = !outcome.ok && outcome.refusal.exposure
         if (exposure) return ask({ kind: "exposure", ...exposure, revision })
         ask(null)
-        if (settle(outcome)) close()
+        if (!settle(outcome)) return
+        if (!latest.current || (outcome.ok && outcome.master && sameDraft(latest.current.draft, outcome.master.draft))) return close()
+        toast.info("Publicado. O que você escreveu depois ainda não foi salvo.")
     }
     async function saveAndPublish() {
         const revision = await save()
@@ -166,8 +177,9 @@ export function PresentationDialog({ state, master, close }: { state: Presentati
                                     <Button
                                         size="sm"
                                         variant="ghost"
+                                        disabled={busy}
                                         onClick={() => {
-                                            setEdit(null)
+                                            write(null)
                                             setConflict(false)
                                         }}
                                     >

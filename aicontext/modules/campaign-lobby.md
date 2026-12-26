@@ -20,9 +20,11 @@ Coleção `campaign_presentations` (`models/presentation.ts`), uma por campanha,
   do banco. Sem publicação, o convite e o lobby seguem como antes.
 - **Salvar nunca publica.** Publicar copia o previsto daquele momento. Se ele mudar depois, o mestre vê o aviso e decide publicar de novo.
 - **Concorrência:** `revision` muda só com o rascunho; `If-Match` diferente responde 409 `REVISION_CONFLICT`, e a tela mantém o texto digitado.
+  O que for escrito durante um pedido também fica, sem salvar.
 - **O que não sai** (`server/presentation/privacy.ts`):
   - 400 `PRIVATE_CONTENT`, sem confirmação possível: bloco `[!segredo]` ou `[!revelar]`, link interno do Diário, endereço de arquivo privado.
-  - 409 `MASTER_ONLY`: o texto cita o nome ou apelido de um registro do Diário, ou de um NPC, que o grupo inteiro ainda não vê. O cabeçalho
+  - 409 `MASTER_ONLY`: o texto cita o nome ou apelido de um registro do Diário, ou de um NPC, que o grupo inteiro ainda não vê. Visível é o que está na
+    cópia dos jogadores (`publication`), nunca o vínculo do rascunho: ele pode ser o segredo. O cabeçalho
     `X-Confirm-Exposure` leva a marca dos nomes lidos: se surgir outro nome, a pergunta volta.
   - Segredo contado com outras palavras não é detectável. A revisão é do mestre, e a tela mostra como o jogador verá.
 - **Aventuras guardadas** não levam a apresentação (`reset` em `adventures/registry.ts`).
@@ -64,8 +66,8 @@ está pronta quando tem ficha ativa, as fichas confirmadas continuam na mesa e `
 
 - **Atalhos** abrem a aba Personagens com `CharacterRequest` (`components/lobby/character-request.ts`), pelos mesmos fluxos de sempre. Pedido novo
   é objeto novo.
-- **Encontros para este grupo** lê a conta que já existe ([segundo grupo](campaign-adventures.md)) e a resume em `readiness/encounters.ts`. Não
-  altera nada: os ajustes ficam em **Ver ajustes**, um a um.
+- **Encontros para este grupo** lê a conta que já existe ([segundo grupo](campaign-adventures.md)) e a resume em `readiness/encounters.ts`. A meta é `goal`, a
+  mesma dos ajustes, e a leitura se refaz a cada 30 s. Não altera nada: os ajustes ficam em **Ver ajustes**, um a um.
 - O espaço `details` do `CampaignInviteLayout` é opcional, e o Maddox não o usa.
 
 ## API

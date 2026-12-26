@@ -41,6 +41,7 @@ const operations = telemetry.counter("dndicas_campaign_operations_total", "Opera
 const durations = telemetry.histogram("dndicas_campaign_operation_duration_seconds", { help: "Tempo das operações de Campanhas no servidor" })
 const formats = telemetry.counter("dndicas_campaign_format_saves_total", "Campanhas criadas ou editadas com formato, por formato e mudança")
 const readinessEnds = telemetry.counter("dndicas_campaign_readiness_ended_total", "Jogadores que deixaram de estar prontos, por motivo")
+const leftBeforeReady = telemetry.counter("dndicas_campaign_left_before_ready_total", "Jogadores que saíram por conta própria sem nunca ficar prontos naquela participação")
 const firstReady = telemetry.histogram("dndicas_campaign_ready_seconds", { help: "Da entrada na campanha até a primeira prontidão", limits: CAMPAIGN_READY_BUCKETS })
 const commands = telemetry.counter("dndicas_campaign_sync_commands_total", "Comandos da mesa confirmados, por transporte")
 const bytes = telemetry.counter("dndicas_campaign_sync_bytes_total", "Bytes trocados pela sala da mesa, por sentido")
@@ -71,6 +72,7 @@ export function seedCampaignSeries() {
         for (const [operation, results] of Object.entries(CAMPAIGN_SERVER_OPERATIONS)) for (const result of results) operations({ operation, result }, 0)
         for (const format of CAMPAIGN_FORMATS) for (const change of CAMPAIGN_FORMAT_CHANGES) formats({ format, change }, 0)
         for (const reason of CAMPAIGN_READINESS_ENDS) readinessEnds({ reason }, 0)
+        leftBeforeReady({}, 0)
         for (const transport of CAMPAIGN_TRANSPORTS) for (const kind of ["new", "repeated"]) commands({ transport, kind }, 0)
         for (const direction of ["in", "out"]) bytes({ direction }, 0)
         for (const outcome of CAMPAIGN_RECOVERIES) recoveries({ outcome }, 0)
@@ -234,6 +236,7 @@ export const measureResend = <T>(req: Pick<Request, "headers">, campaignId: stri
 
 export const countFormat = (format: CampaignFormat, change: CampaignFormatChange) => safely(() => formats({ format, change }))
 export const countReadinessEnded = (reason: CampaignReadinessEnd) => safely(() => readinessEnds({ reason }))
+export const countLeftBeforeReady = () => safely(() => leftBeforeReady({}))
 /** Uma vez por participação. */
 export const observeFirstReady = (joinedAt: Date) => safely(() => firstReady({}, Math.max(0, (Date.now() - joinedAt.getTime()) / 1000)))
 export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))

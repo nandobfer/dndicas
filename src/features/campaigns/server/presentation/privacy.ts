@@ -41,29 +41,28 @@ export function requirePublicText({ synopsis, style }: Pick<PublicPresentation, 
     }
 }
 
-type Row = Pick<JournalEntryDoc, "_id" | "visibility" | "publication"> & { draft: Pick<JournalEntryDoc["draft"], "title" | "aliases" | "subject"> }
-/** Nomes de registros que o grupo inteiro não vê, e que o texto cita. O que também é o nome de algo visível não conta. */
+type Row = Pick<JournalEntryDoc, "_id" | "visibility" | "publication"> & { draft: Pick<JournalEntryDoc["draft"], "title" | "aliases"> }
+/**
+ * Nomes de registros que o grupo inteiro não vê, e que o texto cita. O que também é o nome de algo visível não conta. Visível é só o que está na
+ * cópia dos jogadores: o vínculo com a ficha no texto do mestre pode ser justamente o segredo, e a cópia o omite.
+ */
 export async function hiddenNames(campaignId: string, { synopsis, style }: Pick<PublicPresentation, "synopsis" | "style">, session: ClientSession): Promise<string[]> {
     const text = `${synopsis}\n${style}`
     const rows = await JournalEntries.find({ campaignId, deletedAt: null })
-        .select({ visibility: 1, "draft.title": 1, "draft.aliases": 1, "draft.subject": 1, "publication.title": 1, "publication.aliases": 1 })
+        .select({ visibility: 1, "draft.title": 1, "draft.aliases": 1, "publication.title": 1, "publication.aliases": 1, "publication.subject.name": 1 })
         .session(session)
         .lean<Row[]>()
     const npcs = await Npcs.find({ campaignId, active: true }).select({ "statBlock.name": 1 }).session(session).lean()
     const open = new Set<string>(),
-        hidden = new Map<string, string>(),
-        shared = new Set<string>()
+        hidden = new Map<string, string>()
     for (const { visibility, publication, draft } of rows) {
         const read = visibility.mode === "party" ? publicOf({ visibility, publication }) : null
-        if (read) for (const name of [read.title, ...(read.aliases ?? []).map((alias) => alias.name)]) open.add(nameKey(name))
-        if (read && draft.subject?.kind === "npc") shared.add(String(draft.subject.id))
+        if (read) for (const name of [read.title, read.subject?.name ?? "", ...(read.aliases ?? []).map((alias) => alias.name)]) open.add(nameKey(name))
         for (const name of [draft.title, ...(draft.aliases ?? []).map((alias) => alias.name)]) if (name.trim()) hidden.set(nameKey(name), name)
     }
     for (const row of npcs) {
         const { name } = (row.statBlock ?? {}) as { name?: string }
-        if (!name?.trim()) continue
-        if (shared.has(String(row._id))) open.add(nameKey(name))
-        else hidden.set(nameKey(name), name)
+        if (name?.trim()) hidden.set(nameKey(name), name)
     }
     return [...hidden].flatMap(([key, name]) => (!open.has(key) && mentions(text, name) ? [name] : [])).sort((a, b) => a.localeCompare(b, "pt-BR"))
 }

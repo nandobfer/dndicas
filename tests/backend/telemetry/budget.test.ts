@@ -15,7 +15,7 @@ import {
     type CampaignOperation,
 } from "@/features/campaigns/telemetry-catalog"
 import { CAMPAIGN_FORMATS } from "@/features/campaigns/format/constants"
-import { countAiUsage, countBytes, countCampaign, countCommand, countFormat, countLost, countReadinessEnded, countRecovery, countRoomClosed, countRoomOpened, observeFirstReady, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
+import { countAiUsage, countBytes, countCampaign, countCommand, countFormat, countLeftBeforeReady, countLost, countReadinessEnded, countRecovery, countRoomClosed, countRoomOpened, observeFirstReady, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
 import { CAMPAIGN_SERIES_QUOTA, PREPARATION_SERIES_QUOTA, TELEMETRY_SCRAPE_SAMPLES_BUDGET, TELEMETRY_SCRAPE_SAMPLES_LIMIT, TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
 import { TELEMETRY_CATALOG } from "@/features/telemetry/catalog"
 import { telemetry } from "@/features/telemetry/server/telemetry"
@@ -40,6 +40,7 @@ beforeAll(async () => {
     for (const transport of CAMPAIGN_TRANSPORTS) for (const repeated of [true, false]) countCommand(transport, repeated)
     for (const format of CAMPAIGN_FORMATS) for (const change of CAMPAIGN_FORMAT_CHANGES) countFormat(format, change)
     for (const reason of CAMPAIGN_READINESS_ENDS) countReadinessEnded(reason)
+    countLeftBeforeReady()
     observeFirstReady(new Date())
     for (const direction of ["in", "out"] as const) countBytes(direction, 10)
     vi.stubEnv("AUTH_SECRET", "segredo-de-teste")
