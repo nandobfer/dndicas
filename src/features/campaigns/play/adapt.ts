@@ -1,11 +1,13 @@
 import type { PlanContent } from "../plan/types"
+import { coinsText, hasCoins } from "../rewards/rules"
+import { RESOURCE_KIND_LABELS, type PrepResource } from "../session-prep/resources"
 import { sameRef, refsOf } from "../session-prep/types"
-import type { PrepRef } from "../session-prep/schema"
+import type { PrepContent, PrepRef } from "../session-prep/schema"
 import { broken } from "../session-routes/check"
 import type { EditableRoute, RouteKey } from "../session-routes/constants"
 import { cluePlaces, clueScenes, cluesOf, fixedBy, pendingExtras, routeScenes, scenePrint, skippedIn } from "../session-routes/effective"
 import { emptyRoute, type Route, type RouteClue, type RouteExtra, type RoutePlan, type RouteScene, type RouteScript } from "../session-routes/types"
-import { timeOf, type PaceReading, type PaceRow } from "./pacing"
+import { timeOf, type PaceAdvice, type PaceReading, type PaceRow } from "./pacing"
 import type { PlayState } from "./types"
 
 /**
@@ -37,6 +39,29 @@ export interface AdaptOption {
     /** Por que não dá para usar. */
     blocked: string | null
 }
+/** Uma parte de um ajuste já aplicado, em nomes. */
+export interface AdaptItem {
+    type: AdaptType | "clue"
+    title: string
+}
+/** Um ajuste aplicado: como cada linha do caminho estava e como ficou. É o que permite desfazer só o que ele mudou. */
+export interface AdaptRecord {
+    /** A operação que o aplicou. */
+    id: string
+    /** A partida ainda não tinha sido adaptada. */
+    first: boolean
+    scenes: { id: string; title: string; type: AdaptType; before: RouteScene | null; after: RouteScene | null }[]
+    clues: { id: string; title: string; before: RouteClue | null; after: RouteClue | null }[]
+}
+/** O que desfazer o último ajuste faria agora. */
+export interface AdaptUndo {
+    id: string
+    made: AdaptItem[]
+    back: AdaptItem[]
+    /** O que não volta mais, com o motivo. */
+    kept: (AdaptItem & { why: string })[]
+    problem: string | null
+}
 export interface AdaptScene {
     id: string
     title: string
@@ -49,8 +74,11 @@ export interface AdaptClue {
     important: boolean
     /** Bloqueada no roteiro: não muda de cena. */
     locked: boolean
-    /** Onde dá para descobri-la agora. */
+    /** Onde dá para descobri-la agora, e a cena em que o Escudo a mostra. */
     homes: string[]
+    at: string | null
+    /** Só parte do grupo a descobriu: quem já sabe e quem ainda não. Nulo: ninguém descobriu. */
+    partial: ClueKnown | null
     /** A cena dela já foi pulada na mesa: vale oferecer outro lugar. */
     stray: boolean
     /** Destinos conhecidos, do preparado num caminho às cenas em que a mesma fonte aparece. */
@@ -64,6 +92,12 @@ export interface AdaptBoard {
     scenes: AdaptScene[]
     options: AdaptOption[]
     clues: AdaptClue[]
+    undo: AdaptUndo | null
+}
+/** Nomes dos jogadores. Só do mestre. */
+export interface ClueKnown {
+    by: string[]
+    missing: string[]
 }
 
 export interface AdaptInput {
@@ -77,7 +111,14 @@ export interface AdaptInput {
     content: Pick<PlanContent, "nodes">
     /** Registros mortos, desaparecidos ou destruídos no Diário: não levam mais a uma pista. */
     gone: ReadonlySet<string>
+    /** Cenas e trechos que o mestre travou na preparação de agora: a trava vale mesmo que a partida use uma cópia anterior. */
+    locked: ReadonlySet<string>
+    /** Pistas que só parte do grupo conhece, pelo diário. */
+    partial: ReadonlyMap<string, ClueKnown>
+    /** O último ajuste que ainda vale. */
+    last: AdaptRecord | null
 }
+type Board = Omit<AdaptBoard, "basis">
 
 /** Cenas em que o grupo já esteve. O relógio não entra: a em jogo conta desde que começou. */
 function visited({ current, pace }: AdaptInput["state"]): Set<string> {
@@ -102,18 +143,62 @@ export function clueHomes(script: RouteScript, route: Route): Map<string, string
         }),
     )
 }
+/** O grupo todo já tem a pista. A que só parte dele descobriu ainda precisa de lugar para os demais. */
+export const clueSettled = (clues: PlayState["clues"], partial: AdaptInput["partial"]) => (id: string) => !!clues[id]?.found && !partial.has(id)
 /** As pistas por descobrir que tinham lugar em `before` e não têm em `after`. */
-export const strandedClues = (before: { homes: Map<string, string[]>; open: ReadonlySet<string> }, after: { homes: Map<string, string[]>; open: ReadonlySet<string> }, clues: PlayState["clues"]) =>
-    [...before.homes].flatMap(([id, homes]) => (!clues[id]?.found && homes.some((home) => before.open.has(home)) && !after.homes.get(id)?.some((home) => after.open.has(home)) ? [id] : []))
+export const strandedClues = (before: { homes: Map<string, string[]>; open: ReadonlySet<string> }, after: { homes: Map<string, string[]>; open: ReadonlySet<string> }, settled: (id: string) => boolean) =>
+    [...before.homes].flatMap(([id, homes]) => (!settled(id) && homes.some((home) => before.open.has(home)) && !after.homes.get(id)?.some((home) => after.open.has(home)) ? [id] : []))
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+/**
+ * A pista que mudou de lugar aparece numa cena que ainda pode acontecer: é o mesmo alcance que `clueNeeds` confere. Sem isto, ela iria para a
+ * primeira forma de descobrir do roteiro, mesmo que a cena já tenha acabado. Fica gravado no caminho: uma marca feita depois não a move.
+ */
+export function reachableRoute(before: { script: RouteScript; route: Route }, script: RouteScript, route: Route, open: ReadonlySet<string>, settled: (id: string) => boolean): Route {
+    const [places, homes] = [cluePlaces(script, route), clueHomes(script, route)]
+    const [then, old] = [cluePlaces(before.script, before.route), clueHomes(before.script, before.route)]
+    const known = new Set(script.scenes.map((scene) => scene.id))
+    const pins = cluesOf(script.blocks).flatMap(({ id, sceneId, locked, content: clue }): RouteClue[] => {
+        const at = places.get(id)!.sceneId
+        if (locked || settled(id) || (at && open.has(at))) return []
+        if (at === (then.get(id)?.sceneId ?? null) && same(homes.get(id), old.get(id))) return []
+        const home = homes.get(id)!.find((row) => open.has(row))
+        const way = clue.ways.find((row) => (row.sceneId && known.has(row.sceneId) ? row.sceneId : sceneId) === home)
+        return home ? [{ id, sceneId: home, text: way?.text || clue.reveals || clue.title, source: way?.source ?? null }] : []
+    })
+    if (!pins.length) return route
+    const plan = route.plan ?? emptyRoute()
+    return { ...route, plan: { ...plan, clues: [...plan.clues.filter((row) => !pins.some((pin) => pin.id === row.id)), ...pins] } }
+}
+
+/** Última cena que o grupo já alcançou. */
+const reached = ({ script, state }: Pick<AdaptInput, "script" | "state">, seen: ReadonlySet<string>) => script.scenes.findLastIndex(({ id }) => seen.has(id) || state.scenes[id]?.mark === "done")
+/**
+ * O primeiro item que deixaria de se cumprir. Conta o que a mesa já decidiu: a cena vivida aconteceu, a pulada não cumpre mais nada, e a
+ * adiada não serve a outra cena desta noite.
+ */
+function lostBy({ script, state, content }: Pick<AdaptInput, "script" | "state" | "content">, before: ReadonlySet<string>, after: ReadonlySet<string>) {
+    const seen = visited(state)
+    const markOf = (id: string) => state.scenes[id]?.mark
+    const here = new Set(script.scenes.map((scene) => scene.id))
+    const lived = new Set([...here].filter((id) => markOf(id) === "done" || (seen.has(id) && !markOf(id))))
+    const nodes = content.nodes.map((node) => (lived.has(node.id) ? { ...node, requires: [] } : node))
+    const lost = (out: (id: string) => boolean) => {
+        const marked = [...here].filter(out)
+        const gone = (route: ReadonlySet<string>) => new Set([...route, ...marked].filter((id) => !lived.has(id)))
+        return broken({ nodes }, gone(after), gone(before))
+    }
+    return [...lost((id) => markOf(id) === "skipped"), ...lost((id) => markOf(id) === "skipped" || markOf(id) === "postponed").filter(({ node }) => here.has(node.id))][0] ?? null
+}
 
 /** As mudanças possíveis agora, na ordem em que devem ser oferecidas. Nada aqui depende do relógio. */
-export function adaptBoard(input: AdaptInput): Omit<AdaptBoard, "basis"> {
-    const { script, route, drafts, added, state, content, gone } = input
+export function adaptBoard(input: AdaptInput): Board {
+    const { script, route, drafts, added, state, gone, locked: held, partial } = input
     const seen = visited(state)
     const views = new Map(routeScenes(script, route).map((scene) => [scene.id, scene]))
     const open = openScenes(script, route, state)
     const climax = state.pace?.settings?.climax ?? null
-    const last = script.scenes.findLastIndex(({ id }) => seen.has(id) || state.scenes[id]?.mark === "done")
+    const last = reached(input, seen)
     /** A proposta do caminho para a cena, se foi escrita para o texto que ela tem nesta partida. */
     const rowOf = (key: EditableRoute, id: string) => {
         const scene = script.scenes.find((row) => row.id === id)!
@@ -122,7 +207,7 @@ export function adaptBoard(input: AdaptInput): Omit<AdaptBoard, "basis"> {
     const shorter = (next: number | null, now: number | null) => next === null || now === null || next < now
     const before = skippedIn(script, route)
     const problem = (id: string) => {
-        const [row] = broken(content, new Set([...before, id]), before)
+        const row = lostBy(input, before, new Set([...before, id]))
         return row ? `“${row.node.title || "Sem nome"}” depende desta cena.` : null
     }
 
@@ -134,7 +219,7 @@ export function adaptBoard(input: AdaptInput): Omit<AdaptBoard, "basis"> {
         if (view.out) return index > last ? [route.added.includes(id) ? option("extra", "extended", { minutes: view.before }) : option("restore", "planned", { minutes: view.before })] : []
         const short = rowOf("essential", id)
         const long = rowOf("extended", id)
-        const free = fixedBy(scene, script.blocks) !== "locked"
+        const free = fixedBy(scene, script.blocks) !== "locked" && !held.has(id)
         const list: AdaptOption[] = []
         if (free && short?.mode === "condense" && view.mode !== "condense" && shorter(short.minutes, view.minutes)) list.push(option("condense", "essential", short))
         const cut = short?.mode === "skip"
@@ -151,19 +236,22 @@ export function adaptBoard(input: AdaptInput): Omit<AdaptBoard, "basis"> {
     const all = [...options, ...fresh].map((option, index) => ({ option, index })).sort((a, b) => rank(a.option) - rank(b.option) || a.index - b.index)
 
     const homes = clueHomes(script, route)
+    const places = cluePlaces(script, route)
+    const settled = clueSettled(state.clues, partial)
     const dead = (source: PrepRef | null) => source?.type === "entry" && gone.has(source.id)
     const present = (scene: RouteScript["scenes"][number], ref: PrepRef, clueId: string) =>
         (ref.type === "entry" && scene.involved.includes(ref.id)) || script.blocks.some((block) => !block.removed && block.sceneId === scene.id && block.id !== clueId && refsOf(block.content).some((other) => sameRef(other, ref)))
-    const clues = cluesOf(script.blocks).flatMap(({ id, sceneId, locked, content: clue }): AdaptClue[] => {
-        if (state.clues[id]?.found) return []
+    const clues = cluesOf(script.blocks).flatMap(({ id, sceneId, locked: fixed, content: clue }): AdaptClue[] => {
+        if (settled(id)) return []
+        const locked = fixed || held.has(id)
         const prepared = (["essential", "extended"] as const).flatMap((key) => drafts[key].clues.filter((row) => row.id === id && !dead(row.source)))
         const sources = clue.ways.flatMap(({ text, source }) => (source && !dead(source) ? script.scenes.flatMap((scene) => (present(scene, source, id) ? [{ id, sceneId: scene.id, text, source }] : [])) : []))
         const mine = homes.get(id)!
         const from = mine.length ? mine : [sceneId]
         const stray = !mine.some((home) => open.has(home)) && from.some((home) => state.scenes[home]?.mark === "skipped")
-        return [{ id, title: clue.title, important: clue.important, locked, homes: mine, stray, known: locked ? [] : [...prepared, ...sources], text: clue.reveals || clue.truth || clue.title }]
+        return [{ id, title: clue.title, important: clue.important, locked, homes: mine, at: places.get(id)!.sceneId, partial: partial.get(id) ?? null, stray, known: locked ? [] : [...prepared, ...sources], text: clue.reveals || clue.truth || clue.title }]
     })
-    return { scenes: script.scenes.map(({ id, title }) => ({ id, title, open: open.has(id) })), options: all.map(({ option }) => option), clues }
+    return { scenes: script.scenes.map(({ id, title }) => ({ id, title, open: open.has(id) })), options: all.map(({ option }) => option), clues, undo: undoOf(input) }
 }
 
 /* ------------------------------------------------------------------ o que o mestre marcou */
@@ -187,11 +275,15 @@ export interface ClueNeed {
     /** O destino que o roteiro já dá. Nulo: o mestre escolhe. */
     suggested: string | null
 }
-export function clueNeeds(board: Omit<AdaptBoard, "basis">, choices: readonly string[]): ClueNeed[] {
-    const picked = chosen(board, choices)
-    const cut = new Set(picked.flatMap(({ type, sceneId }) => (type === "skip" ? [sceneId] : [])))
-    const back = picked.filter(({ type }) => type === "restore" || type === "extra")
-    const places = [...board.scenes.filter(({ id, open }) => (open && !cut.has(id)) || back.some((option) => option.sceneId === id)), ...back.filter(({ sceneId }) => !board.scenes.some(({ id }) => id === sceneId)).map(({ sceneId, title }) => ({ id: sceneId, title }))].map(({ id, title }) => ({ id, title }))
+const cutBy = (board: Pick<AdaptBoard, "options">, choices: readonly string[]) => new Set(chosen(board, choices).flatMap(({ type, sceneId }) => (type === "skip" ? [sceneId] : [])))
+/** Cenas que ainda podem acontecer com o que está marcado. */
+export function placesAfter(board: Pick<AdaptBoard, "options" | "scenes">, choices: readonly string[]): { id: string; title: string }[] {
+    const cut = cutBy(board, choices)
+    const back = chosen(board, choices).filter(({ type }) => type === "restore" || type === "extra")
+    return [...board.scenes.filter(({ id, open }) => (open && !cut.has(id)) || back.some((option) => option.sceneId === id)), ...back.filter(({ sceneId }) => !board.scenes.some(({ id }) => id === sceneId)).map(({ sceneId, title }) => ({ id: sceneId, title }))].map(({ id, title }) => ({ id, title }))
+}
+export function clueNeeds(board: Board, choices: readonly string[]): ClueNeed[] {
+    const places = placesAfter(board, choices)
     const here = new Set(places.map((place) => place.id))
     const now = new Set(board.scenes.flatMap(({ id, open }) => (open ? [id] : [])))
     return board.clues.flatMap((clue): ClueNeed[] => {
@@ -201,6 +293,45 @@ export function clueNeeds(board: Omit<AdaptBoard, "basis">, choices: readonly st
         return [{ clue, must, places: clue.locked ? [] : places, suggested: clue.known.find((row) => here.has(row.sceneId))?.sceneId ?? null }]
     })
 }
+/** As pistas que saem de uma cena cortada e continuam noutra que já as tinha: nada a escolher, mas o mestre vê onde. A mesma regra de `reachableRoute`. */
+export function clueMoves(board: Board, choices: readonly string[]): { clue: AdaptClue; place: { id: string; title: string } }[] {
+    const cut = cutBy(board, choices)
+    const places = new Map(placesAfter(board, choices).map((place) => [place.id, place]))
+    return board.clues.flatMap((clue) => {
+        if (clue.locked || !clue.homes.some((home) => cut.has(home)) || (clue.at && places.has(clue.at))) return []
+        const home = clue.homes.find((id) => places.has(id))
+        return home ? [{ clue, place: places.get(home)! }] : []
+    })
+}
+
+export interface ResourceFate {
+    label: string
+    kind: string
+    /** Outra cena por jogar que também o tem. Nulo: fica de fora com a cena. */
+    at: string | null
+}
+type Resourced = { id: string; title: string; resources: readonly PrepResource[] }
+/**
+ * O que acontece com os recursos e as recompensas de uma cena, se ela sair. `after`: as cenas por jogar sem ela. Moedas e prêmios narrativos não
+ * são recursos a preparar, mas saem com a cena do mesmo jeito.
+ */
+export function resourceFates(scenes: readonly Resourced[], blocks: readonly { sceneId: string | null; content: PrepContent }[], sceneId: string, after: readonly { id: string }[]): ResourceFate[] {
+    const here = new Set(after.map((place) => place.id))
+    const visual = ({ kind }: PrepResource) => kind === "scene" || kind === "image"
+    const keyOf = (row: PrepResource) => (visual(row) ? `${row.kind}:${row.label}` : row.key)
+    // Mapa e imagem só contam quando existem de fato.
+    const real = (rows: readonly PrepResource[]) => rows.filter((row) => (visual(row) ? row.state === "linked" : row.state !== "none"))
+    const prizes = blocks.flatMap(({ sceneId: at, content }) =>
+        at === sceneId && content.kind === "reward" ? [...content.items.flatMap(({ name, type }) => (type === "narrative" ? [name] : [])), ...(hasCoins(content.coins) ? [coinsText(content.coins)] : [])] : [],
+    )
+    const resources = real(scenes.find((scene) => scene.id === sceneId)?.resources ?? []).map((row) => ({
+        label: row.label,
+        kind: RESOURCE_KIND_LABELS[row.kind],
+        at: scenes.find((scene) => scene.id !== sceneId && here.has(scene.id) && real(scene.resources).some((other) => keyOf(other) === keyOf(row)))?.title ?? null,
+    }))
+    return [...resources, ...prizes.map((label) => ({ label, kind: "Recompensa", at: null }))]
+}
+
 /** Para onde cada pista vai: a escolha do mestre, se ainda serve, ou o destino que o roteiro já dá. A que só foi pulada na mesa espera ele pedir. */
 export const clueTargets = (needs: readonly ClueNeed[], picks: Readonly<Record<string, string>>) =>
     needs.flatMap(({ clue, must, places, suggested }) => {
@@ -214,8 +345,8 @@ export interface AdaptChange {
     clues: { id: string; sceneId: string }[]
 }
 /** O caminho da partida com o que o mestre escolheu, conferido de novo. `extras`: as cenas do Estendido que o plano ainda não tem. */
-export function adaptRoute(input: AdaptInput, board: Omit<AdaptBoard, "basis">, { choices, clues }: AdaptChange): { route: Route; extras: RouteExtra[] } | { problem: string } {
-    const { script, route, drafts, added, content } = input
+export function adaptRoute(input: AdaptInput, board: Board, { choices, clues }: AdaptChange): { route: Route; extras: RouteExtra[]; record: Omit<AdaptRecord, "id"> } | { problem: string } {
+    const { script, route, drafts, added, state, partial } = input
     const picked = chosen(board, choices)
     if (picked.length !== new Set(choices).size || new Set(picked.map((option) => option.sceneId)).size !== picked.length) return { problem: "Uma das mudanças escolhidas não existe mais. Confira e tente de novo." }
     if (!picked.length && !clues.length) return { problem: "Escolha ao menos uma mudança." }
@@ -251,13 +382,116 @@ export function adaptRoute(input: AdaptInput, board: Omit<AdaptBoard, "basis">, 
         return sceneId ? [clue.known.find((row) => row.sceneId === sceneId) ?? { id: clue.id, sceneId, text: clue.text, source: null }] : []
     })
     const extras = pendingExtras(script, { key: "extended", plan: drafts.extended, added }).filter((extra) => picked.some((option) => option.sceneId === extra.id))
-    const next: Route = { key: route.key, plan: { ...(route.plan ?? emptyRoute()), scenes: [...rows.values()], clues: [...kept, ...moved] }, added: [...new Set([...route.added, ...extras.map((extra) => extra.id)])], adapted: true }
+    const base: Route = { key: route.key, plan: { ...(route.plan ?? emptyRoute()), scenes: [...rows.values()], clues: [...kept, ...moved] }, added: [...new Set([...route.added, ...extras.map((extra) => extra.id)])], adapted: true }
     // Duas saídas que sozinhas não quebram nada podem quebrar juntas.
-    const [lost] = broken(content, skippedIn(script, next), skippedIn(script, route))
+    const lost = lostBy(input, skippedIn(script, route), skippedIn(script, base))
     if (lost) return { problem: `“${lost.node.title || "Sem nome"}” depende de “${lost.need?.title ?? "algo que saiu"}”, que não aconteceria mais.` }
-    if (!openScenes(script, next, input.state).size && !extras.length) return { problem: "Nenhuma cena continuaria por jogar. Mantenha ao menos uma." }
-    return { route: next, extras }
+    const open = openScenes(script, base, state)
+    if (!open.size && !extras.length) return { problem: "Nenhuma cena continuaria por jogar. Mantenha ao menos uma." }
+    const next = reachableRoute({ script, route }, script, base, open, clueSettled(state.clues, partial))
+    return { route: next, extras, record: recordOf(script, route, next, picked) }
 }
+const byId = <T extends { id: string }>(rows: readonly T[] | undefined) => new Map(rows?.map((row) => [row.id, row]))
+function recordOf(script: RouteScript, before: Route, after: Route, picked: readonly AdaptOption[]): Omit<AdaptRecord, "id"> {
+    const [oldRows, newRows, oldClues, newClues] = [byId(before.plan?.scenes), byId(after.plan?.scenes), byId(before.plan?.clues), byId(after.plan?.clues)]
+    // No Estendido, a cena acrescentada só sai de novo com uma linha que diga isso.
+    const absent = ({ type, sceneId }: AdaptOption): RouteScene | null => (type === "extra" && before.key === "extended" ? { id: sceneId, mode: "skip", minutes: null, how: "", transition: "", locked: false, print: "" } : null)
+    return {
+        first: !before.adapted,
+        scenes: picked.map((option) => ({ id: option.sceneId, title: option.title, type: option.type, before: oldRows.get(option.sceneId) ?? absent(option), after: newRows.get(option.sceneId) ?? null })),
+        clues: cluesOf(script.blocks).flatMap(({ id, content: { title } }) => {
+            const [was, now] = [oldClues.get(id) ?? null, newClues.get(id) ?? null]
+            return same(was, now) ? [] : [{ id, title, before: was, after: now }]
+        }),
+    }
+}
+
+/* ------------------------------------------------------------------ desfazer */
+
+/**
+ * O caminho sem o último ajuste, linha a linha. Continua como está o que a mesa já viveu ou marcou, o que mudou depois e o que a trava do
+ * mestre protege. Nada além do caminho é devolvido: marcas, descobertas e texto não entram aqui.
+ */
+export function undoRoute(input: AdaptInput): { route: Route | null; undo: AdaptUndo } | null {
+    const { script, route, state, locked, partial, last } = input
+    if (!last) return null
+    const made: AdaptItem[] = [...last.scenes.map(({ type, title }) => ({ type, title })), ...last.clues.map(({ title }) => ({ type: "clue" as const, title }))]
+    const back: AdaptItem[] = []
+    const kept: AdaptUndo["kept"] = []
+    const refuse = (problem: string) => ({ route: null, undo: { id: last.id, made, back: [], kept, problem } })
+    const seen = visited(state)
+    const passed = reached(input, seen)
+    const plan = route.plan ?? emptyRoute()
+
+    const rows = byId(plan.scenes)
+    for (const { id, title, type, before, after } of last.scenes) {
+        const index = script.scenes.findIndex((scene) => scene.id === id)
+        const shrinks = type === "extra" || before?.mode === "skip" || before?.mode === "condense"
+        const why =
+            index < 0 ? "ela saiu do roteiro"
+            : state.scenes[id]?.mark || seen.has(id) ? "a cena já foi jogada ou marcada"
+            : !same(rows.get(id) ?? null, after) ? "ela mudou depois"
+            : type === "skip" && index < passed ? "a história já passou desse ponto"
+            : shrinks && (locked.has(id) || fixedBy(script.scenes[index]!, script.blocks) === "locked") ? "a cena tem um trecho bloqueado"
+            : null
+        if (why) kept.push({ type, title, why })
+        else {
+            back.push({ type, title })
+            if (before) rows.set(id, before)
+            else rows.delete(id)
+        }
+    }
+
+    const settled = clueSettled(state.clues, partial)
+    const blocks = byId(cluesOf(script.blocks))
+    const scenes = new Set(script.scenes.map((scene) => scene.id))
+    const now = byId(plan.clues)
+    let clues = last.clues.filter(({ id, title, before, after }) => {
+        const why =
+            settled(id) ? "a pista já foi encontrada"
+            : !blocks.has(id) || (before && !scenes.has(before.sceneId)) ? "o roteiro mudou"
+            : !same(now.get(id) ?? null, after) ? "ela mudou depois"
+            : blocks.get(id)!.locked || locked.has(id) ? "a pista está bloqueada"
+            : null
+        if (why) kept.push({ type: "clue", title, why })
+        return !why
+    })
+    const build = (): Route => {
+        const lines = new Map(now)
+        for (const { id, before } of clues) {
+            if (before) lines.set(id, before)
+            else lines.delete(id)
+        }
+        return { ...route, plan: { ...plan, scenes: [...rows.values()], clues: [...lines.values()] } }
+    }
+    const sight = (of: Route) => ({ homes: clueHomes(script, of), open: openScenes(script, of, state) })
+    let next = build()
+    let lost = new Set(strandedClues(sight(route), sight(next), settled))
+    // A pista cuja cena não volta fica onde o ajuste a pôs.
+    if (clues.some(({ id }) => lost.has(id))) {
+        for (const { id, title } of clues) if (lost.has(id)) kept.push({ type: "clue", title, why: "a cena de antes não vai mais acontecer" })
+        clues = clues.filter(({ id }) => !lost.has(id))
+        next = build()
+        lost = new Set(strandedClues(sight(route), sight(next), settled))
+    }
+    back.push(...clues.map(({ title }) => ({ type: "clue" as const, title })))
+    if (!back.length) return refuse("Nada deste ajuste pode mais ser desfeito.")
+    const [stuck] = lost
+    if (stuck) return refuse(`Sem este ajuste, a pista “${blocks.get(stuck)!.content.title}” ficaria sem uma cena por jogar.`)
+    const needs = lostBy(input, skippedIn(script, route), skippedIn(script, next))
+    if (needs) return refuse(`“${needs.node.title || "Sem nome"}” depende do que este ajuste trouxe.`)
+    const { open } = sight(next)
+    if (!open.size) return refuse("Nenhuma cena continuaria por jogar.")
+
+    const undo = { id: last.id, made, back, kept, problem: null }
+    // Tudo de volta: a partida deixa de estar adaptada.
+    if (last.first && !kept.length) {
+        const { adapted: _, ...original } = next
+        return { route: { ...original, plan: route.key === "planned" ? null : next.plan }, undo }
+    }
+    return { route: reachableRoute({ script, route }, script, next, open, settled), undo }
+}
+const undoOf = (input: AdaptInput) => undoRoute(input)?.undo ?? null
 
 /** O caminho adaptado sobre um roteiro mais novo: fica o que ainda tem onde valer. `added`: as cenas do Estendido que o plano tem agora. */
 export function carriedRoute(route: Route, script: RouteScript, added: readonly string[]): Route {
@@ -274,7 +508,7 @@ export function driftOf({ closed, end, projected, withOptional }: Pick<PaceReadi
     return closed || end === null || !projection ? null : { ms: projection.at - end, missing: projection.missing }
 }
 /** O que o Escudo sugere sozinho. Faltando estimativa, o término é no mínimo o previsto: pode passar, mas não se sabe se sobra. */
-export function adviceOf(reading: PaceReading): "late" | "spare" | null {
+export function adviceOf(reading: PaceReading): PaceAdvice | null {
     const drift = driftOf(reading)
     if (!drift) return null
     if (drift.ms >= ADAPT_FROM.late * MINUTE) return "late"
@@ -301,6 +535,13 @@ export function offeredOptions({ options }: Pick<AdaptBoard, "options">, reading
         }),
     }
 }
+/** Os tipos de mudança que a sugestão deixa à vista. */
+export const offeredTypes = (board: Pick<AdaptBoard, "options">, reading: PaceReading, advice: PaceAdvice): AdaptType[] => {
+    const rows = offeredOptions(board, reading)[advice === "late" ? "gain" : "add"]
+    return ADAPT_TYPES.filter((type) => rows.some((option) => option.type === type && !option.blocked))
+}
+/** Os tipos de mudança de um ajuste já aplicado, ou do que voltou ao desfazê-lo. */
+export const itemTypes = (items: readonly Pick<AdaptItem, "type">[]) => ([...ADAPT_TYPES, "clue"] as const).filter((type) => items.some((item) => item.type === type))
 /** O término com o que está marcado, e quantas mudanças ficaram sem conta. */
 export function previewOf(board: Pick<AdaptBoard, "options">, choices: readonly string[], reading: PaceReading): { at: number; missing: number } | null {
     const projection = reading.withOptional ?? reading.projected

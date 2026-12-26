@@ -110,6 +110,8 @@ export interface KnowledgeDialogProps {
     item?: MasterKnowledgeDto | null
     /** O que já vem preenchido numa nova. */
     start?: Partial<KnowledgeForm>
+    /** A pista do roteiro que está sendo contada (DND-178). */
+    clue?: string
     onClose: () => void
 }
 
@@ -148,7 +150,7 @@ export function KnowledgeDialog(props: KnowledgeDialogProps) {
     )
 }
 
-function Form({ campaignId, entryId, item = null, start, entry, knowledge, members, reload, onClose }: KnowledgeDialogProps & { entry: JournalEntryDto; knowledge: EntryKnowledgeDto; members: readonly JournalMemberOption[]; reload: () => Promise<EntryKnowledgeDto | undefined> }) {
+function Form({ campaignId, entryId, item = null, start, clue, entry, knowledge, members, reload, onClose }: KnowledgeDialogProps & { entry: JournalEntryDto; knowledge: EntryKnowledgeDto; members: readonly JournalMemberOption[]; reload: () => Promise<EntryKnowledgeDto | undefined> }) {
     const [initial] = useState(() => {
         if (item) return knowledgeForm(item)
         const form = emptyKnowledge(start)
@@ -177,7 +179,7 @@ function Form({ campaignId, entryId, item = null, start, entry, knowledge, membe
     const save = async () => {
         if (!input) return
         const releasing = release && waiting.length ? entryRevision : null
-        const result = await (target ? actions.update(target, input, releasing) : actions.create(input, releasing))
+        const result = await (target ? actions.update(target, input, releasing) : actions.create(input, releasing, clue))
         if (result === "ok") onClose()
         else setConflict(result === "conflict")
     }

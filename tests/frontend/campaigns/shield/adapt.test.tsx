@@ -43,8 +43,8 @@ const script: PlayScriptDto = {
     entries: [], catalog: {}, images: [], catalogImages: {},
 }
 const option = (type: AdaptOption["type"], name: string, over: Partial<AdaptOption> = {}): AdaptOption => ({ id: `${type}:${P(name)}`, type, sceneId: P(name), title: name, source: "planned", minutes: null, how: "", transition: "", blocked: null, ...over })
-const rumor = (over: Partial<AdaptClue> = {}): AdaptClue => ({ id: P("rumor"), title: "O rumor", important: true, locked: false, homes: [P("Taverna")], stray: false, known: [{ id: P("rumor"), sceneId: P("Cripta"), text: "O coveiro conta.", source: null }], text: "Há um culto.", ...over })
-const boardOf = (over: Partial<AdaptBoard> = {}): AdaptBoard => ({ basis: "b1", scenes: NAMES.map((name) => ({ id: P(name), title: name, open: name !== "Chegada" })), options: [option("condense", "Cripta", { source: "essential", minutes: 30, how: "Vá direto ao altar." }), option("skip", "Taverna")], clues: [rumor()], ...over })
+const rumor = (over: Partial<AdaptClue> = {}): AdaptClue => ({ id: P("rumor"), title: "O rumor", important: true, locked: false, homes: [P("Taverna")], at: P("Taverna"), partial: null, stray: false, known: [{ id: P("rumor"), sceneId: P("Cripta"), text: "O coveiro conta.", source: null }], text: "Há um culto.", ...over })
+const boardOf = (over: Partial<AdaptBoard> = {}): AdaptBoard => ({ basis: "b1", scenes: NAMES.map((name) => ({ id: P(name), title: name, open: name !== "Chegada" })), options: [option("condense", "Cripta", { source: "essential", minutes: 30, how: "Vá direto ao altar." }), option("skip", "Taverna")], clues: [rumor()], undo: null, ...over })
 const summary = { id: "p1", sessionId: P("Noite"), title: "Noite", chapter: "", status: "open" as const, startedAt: START, endedAt: null }
 
 let play: PlayDto
@@ -53,7 +53,8 @@ const opened = (end: number | null, settings: Partial<PaceSettings> | null = {})
     const pace = tracked(openingPace(START, settings && { on: true, end: end === null ? null : { type: "clock", at: end }, climax: null, reserves: {}, epilogue: 0, ...settings }), { sceneId: P("Chegada") }, START)
     play = { campaignId: "c1", canEdit: true, revision: 1, now: 0, suggestedPace: { on: true, end: null, climax: null, reserves: {}, epilogue: 0 }, play: summary, state: { ...emptyPlay(), current: { sceneId: P("Chegada"), revision: 1 }, pace }, script, versions: [{ version: 1, at: START }], changed: false, recordings: [], linkable: [] }
 }
-const sent = () => http.request.mock.calls.map(([request]) => request).filter(({ url }) => url === `${path}/p1/adapt`)
+const requests = (tail: string) => http.request.mock.calls.map(([request]) => request).filter(({ url }) => url === `${path}/p1/${tail}`)
+const sent = () => requests("adapt")
 const reads = () => http.get.mock.calls.filter(([url]) => url === `${path}/p1/adapt`).length
 
 beforeEach(() => {
@@ -234,5 +235,70 @@ describe("aplicar", () => {
         await open()
         expect(await screen.findByTestId("shield-route")).toHaveTextContent("Caminho Planejado, adaptado")
         await act(async () => {})
+    })
+})
+
+describe("ignorar", () => {
+    it.each([["na faixa", "Ignorar", false], ["no painel", "Ignorar sugestão", true]])("%s: o aviso some até a cena mudar, e os ajustes continuam à mão", async (_, name, inside) => {
+        http.request.mockImplementation(async ({ data }: { data: { key: string } }) => {
+            play = { ...play, revision: play.revision + 1, state: { ...play.state, pace: { ...play.state.pace!, dismissed: [data.key] } } }
+            return ok({ state: play.state, revision: play.revision, now: Date.now() })
+        })
+        await open()
+        if (inside) await panel()
+        fireEvent.click(await screen.findByRole("button", { name }))
+        await waitFor(() => expect(requests("pace/dismiss")).toMatchObject([{ data: { key: "adapt-late:1" } }]))
+        expect(screen.queryByRole("button", { name: "Ver ajustes" })).toBeNull()
+        expect(screen.queryByRole("region", { name: "Ajustar o restante da partida" })).toBeNull()
+        expect(screen.getByRole("button", { name: "Ajustar cenas" })).toHaveFocus()
+        expect(sent()).toHaveLength(0)
+    })
+})
+
+describe("desfazer", () => {
+    const last = { id: "a1", made: [{ type: "skip" as const, title: "Taverna" }, { type: "condense" as const, title: "Cripta" }], back: [{ type: "skip" as const, title: "Taverna" }], kept: [{ type: "condense" as const, title: "Cripta", why: "a cena já foi jogada ou marcada" }], problem: null }
+    it("diz o que volta e o que fica, e só desfaz depois de confirmar", async () => {
+        board = boardOf({ options: [], clues: [], undo: last })
+        await open()
+        const inside = await panel()
+        expect(inside.getByRole("group", { name: "Último ajuste" })).toHaveTextContent("Nem tudo volta: Condensar “Cripta”, porque a cena já foi jogada ou marcada.")
+        fireEvent.click(inside.getByRole("button", { name: "Desfazer" }))
+        const dialog = within(await screen.findByRole("alertdialog"))
+        expect(dialog.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Desfazer: Pular “Taverna”", "Continua: Condensar “Cripta”, porque a cena já foi jogada ou marcada"])
+        expect(http.request).not.toHaveBeenCalled()
+        fireEvent.click(dialog.getByRole("button", { name: "Desfazer" }))
+        await waitFor(() => expect(requests("adapt/undo")).toMatchObject([{ method: "POST", data: { basis: "b1", id: "a1" } }]))
+        await waitFor(() => expect(screen.queryByRole("region", { name: "Ajustar o restante da partida" })).toBeNull())
+    })
+    it("quando não dá mais, diz por quê", async () => {
+        board = boardOf({ undo: { ...last, back: [], problem: "Nada deste ajuste pode mais ser desfeito." } })
+        await open()
+        const inside = await panel()
+        expect(inside.getByText("Nada deste ajuste pode mais ser desfeito.")).toBeInTheDocument()
+        expect(inside.getByRole("button", { name: "Desfazer" })).toBeDisabled()
+    })
+})
+
+describe("o que o corte leva junto", () => {
+    const seal = { key: "document:1", kind: "document" as const, label: "Selo", state: "linked" as const, note: "", options: [] }
+    const npc = { key: "npc:1", kind: "npc" as const, label: "Mira", state: "linked" as const, note: "", options: [] }
+    it("mostra na opção e na confirmação o recurso que continua e o que fica de fora", async () => {
+        play = { ...play, script: { ...script, scenes: script.scenes.map((scene) => ({ ...scene, resources: scene.title === "Taverna" ? [seal, npc] : scene.title === "Ritual" ? [seal] : [] })) } }
+        await open()
+        const inside = await panel()
+        const box = inside.getByRole("checkbox", { name: /Pular “Taverna”/ })
+        expect(box.closest("li")).toHaveTextContent("Item ou documento “Selo” continua em “Ritual”; NPC “Mira” fica de fora.")
+        fireEvent.click(box)
+        fireEvent.click(inside.getByRole("button", { name: "Aplicar" }))
+        const items = within(await screen.findByRole("alertdialog")).getAllByRole("listitem").map((item) => item.textContent)
+        expect(items.slice(-2)).toEqual(["Item ou documento “Selo” continua em “Ritual”", "NPC “Mira” fica de fora"])
+    })
+    it("diz quem já sabe da pista e a cena em que ela continua", async () => {
+        board = boardOf({ clues: [rumor({ partial: { by: ["Bruno"], missing: ["Clara"] } }), rumor({ id: P("selo"), title: "O selo", homes: [P("Taverna"), P("Ritual")] })] })
+        await open()
+        const inside = await panel()
+        fireEvent.click(inside.getByRole("checkbox", { name: /Pular “Taverna”/ }))
+        expect(within(inside.getByRole("list", { name: "Pistas" })).getByText("Já sabe: Bruno. Falta descobrir: Clara.")).toBeInTheDocument()
+        expect(inside.getByRole("list", { name: "Pistas que continuam" })).toHaveTextContent("“O selo” passa a aparecer em “Ritual”.")
     })
 })

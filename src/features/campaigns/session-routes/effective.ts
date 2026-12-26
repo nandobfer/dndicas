@@ -82,7 +82,7 @@ export function cluePlaces(script: RouteScript, route: Route): Map<string, ClueP
             const kept = here.has(sceneId)
             const open = ways.length > 0 || (kept && !content.ways.length)
             const to: RouteClue | undefined = locked || (kept && open && !route.adapted) ? undefined : route.plan?.clues.find((row) => row.id === id && here.has(row.sceneId))
-            if (to) return [id, { sceneId: to.sceneId, ways: [{ id, text: to.text, source: to.source, sceneId: to.sceneId }, ...ways], lost: false }]
+            if (to) return [id, { sceneId: to.sceneId, ways: [{ id, text: to.text, source: to.source, sceneId: to.sceneId }, ...ways.filter((way) => at(way) !== to.sceneId || way.text !== to.text)], lost: false }]
             return [id, { sceneId: kept || locked ? sceneId : ways.length ? at(ways[0]!) : null, ways, lost: !open }]
         }),
     )

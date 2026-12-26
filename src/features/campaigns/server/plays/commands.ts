@@ -8,7 +8,7 @@ import { playNotes, plays, type PlayDoc, type PlayVersion } from "../../models/p
 import { emptyClosing, type PlayClosing } from "../../play/closing"
 import type { ClosingInput } from "../../play/closing-schema"
 import { NOTE_KIND_LABELS, PLAY_LIMITS as L } from "../../play/constants"
-import { carriedRoute, clueHomes, openScenes, strandedClues } from "../../play/adapt"
+import { carriedRoute, clueHomes, clueSettled, openScenes, strandedClues } from "../../play/adapt"
 import { commandTime, openingPace, PACE_LIMITS, tracked } from "../../play/pacing"
 import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
 import type { PlayActivation } from "../../play/schema"
@@ -30,6 +30,7 @@ import type { Route } from "../../session-routes/types"
 import { loadRoutes, playRoute } from "../session-routes/access"
 import { requireUsableRoute } from "../session-routes/context"
 import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScript } from "./access"
+import { partialClues } from "./clue-known"
 import { checkedSettings, endDifference, initialPace, paceOf } from "./pacing"
 import { auditPlay, notifyPlay } from "./realtime"
 import { openRecording, requireRecording } from "./recordings"
@@ -181,8 +182,10 @@ export async function adoptedScript(play: PlayDoc, viewer: JournalViewer, sessio
     if (same) return false
     if (used.route?.adapted && script.route) {
         const before = { homes: clueHomes(used, used.route), open: openScenes(used, used.route, play) }
-        const lost = new Set(strandedClues(before, { homes: clueHomes(script, script.route), open: openScenes(script, script.route, play) }, play.clues))
-        const clue = cluesOf(script.blocks).find((block) => lost.has(block.id))
+        const clues = cluesOf(script.blocks)
+        const settled = clueSettled(play.clues, await partialClues(viewer.campaignId, clues.map((block) => block.id), session))
+        const lost = new Set(strandedClues(before, { homes: clueHomes(script, script.route), open: openScenes(script, script.route, play) }, settled))
+        const clue = clues.find((block) => lost.has(block.id))
         if (clue) throw new DomainError(409, `Você adaptou esta partida, e no roteiro de agora “${clue.content.title}” ficaria sem lugar nela. Dê à pista uma cena que ainda vai acontecer e tente de novo.`, "ADAPT_CLUE_LOST")
     }
     if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais. Encerre-a e comece outra.", "PLAY_LIMIT")
@@ -219,11 +222,13 @@ async function requireTarget(play: PlayDoc, command: PlayCommand, session: Clien
 const AUDIT = { current: "cena-em-jogo", scene: "marcar-cena", clue: "marcar-pista", "note-add": "registrar", "note-edit": "editar-registro", "note-remove": "excluir-registro", "pace-clock": "pausar-ritmo", "pace-set": "ajustar-ritmo", "pace-dismiss": "dispensar-aviso-do-ritmo" } as const
 
 const auditOf = (command: PlayCommand) => ({ action: command.type === "pace-clock" && !command.paused ? "retomar-ritmo" : AUDIT[command.type], ...("kind" in command ? { kind: NOTE_KIND_LABELS[command.kind] } : {}) })
-/** `age`: há quanto tempo, em ms, o mestre deu o comando. O que esperou a conexão voltar vale na hora em que foi dado. */
-export async function applyToPlay(master: Master, id: string, operation: string, command: PlayCommand, age = 0) {
+/** `age`: há quanto tempo, em ms, o mestre deu o comando. O que esperou a conexão voltar vale na hora em que foi dado. Devolve se algo mudou. */
+export async function applyToPlay(master: Master, id: string, operation: string, command: PlayCommand, age = 0): Promise<boolean> {
     const waited = PACED.has(command.type) && age >= PACE_LIMITS.waited
     try {
-        if ((await change(master, id, operation, auditOf(command), editOf(id, command, age))) && waited) countPaceRecovery("saved")
+        const changed = await change(master, id, operation, auditOf(command), editOf(id, command, age))
+        if (changed && waited) countPaceRecovery("saved")
+        return changed
     } catch (error) {
         // A falha técnica volta para a fila: ainda não é um desfecho. A recusa não fica na partida, e a resposta dela pode se perder: o reenvio não conta de novo.
         if (waited && campaignFailure(error) !== "error" && (await firstOutcome("pace", master.campaignId, operation))) countPaceRecovery("refused")

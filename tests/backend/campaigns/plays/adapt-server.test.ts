@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
+import { JournalEntries } from "@/features/campaigns/models/journal"
+import { JournalKnowledge } from "@/features/campaigns/models/knowledge"
 import { playNotes, plays } from "@/features/campaigns/models/plays"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import { routeRuns, sessionRoutes } from "@/features/campaigns/models/session-routes"
@@ -10,11 +12,11 @@ import { sessionRoutesRoute } from "@/features/campaigns/server/session-routes/r
 import type { SessionRoutesDto } from "@/features/campaigns/session-routes/dto"
 import type { RouteCommand } from "@/features/campaigns/session-routes/schema"
 import { NextRequest } from "next/server"
-import { collect, outcomes } from "../../telemetry/signals"
+import { collect, outcomes, published } from "../../telemetry/signals"
 import { add, nameOf, P, plan } from "../plan/build"
 import { resetPreps } from "../session-prep/mocks"
 import { block, clue, NIGHT, paces, TIMES, way } from "../session-routes/build"
-import { addEntry, caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, journal, op, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -46,6 +48,10 @@ const moinho = { id: P("Moinho"), title: "O moinho", summary: "Um desvio.", text
 const counted = () => outcomes("pacing.adapt")
 /** O que a operação somou neste caso. */
 const added = (before: Record<string, number>) => Object.fromEntries(Object.entries(counted()).flatMap(([key, value]) => (value === (before[key] ?? 0) ? [] : [[key, value - (before[key] ?? 0)]])))
+/** Decisões do mestre sobre os ajustes, por tipo de mudança. */
+const decided = () => Object.fromEntries((["applied", "ignored", "undone"] as const).flatMap((decision) => ["condense", "skip", "restore", "expand", "extra", "clue"].map((change) => [`${decision} ${change}`, published("dndicas_campaign_pacing_adaptations_total", { decision, change })] as const)))
+const decisions = (before: Record<string, number>) => Object.fromEntries(Object.entries(decided()).flatMap(([key, value]) => (value === before[key] ? [] : [[key, value - before[key]!]])))
+const undo = (id: string, body: unknown, { status = 200, operation = op() } = {}) => read(api(`${id}/adapt/undo`, "POST", body, { operation }), status) as Promise<PlayDto & { code: string; error: string }>
 let mira = ""
 
 beforeEach(async () => {
@@ -130,6 +136,7 @@ describe("aplicar", () => {
 describe("sugestão vencida", () => {
     it.each([
         ["a cena mudou no roteiro", () => sessionBlocks().updateOne({ _id: P("tempo Cripta") }, { $set: { "content.minutes": 10 } })],
+        ["um trecho foi bloqueado", () => sessionBlocks().updateOne({ _id: P("tempo Cripta") }, { $set: { locked: true } })],
         ["a cena foi marcada na mesa", (id: string) => mark(id, "Portão", "done")],
         ["a pista foi encontrada", (id: string) => read(api(`${id}/clues/${P("carta")}`, "POST", { found: true, sceneId: null }, { rev: 0 }))],
         ["o caminho preparado mudou", () => edit({ type: "scene", route: "essential", id: P("Salão"), mode: "condense", minutes: 20, how: "", transition: "" })],
@@ -213,5 +220,121 @@ describe("usar o roteiro atual depois de adaptar", () => {
         await CampaignPlans.updateOne({ campaignId: world.id }, { $pull: { nodes: { id: P("Salão") } } })
         expect(await read(api(`${id}/script`, "POST", {}, { operation: op() }), 409)).toMatchObject({ code: "ADAPT_CLUE_LOST", error: expect.stringContaining("A carta") })
         expect((await load(id)).versions).toHaveLength(2)
+    })
+})
+
+describe("trava posta na preparação durante a partida", () => {
+    it("tira o corte das opções, sem levar a edição para a partida", async () => {
+        const { play } = await start()
+        expect((await board(play.id)).options.map((option) => option.id)).toContain(skip[0])
+        await sessionBlocks().updateOne({ _id: P("tempo Cripta") }, { $set: { locked: true } })
+        const { basis, options } = await board(play.id)
+        expect(options.map((option) => option.id)).not.toContain(skip[0])
+        await send(play.id, { basis, choices: skip, clues: toHall }, { status: 400 })
+        expect((await load(play.id)).versions).toHaveLength(1)
+    })
+})
+
+describe("desfazer", () => {
+    const adapted = async () => {
+        const { play } = await start()
+        const { basis, undo: none } = await board(play.id)
+        expect(none).toBeNull()
+        await send(play.id, { basis, choices: skip, clues: toHall })
+        return play.id
+    }
+    it("volta só o caminho: o que a mesa marcou depois fica, e repetir o pedido não desfaz nem conta de novo", async () => {
+        const id = await adapted()
+        await mark(id, "Portão", "done")
+        const { basis, undo: last } = await board(id)
+        expect(last).toMatchObject({ problem: null, kept: [], back: [{ type: "skip", title: "Cripta" }, { type: "clue", title: "A carta" }] })
+        const [before, tries, chosen, operation] = [await load(id), counted(), decided(), op()]
+        audit.mockClear()
+        for (let i = 0; i < 2; i++) {
+            const dto = await undo(id, { basis, id: last!.id }, { operation })
+            expect(dto.versions).toHaveLength(3)
+            expect(dto.state).toEqual(before.state)
+            expect(dto.script.route?.scenes.some((scene) => scene.out) ?? false).toBe(false)
+            expect(dto.script.route?.adapted).toBeUndefined()
+            expect(dto.script.blocks.find((item) => item.id === P("carta"))).toMatchObject({ sceneId: P("Cripta") })
+        }
+        expect(added(tries)).toEqual({ ok: 1 })
+        expect(decisions(chosen)).toEqual({ "undone skip": 1, "undone clue": 1 })
+        expect(JSON.stringify(audit.mock.calls)).toContain("desfazer-ajuste")
+        expect(JSON.stringify(audit.mock.calls)).not.toMatch(/Cripta|A carta/)
+        expect((await board(id)).undo).toBeNull()
+    })
+    it("recusa se a partida mudou, se é outro ajuste ou se não é o mestre", async () => {
+        const id = await adapted()
+        const { basis, undo: last } = await board(id)
+        await undo(id, { basis, id: op() }, { status: 409 })
+        await read(api(`${id}/adapt/undo`, "POST", { basis, id: last!.id }, { as: U.A, operation: op() }), 403)
+        await mark(id, "Portão", "done")
+        expect(await undo(id, { basis, id: last!.id }, { status: 409 })).toMatchObject({ code: "ADAPT_STALE" })
+        expect((await load(id)).versions).toHaveLength(2)
+    })
+    it("desfazer o segundo ajuste deixa o primeiro para desfazer", async () => {
+        const id = await adapted()
+        const second = await board(id)
+        await send(id, { basis: second.basis, choices: [`restore:${P("Cripta")}`], clues: [] })
+        const now = await board(id)
+        expect(now.undo).toMatchObject({ made: [{ type: "restore" }, { type: "clue" }], problem: null })
+        await undo(id, { basis: now.basis, id: now.undo!.id })
+        const then = await board(id)
+        expect(then.undo).toMatchObject({ made: [{ type: "skip" }, { type: "clue" }] })
+    })
+})
+
+describe("conhecimento de cada jogador", () => {
+    const tell = (to: string, by: string[] = []) => read(journal(`entries/${mira}/knowledge`, "POST", { knowledge: { kind: "fact", text: "Uma carta queimada.", grants: [{ to, how: "", session: null, by }] }, release: null, clue: P("carta") }), 201)
+    const found = (id: string) => read(api(`${id}/clues/${P("carta")}`, "POST", { found: true, sceneId: null }, { rev: 0 }))
+    it("a pista contada a um jogador ainda precisa de lugar, com o nome de quem falta; contada a todos, não", async () => {
+        await JournalKnowledge.deleteMany({})
+        const { play } = await start()
+        await found(play.id)
+        expect((await board(play.id)).clues).toEqual([])
+        await tell(world.a, [world.a])
+        const { basis, clues } = await board(play.id)
+        expect(clues).toMatchObject([{ id: P("carta"), partial: { by: [expect.any(String)], missing: [expect.any(String)] } }])
+        await send(play.id, { basis, choices: skip, clues: [] }, { status: 400 })
+        await tell("party")
+        // A conta de antes já não vale.
+        await send(play.id, { basis, choices: skip, clues: [] }, { status: 409 })
+        expect((await board(play.id)).clues).toEqual([])
+    })
+    it("de qual pista veio é só do mestre", async () => {
+        await JournalKnowledge.deleteMany({})
+        await JournalEntries.updateOne({ _id: mira }, { $set: { visibility: party } })
+        await tell(world.a)
+        const text = await (await journal(`entries/${mira}`, "GET", undefined, { as: U.A })).text()
+        expect(text).not.toContain(P("carta"))
+        expect(text).not.toContain('"clue"')
+    })
+})
+
+describe("ignorar", () => {
+    it("esconde a sugestão, conta uma vez por tipo oferecido e não mexe no caminho", async () => {
+        const { play } = await start()
+        const settings = { on: true, end: { type: "clock", at: Date.now() + 200 * 60_000 }, climax: null, reserves: {}, epilogue: 0 }
+        await read(api(`${play.id}/pace/settings`, "POST", settings, { rev: 0 }))
+        const [before, tries, operation] = [decided(), counted(), op()]
+        const key = `adapt-late:${(await load(play.id)).state.current.revision}`
+        for (let i = 0; i < 2; i++) await read(api(`${play.id}/pace/dismiss`, "POST", { key }, { operation }))
+        await read(api(`${play.id}/pace/dismiss`, "POST", { key: "adapt-late:99" }, { operation: op() }))
+        expect(decisions(before)).toEqual({ "ignored skip": 1 })
+        expect(added(tries)).toEqual({})
+        const now = await load(play.id)
+        expect(now.versions).toHaveLength(1)
+        expect(now.state.pace!.dismissed).toEqual([key])
+    })
+    it("aplicar conta a decisão por tipo, e a recusa e a falha não viram decisão", async () => {
+        const { play } = await start()
+        const { basis } = await board(play.id)
+        const before = decided()
+        await send(play.id, { basis, choices: skip, clues: [] }, { status: 400 })
+        expect(decisions(before)).toEqual({})
+        const operation = op()
+        for (let i = 0; i < 2; i++) await send(play.id, { basis, choices: skip, clues: toHall }, { operation })
+        expect(decisions(before)).toEqual({ "applied skip": 1, "applied clue": 1 })
     })
 })

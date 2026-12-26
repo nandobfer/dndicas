@@ -131,6 +131,11 @@ export type CampaignPaceRecovery = (typeof CAMPAIGN_PACE_RECOVERIES)[number]
 /** O que o mestre fez com uma opção de tempo (DND-176). `stale`: tentou usar um rascunho vencido. As que saem junto com a escolhida não contam. */
 export const CAMPAIGN_TIME_PROPOSALS = ["incorporated", "discarded", "stale"] as const
 export type CampaignTimeProposal = (typeof CAMPAIGN_TIME_PROPOSALS)[number]
+/** O que o mestre decidiu sobre um ajuste do restante da partida, e os tipos de mudança dele (DND-178). A pista só muda de cena num ajuste: a sugestão não a oferece sozinha. */
+const ADAPT_CHANGES = ["condense", "skip", "restore", "expand", "extra"] as const
+export const CAMPAIGN_ADAPT_DECISIONS = { applied: [...ADAPT_CHANGES, "clue"], ignored: ADAPT_CHANGES, undone: [...ADAPT_CHANGES, "clue"] } as const
+export type CampaignAdaptDecision = keyof typeof CAMPAIGN_ADAPT_DECISIONS
+export type CampaignAdaptChange = (typeof CAMPAIGN_ADAPT_DECISIONS)["applied"][number]
 
 /** A luta durou menos (`shorter`) ou mais (`longer`) do que o meio da faixa estimada no início (DND-177), em minutos. */
 export const CAMPAIGN_ENCOUNTER_DIRECTIONS = ["shorter", "longer"] as const

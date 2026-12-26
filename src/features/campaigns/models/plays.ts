@@ -1,11 +1,15 @@
 import mongoose from "mongoose"
+import type { AdaptRecord } from "../play/adapt"
 import type { PlayClosing, PlayOrigin } from "../play/closing"
 import type { NoteKind } from "../play/constants"
 import type { PlayState } from "../play/types"
 import type { PlayWhen } from "../play/when"
 
-/** `plan`: a versão do plano inteiro naquele momento (DND-133). Ausente nas partidas de antes dela; `null`, o plano estava vazio. */
-export type PlayVersion = { version: number | null; at: number; summary: string; plan?: number | null }
+/**
+ * `plan`: a versão do plano inteiro naquele momento (DND-133). Ausente nas partidas de antes dela; `null`, o plano estava vazio.
+ * `adapted`: o ajuste que criou esta versão (DND-178); `undone`: ele já foi desfeito.
+ */
+export type PlayVersion = { version: number | null; at: number; summary: string; plan?: number | null; adapted?: AdaptRecord; undone?: true }
 
 /** Sessões jogadas, conduzidas pelo Escudo do Mestre (DND-131), registradas depois (DND-132) ou reconstruídas do histórico (DND-145). Só do mestre. Uma aberta por campanha. */
 export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues" | "pace"> & {

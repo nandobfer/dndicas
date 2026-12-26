@@ -48,6 +48,8 @@ export interface JournalKnowledgeDoc {
     createdBy: string
     updatedBy: string
     operation: string
+    /** Só do mestre: a pista do roteiro que o grupo descobriu, quando veio do Escudo (DND-178). */
+    clue?: string
     deletedAt: Date | null
     createdAt: Date
     updatedAt: Date
@@ -71,6 +73,7 @@ const knowledge = new Schema<JournalKnowledgeDoc>(
         createdBy: { type: String, required: true },
         updatedBy: { type: String, required: true },
         operation: { type: String, required: true },
+        clue: { type: String, default: undefined },
         deletedAt: { type: Date, default: null },
     },
     { timestamps: true, collection: "campaign_journal_knowledge", minimize: false },
@@ -79,5 +82,6 @@ knowledge.index({ campaignId: 1, entryId: 1, deletedAt: 1 })
 knowledge.index({ campaignId: 1, "grants.to": 1, deletedAt: 1 })
 knowledge.index({ campaignId: 1, "npcs.entryId": 1 })
 knowledge.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
+knowledge.index({ campaignId: 1, clue: 1 }, { sparse: true })
 
 export const JournalKnowledge = (models.CampaignJournalKnowledge as Model<JournalKnowledgeDoc>) || model<JournalKnowledgeDoc>("CampaignJournalKnowledge", knowledge)

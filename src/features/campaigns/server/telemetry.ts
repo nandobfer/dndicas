@@ -22,6 +22,7 @@ import {
     CAMPAIGN_SERVER_OPERATIONS,
     CAMPAIGN_STAGE_BUCKETS,
     CAMPAIGN_STORY_REVIEW_BUCKETS,
+    CAMPAIGN_ADAPT_DECISIONS,
     CAMPAIGN_TIME_PROPOSALS,
     CAMPAIGN_TRANSPORTS,
     CAMPAIGN_UNTIMED,
@@ -29,6 +30,8 @@ import {
     SYNC_REASON_HEADER,
     SYNC_RECHECK,
     syncReason,
+    type CampaignAdaptChange,
+    type CampaignAdaptDecision,
     type CampaignFormatChange,
     type CampaignLeftCharacter,
     type CampaignOperation,
@@ -66,6 +69,7 @@ const stages = telemetry.histogram("dndicas_campaign_stage_seconds", { help: "Es
 const paceDifference = telemetry.histogram("dndicas_campaign_pacing_difference_minutes", { help: "Diferença entre o término combinado e o real da partida, em minutos", limits: CAMPAIGN_PACE_BUCKETS })
 const paceRecoveries = telemetry.counter("dndicas_campaign_pacing_recoveries_total", "Mudanças de ritmo que esperaram a conexão voltar, por desfecho")
 const timeProposals = telemetry.counter("dndicas_campaign_pacing_proposals_total", "Opções de tempo que o mestre usou, descartou ou tentou usar vencidas")
+const adaptations = telemetry.counter("dndicas_campaign_pacing_adaptations_total", "Ajustes do restante da partida que o mestre aplicou, ignorou ou desfez, por tipo de mudança")
 const encounterDifference = telemetry.histogram("dndicas_campaign_encounter_difference_minutes", { help: "Diferença entre a duração real da luta e o meio da faixa estimada no início, em minutos", limits: CAMPAIGN_ENCOUNTER_BUCKETS })
 const aiCost = telemetry.counter("dndicas_campaign_ai_cost_usd_total", "Custo de IA das sessões, cobrado e estimado")
 const aiTokens = telemetry.counter("dndicas_campaign_ai_tokens_total", "Tokens das gerações de IA das sessões, de entrada e de saída")
@@ -98,6 +102,7 @@ export function seedCampaignSeries() {
         for (const reason of CAMPAIGN_ROOM_CLOSES) closed({ reason }, 0)
         for (const outcome of CAMPAIGN_PACE_RECOVERIES) paceRecoveries({ outcome }, 0)
         for (const outcome of CAMPAIGN_TIME_PROPOSALS) timeProposals({ outcome }, 0)
+        for (const [decision, changes] of Object.entries(CAMPAIGN_ADAPT_DECISIONS)) for (const change of changes) adaptations({ decision, change }, 0)
         for (const area of CAMPAIGN_AI_AREAS) {
             for (const kind of ["charged", "estimated"]) aiCost({ area, kind }, 0)
             for (const kind of ["input", "output"]) aiTokens({ area, kind }, 0)
@@ -273,6 +278,11 @@ export function countPaceEnd(left: number | null) {
 export const countEncounterEnd = (difference: number) => safely(() => encounterDifference({ direction: difference < 0 ? "shorter" : "longer" }, Math.abs(difference)))
 export const countPaceRecovery = (outcome: CampaignPaceRecovery) => safely(() => paceRecoveries({ outcome }))
 export const countTimeProposal = (outcome: CampaignTimeProposal) => safely(() => timeProposals({ outcome }))
+/** Uma vez por tipo de mudança na decisão, depois do commit. É a escolha do mestre: as tentativas, com as falhas, ficam em `pacing.adapt`. */
+export const countAdaptation = (decision: CampaignAdaptDecision, changes: readonly CampaignAdaptChange[]) =>
+    safely(() => {
+        for (const change of changes) adaptations({ decision, change })
+    })
 export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))
 export const countBytes = (direction: "in" | "out", amount: number) => safely(() => bytes({ direction }, amount))
 export const countRoomOpened = () => safely(() => opened({}))

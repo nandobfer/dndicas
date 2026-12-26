@@ -15,3 +15,6 @@ export const playAdaptSchema = z.strictObject({
     clues: z.array(z.strictObject({ id: uuid, sceneId: uuid })).max(PREP_LIMITS.scenes * PREP_LIMITS.blocks),
 })
 export type PlayAdaptInput = z.infer<typeof playAdaptSchema>
+/** Desfazer o último ajuste: qual ele era, e sobre que conta o mestre decidiu. */
+export const playUndoSchema = z.strictObject({ basis: playAdaptSchema.shape.basis, id: uuid })
+export type PlayUndoInput = z.infer<typeof playUndoSchema>

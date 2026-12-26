@@ -4,13 +4,13 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
-import { playAdaptSchema } from "../../play/adapt-schema"
+import { playAdaptSchema, playUndoSchema } from "../../play/adapt-schema"
 import { closingSchema, manualPlaySchema, planLinkSchema, playEndSchema } from "../../play/closing-schema"
 import { clueSchema, currentSchema, noteAddSchema, noteEditSchema, operationAgeSchema, paceClockSchema, paceDismissSchema, paceSettingsSchema, playStartSchema, sceneMarkSchema } from "../../play/schema"
 import type { PlayCommand } from "../../play/types"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
-import { adaptPlay, readAdapt } from "./adapt"
+import { adaptPlay, dismissAlert, readAdapt, undoAdapt } from "./adapt"
 import { analyzePlay, linkPlan, readClosing, registerPlay, saveClosing } from "./closing"
 import { adoptScript, applyToPlay, endPlay, linkRecording, playOnTable, startPlay, unlinkRecording } from "./commands"
 import { readCurrentScript, readPlay, readPlays, readPlayState } from "./queries"
@@ -72,7 +72,7 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         }
         const change = await command()
         if (change) {
-            await applyToPlay(master, id, operation, change, age)
+            await (change.type === "pace-dismiss" ? dismissAlert(master, id, operation, change, age) : applyToPlay(master, id, operation, change, age))
             return reply(await readPlayState(master, id))
         }
         if (route === "POST closing") await saveClosing(master, id, closingSchema.parse(await body()), revision(), operation)
@@ -81,6 +81,7 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (route === "POST closing" || route === "POST plan" || route === "POST analyze") return reply(await readClosing(master, id))
         if (route === "POST script") await adoptScript(master, id, operation)
         else if (route === "POST adapt") await adaptPlay(master, id, operation, playAdaptSchema.parse(await body()))
+        else if (route === "POST adapt *" && third === "undo") await undoAdapt(master, id, operation, playUndoSchema.parse(await body()))
         else if (route === "POST end") {
             await endPlay(master, id, operation, playEndSchema.parse((await body()) ?? {}).closing)
         }

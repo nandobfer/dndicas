@@ -1,7 +1,7 @@
 "use client"
 
 import { useId, useState } from "react"
-import { Check, Loader2, Sparkles } from "lucide-react"
+import { Check, Loader2, Sparkles, Undo2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -9,9 +9,9 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { Skeleton } from "@/core/ui/skeleton"
 import { apiErrorMessage } from "@/lib/api"
-import { isStale, isUnknown, usePlayAdapt } from "../../hooks/usePlayAdapt"
-import { ADAPT_LABELS, clueNeeds, clueTargets, driftOf, impactOf, offeredOptions, previewOf, switchTo, toggleChoice, type AdaptBoard, type AdaptOption, type ClueNeed } from "../../play/adapt"
-import type { PlayAdaptInput } from "../../play/adapt-schema"
+import { isStale, isUndo, isUnknown, usePlayAdapt } from "../../hooks/usePlayAdapt"
+import { ADAPT_LABELS, clueMoves, clueNeeds, clueTargets, driftOf, impactOf, offeredOptions, placesAfter, previewOf, resourceFates, switchTo, toggleChoice, type AdaptBoard, type AdaptClue, type AdaptItem, type AdaptOption, type AdaptUndo, type ClueNeed, type ResourceFate } from "../../play/adapt"
+import type { PlayAdaptInput, PlayUndoInput } from "../../play/adapt-schema"
 import type { PlayDto } from "../../play/dto"
 import { clockText, playedText, projectionText, type PaceReading } from "../../play/pacing"
 import { ROUTE_LABELS, type EditableRoute } from "../../session-routes/constants"
@@ -20,6 +20,8 @@ import { useShield } from "./shield-context"
 const MINUTE = 60_000
 const quoted = (title: string) => `“${title || "Sem nome"}”`
 const nameOf = ({ type, title }: Pick<AdaptOption, "type" | "title">) => `${ADAPT_LABELS[type]} ${quoted(title)}`
+const itemName = ({ type, title }: AdaptItem) => (type === "clue" ? `Pista ${quoted(title)}` : nameOf({ type, title }))
+const fateText = ({ kind, label, at }: ResourceFate) => `${kind} ${quoted(label)} ${at === null ? "fica de fora" : `continua em ${quoted(at)}`}`
 const impactText = (ms: number | null) => (ms === null ? "sem estimativa" : Math.abs(ms) < MINUTE ? "mesmo tempo" : `${ms < 0 ? "−" : "+"}${playedText(Math.abs(ms))}`)
 
 /** Quanto a noite passa ou sobra, com tudo o que falta. */
@@ -33,14 +35,14 @@ function driftText(pacing: PaceReading): string {
 }
 
 /** Adaptar o restante da partida (DND-178), só com o que já foi preparado. Nada muda antes de confirmar. */
-export function ShieldAdapt({ id, play, pacing, close }: { id: string; play: PlayDto; pacing: PaceReading; close: () => void }) {
+export function ShieldAdapt({ id, play, pacing, ignore, close }: { id: string; play: PlayDto; pacing: PaceReading; /** Há uma sugestão para ignorar. */ ignore: (() => void) | null; close: () => void }) {
     const { campaign } = useShield()
     const { query, apply } = usePlayAdapt(campaign.id, play.play.id, play.revision)
     return (
         <section id={id} aria-label="Ajustar o restante da partida" className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/80">
             <p className="text-xs text-white/70">{driftText(pacing)}</p>
             {query.data ? (
-                <Board board={query.data} checking={query.isPlaceholderData} apply={apply} pacing={pacing} close={close} />
+                <Board board={query.data} script={play.script} checking={query.isPlaceholderData} apply={apply} pacing={pacing} ignore={ignore} close={close} />
             ) : query.isError ? (
                 <p role="alert" className="flex flex-wrap items-center gap-2 text-xs text-white/70">
                     Não foi possível ver os ajustes.
@@ -55,12 +57,12 @@ export function ShieldAdapt({ id, play, pacing, close }: { id: string; play: Pla
     )
 }
 
-function Board({ board, checking, apply, pacing, close }: { board: AdaptBoard; /** A conta nova ainda não chegou. */ checking: boolean; apply: ReturnType<typeof usePlayAdapt>["apply"]; pacing: PaceReading; close: () => void }) {
+function Board({ board, script, checking, apply, pacing, ignore, close }: { board: AdaptBoard; script: PlayDto["script"]; /** A conta nova ainda não chegou. */ checking: boolean; apply: ReturnType<typeof usePlayAdapt>["apply"]; pacing: PaceReading; ignore: (() => void) | null; close: () => void }) {
     const { state, set: show, paused, unsent } = useShield()
     // O nome vai junto: se a mudança deixar de existir, dá para dizer qual era.
     const [marked, mark] = useState<{ id: string; name: string }[]>([])
     const [picks, pick] = useState<Record<string, string>>({})
-    const [confirming, confirm] = useState(false)
+    const [confirming, confirm] = useState<"apply" | "undo" | null>(null)
     const byId = new Map(board.options.map((option) => [option.id, option]))
     const choices = marked.flatMap((row) => (byId.has(row.id) && !byId.get(row.id)!.blocked ? [row.id] : []))
     // Sem resposta, a conta nova pode já trazer o ajuste aplicado: não é que ele deixou de valer.
@@ -72,6 +74,8 @@ function Board({ board, checking, apply, pacing, close }: { board: AdaptBoard; /
     }
     const needs = clueNeeds(board, choices)
     const targets = clueTargets(needs, picks)
+    const moves = clueMoves(board, choices)
+    const fatesOf = ({ id, type, sceneId }: AdaptOption) => (type === "skip" ? resourceFates(script.scenes, script.blocks, sceneId, placesAfter(board, choices.includes(id) ? choices : toggleChoice(board, choices, id))) : [])
     const waiting = needs.filter((need) => need.must && !targets.some((row) => row.id === need.clue.id))
     const offered = offeredOptions(board, pacing)
     // O que já está marcado não some da lista porque o relógio andou.
@@ -92,18 +96,21 @@ function Board({ board, checking, apply, pacing, close }: { board: AdaptBoard; /
     const unsure = pacing.rows.some((row) => !row.resolved && row.left === null)
     const something = choices.length > 0 || targets.length > 0
     const hold = paused ? "Sem conexão com a mesa. Aplique quando ela voltar." : unsent ? "Enviando as marcações da partida…" : checking ? "Refazendo a conta…" : null
-    const send = (input: PlayAdaptInput) =>
+    const send = (input: PlayAdaptInput | PlayUndoInput) =>
         apply.mutate(input, {
             onSuccess: () => {
-                toast.success("Restante da partida ajustado.")
+                toast.success(isUndo(input) ? "Ajuste desfeito." : "Restante da partida ajustado.")
                 close()
             },
-            onSettled: () => confirm(false),
+            onSettled: () => confirm(null),
         })
     const placeOf = (sceneId: string) => quoted(needs.flatMap((need) => need.places).find((place) => place.id === sceneId)?.title ?? "")
 
+    const busy = hold !== null || apply.isPending || unknown
+
     return (
         <>
+            {board.undo && <Undo undo={board.undo} disabled={busy} start={() => confirm("undo")} />}
             {gone.length > 0 && (
                 <p role="status" className="text-xs text-amber-200">
                     A partida mudou, e isto não dá mais para fazer: {gone.map((row) => row.name).join(", ")}.
@@ -114,7 +121,7 @@ function Board({ board, checking, apply, pacing, close }: { board: AdaptBoard; /
                     <p className="text-xs font-semibold text-white">{title}</p>
                     <ul className="space-y-1">
                         {rows.map((option) => (
-                            <Option key={option.id} option={option} impact={impactOf(option, pacing.rows)} on={choices.includes(option.id)} toggle={() => choose(toggleChoice(board, choices, option.id))} />
+                            <Option key={option.id} option={option} fates={fatesOf(option)} impact={impactOf(option, pacing.rows)} on={choices.includes(option.id)} toggle={() => choose(toggleChoice(board, choices, option.id))} />
                         ))}
                     </ul>
                 </div>
@@ -135,6 +142,15 @@ function Board({ board, checking, apply, pacing, close }: { board: AdaptBoard; /
                 <ul aria-label="Pistas" className="space-y-2">
                     {needs.map((need) => (
                         <Clue key={need.clue.id} need={need} value={targets.find((row) => row.id === need.clue.id)?.sceneId ?? ""} onChange={(sceneId) => (apply.reset(), pick({ ...picks, [need.clue.id]: sceneId }))} />
+                    ))}
+                </ul>
+            )}
+            {moves.length > 0 && (
+                <ul aria-label="Pistas que continuam" className="space-y-1 text-xs text-white/70">
+                    {moves.map(({ clue, place }) => (
+                        <li key={clue.id} className="break-words">
+                            {quoted(clue.title)} passa a aparecer em {quoted(place.title)}. <Known clue={clue} />
+                        </li>
                     ))}
                 </ul>
             )}
@@ -159,8 +175,13 @@ function Board({ board, checking, apply, pacing, close }: { board: AdaptBoard; /
             {something && hold && <p className="text-xs text-white/60">{hold}</p>}
             <div className="flex flex-wrap items-center gap-1.5">
                 {(groups.length > 0 || needs.length > 0) && (
-                    <Button size="sm" className="pointer-coarse:min-h-11" disabled={!something || waiting.length > 0 || hold !== null || apply.isPending || unknown} onClick={() => confirm(true)}>
+                    <Button size="sm" className="pointer-coarse:min-h-11" disabled={!something || waiting.length > 0 || busy} onClick={() => confirm("apply")}>
                         {apply.isPending ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Check aria-hidden />} Aplicar
+                    </Button>
+                )}
+                {ignore && (
+                    <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={apply.isPending || unknown} onClick={ignore}>
+                        Ignorar sugestão
                     </Button>
                 )}
                 <Button size="sm" variant="ghost" className="h-auto min-h-8 whitespace-normal pointer-coarse:min-h-11" onClick={() => show({ tab: "scenes", sceneId: state.current.sceneId, improvise: "adapt" })}>
@@ -168,21 +189,54 @@ function Board({ board, checking, apply, pacing, close }: { board: AdaptBoard; /
                 </Button>
             </div>
             <ConfirmDialog
-                open={confirming}
-                onOpenChange={confirm}
+                open={confirming === "apply"}
+                onOpenChange={(open) => confirm(open ? "apply" : null)}
                 title="Ajustar o restante da partida?"
                 description="Vale só para esta partida. O que já aconteceu e o roteiro preparado continuam como estão; cenas novas do Estendido entram no plano da campanha."
-                items={[...choices.map((choice) => nameOf(byId.get(choice)!)), ...targets.map((row) => `Pista ${quoted(needs.find((need) => need.clue.id === row.id)!.clue.title)} em ${placeOf(row.sceneId)}`)]}
+                items={[
+                    ...choices.map((choice) => nameOf(byId.get(choice)!)),
+                    ...targets.map((row) => `Pista ${quoted(needs.find((need) => need.clue.id === row.id)!.clue.title)} em ${placeOf(row.sceneId)}`),
+                    ...moves.map(({ clue, place }) => `Pista ${quoted(clue.title)} em ${quoted(place.title)}`),
+                    ...choices.flatMap((choice) => fatesOf(byId.get(choice)!).map(fateText)),
+                ]}
                 confirmLabel="Aplicar"
                 pending={apply.isPending}
                 confirmDisabled={!something || waiting.length > 0 || hold !== null}
                 onConfirm={() => send({ basis: board.basis, choices, clues: targets })}
             />
+            {board.undo && (
+                <ConfirmDialog
+                    open={confirming === "undo"}
+                    onOpenChange={(open) => confirm(open ? "undo" : null)}
+                    title="Desfazer o último ajuste?"
+                    description="Só o caminho da partida volta. Marcas, pistas encontradas e registros continuam, e uma cena nova do Estendido permanece no plano da campanha."
+                    items={[...board.undo.back.map((item) => `Desfazer: ${itemName(item)}`), ...board.undo.kept.map((item) => `Continua: ${itemName(item)}, porque ${item.why}`)]}
+                    confirmLabel="Desfazer"
+                    pending={apply.isPending}
+                    confirmDisabled={busy || board.undo.problem !== null}
+                    onConfirm={() => send({ basis: board.basis, id: board.undo!.id })}
+                />
+            )}
         </>
     )
 }
 
-function Option({ option, impact, on, toggle }: { option: AdaptOption; impact: number | null; on: boolean; toggle: () => void }) {
+/** O último ajuste aplicado nesta partida, e o que dele ainda dá para desfazer. */
+function Undo({ undo: { made, kept, problem }, disabled, start }: { undo: AdaptUndo; disabled: boolean; start: () => void }) {
+    return (
+        <div role="group" aria-label="Último ajuste" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-white/10 p-2 text-xs text-white/70">
+            <div className="min-w-0 flex-1 basis-40 space-y-1 break-words">
+                <p>Último ajuste: {made.map(itemName).join(", ")}.</p>
+                {problem ? <p className="text-amber-200">{problem}</p> : kept.length > 0 && <p>Nem tudo volta: {kept.map((item) => `${itemName(item)}, porque ${item.why}`).join("; ")}.</p>}
+            </div>
+            <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={disabled || problem !== null} onClick={start}>
+                <Undo2 aria-hidden /> Desfazer
+            </Button>
+        </div>
+    )
+}
+
+function Option({ option, fates, impact, on, toggle }: { option: AdaptOption; fates: ResourceFate[]; impact: number | null; on: boolean; toggle: () => void }) {
     const id = useId()
     const { blocked, how, transition, source } = option
     const from = source === "planned" ? null : ROUTE_LABELS[source]
@@ -200,10 +254,16 @@ function Option({ option, impact, on, toggle }: { option: AdaptOption; impact: n
                     {from && <p>Do caminho {from}.</p>}
                     {how && <p className="line-clamp-3 whitespace-pre-line break-words">{how}</p>}
                     {transition && <p className="line-clamp-3 whitespace-pre-line break-words">Transição: {transition}</p>}
+                    {fates.length > 0 && <p className="break-words">{fates.map(fateText).join("; ")}.</p>}
                 </div>
             </div>
         </li>
     )
+}
+
+/** Quem já sabe da pista que só parte do grupo descobriu. */
+function Known({ clue: { partial } }: { clue: AdaptClue }) {
+    return partial && <span>{partial.by.length ? `Já sabe: ${partial.by.join(", ")}. ` : ""}Falta descobrir: {partial.missing.join(", ")}.</span>
 }
 
 /** Uma pista que ficou sem cena: onde o grupo ainda pode descobri-la. */
@@ -213,7 +273,7 @@ function Clue({ need: { clue, must, places }, value, onChange }: { need: ClueNee
         <li className="space-y-1.5 rounded-lg border border-amber-300/25 bg-amber-500/10 p-2 text-xs">
             <p className="break-words text-amber-100">
                 {must ? "Ficaria sem lugar" : "Foi pulada com a cena dela"}: {clue.important && "pista importante "}
-                <strong className="font-semibold">{quoted(clue.title)}</strong>.
+                <strong className="font-semibold">{quoted(clue.title)}</strong>. <Known clue={clue} />
             </p>
             {clue.locked ? (
                 <p className="text-white/70">Ela está bloqueada no roteiro e não muda de cena.{must && " Mantenha a cena dela."}</p>

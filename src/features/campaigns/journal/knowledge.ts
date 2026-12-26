@@ -90,6 +90,8 @@ export type KnowledgeInput = z.infer<typeof knowledgeInputSchema>
 /** `release`: revisão da entrada que o mestre aceitou liberar junto, para quem recebe a informação poder vê-la. */
 const release = z.number().int().positive().nullable().default(null)
 export const knowledgeWriteSchema = z.strictObject({ knowledge: knowledgeInputSchema, release })
+/** `clue`: a pista do roteiro que está sendo contada pelo Escudo (DND-178). */
+export const knowledgeCreateSchema = knowledgeWriteSchema.extend({ clue: z.uuid().nullable().default(null) })
 export const knowledgeRevokeSchema = z.strictObject({ from: z.union([z.literal("all"), z.array(z.union([z.literal(PARTY), objectId])).min(1).max(KNOWLEDGE_LIMITS.grants)]) })
 export const knowledgePreviewSchema = z.strictObject({ knowledge: knowledgeInputSchema, memberId: objectId })
 

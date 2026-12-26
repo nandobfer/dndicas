@@ -5,7 +5,7 @@ import { AlarmClock, ChevronDown, Hourglass, Pause, Play, Route, Sparkles } from
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
 import { adviceOf, driftOf } from "../../play/adapt"
-import { alertText, leftText, playedText, projectionText, unpredictable } from "../../play/pacing"
+import { alertText, ignoredKey, leftText, playedText, projectionText, unpredictable } from "../../play/pacing"
 import type { PaceSettings } from "../../play/types"
 import { PacingPanel } from "./PacingPanel"
 import { ShieldAdapt } from "./ShieldAdapt"
@@ -25,6 +25,16 @@ export function ShieldPacing() {
     const { closed, paused, time, remaining, projected, now, alert } = pacing
     const set = (next: PaceSettings, base: PaceSettings) => send({ type: "pace-set", settings: next, base, revision: pace.settingsRevision })
 
+    const advised = running && settings?.on ? adviceOf(pacing) : null
+    const advice = advised && !pace.dismissed.includes(ignoredKey(state, advised)) ? advised : null
+    const ignore = advice
+        ? () => {
+              send({ type: "pace-dismiss", key: ignoredKey(state, advice) })
+              adapt(false)
+              // O aviso e o painel somem: o foco não pode cair no começo da página.
+              opener.current?.focus()
+          }
+        : null
     const adaptButton = running && (
         <Button ref={opener} size="sm" variant="ghost" className="pointer-coarse:min-h-11" aria-expanded={adapting} aria-controls={adapting ? `${id}-adapt` : undefined} onClick={() => adapt(!adapting)}>
             <Route aria-hidden /> Ajustar cenas
@@ -36,6 +46,7 @@ export function ShieldPacing() {
             id={`${id}-adapt`}
             play={play}
             pacing={pacing}
+            ignore={ignore}
             close={() => {
                 adapt(false)
                 // O painel some: o foco não pode cair no começo da página.
@@ -71,8 +82,7 @@ export function ShieldPacing() {
         )
     }
 
-    const advice = running && !alert && !adapting ? adviceOf(pacing) : null
-    const drift = advice && driftOf(pacing)
+    const drift = advice && !alert && !adapting && driftOf(pacing)
     const parts = [
         `Jogado ${playedText(time.total)}`,
         ...(remaining === null ? [] : [remaining >= 0 ? `${closed ? "Sobraram" : "Restam"} ${leftText(remaining)}` : `${closed ? "Passou" : "Já passou"} ${playedText(-remaining)} do combinado`]),
@@ -137,6 +147,11 @@ export function ShieldPacing() {
                     >
                         Ver ajustes
                     </Button>
+                    {ignore && (
+                        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={ignore}>
+                            Ignorar
+                        </Button>
+                    )}
                 </p>
             )}
             {adaptPanel}
