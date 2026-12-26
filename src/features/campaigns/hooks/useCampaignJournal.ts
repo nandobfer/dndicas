@@ -7,6 +7,7 @@ import { useDebounce } from "@/core/hooks/useDebounce"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import { JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
+import type { RecollectionDto } from "../conclusion/types"
 import type { JournalEntryInput, JournalNoteInput, JournalStateInput } from "../journal/schema"
 import type { Summary as RecordingSummary } from "../recordings/types"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalEntryPage, JournalGalleryItem, JournalMomentsDto, JournalNoteDto, JournalSearchDto, JournalStateDto, JournalSubjectOption, JournalSummaryDto, JournalVersionDto, ChronologyDto } from "../journal/types"
@@ -73,6 +74,12 @@ export function useCampaignChronology(campaignId: string) {
 export function useCampaignJournalGallery(campaignId: string, enabled = true) {
     const { key, read } = useSource(campaignId)
     return useQuery({ queryKey: [...key, "gallery"], queryFn: ({ signal }) => read<JournalGalleryItem[]>("/gallery", signal), enabled })
+}
+
+/** Textos do final publicados que o leitor pode ver (DND-173). */
+export function useCampaignRecollection(campaignId: string) {
+    const { key, read } = useSource(campaignId)
+    return useQuery({ queryKey: [...key, "recollection"], queryFn: ({ signal }) => read<RecollectionDto>("/recollection", signal), retry: false })
 }
 
 export function useCampaignJournalNotes(campaignId: string, enabled = true) {

@@ -5,6 +5,7 @@ import type { PlayNote, PlayState } from "../../play/types"
 import type { SessionVersionDoc } from "../../models/session-prep"
 import type { PrepBlock } from "../../session-prep/types"
 import { loadPrepVersion } from "../session-prep/versions"
+import { paceOf } from "./pacing"
 
 export const playMissing = () => new DomainError(404, "Partida não encontrada.", "NOT_FOUND")
 export const playConflict = () => new DomainError(409, "Isto mudou em outra janela. Confira como está agora e tente de novo.", "REVISION_CONFLICT")
@@ -29,4 +30,8 @@ export const noteOf = ({ _id: id, kind, text, sceneId, at, revision }: PlayNoteD
 export async function loadNotes(campaignId: string, playId: string): Promise<PlayNote[]> {
     return (await playNotes().find({ campaignId, playId, removedAt: null }).sort({ at: 1, _id: 1 }).toArray()).map(noteOf)
 }
-export const stateOf = ({ current, scenes, clues }: PlayDoc, notes: PlayNote[]): PlayState => ({ current, scenes, clues, notes })
+export const stateOf = (play: PlayDoc, notes: PlayNote[]): PlayState => {
+    const { current, scenes, clues } = play
+    const pace = paceOf(play)
+    return { current, scenes, clues, notes, ...(pace ? { pace } : {}) }
+}

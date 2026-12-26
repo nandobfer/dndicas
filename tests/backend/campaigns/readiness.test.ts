@@ -131,7 +131,7 @@ describe("deixar de estar pronto", () => {
     it("quando a partida termina, para todos; a importada do passado não conta", async () => {
         await sheet("Mira")
         await ready()
-        const play = (over: object) => ({ _id: op(), campaignId: world.id, sessionId: op(), startedAt: Date.now() - 1000, revision: 1, operations: [], status: "active", ...over }) as unknown as PlayDoc
+        const play = (over: object) => ({ _id: op(), campaignId: world.id, sessionId: op(), startedAt: Date.now() - 1000, revision: 1, operations: [], status: "open", ...over }) as unknown as PlayDoc
         await plays().insertOne(play({ status: "closed", origin: "import", endedAt: Date.now() + 60_000 }))
         expect(await isReady()).toBe(true)
         const active = play({})

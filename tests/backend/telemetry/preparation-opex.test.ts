@@ -60,6 +60,7 @@ const EXPECTED: Record<string, [label: string, ...deliveries: string[]]> = {
     "divergence.run": ["Analisar divergências", "DND-123 › DND-133 › 446"],
     "reconcile.run": ["Gerar ajustes da preparação", "DND-123 › DND-134 › 447"],
     "history.run": ["Reconstruir o histórico", "DND-123 › DND-145 › 458"],
+    "story.propose": ["Sugerir o final da história", "DND-166 › DND-173 › 543"],
     "adventure.run": ["Copiar aventura ou campanha", "DND-123 › DND-146 › 459"],
     "ready.run": ["Preparar tudo para jogar", "DND-123 › DND-138 › 451"],
     "material.open": ["Abrir um material", "DND-123 › DND-127 › 440"],

@@ -28,6 +28,7 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
   transação: dois pedidos simultâneos se esperam, e o segundo encontra a sessão do primeiro.
 - `closing` tem revisão própria. Mudar o que a análise lê marca a análise como desatualizada; mudar só a sessão do plano ou se
   ela terminou refaz apenas a etapa `plan`.
+- Encerrar não conclui a história. Depois de guardar, a janela pergunta "E a história?", e responder é opcional: ver [final da história](campaign-conclusion.md) (DND-173).
 - Encerrar não muda plano nem diário. Isso acontece na [revisão](campaign-session-analysis.md#uma-análise-por-partida-dnd-132), item a item.
 
 ## Cena: três ideias que não se misturam
@@ -44,10 +45,38 @@ partida.
 Abrir combate, pôr token e apresentar imagem são sempre cliques próprios. Consultar uma cena nunca troca o mapa. Marcar uma pista não a mostra a ninguém:
 "Contar no diário", ao lado da pista descoberta, abre a informação já preenchida, e o mestre escolhe quem recebe ([conhecimento por jogador](campaign-knowledge.md)).
 
+## Ritmo da partida (DND-172)
+
+Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora provável do fim. Os ajustes ficam recolhidos em **Duração**.
+
+- `pace` da partida guarda uma **linha do tempo** (`track`): cada item é um momento em que a cena em jogo ou a pausa mudou. Todo tempo é a
+  diferença entre dois itens. Nada é gravado de tempos em tempos, e repetir um comando não soma tempo.
+- **Quem mudar `current` da partida registra na linha do tempo**, com `applyPlay` ou `tracked` (`play/pacing.ts`). Hoje são três caminhos: a
+  condução, a troca pelo mapa e **Usar o roteiro atual**, quando a cena em jogo saiu dele.
+- **Liga sozinho** na one-shot com duração definida, em tempo de jogo: vale a duração do plano e, sem ela, a prevista da campanha. A escolha é
+  copiada para a partida. Nos outros casos, a faixa oferece **Acompanhar o ritmo**. A linha do tempo é gravada de qualquer forma, para dar
+  para ligar no meio.
+- **Hora de término** não muda com a pausa: sobra menos tempo. Em **tempo de jogo**, a pausa segura o que resta e empurra o término. Pausar o
+  ritmo não pausa gravação, combate nem vídeo do mapa.
+- **Término previsto**: agora, mais o que falta das cenas obrigatórias, mais o epílogo. Cena concluída, adiada ou pulada não conta, e a que for
+  retomada volta a contar. A reserva **substitui** a estimativa da cena. Falta estimativa em alguma? "Pelo menos até 22h05". Em
+  todas? A faixa diz que não há previsão, e por quê.
+- **Clímax**: na última sessão de uma one-shot, o app sugere a última cena obrigatória, e a sugestão já vale para o aviso. O aviso aparece quando o
+  tempo que resta é só o do clímax, das outras cenas com reserva e do epílogo, e some se uma delas entrar em jogo. Outro avisa que o tempo acabou.
+- Dispensar vale enquanto o ajuste for o mesmo (`tipo:settingsRevision`): reconectar não repete o aviso, e mudar o ajuste o rearma. Com o Escudo
+  fechado, só o botão avisa: um texto na mesa apareceria para quem vê a tela do mestre.
+- A dispensa guarda de qual ajuste era o aviso (`setting`, a operação na fila; ausente, um já salvo). Recusado o ajuste, só a dispensa dele sai da
+  fila: a mesma revisão pode ser a do ajuste de outra janela. A do ajuste já salvo é enviada.
+- **Aplicar mesmo assim** num ajuste recusado leva só os campos que o mestre mudou (`base` do comando, `rebased`): o que a outra janela mudou fica.
+- Voltar a uma cena depois de outra conta como nova vez; pausar e retomar na mesma cena, não.
+- Partida aberta antes desta entrega (`legacy`): o total vem do começo dela, e o tempo por cena, da primeira mudança. A encerrada não mostra ritmo.
+- O relógio da tela é local (`usePlayPacing`), corrigido pelo `now` das respostas, e não faz pedidos.
+- Limitação: se o mestre esquecer de pausar, o intervalo conta como jogado. Não há como corrigir o tempo depois.
+
 ## Dados
 
 - `campaign_plays` (`models/plays.ts`): título e capítulo copiados (a partida continua legível se a sessão sair do plano), `versions`,
-  `current`, `scenes`, `clues`, `recordings`, `operations` e `revision`.
+  `current`, `scenes`, `clues`, `pace`, `recordings`, `operations` e `revision`.
 - `campaign_play_notes`: fatos e anotações. O `_id` vem de quem escreveu, para repetir o pedido não duplicar. **Nada vai ao diário** direto: a
   revisão da partida decide isso.
 - **Versão usada**: começar grava uma cópia do roteiro com o motivo `play` em `campaign_session_versions`. A limpeza automática não a
@@ -65,10 +94,12 @@ Abrir combate, pôr token e apresentar imagem são sempre cliques próprios. Con
 - As respostas levam a `revision` da partida, e a tela descarta a que chega depois de uma leitura mais nova. No servidor, a partida é lida
   **antes** dos registros, para a revisão nunca ser mais nova que o conteúdo.
 - `play/rules.ts` é puro e roda nos dois lados: a tela mostra o resultado antes da resposta.
-- `play/queue.ts` guarda em `sessionStorage` o que ainda não foi confirmado e reenvia em ordem. Só marcas e registros entram nela.
+- `play/queue.ts` guarda em `sessionStorage` o que ainda não foi confirmado e reenvia em ordem. Só marcas, registros e ritmo entram nela.
   **Ação que muda a mesa nunca entra na fila**: trocar o mapa minutos depois seria uma surpresa para o grupo. Pôr em jogo com mapa vai direto
   (`activate` no corpo de `:id/current`), espera a fila esvaziar e, se falhar, não muda nada. Sem resposta, o mestre
   [confere a mesa](campaign-scenes.md#sem-resposta) antes de continuar.
+- `X-Operation-Age` diz há quantos ms o comando foi dado. O servidor desconta esse tempo da hora dele: a troca de cena feita sem conexão entra na
+  linha do tempo na hora do clique, sem depender do relógio do aparelho e nunca antes do último item.
 - O que foi recusado espera o mestre: descartar ou aplicar por cima. Os comandos seguintes sobre os mesmos itens esperam junto.
 - **Encerrar** só libera com tudo salvo. Encerrada, a partida não aceita marcas, mas aceita registros e correções.
 - `paused` (mesa reconectando) bloqueia só o que muda a mesa e o encerramento. A condução continua pela fila.
@@ -80,6 +111,7 @@ Abrir combate, pôr token e apresentar imagem são sempre cliques próprios. Con
 ## API (`/api/campaigns/[id]/plays/[[...path]]` → `server/plays/route.ts`)
 
 `GET /`, `GET script?session=`, `GET :id`, `POST /`, `POST :id/current`, `:id/scenes/:cena`, `:id/clues/:trecho`, `:id/notes`,
+`POST :id/pace/clock` (pausar e retomar), `:id/pace/settings`, `:id/pace/dismiss`,
 `PATCH|DELETE :id/notes/:nota`, `POST :id/script`, `POST|DELETE :id/recordings/:gravação`, `POST :id/end`, `GET|POST :id/closing`,
 `POST :id/plan` (troca a sessão do plano) e `POST manual`.
 
@@ -87,11 +119,11 @@ Abrir combate, pôr token e apresentar imagem são sempre cliques próprios. Con
 
 Sem chave nova no [Perfix](perfix.md): `campaigns.play`, vínculo ativo e propriedade da campanha em toda chamada. O curinga não dá acesso,
 simulação de usuário recebe 404 e campanha arquivada é só consulta. `campaigns.play.changed` vai só ao canal do mestre, com
-`{ campaignId }`. Auditoria (`Partida`) e logs levam ação e códigos, nunca títulos ou textos.
+`{ campaignId }`. Auditoria (`Partida`) e logs levam ação e códigos, nunca títulos, textos ou horários do ritmo.
 
 ## Tela (`components/shield/`)
 
-- Botão **Escudo** no cabeçalho da mesa (no celular, em "Mais"). Um ponto no botão avisa o que falta salvar com a janela fechada.
+- Botão **Escudo** no cabeçalho da mesa (no celular, em "Mais"). Um ponto no botão avisa, com a janela fechada, o que falta salvar e os avisos do ritmo.
 - `ShieldButton` vive em `CampaignTable`, fora da janela: trocar de cena ou fechar o escudo não perde a fila.
 - Abas: **Retomada**, **Cenas**, **Elenco e pistas**, **Entregas** ([prêmios e documentos](campaign-rewards.md), DND-138) e **Registro**. O registro rápido fica no rodapé em todas, com `@` e Ctrl+Enter.
 - **Abrir combate** restaura o Combate e o põe à frente de todas as janelas, inclusive da Preparação, que é do mesmo grupo. Vale para toda janela pedida de novo por `attention`, até outra do grupo aparecer ou ser clicada.

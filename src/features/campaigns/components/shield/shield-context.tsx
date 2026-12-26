@@ -2,6 +2,7 @@
 
 import { createContext, useContext } from "react"
 import type { PlayDto, PlayScriptDto } from "../../play/dto"
+import type { PaceReading } from "../../play/pacing"
 import type { PlayCommand, PlayState } from "../../play/types"
 import type { SetShield, ShieldState } from "../../hooks/useShieldState"
 import type { Campaign } from "../../types"
@@ -13,6 +14,8 @@ export interface Shield {
     play: PlayDto | null
     /** O salvo com o que ainda está sendo enviado. */
     state: PlayState
+    /** Os tempos da partida agora; `null`: ela não os guardou. */
+    pacing: PaceReading | null
     /** Partida em andamento: marcas, cenas e pistas podem mudar. */
     running: boolean
     /** Registros também se corrigem depois de encerrada. */

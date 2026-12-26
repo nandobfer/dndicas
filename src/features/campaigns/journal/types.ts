@@ -215,6 +215,8 @@ export interface JournalSummaryDto {
     canEdit: boolean
     myMemberId: string
     counts: Record<JournalEntryKind, number> & { notes: number; images: number }
+    /** Há algum texto do final publicado que esta pessoa pode ler (DND-173). */
+    recollection?: true
     state: JournalStateDto
     activeQuests: { id: string; title: string }[]
     /** Só para o mestre: os jogadores (destinatários possíveis). */

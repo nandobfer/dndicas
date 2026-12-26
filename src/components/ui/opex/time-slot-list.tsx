@@ -36,7 +36,7 @@ export interface TimeSlotListProps {
 /**
  * Lista de horários do app (no lugar do `<input type="time">` nativo): opções de `step` em `step`
  * minutos, escolhida com a cor primária, rolada até a escolhida ao montar. `listbox`
- * acessível: setas, Home/End navegam entre os horários habilitados e selecionam.
+ * acessível: setas, Home/End só levam o foco entre os horários habilitados; Enter, Espaço ou clique escolhem.
  */
 export function TimeSlotList({ value, onChange, min, max, step = 30, isDisabled, disabled = false, className, ...aria }: TimeSlotListProps) {
     const slots = useMemo(() => buildTimeSlots(min, max, step), [min, max, step])
@@ -68,7 +68,7 @@ export function TimeSlotList({ value, onChange, min, max, step = 30, isDisabled,
         else if (event.key === "End") target = enabled[enabled.length - 1]?.index
         if (target === undefined) return
         event.preventDefault()
-        select(target)
+        refs.current[target]?.focus()
     }
 
     const focusIndex = selectedIndex >= 0 ? selectedIndex : (enabled[0]?.index ?? 0)

@@ -19,6 +19,7 @@ import { scenesOf } from "../session-prep/blocks"
 import { blockDto, citedOf, stockOf } from "../session-prep/queries"
 import { readScript } from "../session-prep/versions"
 import { loadNotes, loadPlay, stateOf, usedScript, type UsedScript } from "./access"
+import { initialPace } from "./pacing"
 import { recordingsOf } from "./recordings"
 
 /** Leituras do Escudo do Mestre (DND-131). Nenhuma cria partida, versão ou qualquer outra coisa. */
@@ -107,13 +108,16 @@ export async function readPlay(master: Master, id: string): Promise<PlayDto> {
     const content = contentOf(plan)
     const planned = summaryOf(content, play.sessionId)
     const summary = play.versions.at(-1)?.summary ?? ""
-    const [used, now, recordings] = await Promise.all([usedScript(play), planned !== undefined && play.sessionId !== null ? readScript(campaignId, play.sessionId, content) : null, recordingsOf(campaignId, play.recordings)])
+    const used = await usedScript(play)
+    const [suggested, now, recordings] = await Promise.all([play.status === "open" ? initialPace(campaignId, play.sessionId, plan, used) : null, planned !== undefined && play.sessionId !== null ? readScript(campaignId, play.sessionId, content) : null, recordingsOf(campaignId, play.recordings)])
     return {
         campaignId,
         canEdit: master.status === "active",
         revision: play.revision,
+        now: Date.now(),
         play: summaryDto(play),
         state: stateOf(play, notes),
+        suggestedPace: suggested && suggested.suggested,
         script: await scriptDto(master, content, { id: play.sessionId, title: play.title, summary, chapter: play.chapter }, used, { play, texts: notes.map((note) => note.text) }),
         versions: play.versions.map(({ version, at }) => ({ version, at })),
         changed: play.status === "open" && now !== null && !sameScript({ ...used, summary }, { ...now, summary: planned! }),
@@ -124,5 +128,5 @@ export async function readPlay(master: Master, id: string): Promise<PlayDto> {
 export async function readPlayState(master: Master, id: string): Promise<PlayStateDto> {
     const play = await loadPlay(master.campaignId, id)
     const notes = await loadNotes(master.campaignId, id)
-    return { revision: play.revision, play: summaryDto(play), state: stateOf(play, notes) }
+    return { revision: play.revision, now: Date.now(), play: summaryDto(play), state: stateOf(play, notes) }
 }
