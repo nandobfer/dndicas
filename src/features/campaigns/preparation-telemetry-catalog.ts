@@ -66,6 +66,8 @@ export const PREPARATION_RUNS = {
     "story.propose": run,
     "adventure.run": run,
     "ready.run": parts,
+    /** "Preparar one-shot" (DND-174): pede as outras e espera o mestre entre elas. */
+    "oneshot.prepare": parts,
     /** As saídas de um encontro (DND-177). */
     "encounter.run": run,
 } as const satisfies Record<string, readonly CampaignResult[]>
@@ -102,6 +104,9 @@ export const PREPARATION_BUCKETS = [0.25, 1, 5, 15, 60, 300, 900, 3_600, 14_400]
 /** Do primeiro pedido de ajustes até zerar o que ele pediu (decisão D3 do dono, 25/12/2026): de 1 minuto a 30 dias. */
 export const RECONCILE_CYCLE_BUCKETS = [60, 600, 3_600, 21_600, 86_400, 259_200, 604_800, 2_592_000] as const
 
+/** Do clique em "Preparar one-shot" até a Conferência utilizável (DND-174): inclui a espera do mestre, então vai de 1 minuto a 30 dias. */
+export const ONE_SHOT_BUCKETS = RECONCILE_CYCLE_BUCKETS
+
 /** O pedido veio sozinho, junto com outros, ou o próprio servidor começou o trabalho depois de uma mudança. */
 export const PREPARATION_SCOPES = ["one", "batch", "auto"] as const
 export type PreparationScope = (typeof PREPARATION_SCOPES)[number]
@@ -131,6 +136,7 @@ export const PREPARATION_REQUESTS = {
     "story.propose": ["one"],
     "adventure.run": ["one"],
     "ready.run": ["one"],
+    "oneshot.prepare": ["one"],
     "presentation.suggest": ["one"],
     "encounter.run": ["one"],
 } as const satisfies Record<PreparationRun, readonly PreparationScope[]>

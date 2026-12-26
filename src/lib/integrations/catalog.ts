@@ -170,6 +170,8 @@ export const CAMPAIGN_SCENE_PREP_JOB_ID = "campaign-scene-prep-recovery"
 export const CAMPAIGN_BATTLEMAPS_JOB_ID = "campaign-battlemaps-recovery"
 /** "Preparar tudo para jogar" (DND-138): retoma as rodadas que pararam no meio. */
 export const CAMPAIGN_READY_JOB_ID = "campaign-ready-recovery"
+/** "Preparar one-shot" parado por um reinício (DND-174). */
+export const CAMPAIGN_ONE_SHOT_JOB_ID = "campaign-oneshot-recovery"
 /** Divergências do plano (DND-133): retoma as análises que pararam no meio. */
 export const CAMPAIGN_DIVERGENCES_JOB_ID = "campaign-divergences-recovery"
 /** Tempo e relógios da história (DND-141): retoma as leituras que pararam no meio. */
@@ -336,6 +338,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: CAMPAIGN_READY_JOB_ID,
         label: "Retomar a preparação das sessões para jogar",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_ONE_SHOT_JOB_ID,
+        label: "Retomar a preparação das one-shots",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,

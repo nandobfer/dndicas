@@ -103,6 +103,11 @@ export async function register() {
             .then(({ recoverReady }) => recoverReady())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação da sessão para jogar"))
 
+        // DND-174: "Preparar one-shot" que o reinício interrompeu.
+        void import("@/features/campaigns/server/oneshot/recovery")
+            .then(({ recoverOneShots }) => recoverOneShots())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação da one-shot"))
+
         // DND-133: análises de divergências que o reinício interrompeu.
         void import("@/features/campaigns/server/divergence/recovery")
             .then(({ recoverDivergences }) => recoverDivergences())

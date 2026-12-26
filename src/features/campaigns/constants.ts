@@ -31,6 +31,7 @@ export const CAMPAIGN_EVENTS = {
     received: 'campaigns.rewards.received',
     /** Conferência da sessão e "Preparar tudo", só do mestre. */
     ready: 'campaigns.ready.changed',
+    oneShot: 'campaigns.oneshot.changed',
     atlas: 'campaigns.atlas.changed',
     /** Divergências entre o plano e a história: só do mestre. */
     divergences: 'campaigns.divergences.changed',

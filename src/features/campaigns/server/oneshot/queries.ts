@@ -1,0 +1,76 @@
+import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
+import type { OneShotDto, OneShotEstimateDto, OneShotRunDto } from "../../oneshot/dto"
+import { currentStage, laterSteps, nextOneShotAction, oneShotStages, readiness, sessionRows } from "../../oneshot/rules"
+import type { OneShotScope } from "../../oneshot/schema"
+import { STRUCTURE_FAILURES } from "../../structure/constants"
+import type { Master } from "../materials/access"
+import { estimateReading } from "../materials/queries"
+import { materials, versions } from "../../models/materials"
+import { estimateReady } from "../ready/queries"
+import { requireOneShot } from "./commands"
+import { requestOf } from "./requests"
+import { loadOneShot, needsStory, readingOf, stagesOf, type OneShotLoaded } from "./sources"
+import { spentOrUnknown } from "./spending"
+
+/** Leituras da one-shot (DND-174), só para o mestre. A posse, a ideia e o estado interno não saem do servidor. */
+
+async function runDto(run: NonNullable<OneShotLoaded["run"]>): Promise<OneShotRunDto> {
+    const { usd, unknown } = await spentOrUnknown(run._id, run.startedAt)
+    return {
+        id: run.operation,
+        state: run.state,
+        level: run.level,
+        limitUsd: run.limitUsd,
+        step: run.step,
+        pause: run.pause,
+        failure: run.failure,
+        estimated: { usd: run.estimates.reduce((sum, row) => sum + (row.usd ?? 0), 0), partial: run.estimates.some((row) => row.usd === null || row.partial) },
+        spent: { usd, unknown },
+        startedAt: new Date(run.startedAt).toISOString(),
+    }
+}
+
+export async function readOneShot(master: Master): Promise<OneShotDto> {
+    await requireOneShot(master)
+    const [loaded, ai] = await Promise.all([loadOneShot(master), loadCampaignStructurer().then(({ settings }) => structurerAvailability(settings))])
+    const { run, sources } = loaded
+    const stages = stagesOf(loaded)
+    const sessions = sessionRows(sources)
+    return {
+        campaignId: master.campaignId,
+        canEdit: master.status === "active",
+        ai: { available: ai.available, reason: ai.available ? null : STRUCTURE_FAILURES.unavailable },
+        needsStory: needsStory(loaded),
+        stages,
+        sessions,
+        chapters: sources.chaptersInPlan,
+        ...readiness(sessions),
+        next: nextOneShotAction(stages, sessions, run),
+        run: run && (await runDto(run)),
+    }
+}
+
+/** O previsto da próxima etapa que gasta. O resto depende do que ela disser, e aparece assim, nunca como zero. */
+export async function estimateOneShot(master: Master, { level, story }: OneShotScope): Promise<OneShotEstimateDto> {
+    await requireOneShot(master)
+    const loaded = await loadOneShot(master)
+    const { sources, structure } = loaded
+    const kept = needsStory(loaded) ? story : null
+    const current = currentStage(oneShotStages(sources, { level, ...readingOf(kept ? { story: kept, unread: false } : null, structure) }))
+    if (!current) return { step: null, usd: null, partial: false, later: [] }
+    const { step } = current
+    const later = laterSteps(step)
+    if (step === "materials") {
+        const docs = await materials().find({ campaignId: master.campaignId, _id: { $in: kept?.materials ?? [] } }, { projection: { current: 1 } }).toArray()
+        const files = docs.length ? await versions().find({ campaignId: master.campaignId, $or: docs.map((doc) => ({ material: doc._id, version: doc.current })) }, { projection: { _id: 1 } }).toArray() : []
+        const { usd } = await estimateReading(master, files.map((doc) => doc._id))
+        return { step, usd, partial: usd === null, later }
+    }
+    if (step === "resources") {
+        const rows = await Promise.all(sources.sessions.filter((row) => !row.lived && row.blocks).map((row) => estimateReady(master, row.id, { level, scenes: null })))
+        return { step, usd: rows.reduce((sum, row) => sum + row.usd, 0), partial: rows.some((row) => row.partial), later }
+    }
+    const request = await requestOf(master, loaded, step, () => true, kept)
+    const usd = request ? await request.estimate() : null
+    return { step, usd, partial: usd === null && request !== null, later }
+}
