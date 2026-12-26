@@ -1,6 +1,8 @@
+import { z } from "zod"
 import { Types, type ClientSession, type HydratedDocument } from "mongoose"
 import * as schemas from "@/features/character-sheets/types/character-sheet.types"
 import { computeSheetArmorClass, type ArmorClassSheet, type ArmorClassItem } from "@/features/character-sheets/utils/armor-class"
+import { CharacterSheet } from "@/features/character-sheets/models/character-sheet"
 import { CharacterItem } from "@/features/character-sheets/models/character-item"
 import { CharacterSpell } from "@/features/character-sheets/models/character-spell"
 import { CharacterAttack } from "@/features/character-sheets/models/character-attack"
@@ -14,7 +16,7 @@ import { adjust } from "../combat/rules"
 import type { HpSource } from "../models/combat-facts"
 import type { Selection } from "../media/schema"
 import { missing } from "./access"
-import { type Context, invalid } from "./preparation"
+import { type Context, invalid, objectId, operation } from "./preparation"
 
 /** Uma ficha inteira num documento só, do personagem da campanha ou do banco de preparados (DND-168): mesma cópia, mesma edição. */
 export type SheetDoc = HydratedDocument<SheetAggregate>
@@ -29,7 +31,19 @@ const collections = {
 type Collection = keyof typeof collections
 const kinds = Object.keys(collections) as Collection[]
 type Row = { _id?: unknown } & Record<string, unknown>
-type Rows = Record<Collection, Row[]>
+export type SheetRows = Record<Collection, Row[]>
+
+/** Ficha nova: cópia de uma ficha pessoal de quem pede ou o resultado do assistente. */
+export const sheetCreation = z.union([
+    z.strictObject({ operation, sourceSheetId: objectId }),
+    schemas.CreateAssistedSheetSchema.extend({ operation }).strict(),
+])
+export async function sheetOrigin(ctx: Context, input: z.infer<typeof sheetCreation>) {
+    if ("sheet" in input) return input.sheet
+    const original = await CharacterSheet.findOne({ _id: input.sourceSheetId, userId: ctx.userId }).session(ctx.session).lean()
+    if (!original) throw missing()
+    return original
+}
 
 export const SUMMARY_FIELDS =
     "revision sheet._id sheet.slug sheet.name sheet.class sheet.race sheet.photo sheet.level sheet.origin sheet.subclass sheet.hpCurrent sheet.hpMax sheet.hpTemp sheet.updatedAt sheet.strength sheet.dexterity sheet.constitution sheet.intelligence sheet.wisdom sheet.charisma sheet.armorClassOverride sheet.armorClassBonuses sheet.unarmoredDefense items.name items.equipped items.catalogItemType items.catalogAcType items.catalogAc items.catalogAcBonus items.catalogArmorType"
@@ -57,15 +71,15 @@ export const freshSheet = (original: object, own: { _id: Types.ObjectId; slug: s
 })
 
 /** Itens, magias, ataques, traços e talentos de uma ficha pessoal. */
-export async function personalRows(sheetId: string, session: ClientSession): Promise<Rows> {
-    const rows = {} as Rows
+export async function personalRows(sheetId: string, session: ClientSession): Promise<SheetRows> {
+    const rows = {} as SheetRows
     for (const kind of kinds)
         rows[kind] = await collections[kind][0].collection.find({ sheetId: new Types.ObjectId(sheetId) }, { session }).toArray()
     return rows
 }
 
 /** Copia os registros com identidade nova: nada na cópia aponta para a origem. */
-export function copyRows(doc: SheetDoc, source: Rows) {
+export function copyRows(doc: SheetDoc, source: SheetRows) {
     const replacements = new Map<string, string>()
     for (const kind of kinds)
         doc.set(

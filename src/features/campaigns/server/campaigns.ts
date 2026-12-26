@@ -2,7 +2,7 @@ import mongoose from "mongoose"
 import { dbConnect } from "@/lib/db"
 import { CAMPAIGN_COLORS } from "../constants"
 import { CampaignModel, MemberModel } from "../models"
-import type { CampaignInput } from "../schemas"
+import type { CampaignEdit, CampaignInput } from "../schemas"
 import { requireCampaignOwner } from "./access"
 import { getCampaignDetail } from "./dto"
 import { changed } from "./realtime"
@@ -30,15 +30,18 @@ export async function createCampaign(input: CampaignInput, userId: string) {
     return getCampaignDetail(id, userId)
 }
 
-export async function updateCampaign(id: string, userId: string, input: Partial<CampaignInput>) {
+export async function updateCampaign(id: string, userId: string, input: CampaignEdit) {
     await dbConnect()
     await mongoose.connection.transaction(async (session) => {
         const c = await requireCampaignOwner(id, userId, session)
         if (input.name !== undefined) c.name = input.name
         if (input.description !== undefined) c.description = input.description
+        for (const [option, on] of Object.entries(input.characterOptions ?? {})) c.set(`characterOptions.${option}`, on)
         await c.save({ session })
     })
-    await changed(id, userId, "ATUALIZAR", input)
+    // As opções de personagem não mudam nada na sala: a mesa continua aberta.
+    const rooms = input.name !== undefined || input.description !== undefined
+    await changed(id, userId, "ATUALIZAR", input, undefined, undefined, rooms)
     return getCampaignDetail(id, userId)
 }
 

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { characterOptionsSchema } from "./character-options"
 
 export const campaignSchema = z
     .object({
@@ -6,7 +7,10 @@ export const campaignSchema = z
         description: z.string().trim().max(2000).optional(),
     })
     .strict()
-export const editCampaignSchema = campaignSchema.partial().refine((value) => Object.keys(value).length > 0, "Informe os dados a alterar.")
+export const editCampaignSchema = campaignSchema
+    .partial()
+    .extend({ characterOptions: characterOptionsSchema.optional() })
+    .refine((value) => Object.keys(value).length > 0, "Informe os dados a alterar.")
 export const colorSchema = z
     .object({
         primaryColor: z
@@ -16,3 +20,4 @@ export const colorSchema = z
     })
     .strict()
 export type CampaignInput = z.infer<typeof campaignSchema>
+export type CampaignEdit = z.infer<typeof editCampaignSchema>

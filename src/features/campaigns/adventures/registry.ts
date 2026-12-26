@@ -28,6 +28,8 @@ export const COPY_RULES = {
     campaign_distributions: "reset",
     campaign_npcs: "copy",
     campaign_characters: "never",
+    // Personagens preparados (DND-168): as vagas e as cópias são deste grupo
+    campaign_pregens: "never",
     campaign_hp_previews: "never",
     campaign_scene_descriptions: "copy",
     campaign_scene_preps: "copy",

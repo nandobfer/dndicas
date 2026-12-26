@@ -18,10 +18,21 @@ import { copyPortrait } from "./npc-create"
 import type { EntryChange } from "./journal/publication"
 import { LevelUpError } from "@/features/character-sheets/level-up/level-up-context"
 import { requirePlayable } from "./adventures/playable"
-import { measureCampaign } from "./telemetry"
+import { campaignFailure, countCampaign, measureCampaign } from "./telemetry"
+import { characterOptionsOf, type CharacterOptions } from "../character-options"
 
-type Kind = "characters" | "npcs"
-export async function notifySheet(id: string, ownerId: string, event: Kind | "control", members: Effect["members"]) {
+type Kind = "characters" | "npcs" | "pregens"
+const ENTITIES = { characters: "PersonagemCampanha", npcs: "NpcCampanha", pregens: "PersonagemPreparado" } as const
+/** O banco mudou. O aviso não diz o quê: cada pessoa relê o que pode ver. */
+async function notifyPregens(id: string, ownerId: string, audience: "all" | "owner") {
+    try {
+        const users = audience === "all" ? await MemberModel.distinct("userId", { campaignId: id, status: "joined" }) : [ownerId]
+        await publishToChannels(users.map(campaignsUserChannel), CAMPAIGN_EVENTS.pregens, { campaignId: id })
+    } catch (err) {
+        logger.warn({ err, campaignId: id }, "Falha ao notificar o banco de personagens")
+    }
+}
+export async function notifySheet(id: string, ownerId: string, event: Exclude<Kind, "pregens"> | "control", members: Effect["members"]) {
     try {
         const users = await MemberModel.distinct("userId", { campaignId: id, status: "joined", _id: { $in: members.filter(Boolean) } })
         await publishToChannels([...new Set([ownerId, ...users])].map(campaignsUserChannel), CAMPAIGN_EVENTS[event], { campaignId: id })
@@ -42,6 +53,9 @@ export interface Context {
     owner: boolean
     memberId: string
     editable: boolean
+    options: CharacterOptions
+    /** O pedido devolve um personagem preparado: conta também quando é recusado. */
+    releasing: () => void
     session: ClientSession
     req: Request
     body: unknown
@@ -60,6 +74,12 @@ interface Effect {
     before?: Record<string, unknown>
     after?: object
     event?: "control"
+    /** Quem precisa reler o banco de personagens preparados. */
+    pregens?: "all" | "owner"
+    /** O pedido devolveu a vaga de um preparado. */
+    released?: boolean
+    /** Personagem que saiu da mesa para este entrar (troca). */
+    left?: { id: string; revision: number; pregenId?: string | null }
 }
 export interface Result {
     preview?: boolean
@@ -68,6 +88,8 @@ export interface Result {
     effect?: Effect
     key?: string | null
     sourceImage?: string | null
+    /** Arquivo privado da própria campanha a copiar, no lugar de `sourceImage`. */
+    sourceKey?: string | null
     /** Registros do mundo que mudaram junto com a ficha (vínculo, nome ou retrato): auditoria, retrato e avisos depois do commit. */
     records?: { changes: EntryChange[]; action: "vincular" | "acompanhar" }
 }
@@ -90,7 +112,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         const write = req.method !== "GET",
             portrait = action === "portrait"
         const body = write && !portrait && req.method !== "DELETE" ? await req.json().catch(() => null) : null
-        let portraitKey: string | undefined, originalKey: string | undefined
+        let portraitKey: string | undefined, originalKey: string | undefined, releasing = false
         const choice =
             portrait && req.method === "POST" && req.headers.get("content-type")?.includes("application/json")
                 ? (await import("../media/schema")).selection.safeParse(await req.json().catch(() => null))
@@ -103,14 +125,14 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
             const id = String(campaign._id)
             const owner = campaign.ownerId === userId && member.role === "owner"
             if (choice?.data) {
-                if (kind === "npcs" && !owner) throw forbidden()
+                if (kind !== "characters" && !owner) throw forbidden()
                 await (
                     await import("./media/access")
                 ).asset({ campaignId: id, owner, memberId: String(member._id) }, choice.data.assetId, session)
             }
             if (write) {
                 requireActiveCampaign(campaign.status)
-                if (kind === "characters") requirePlayable(campaign)
+                if (kind !== "npcs") requirePlayable(campaign)
                 if (!preflight) {
                     campaign.revision++
                     await campaign.save({ session })
@@ -122,6 +144,10 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 owner,
                 memberId: String(member._id),
                 editable: campaign.status === "active",
+                options: characterOptionsOf(campaign.characterOptions),
+                releasing: () => {
+                    releasing = true
+                },
                 session,
                 req,
                 body: choice?.data ?? body,
@@ -134,9 +160,10 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 preflight,
                 originalKey,
             })
-            if (result.effect && resource && !action && req.method === "DELETE")
-                await (await import("./combat")).detach(id, `${kind === "characters" ? "character" : "npc"}:${resource}`, userId, session)
-            if (!preflight && result.effect && (action === "control" || (!action && req.method === "DELETE")))
+            const gone = kind === "pregens" ? undefined : !action && req.method === "DELETE" ? resource : result.effect?.left?.id
+            if (result.effect && gone)
+                await (await import("./combat")).detach(id, `${kind === "characters" ? "character" : "npc"}:${gone}`, userId, session)
+            if (!preflight && result.effect && (action === "control" || gone))
                 await (await import("./exploration")).exploreFloors(campaign, session)
             return { ...result, id, ownerId: campaign.ownerId, owner, memberId: String(member._id) }
         }
@@ -145,7 +172,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
             if (req.method === "POST" && (portrait || !resource)) {
                 const check = await mongoose.connection.transaction((session) => execute(session, true))
                 if (check.revision !== undefined || check.preview) return check
-                originalKey = sourceKey(check.sourceImage, kind)
+                originalKey = check.sourceKey ?? sourceKey(check.sourceImage, kind)
                 if (portrait || originalKey) {
                     portraitKey = choice?.data
                         ? `campaigns/${check.id}/media/${choice.data.assetId}/variants/${randomUUID()}`
@@ -164,9 +191,13 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 throw invalid()
             throw err
         })
-        const signal = !write || (action && action !== "control") ? null : kind === "npcs" ? "npc.save" : resource ? null : "sheet.link"
+        const signal = !write || kind === "pregens" || (action && action !== "control") ? null : kind === "npcs" ? "npc.save" : resource ? null : "sheet.link"
         // Sem `effect`, nada foi gravado: prévia de PV ou repetição do mesmo pedido.
-        const result = await (signal ? measureCampaign(signal, attempt, { skip: (value) => !value.effect }) : attempt())
+        const result = await (signal ? measureCampaign(signal, attempt, { skip: (value) => !value.effect }) : attempt()).catch((error: unknown) => {
+            if (releasing) countCampaign("pregen.release", campaignFailure(error))
+            throw error
+        })
+        if (result.effect?.released || result.effect?.left) countCampaign("pregen.release", "ok")
         if (portraitKey && !result.effect) await cleanup(portraitKey)
         if (portrait && !write) {
             if (!result.key) throw missing()
@@ -187,13 +218,14 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         }
         const { effect, id } = result
         if (effect) {
-            if (action === "control" || (req.method === "DELETE" && !action))
+            const { left } = effect
+            if (kind !== "pregens" && (action === "control" || left || (req.method === "DELETE" && !action)))
                 (await import("@/features/hocuspocus/server/lifecycle")).invalidateRooms(id, undefined, "administration")
-            else (await import("./combat-refresh")).refreshCombat(id)
+            else if (kind !== "pregens") (await import("./combat-refresh")).refreshCombat(id)
             if (effect.previous) await cleanup(effect.previous)
             await recordAudit({
                 userId,
-                entidade: kind === "characters" ? "PersonagemCampanha" : "NpcCampanha",
+                entidade: ENTITIES[kind],
                 entidadeId: effect.id,
                 acao: !resource && effect.revision === 1 ? "CRIAR" : "ATUALIZAR",
                 antes: effect.before,
@@ -204,11 +236,22 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                     ...effect.after,
                 },
             })
+            if (left)
+                await recordAudit({
+                    userId,
+                    entidade: ENTITIES.characters,
+                    entidadeId: left.id,
+                    acao: "ATUALIZAR",
+                    antes: { active: true },
+                    depois: { campaignId: id, operation: "troca", revision: left.revision, pregenId: left.pregenId, active: false, replacedBy: effect.id },
+                })
+            if (effect.pregens) await notifyPregens(id, result.ownerId, effect.pregens)
             if (result.records?.changes.length) await (await import("./world/links")).recordsChanged({ campaignId: id, ownerId: result.ownerId, userId }, result.records)
-            try {
+            if (kind !== "pregens") try {
                 if (action === "control" || portrait || req.method === "DELETE" || (!resource && kind === "characters")) {
                     const { notifyLink } = await import("./token-realtime")
                     await notifyLink(id, kind, effect.id)
+                    if (left) await notifyLink(id, kind, left.id)
                 }
                 await notifySheet(id, result.ownerId, effect.event ?? kind, effect.members)
             } catch (err) {

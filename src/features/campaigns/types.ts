@@ -1,4 +1,5 @@
 import type { AdventureInfo } from "./adventures/types"
+import type { CharacterOptions } from "./character-options"
 import type { CampaignKind } from "./adventures/constants"
 
 export interface CampaignMember {
@@ -21,6 +22,8 @@ export interface Campaign {
     members: CampaignMember[]
     me: CampaignMember
     accessVersion: number
+    /** O que os jogadores podem fazer com personagens. Leia com `characterOptionsOf`. */
+    characterOptions?: CharacterOptions
     updatedAt: string
     /** Ausente: campanha. Uma aventura só aparece para o dono e nunca vai à mesa (DND-146). */
     kind?: CampaignKind

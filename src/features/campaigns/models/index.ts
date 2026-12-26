@@ -14,6 +14,8 @@ const campaign = new Schema(
         expectedParty: { type: Schema.Types.Mixed },
         /** Aventura ou campanha de onde a preparação veio: só para o mestre. */
         copiedFrom: { type: String },
+        /** O que os jogadores podem fazer com personagens (DND-168). Ausente: tudo ligado. */
+        characterOptions: { create: Boolean, link: Boolean, pregens: Boolean, swap: Boolean },
         status: { type: String, enum: ["active", "archived"] as const, default: "active" },
         coverKey: String,
         coverUrl: String,

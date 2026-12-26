@@ -1,68 +1,98 @@
 import { Types } from "mongoose"
 import { z } from "zod"
-import * as schemas from "@/features/character-sheets/types/character-sheet.types"
-import { CharacterSheet } from "@/features/character-sheets/models/character-sheet"
+import { DomainError } from "@/lib/api/route"
 import { Characters } from "../models/preparation"
 import { lifeOf, recordHp } from "./combat-facts"
 import { followSheet } from "./world/links"
 import { missing } from "./access"
+import type { CharacterOption } from "../character-options"
+import { claimSlot, claimable, freeSlot, pregenRows, requireSwap, shelve } from "./pregens"
 import { type Context, type Result, checkVersion, invalid, objectId, operation, conflict, sourceKey } from "./preparation"
-import { SUMMARY_FIELDS, changedFields, copyRows, editSheet, freshSheet, personalRows, sheetDto, sheetSummary, type SheetDoc } from "./sheet-aggregate"
+import { SUMMARY_FIELDS, changedFields, copyRows, editSheet, freshSheet, personalRows, sheetCreation, sheetDto, sheetOrigin, sheetSummary, type SheetDoc } from "./sheet-aggregate"
 
 type Character = InstanceType<typeof Characters>
 const create = z.union([
-    z.strictObject({ operation, sourceSheetId: objectId }),
-    schemas.CreateAssistedSheetSchema.extend({ operation }).strict(),
+    ...sheetCreation.options,
+    /** Escolha de um personagem preparado. `replaces`: a cópia que o jogador devolve na troca. */
+    z.strictObject({ operation, pregenId: objectId, replaces: objectId.optional() }),
 ])
+const REFUSED: Record<Exclude<CharacterOption, "swap">, string> = {
+    create: "O mestre não permite criar personagens nesta campanha.",
+    link: "O mestre não permite vincular fichas próprias nesta campanha.",
+    pregens: "O mestre não oferece personagens preparados nesta campanha.",
+}
+function requireOption(ctx: Context, option: keyof typeof REFUSED) {
+    if (!ctx.owner && !ctx.options[option]) throw new DomainError(403, REFUSED[option], "OPTION_DISABLED")
+}
 const portraitUrl = (campaignId: string, id: unknown, version: number) => `/api/campaigns/${campaignId}/characters/${id}/portrait?v=${version}`
 export function characterAccess(owner: boolean, memberId: string, responsible: string) {
     return owner || memberId === responsible
 }
 function dto(doc: Character, ctx: Context) {
-    return { ...sheetDto(doc as SheetDoc), memberId: doc.memberId, canEdit: ctx.editable, canMove: ctx.editable }
+    return { ...sheetDto(doc as SheetDoc), memberId: doc.memberId, pregenId: doc.pregenId ?? null, canEdit: ctx.editable, canMove: ctx.editable }
 }
 async function createCharacter(ctx: Context): Promise<Result> {
     const input = create.parse(ctx.body),
         filter = { campaignId: ctx.id, memberId: ctx.memberId }
-    const sourceSheetId = "sourceSheetId" in input ? input.sourceSheetId : undefined
+    const sourceSheetId = "sourceSheetId" in input ? input.sourceSheetId : undefined,
+        pregenId = "pregenId" in input ? input.pregenId : undefined
     const existing = await Characters.findOne({ ...filter, operation: input.operation }).session(ctx.session)
-    if (existing && (!existing.active || existing.sourceSheetId !== sourceSheetId)) throw conflict()
-    let doc = existing ?? (sourceSheetId ? await Characters.findOne({ ...filter, sourceSheetId }).session(ctx.session) : null)
+    if (existing && (!existing.active || existing.sourceSheetId !== sourceSheetId || existing.pregenId !== pregenId)) throw conflict()
+    let doc = existing ?? (sourceSheetId || pregenId ? await Characters.findOne({ ...filter, ...(pregenId ? { pregenId } : { sourceSheetId }) }).session(ctx.session) : null)
     if (doc?.active) return { data: dto(doc, ctx), revision: doc.revision }
+    requireOption(ctx, pregenId ? "pregens" : sourceSheetId ? "link" : "create")
+    const claim = "pregenId" in input ? await claimable(ctx, input.pregenId, input.replaces) : null
     if (doc) {
         if (ctx.preflight) return { data: null }
         doc.active = true
         doc.revision++
     } else {
         const _id = new Types.ObjectId()
-        const original =
-            "sheet" in input
-                ? input.sheet
-                : await CharacterSheet.findOne({ _id: input.sourceSheetId, userId: ctx.userId }).session(ctx.session).lean()
-        if (!original) throw missing()
-        if (ctx.preflight) return { data: null, sourceImage: sourceSheetId ? original.photo : null }
-        if (sourceSheetId && sourceKey(original.photo) !== ctx.originalKey) throw conflict()
+        const original = "pregenId" in input ? claim!.pregen.sheet : await sheetOrigin(ctx, input)
+        const copied = !!claim || !!sourceSheetId
+        const sourceImage = copied && !claim?.pregen.portraitKey ? original.photo : null
+        if (ctx.preflight) return { data: null, sourceImage, sourceKey: claim?.pregen.portraitKey }
+        if ((claim?.pregen.portraitKey ?? sourceKey(sourceImage)) !== ctx.originalKey)
+            throw claim ? new DomainError(409, "O mestre acabou de mudar este personagem. Confira a ficha e escolha de novo.", "PREGEN_CHANGED") : conflict()
         doc = new Characters({
             ...filter,
             _id,
             createdBy: ctx.userId,
             operation: input.operation,
             sourceSheetId,
-            sheet: freshSheet(original, { _id, slug: `campanha-${_id}`, userId: ctx.userId, photo: sourceSheetId ? original.photo : null }),
+            pregenId,
+            portraitKey: ctx.portraitKey,
+            sheet: freshSheet(original, {
+                _id,
+                slug: `campanha-${_id}`,
+                userId: ctx.userId,
+                photo: ctx.portraitKey ? portraitUrl(ctx.id, _id, 1) : sourceImage,
+            }),
         })
-        if (sourceSheetId) {
-            if (ctx.portraitKey) {
-                doc.portraitKey = ctx.portraitKey
-                doc.sheet.photo = portraitUrl(ctx.id, _id, 1)
-            }
-            copyRows(doc as SheetDoc, await personalRows(sourceSheetId, ctx.session))
-        }
+        if (claim) copyRows(doc as SheetDoc, pregenRows(claim.pregen))
+        else if (sourceSheetId) copyRows(doc as SheetDoc, await personalRows(sourceSheetId, ctx.session))
     }
     doc.updatedBy = ctx.userId
+    const id = String(doc._id),
+        left = claim?.current
+    if (left) {
+        // Na troca, o atual só sai se o novo entrar: a transação é uma só.
+        await shelve(left, ctx.userId, ctx.session)
+        left.revision++
+        await left.save({ session: ctx.session })
+    }
+    if (pregenId) await claimSlot(ctx, pregenId, id)
     await doc.save({ session: ctx.session })
     return {
         data: dto(doc, ctx),
-        effect: { id: String(doc._id), members: [ctx.memberId], revision: doc.revision, after: { sourceSheetId, active: true } },
+        effect: {
+            id,
+            members: [ctx.memberId],
+            revision: doc.revision,
+            after: { sourceSheetId, pregenId, active: true },
+            ...(pregenId ? { pregens: "all" as const } : {}),
+            ...(left ? { left: { id: String(left._id), revision: left.revision, pregenId: left.pregenId } } : {}),
+        },
     }
 }
 
@@ -80,8 +110,8 @@ export async function characters(ctx: Context): Promise<Result> {
     if (!resource) {
         if (method === "POST") return createCharacter(ctx)
         if (ctx.write) throw invalid()
-        const docs = await Characters.find(filter).select(`memberId ${SUMMARY_FIELDS}`).session(session).lean()
-        return { data: docs.map((d) => ({ ...sheetSummary(d), memberId: d.memberId })) }
+        const docs = await Characters.find(filter).select(`memberId pregenId ${SUMMARY_FIELDS}`).session(session).lean()
+        return { data: docs.map((d) => ({ ...sheetSummary(d), memberId: d.memberId, pregenId: d.pregenId ?? null })) }
     }
     const doc = await Characters.findOne({ ...filter, _id: resource }).session(session)
     if (!doc || !characterAccess(ctx.owner, memberId, doc.memberId)) throw missing()
@@ -103,6 +133,11 @@ export async function characters(ctx: Context): Promise<Result> {
         faceBefore = face()
     const unlink = method === "DELETE" && !action
     if (unlink) {
+        if (doc.pregenId) {
+            ctx.releasing()
+            requireSwap(ctx)
+            await freeSlot(doc, session)
+        }
         doc.active = false
         doc.portraitAsset = undefined
     }
@@ -126,7 +161,8 @@ export async function characters(ctx: Context): Promise<Result> {
             revision: doc.revision,
             previous,
             before,
-            after: { ...summary(), fields, recordId },
+            after: { ...summary(), fields, recordId, ...(unlink && doc.pregenId ? { pregenId: doc.pregenId } : {}) },
+            ...(unlink && doc.pregenId ? { pregens: "all" as const, released: true } : {}),
         },
     }
 }
