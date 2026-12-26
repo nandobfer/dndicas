@@ -369,7 +369,7 @@ describe("o previsto que vai em partes", () => {
         expect(waysOf(after, "O bilhete")).toEqual([["Abrir o cofre.", null], ["Ouvir o sino.", null]])
     })
 
-    it("aceitar uma sugestão com dúvida nova sobre a cena mantém o aviso até o mestre escolher", async () => {
+    it.each([["direto", false], ["depois de outra edição do texto", true]])("aceitar uma sugestão com dúvida nova sobre a cena mantém o aviso até o mestre escolher: %s", async (_, editAgain) => {
         const { dto } = await homonyms(([, optional]) => [clue("O bilhete", [optional!])])
         const [note] = cluesOf(dto)
         const [essential, optional] = dto.scenes.map((row) => row.id)
@@ -387,12 +387,32 @@ describe("o previsto que vai em partes", () => {
         expect(again.scenes.map((row) => row.id).slice(0, 2)).toEqual([essential, optional])
         const waiting = cluesOf(again).find((row) => row.id === note!.id)!
         expect(waiting).toMatchObject({ sceneId: optional, alerts: expect.not.arrayContaining(["scene"]), suggestion: { alerts: expect.arrayContaining(["scene"]) } })
+        // O trecho não tinha a dúvida: mudar o texto dele não responde à que a sugestão trouxe.
+        if (editAgain) await command(note!.id, { type: "edit", content: { ...waiting.content, reveals: "O que eu escrevi depois." } })
         const accepted = cluesOf(await command(note!.id, { type: "suggestion", use: true })).find((row) => row.id === note!.id)!
         expect(accepted).toMatchObject({ sceneId: optional, content: { truth: "Uma verdade nova." }, suggestion: null })
         expect(accepted.alerts).toContain("scene")
         const moved = cluesOf(await command(note!.id, { type: "move", sceneId: essential, index: 0 })).find((row) => row.id === note!.id)!
         expect(moved.sceneId).toBe(essential)
         expect(moved.alerts).not.toContain("scene")
+    })
+
+    it("editar a pista responde também à dúvida que a alternativa pendente e as continuações dela herdaram", async () => {
+        const { dto, note } = await unsure()
+        ai.answers.rewrite = () => ({ name: "O bilhete", important: true, truth: part("Outra versão.", [], true), reveals: part("Alguém escreveu.", [], true), ways: [] })
+        ai.answers.ways = () => ({ clues: [] })
+        await read(api(`${ONE}/rewrite`, "POST", { mode: "alternative", target: { type: "block", id: note.id }, guidance: "" }, { rev: dto.run!.revision }))
+        await work()
+        const waiting = cluesOf(await load()).find((row) => row.id === note.id)!
+        expect(waiting).toMatchObject({ alerts: expect.arrayContaining(["scene"]), suggestion: { alerts: expect.arrayContaining(["scene"]) } })
+        const more = [{ content: { ...waiting.content, title: "O bilhete (continuação)" }, trace: [], alerts: ["scene"] }]
+        await sessionBlocks().updateOne({ _id: note.id } as never, { $set: { "suggestion.more": more } as never })
+        const edited = cluesOf(await command(note.id, { type: "edit", content: { ...waiting.content, reveals: "O que eu escrevi." } })).find((row) => row.id === note.id)!
+        expect(edited.alerts).not.toContain("scene")
+        const after = cluesOf(await command(note.id, { type: "suggestion", use: true })).filter((row) => row.content.title.startsWith("O bilhete"))
+        expect(after).toHaveLength(2)
+        expect(after[0]).toMatchObject({ content: { truth: "Outra versão." }, suggestion: null })
+        expect(after.map((row) => row.alerts.includes("scene"))).toEqual([false, false])
     })
 
     it("a pista movida enquanto a IA a refaz não volta a ter dúvida", async () => {

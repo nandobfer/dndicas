@@ -144,7 +144,8 @@ export async function commandBlock(master: Master, sessionId: string, blockId: s
 /** Um trecho com outro conteúdo, conferido como em qualquer edição do mestre. */
 export async function rewritten(editing: Editing, block: PrepBlock, content: PrepContent): Promise<PrepBlock> {
     await checkContent(editing, content, block.content)
-    return { ...block, content, alerts: alertsOf(content), edited: true }
+    // A edição responde à dúvida que o trecho tinha, também na sugestão que a herdou. Uma dúvida só da sugestão é nova e continua.
+    return { ...(block.alerts.includes("scene") ? settledPlace(block) : block), content, alerts: alertsOf(content), edited: true }
 }
 
 async function changed(editing: Editing, block: PrepBlock, command: BlockCommand): Promise<PrepBlock[]> {

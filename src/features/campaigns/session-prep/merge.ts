@@ -123,7 +123,7 @@ function withRest(blocks: readonly PrepBlock[], block: PrepBlock, rest: readonly
     return rest.reduce((list, piece, i) => placeBlock(list, { ...newBlock(piece, create(), block.sessionId, block.sceneId), ...(block.home ? { home: block.home } : {}) }, block.sceneId, at + 1 + i), next)
 }
 
-/** O mestre escolheu a cena: a dúvida do trecho e a da sugestão que já esperava por ele acabam. A de uma sugestão futura é outra. */
+/** O mestre respondeu à dúvida sobre a cena: a do trecho e a da sugestão que já esperava por ele acabam. A de uma sugestão futura é outra. */
 export function settledPlace(block: PrepBlock): PrepBlock {
     const sure = <T extends Pick<BlockDraft, "alerts">>(row: T): T => ({ ...row, alerts: row.alerts.filter((alert) => alert !== "scene") })
     const { suggestion } = block
