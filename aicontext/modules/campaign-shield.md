@@ -61,6 +61,7 @@ Uma faixa no alto do Escudo diz o que já foi jogado, o que resta e a hora prov�
 - **Término previsto**: agora, mais o que falta das cenas obrigatórias, mais o epílogo. Cena concluída, adiada ou pulada não conta, e a que for
   retomada volta a contar. A reserva **substitui** a estimativa da cena. Falta estimativa em alguma? "Pelo menos até 22h05". Em
   todas? A faixa diz que não há previsão, e por quê.
+- **Improvisar**, no aviso do clímax, abre o menu da cena em jogo já em "Ir para o clímax" (DND-176). Ver [dentro do tempo](campaign-improvisation.md#dentro-do-tempo-dnd-176).
 - **Clímax**: na última sessão de uma one-shot, o app sugere a última cena obrigatória, e a sugestão já vale para o aviso. O aviso aparece quando o
   tempo que resta é só o do clímax, das outras cenas com reserva e do epílogo, e some se uma delas entrar em jogo. Outro avisa que o tempo acabou.
 - Dispensar vale enquanto o ajuste for o mesmo (`tipo:settingsRevision`): reconectar não repete o aviso, e mudar o ajuste o rearma. Com o Escudo

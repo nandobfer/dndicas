@@ -47,6 +47,8 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
   [Diário da campanha](./campaign-journal.md#consulta-pelo-agente-opex).
 - Foco da tela (DND-144): a mensagem leva também o que está aberto ou selecionado (`focus.ts`), só com tipo e id, e o servidor confere cada um.
   `compose.ts` deixa outra parte da tela abrir o chat já com um pedido. Ver [improviso](./campaign-improvisation.md#foco-da-tela).
+- Pedido de tempo (DND-176): a mensagem pode levar `time`. O foco e o pedido ficam em `request`, na mensagem, para a nova tentativa ser igual, e saem
+  da resposta quando a mensagem é redigida. O consumo tem origem própria, `opex-agent-campaign-time`.
 
 ### Isolamento entre campanhas (DND-144)
 

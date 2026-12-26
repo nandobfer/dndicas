@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { Types } from "mongoose"
 
 /**
@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/features/campaigns/server/telemetry", () => ({ countCampaign: mocks.count }))
-vi.mock("@/features/campaigns/server/improvisation/time-tool", () => ({ requestNote: () => "pedido" }))
 
 vi.mock("ai", () => ({ streamText: mocks.streamText, isLoopFinished: () => () => false }))
 vi.mock("@/lib/ai/stream", () => ({
@@ -88,6 +87,10 @@ const stepCost = (meta: unknown) => {
 }
 
 describe("Agente Opex — custo do OpenCode Go no consumo", () => {
+    // O turno de campanha importa estes módulos sob demanda: carregados aqui, a primeira carga não conta na espera de um caso.
+    beforeAll(async () => {
+        await Promise.all([import("@/features/campaigns/server/journal/agent-refs"), import("@/features/campaigns/server/improvisation/agent-tools")])
+    }, 60_000)
     beforeEach(() => {
         vi.clearAllMocks()
         mocks.prepareModel.mockResolvedValue({ model: {}, apiKeyId: "key_go", takeStepCost: stepCost, dispose: async () => undefined })

@@ -232,15 +232,19 @@ describe("retomada da conversa", () => {
         const sessionId = new Types.ObjectId(session.id)
         await OpexMessage.create([
             { sessionId, seq: 1, role: "user", text: "Qual a pista?", modelMessages: "[]" },
+            { sessionId, seq: 3, role: "user", text: "Encerre. O que aconteceu: acharam o mapa", request: { focus: [], time: { requestId: "00000000-0000-4000-8000-000000000001", action: "end", minutes: 30, told: "acharam o mapa" } }, modelMessages: "[]", journalRefs: { campaigns: [id], entries: [entry], notes: [], recordings: [] } },
             { sessionId, seq: 2, role: "assistant", text: "A pista está no [mapa](#diario:npc:" + entry + ").", parts: [{ type: "text", text: "A pista…" }], modelMessages: JSON.stringify([{ role: "assistant", content: "A pista…" }]), journalRefs: { campaigns: [id], entries: [entry], notes: [], recordings: [] } },
         ])
         expect((await getSessionDetail(session.id, scope)).messages[1]!.text).toContain("A pista está")
+        expect(JSON.stringify(await getSessionDetail(session.id, scope))).toContain("acharam o mapa")
 
         await JournalEntries.updateOne({ _id: entry }, { $set: { "visibility.mode": "master", "visibility.memberIds": [] } })
         const detail = await getSessionDetail(session.id, scope)
         expect(detail.messages[1]!.text).toBe(JOURNAL_REDACTED_TEXT)
         expect(JSON.stringify(detail)).not.toContain("Pista do mapa")
         expect(detail.messages[0]!.text).toBe("Qual a pista?")
+        // O pedido de tempo leva o relato do mestre: some junto com a mensagem.
+        expect(JSON.stringify(detail)).not.toContain("acharam o mapa")
         const history = await redactJournalHistory(scope, await OpexMessage.find({ sessionId }).sort({ seq: 1 }).lean())
         expect(history[1]!.modelMessages).toBe(JSON.stringify([{ role: "assistant", content: JOURNAL_REDACTED_TEXT }]))
     })

@@ -43,6 +43,40 @@ ligado ao que a campanha já tem. Nada entra na história sem ele incorporar, e 
   mudança pendente, nada troca sozinho e continua o aviso **Usar o roteiro atual**. `result.play` diz o que houve: `updated`, `pending`,
   `limit` (limite de versões da partida) ou `none`.
 
+## Dentro do tempo (DND-176)
+
+Encurtar a cena, resolver sem luta, recuperar uma pista, ir para o clímax, preencher um tempo, adaptar o restante ou encerrar a sessão. O mestre
+escolhe a duração, ou usa a que resta no [ritmo da partida](campaign-shield.md#ritmo-da-partida-dnd-172), e recebe de uma a três opções.
+
+- `prepare_campaign_time_options` (`server/improvisation/time-tool.ts`) guarda **cada opção como um rascunho**, com `time.requestId` em comum.
+  Usar uma descarta as outras na mesma transação.
+- **O pedido viaja com a mensagem** (`time`, em `improvisation/time.ts`) e fica guardado nela: "Tentar de novo" no chat reenvia o mesmo. Repetir o
+  `requestId`, mesmo ao mesmo tempo, devolve os rascunhos que já existem (índice único por campanha, pedido e opção).
+- **Quem faz a conta é o servidor.** O total é a soma dos passos. A duração dita pelo mestre vence o relógio. Sem ela:
+
+| Pedido | Tempo disponível |
+|---|---|
+| Ir para o clímax, adaptar, encerrar | tudo o que resta |
+| Encurtar, resolver sem luta, recuperar pista | o que resta, menos o tempo guardado para outras cenas e o epílogo |
+| Preencher um tempo | a folga entre o término combinado e o previsto |
+
+  Cena com tempo guardado que o plano leva até o fim sem citar entra na soma. Se nenhuma opção couber, a ferramenta só aceita com `impasse`: o
+  cartão diz por que não cabe e mostra a menor saída.
+- **Parte do que aconteceu.** `get_campaign_play_context` devolve ao mestre `fatos` com chave (anotação, pista descoberta, cena, luta e saída de
+  encontro), vida e recursos do grupo e o que cada personagem sabe. A opção cita chaves, e o servidor recusa a que não é desta partida.
+  `relato` é o que o mestre contou no pedido, guardado inteiro em `time.told`.
+- **Rascunho vencido não entra** (409 `IMPROVISATION_STALE`): outra cena em jogo, cena citada concluída ou pulada, fato desfeito, estimativa mudada
+  ou mais de 5 minutos a menos do que ele pede. A conferência é feita na transação que grava. Anotação nova, vida do grupo e combate só avisam.
+  O prazo conta tempo **jogado**: a pausa não o gasta.
+- **Conferi, ainda vale** (`POST :id/revalidate`) refaz a conta com a partida de agora, sem IA. **Refazer** envia um pedido novo com `replaces`: os
+  rascunhos antigos só saem quando os novos ficam prontos. Com a partida encerrada (409 `IMPROVISATION_ENDED`), sobra a consulta.
+- **Incorporar** grava uma nota privada na cena e as novas estimativas (`pace`). A cena cortada vira **opcional**: não é pulada, e nenhuma reserva,
+  luta ou pista muda sozinha. As estimativas só valem na sessão em que o plano nasceu.
+- **Se o agente não responde**, a cena segue igual e o pedido continua nela (`improvisation/requests.ts`, no navegador), com o motivo, **Pedir de
+  novo**, **Editar pedido** e **Desistir**. Editar, conferir, incorporar e descartar não usam IA.
+- Limitações: os minutos de cada passo são estimativa do modelo, e o mestre os corrige no cartão. Que a opção não decida pelos personagens depende da
+  instrução e da revisão do mestre.
+
 ## Foco da tela
 
 - Cada parte da tela publica o que está aberto com `useProvideOpexFocus`: sessão, cena do Escudo, janela do diário e tokens selecionados. A
@@ -64,8 +98,8 @@ ligado ao que a campanha já tem. Nada entra na história sem ele incorporar, e 
 
 ## API (`/api/campaigns/[id]/improvisations/[[...path]]` → `server/improvisation/route.ts`)
 
-`GET /?session=&scene=&status=draft|all`, `GET :id`, `GET :id/preview` (destinos e nomes parecidos), `PATCH :id`, `DELETE :id` (descarta) e
-`POST :id/incorporate`. Escritas levam a revisão vista em `If-Match`; o atrasado recebe 409. Não há `POST /`: criar é com o agente.
+`GET /?session=&scene=&request=&status=draft|all`, `GET :id`, `GET :id/preview` (destinos e nomes parecidos), `PATCH :id`, `DELETE :id` (descarta),
+`POST :id/incorporate` e `POST :id/revalidate`. Escritas levam a revisão vista em `If-Match`; o atrasado recebe 409. Não há `POST /`: criar é com o agente.
 
 ## Tela (`components/improvisation/`)
 
