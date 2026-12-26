@@ -5,6 +5,7 @@ import type { PlanContent, PlanNode } from "../plan/types"
 import type { Metered } from "../preparation-telemetry-catalog"
 import type { CastMemberDoc } from "./cast"
 import type { CopyRequest } from "../adventures/schema"
+import type { CopyTextDto } from "../adventures/types"
 
 /**
  * Cópia de preparação entre campanhas (DND-146). A própria cópia é o item da fila: enquanto não conclui, tudo o que ela separou fica em
@@ -46,6 +47,8 @@ export type CopyDoc = {
     unplaced?: number
     /** O que ainda fala do primeiro grupo no que vai, com os ids do destino. */
     group?: GroupTrail
+    /** Guardou no destino o que ainda fala do primeiro grupo. Ausente nas cópias de antes da DND-179: ali, isso é lido na origem (`past.ts`). */
+    traced?: true
     /** Revisão do plano da origem e quando ela foi lida. */
     from?: { revision: number; at: number }
     /** Jogar novamente: quanto da versão escolhida vai, e se o desfecho já foi contado. Só para a coleta. */
@@ -67,8 +70,8 @@ export type CopyDoc = {
     metered?: Metered
 }
 
-/** O que conferir antes de jogar de novo: nomes citados e textos que mudaram com o jogo ou apontavam para alguém do grupo. `key`: a de `CopyTextDto`. */
-export type GroupTrail = { names: string[]; marks: { key: string; reason: "play" | "name" }[] }
+/** O que conferir antes de jogar de novo: nomes citados e textos que mudaram com o jogo, apontavam para alguém do grupo ou não têm como ser conferidos. `key`: a de `CopyTextDto`. */
+export type GroupTrail = { names: string[]; marks: { key: string; reason: CopyTextDto["reason"] }[] }
 /** `key`: a chave na origem. */
 export type MissingFile = { key: string; kind: MissingKind; title: string }
 /** `requires`: os pré-requisitos, com os ids do destino, que um item parcial trouxe. Os outros ainda faltam, e não foi o mestre quem os tirou. */

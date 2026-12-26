@@ -34,7 +34,7 @@ export function ReviewList({
                 <h4 id={id} className="text-sm font-semibold text-white">
                     Textos para revisar <span className="font-normal tabular-nums text-white/50">({texts.length})</span>
                 </h4>
-                <p className="text-xs text-white/70">Mudaram com o jogo ou citam personagens do primeiro grupo. Esta busca não garante achar tudo: a campanha nova chega só para você, e dá para ajustar os textos antes de mostrá-los.</p>
+                <p className="text-xs text-white/70">Mudaram com o jogo ou citam personagens do primeiro grupo.{texts.some((row) => row.reason === "unknown") && " Outros vieram de uma cópia antiga e não dá para saber se mudaram: confira-os também."} Esta busca não garante achar tudo: a campanha nova chega só para você, e dá para ajustar os textos antes de mostrá-los.</p>
             </div>
             {texts.length > 1 && (
                 <div role="group" aria-label="Decidir todos de uma vez" className="flex flex-wrap items-center gap-1.5">
@@ -74,7 +74,7 @@ function TextRow({ text, use, onUse }: { text: CopyTextDto; use: TextUse; onUse:
                 {title || TEXT_AREA_LABELS[area]}
                 <span className="font-normal text-white/60">{` · ${TEXT_AREA_LABELS[area]}, ${field.toLowerCase()}`}</span>
             </p>
-            <p className="text-xs text-amber-100">{reason === "play" ? "Mudou depois que o jogo começou" : name ? `Cita ${name}` : "Cita um personagem do primeiro grupo"}</p>
+            <p className="text-xs text-amber-100">{reason === "unknown" ? "Não dá para saber se mudou com o primeiro grupo" : reason === "play" ? "Mudou depois que o jogo começou" : name ? `Cita ${name}` : "Cita um personagem do primeiro grupo"}</p>
             <blockquote className="whitespace-pre-line break-words border-l-2 border-white/20 pl-2 text-white/85">{excerpt}</blockquote>
             {before !== null && (
                 <p className="break-words text-xs text-white/60">

@@ -8,6 +8,7 @@ import type { GroupTrail } from "../../models/adventures"
 import { blocksFor, entryBaseline } from "./baseline"
 import { pregenGoes } from "./clean/pregens"
 import { containerOf, type Graph } from "./graph"
+import type { Past } from "./past"
 import type { Source } from "./read"
 
 /**
@@ -91,6 +92,8 @@ interface Carrier {
     area: TextArea
     id: string
     title: string
+    /** O item que diz de que cópia ele veio, quando não é ele mesmo. */
+    of?: string
     /** Como estava antes do jogo. Ausente: não se sabe. */
     before?: unknown
     /** Mudou, e não há como dizer o quê. */
@@ -127,7 +130,7 @@ function eachText(source: Source, graph: Graph, choice: Pick<CopyChoice, "going"
             const carrier: Carrier = { area: "plan", id: node.id, title: node.title, before: nodesBefore.get(node.id) }
             return shells.has(node.id) ? { ...node, ...run({ title: node.title, summary: node.summary }, carrier) } : run(node, carrier)
         }),
-        paths: graph.content.paths.map((path) => (going.has(path.from) && going.has(path.to) ? run(path, { area: "plan", id: path.id, title: `${titleOf(path.from)} → ${titleOf(path.to)}` }) : path)),
+        paths: graph.content.paths.map((path) => (going.has(path.from) && going.has(path.to) ? run(path, { area: "plan", id: path.id, of: path.from, title: `${titleOf(path.from)} → ${titleOf(path.to)}` }) : path)),
         arcs: graph.content.arcs.map((arc) => run(arc, { area: "plan", id: arc.id, title: arc.title, before: arcsBefore.get(arc.id) })),
         story: graph.content.story && run(graph.content.story, { area: "plan", id: "story", title: "História da campanha", before: original?.story ?? undefined }),
     }
@@ -171,7 +174,7 @@ function eachText(source: Source, graph: Graph, choice: Pick<CopyChoice, "going"
                     const goes = row.places.length ? row.places.some(({ blockId }) => held.has(blockId) && blockGoing(blockId, containerOf(held.get(blockId)!), held.get(blockId)!.content.kind === "encounter")) : opened(row.sessionId)
                     if (!goes) return row
                     const { name, token, written, suggestion, warnings, sheet, image } = row
-                    const next = run({ name, token, written, suggestion, warnings, sheet, image }, { area: "cast", id: row._id, title: name })
+                    const next = run({ name, token, written, suggestion, warnings, sheet, image }, { area: "cast", id: row._id, of: row.sessionId, title: name })
                     // A chave de quem não tem registro é o próprio nome: outro nome pede que a linha seja achada pelo lugar.
                     return { ...row, ...next, key: next.name === name ? row.key : `row:${row._id}` }
                 }),
@@ -204,6 +207,8 @@ function nameFinder(heroes: readonly string[]) {
 const EXCERPT = 240
 /** Os links viram só o nome: o mestre lê o texto, e não os endereços. */
 const readable = (text: string) => text.replace(/!?\[([^\]]*)\]\(#[^)]*\)/g, "$1").replace(/\s+/g, " ").trim()
+/** Só o que está escrito: a cópia troca os ids e devolve ao segredo o que o grupo tinha revelado. */
+export const gist = (text: string) => idsIn(readable(text)).reduce((left, id) => left.replaceAll(id, ""), readable(text)).replace(/\[!([^\]:]+)(?::[^\]]*)?\]/g, (_, kind: string) => `[!${/^revelado$/i.test(kind) ? "revelar" : kind.toLowerCase()}]`).replace(/\[x\]/gi, "[ ]").replace(/\s+/g, " ").trim()
 function excerptAt(text: string, at: number) {
     const start = Math.max(0, Math.min(at - EXCERPT / 3, text.length - EXCERPT))
     const from = start === 0 ? 0 : text.indexOf(" ", start) + 1 || start
@@ -225,9 +230,17 @@ export interface Review {
     /** O que continua falando do grupo depois das decisões, com os ids da origem. */
     trail: { names: string[]; marks: (GroupTrail["marks"][number] & { id: string })[] }
 }
+/** Um texto visto na passada. `reason`: por que ele é apontado, se for. `before`: o de antes do jogo, quando não fala do grupo. */
+export type SeenText = { key: string; text: string; reason: GroupTrail["marks"][number]["reason"] | null; before: string | null }
+interface ReviewOptions {
+    decisions?: readonly TextDecision[]
+    /** O que veio de cópias que não guardavam as marcas do grupo. */
+    pasts?: readonly Past[]
+    seen?: (text: SeenText) => void
+}
 /** Lista os textos e devolve a origem com cada um como o mestre decidiu. */
-export function reviewTexts(source: Source, graph: Graph, choice: Pick<CopyChoice, "going" | "shells">, decisions: readonly TextDecision[] = []): Review {
-    const find = nameFinder(source.heroes)
+export function reviewTexts(source: Source, graph: Graph, choice: Pick<CopyChoice, "going" | "shells">, { decisions = [], pasts = [], seen }: ReviewOptions = {}): Review {
+    const find = nameFinder([...new Set([...source.heroes, ...pasts.flatMap((past) => past.names)])])
     const people = new Set([...source.characters, ...source.rows.campaign_journal_entries.flatMap((doc) => (doc.draft.subject?.kind === "character" ? [String(doc._id)] : []))])
     const decided = new Map(decisions.map((row) => [row.key, row]))
     const texts: CopyTextDto[] = []
@@ -235,7 +248,20 @@ export function reviewTexts(source: Source, graph: Graph, choice: Pick<CopyChoic
     const names = new Set<string>()
     const marks: Review["trail"]["marks"] = []
 
-    const run: Rewrite = (value, { area, id, title, before, lost }) => {
+    const pointed = (text: string) => people.size > 0 && idsIn(text).some((other) => people.has(other))
+    /** O que a origem diz deste texto; `unknown`: veio dela, e não há como conferir. */
+    const traced = (key: string, item: string, text: string) => {
+        if (!pasts.length) return undefined
+        const written = gist(text)
+        for (const { marked, clean, came } of pasts) {
+            const mark = marked.get(key)
+            if (mark?.text === written) return mark.reason
+            if (written && came(item) && !clean.get(key)?.has(written)) return "unknown" as const
+        }
+        return undefined
+    }
+
+    const run: Rewrite = (value, { area, id, of = id, title, before, lost }) => {
         const past = new Map<string, string>()
         if (before) mapTexts(before, (text, { path }) => (past.set(path, text), text))
         return mapTexts(value, (text, { path, field }) => {
@@ -244,23 +270,28 @@ export function reviewTexts(source: Source, graph: Graph, choice: Pick<CopyChoic
             const cited = find(plain)
             const [named] = cited
             const key = `${area}:${id}:${path}`
-            const marked = source.marks.get(key)
-            const linked = !named && (marked === "name" || (people.size > 0 && idsIn(text).some((other) => people.has(other))))
-            const changed = (was !== undefined && was !== text) || (Boolean(lost) && field === "body") || marked === "play"
-            if (!named && !linked && !changed) return text
-            const print = textPrint(text)
+            const marked = source.marks.get(key) ?? traced(key, of, text)
+            const linked = !named && (marked === "name" || pointed(text))
             const old = was !== undefined && was !== text ? readable(was) : null
-            const reason = named || linked ? "name" as const : "play" as const
+            const changed = old !== null || (Boolean(lost) && field === "body") || marked === "play"
+            const found = named || linked ? "name" as const : changed ? "play" as const : marked === "unknown" ? marked : null
+            seen?.({ key, text, reason: found, before: old !== null && !find(old).length && !pointed(was!) ? was! : null })
+            // O mestre confere os dois textos: a decisão cai se o de agora ou o de antes do jogo mudar.
+            const print = textPrint(old === null ? text : `${text}\0${was}`)
+            const decision = decided.get(key)
+            // O texto que ele quis tirar ou trocar deixou de ser apontado: a escolha dele não pode sumir em silêncio.
+            if (!found && !(decision?.use === "omit" || (decision?.use === "before" && decision.print !== print))) return text
+            const reason = found ?? "play"
             const row: CopyTextDto = { key, print, area, title, field: FIELDS[field] ?? "Texto", reason, name: named?.name ?? null, excerpt: excerptAt(plain, named?.at ?? (old === null ? 0 : differsAt(plain, old))), before: old === null ? null : excerptAt(old, differsAt(old, plain)) }
             texts.push(row)
 
-            const decision = decided.get(key)
             if (decision?.use === "omit") return null
-            if (decision?.use === "before" && was !== undefined) {
+            const valid = decision?.print === print
+            if (valid && decision.use === "before" && was !== undefined) {
                 for (const { name } of find(readable(was))) names.add(name)
                 return was
             }
-            if (decision?.print !== print || decision.use === "before") pending.push(row)
+            if (!valid || decision.use === "before") pending.push(row)
             for (const { name } of cited) names.add(name)
             // O que cita um nome é achado pelo nome, enquanto o mestre não o tirar dali.
             if (!named) marks.push({ id, key, reason })

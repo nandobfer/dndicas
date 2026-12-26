@@ -441,6 +441,15 @@ describe("andamento", () => {
         await waitFor(() => expect(posts("copies/k1/retry")[0]![1]).toEqual({ accepted: ["f1"] }))
     })
 
+    it("o texto de uma cópia antiga que não dá para conferir diz isso", async () => {
+        state.copies = [copy({ replay: true, state: "failed", failure: { code: "review", message: "Há textos por conferir." } })]
+        state.texts = [text({ reason: "unknown", name: null })]
+        renderWithQueryClient(<CopiesPanel />)
+        const review = await screen.findByRole("region", { name: /Textos para revisar/ })
+        expect(within(review).getByText("Não dá para saber se mudou com o primeiro grupo")).toBeTruthy()
+        expect(within(review).getByText(/vieram de uma cópia antiga/)).toBeTruthy()
+    })
+
     it("parada por textos sem conferir, mostra quais são e segue com a decisão do mestre", async () => {
         state.copies = [copy({ replay: true, state: "failed", failure: { code: "review", message: "Há textos por conferir." } })]
         state.texts = [text({ print: "p9" })]

@@ -64,8 +64,8 @@ export interface CopyTextDto {
     /** De que item é. */
     title: string
     field: string
-    /** `play`: mudou depois que o jogo começou. `name`: cita um personagem do primeiro grupo. */
-    reason: "play" | "name"
+    /** `play`: mudou depois que o jogo começou. `name`: cita um personagem do primeiro grupo. `unknown`: veio de uma cópia antiga, e a origem não diz se mudou. */
+    reason: "play" | "name" | "unknown"
     name: string | null
     excerpt: string
     /** O de antes do jogo, quando existe. */

@@ -29,12 +29,16 @@ substitui "Criar campanha". Três passos: **Versão**, **O que vai junto** e **N
 - **Textos para revisar** (`review.ts`). Lista o que mudou depois que o jogo começou e o que cita um personagem do primeiro grupo, em todo texto
   que vai. O mestre leva como está, usa o de antes do jogo ou deixa de fora, e precisa confirmar que conferiu. A passada que lista é a que aplica:
   **um texto novo do mestre numa coleção copiada precisa entrar em `eachText`**, e o nome do campo, em `FIELDS`.
-  - A decisão leva a impressão do texto (`print`). Se ele mudou na origem antes da cópia, ou se há um texto sem decisão, a cópia para com
+  - A decisão leva a impressão do texto e do de antes do jogo que a tela ofereceu (`print`). Se um deles mudou na origem antes da cópia, ou se há um texto sem decisão, a cópia para com
     `review` **antes de gravar qualquer coisa**. O andamento mostra só esses (`GET copies/:id/texts`, lidos na hora: nenhum trecho fica
-    guardado), e a decisão entra em `retry` (`review`), somada às que já valiam, no mesmo destino. O omitido continua de fora mesmo se mudar.
+    guardado), e a decisão entra em `retry` (`review`), somada às que já valiam, no mesmo destino. O omitido continua de fora mesmo se mudar,
+    e a troca pelo de antes também para a cópia se o texto deixar de ser apontado.
   - **O caminho pela biblioteca não perde a marca.** A aventura não recebe as fichas nem as partidas, então toda cópia grava em
     `campaign_copy_groups`, com os ids do destino, os nomes ainda citados e os textos que mudaram com o jogo. `readSource` soma isso ao que a
     própria campanha diz. Guardar uma aventura continua sem pedir revisão. A coleção é só do servidor.
+  - **Cópia de antes da DND-179** (sem `traced` em `campaign_copies`): não guardou as marcas. `past.ts` as lê na campanha de onde ela saiu, que
+    precisa ser do mesmo mestre, refaz os ids pela própria cópia e segue a cadeia se houver outra antes. Um texto que não bate com a origem, ou
+    cuja origem não abre, é apontado como `unknown` e pede revisão. O que foi jogado só depois da cópia não conta. Nada é gravado na aventura.
   - A busca por nome não é uma garantia, e a tela diz isso. A campanha nova nasce só para o mestre.
 - **Referência.** `copiedVersion` guarda a versão, a revisão do plano da origem e quando ela foi lida, só para comparar depois. Não há
   sincronização.

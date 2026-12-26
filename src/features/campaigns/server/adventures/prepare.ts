@@ -14,6 +14,7 @@ import { buildGraph, type Graph } from "./graph"
 import { alive, commit, CopyError, type CopyJob } from "./job"
 import { readSource, type Source } from "./read"
 import { createRemap } from "./remap"
+import { readPast } from "./past"
 import { reviewTexts } from "./review"
 import { EMPTY_TARGET, findReused, identities, partialItems, readTarget, reuseCast, reusedItems, type Reused, type ReusedItem } from "./reuse"
 import { checkRoom } from "./room"
@@ -59,7 +60,7 @@ export async function prepareCopy(copy: Plan, source: Source, graph: Graph, kept
     // A impressão das cenas é a de antes da revisão: tirar um texto não é o mestre mudar o roteiro.
     const prints = scenePrints(graph.content.nodes, blocksFor(source, graph.version))
     // Só jogar novamente pede a revisão. As outras cópias levam os textos como estão, e o destino guarda quais são.
-    const { texts, pending, trail, ...reviewed } = reviewTexts(source, graph, choice, request.replay ? request.review : [])
+    const { texts, pending, trail, ...reviewed } = reviewTexts(source, graph, choice, { decisions: request.replay ? request.review : [], pasts: await readPast(source) })
     const group: GroupTrail = { names: trail.names, marks: remap.doc(trail.marks.flatMap(({ id, key, reason }) => (reused.has(id) ? [] : [{ key, reason }]))) }
     const absent = new Set(copy.absent?.map((file) => file.key))
     const assembled = assemble({ source: reviewed.source, graph: reviewed.graph, prints, absent, choice, remap, reused, identities: known, partial: await partialItems(source.campaignId), filling, level, target, instance: instance(), now: Date.now() })
@@ -98,6 +99,7 @@ export async function readStage(job: CopyJob) {
         lost: assembled.lost,
         unplaced: assembled.unplaced.length,
         group,
+        traced: true,
         from: { revision: source.plan?.revision ?? 0, at: Date.now() },
         ...(copy.request.replay ? { replay: shareOf(graph, choice, assembled) } : {}),
         reused: used,
