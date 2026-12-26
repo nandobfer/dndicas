@@ -1,3 +1,4 @@
+import { Types } from "mongoose"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
 import { CampaignModel } from "@/features/campaigns/models"
@@ -166,6 +167,17 @@ describe("acesso", () => {
         expect(minutes(timing, "Altar")).toHaveLength(2)
         lost.add(second)
         expect(await read(get(library, { path: "/summary" }))).toEqual({ measured: 1, runs: 1, suggestions: 0 })
+    })
+
+    it("a campanha que passou a ser de outro mestre não abre nem entra na conta", async () => {
+        const { library, second } = await threeGroups()
+        // Pela coleção: o modelo não deixa o dono mudar.
+        const { modifiedCount } = await CampaignModel.collection.updateOne({ _id: new Types.ObjectId(second) }, { $set: { ownerId: U.A } })
+        expect(modifiedCount).toBe(1)
+        expect(await read(get(second), 403)).toMatchObject({ code: "OWNER_ONLY" })
+        const timing = await load(library)
+        expect(timing.runs).toHaveLength(2)
+        expect(minutes(timing, "Portão").map(([, , , played]) => played)).toEqual([45, 47])
     })
 
     it("nada do outro grupo sai na resposta: nomes, notas, resumos e ids", async () => {
