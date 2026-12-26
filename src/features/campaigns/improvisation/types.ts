@@ -42,6 +42,7 @@ export interface ImprovisationTimeDto {
     option: number
     action: TimeAction
     asked: number | null
+    told: string
     /** O que havia na última conferência e o que resta agora, em minutos. */
     limit: number | null
     left: number | null

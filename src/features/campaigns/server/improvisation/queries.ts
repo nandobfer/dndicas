@@ -92,13 +92,13 @@ async function timeDtos(campaignId: string, content: PlanContent, docs: readonly
         .toArray()
     const rows = await Promise.all(
         timed.map(async (doc) => {
-            const { requestId, option, action, asked, limit, impasse } = doc.time!
+            const { requestId, option, action, asked, told, limit, impasse } = doc.time!
             const plan = doc.content.time!
             const total = totalOf(plan.steps)
             const draft = doc.status === "draft"
             const now = draft ? freshness({ basis: doc.time!, playId: doc.playId, sceneId: doc.place?.sceneId ?? null, plan }, await situationIn(doc.place?.sessionId ?? null)) : null
             const drafts = requests.find((row) => row._id === requestId)?.count ?? 0
-            return [doc._id, { requestId, option, action, asked, limit, left: now?.left ?? null, total, fit: fitOf(total, limit), impasse, stale: now?.reasons ?? [], notices: now?.notices ?? [], canRevalidate: now?.canRevalidate ?? false, siblings: Math.max(0, drafts - Number(draft)) }] as const
+            return [doc._id, { requestId, option, action, asked, told, limit, left: now?.left ?? null, total, fit: fitOf(total, limit), impasse, stale: now?.reasons ?? [], notices: now?.notices ?? [], canRevalidate: now?.canRevalidate ?? false, siblings: Math.max(0, drafts - Number(draft)) }] as const
         }),
     )
     return new Map(rows)

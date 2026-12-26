@@ -4,7 +4,7 @@ import { Check, History, Loader2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { apiErrorMessage } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
-import { NOTICE_TEXT, redone, STALE_TEXT, TOLD } from "../../improvisation/time"
+import { NOTICE_TEXT, redone, STALE_TEXT } from "../../improvisation/time"
 import type { ImprovisationDto } from "../../improvisation/types"
 import { useImprovisationAction } from "../../hooks/useImprovisations"
 import { askTime } from "../../improvisation/ask"
@@ -12,7 +12,7 @@ import { askTime } from "../../improvisation/ask"
 /** A partida mudou depois do rascunho. O que impede usar pede a decisão do mestre; o resto só avisa. */
 export function StaleNotice({ dto, onChecked }: { dto: ImprovisationDto; /** O foco volta para as ações do cartão. */ onChecked: () => void }) {
     const action = useImprovisationAction(dto.campaignId, dto.id)
-    const { time, content, place } = dto
+    const { time, place } = dto
     if (!time || !dto.canEdit) return null
     const { stale, notices } = time
     if (!stale.length)
@@ -22,9 +22,8 @@ export function StaleNotice({ dto, onChecked }: { dto: ImprovisationDto; /** O f
             </p>
         ) : null
     const redo = () => {
-        const told = content.time?.facts.find((fact) => fact.key === TOLD)?.text ?? ""
         askTime(dto.campaignId, {
-            request: redone(time, told, randomId()),
+            request: redone(time, time.told, randomId()),
             sceneId: place?.sceneId ?? null,
             focus: place ? [{ kind: "session", id: place.sessionId, label: place.sessionTitle }, ...(place.sceneId ? [{ kind: "scene" as const, id: place.sceneId, label: place.sceneTitle ?? "" }] : [])] : [],
             chat: null,

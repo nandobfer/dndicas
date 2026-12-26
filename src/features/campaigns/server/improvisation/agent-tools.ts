@@ -34,7 +34,7 @@ import { contentFrom, destinationInput, improvisationInput, improvisationTarget,
 import { createImprovisation, improvisationEnded, loadImprovisation, rewriteImprovisation, situationOf } from "./drafts"
 import { incorporateImprovisation } from "./incorporate"
 import { fitsRecord, matchesOf, partyLevels, previewImprovisation, readImprovisation } from "./queries"
-import { knowledgeView, loadSituation, partyView, type Situation } from "./situation"
+import { knowledgeView, loadSituation, partyView, preparedExits, type Situation } from "./situation"
 import { rebuiltTime, timeTool, timeUpdateInput } from "./time-tool"
 
 /**
@@ -155,7 +155,7 @@ const contextTool = defineTool({
     name: "get_campaign_play_context",
     label: "Ler a partida",
     description:
-        "Situação da partida desta campanha para improvisar: a cena em jogo, as cenas da sessão com ids, as pistas já descobertas ou não, os fatos anotados, os níveis do grupo e os improvisos em rascunho. Traz também o que um pedido de tempo precisa: `tempo` (o que resta e o que está guardado), `fatos` com a chave de cada um, a vida, as condições e as magias do grupo, o combate em curso, o que cada jogador sabe e a `situacao` a devolver. Sem partida aberta, traz a próxima sessão. Com `improviso`, traz também o conteúdo inteiro dele, para refazê-lo.",
+        "Situação da partida desta campanha para improvisar: a cena em jogo, as cenas da sessão com ids, as pistas já descobertas ou não, os fatos anotados, os níveis do grupo e os improvisos em rascunho. Traz também o que um pedido de tempo precisa: `tempo` (o que resta e o que está guardado), `fatos` com a chave de cada um, a vida, as condições e as magias do grupo, o combate em curso, as saídas já preparadas para os encontros, o que cada jogador sabe e a `situacao` a devolver. Sem partida aberta, traz a próxima sessão. Com `improviso`, traz também o conteúdo inteiro dele, para refazê-lo.",
     input: z.strictObject({ sessao: uuid.optional().describe("Outra sessão do plano"), improviso: uuid.optional().describe("Id de um improviso") }),
     async execute(input, context) {
         const master = await masterOf(context)
@@ -176,6 +176,7 @@ const contextTool = defineTool({
         const [known, script, notes, lived] = await Promise.all([knowledgeView(master, situation.members), session ? readScript(campaignId, session.id, content) : null, play ? loadNotes(campaignId, play._id) : [], livedEntries(campaignId, content)])
         const scenes = script?.scenes ?? []
         const titleOf = (id: string | null | undefined) => scenes.find((scene) => scene.id === id)?.title ?? null
+        const exits = session ? await preparedExits(campaignId, session.id, (id) => script?.blocks.find((block) => block.id === id && !block.removed)?.content.title) : []
         return {
             situacao: situation.token,
             partida: play ? { titulo: play.title, capitulo: play.chapter, comecou: new Date(play.startedAt).toISOString(), cenaEmJogo: play.current.sceneId ? { cena: play.current.sceneId, titulo: titleOf(play.current.sceneId) } : null } : null,
@@ -190,6 +191,7 @@ const contextTool = defineTool({
             fatos: [...situation.facts].map(([chave, texto]) => ({ chave, texto })),
             grupo: partyView(situation.members),
             combateEmCurso: situation.fight !== null,
+            ...(exits.length ? { saidasPreparadas: exits } : {}),
             oQueOsJogadoresSabem: known,
             niveisDoGrupo: levels,
             improvisosEmRascunho: drafts.map((doc) => ({ improvisacaoId: doc._id, revisao: doc.revision, tipo: IMPROVISATION_LABELS[doc.kind], titulo: doc.content.title })),
@@ -443,6 +445,7 @@ export const campaignPrepInstructions = (): string =>
         `- Pedido de tempo (${TIME_ACTIONS.map((action) => TIME_ACTION_LABELS[action].toLowerCase()).join(", ")}): leia get_campaign_play_context e guarde com prepare_campaign_time_options de uma a três opções bem diferentes entre si, da mais simples à mais completa.`,
         `- Cada opção parte do que aconteceu: cite em \`fatos\` as chaves da partida, ou \`${TOLD}\` para o que o mestre contou. Não trate como vivido o que só estava no roteiro, nem como sabido o que os jogadores não descobriram.`,
         "- Os minutos dos passos precisam caber no tempo do pedido. Encerrar, ir para o clímax e adaptar o restante vão até o fim da sessão e contam as cenas com tempo guardado e o epílogo; os outros pedidos não usam esse tempo. Se nada couber, diga o motivo em `impasse` e mande a menor saída, nem que seja um gancho para a próxima sessão.",
+        "- Para resolver sem luta, comece por `saidasPreparadas`, se houver, e adapte ao que aconteceu.",
         "- Conte com a vida, as condições e as magias que o grupo tem agora. Descreva situações e saídas, nunca o que os personagens decidem ou sentem.",
         "- O improviso vira um cartão no chat: responda em uma ou duas frases, sem repetir o conteúdo. Ele é um rascunho; nunca diga que já faz parte da campanha.",
         "- Só chame incorporate_campaign_improvisation quando o mestre pedir. Ele também pode incorporar pelo cartão.",

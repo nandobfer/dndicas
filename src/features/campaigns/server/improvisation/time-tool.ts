@@ -89,10 +89,8 @@ function planOf(plan: PlanInput, now: Situation, { action, told }: { action: Tim
 export function rebuiltTime(doc: ImprovisationDoc, { situacao, minutos, ...plan }: z.output<typeof timeUpdateInput>, now: Situation, left: number | null): { plan: TimePlan; time: TimeBasis } {
     if (situacao !== now.token) throw changed()
     const before = doc.time!
-    // O relato foi dito no pedido: continua valendo na opção refeita.
-    const told = doc.content.time?.facts.find((fact) => fact.key === TOLD)?.text ?? ""
     const asked = minutos ?? (before.asked === null ? null : left)
-    const built = planOf(plan, now, { action: before.action, told })
+    const built = planOf(plan, now, { action: before.action, told: before.told })
     return { plan: built, time: { ...before, ...basisNow(now), asked, limit: asked ?? clockLimit(before.action, now.reading, doc.place?.sceneId ?? null) } }
 }
 
@@ -143,7 +141,7 @@ export const timeTool = ({ masterOf, locate }: Reader) =>
                     }))
                     const fits = limit === null || options.some((option) => totalOf(option.time!.steps) <= limit)
                     if (!fits && !row.impasse) throw new OpexToolError(`Nenhuma opção cabe em ${timeText(limit)}: elas somam ${options.map((option) => timeText(totalOf(option.time!.steps))).join(", ")}, já com o tempo guardado para outras cenas. Encurte ou, se for impossível, diga o motivo em \`impasse\` e mande a menor saída.`)
-                    return options.map((option, at) => ({ content: option, time: { requestId, option: at, action, asked: minutes, limit, impasse: fits ? "" : row.impasse, ...basisNow(now) } }))
+                    return options.map((option, at) => ({ content: option, time: { requestId, option: at, action, asked: minutes, told, limit, impasse: fits ? "" : row.impasse, ...basisNow(now) } }))
                 },
             })
             if (created) countCampaign("pacing.improvise", "ok", context.time ? (performance.now() - context.time.startedAt) / 1000 : undefined)

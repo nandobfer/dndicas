@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { conditions as CONDITION_LABELS } from "../../combat/schema"
+import { ALTERNATIVE_LABELS, OUTCOME_LABELS } from "../../encounters/constants"
 import { TIME_LIMITS, type TimeSituation } from "../../improvisation/time"
 import { MemberModel } from "../../models"
 import { CombatFacts } from "../../models/combat-facts"
 import { Combats } from "../../models/combats"
+import { encounters, type EncounterDoc } from "../../models/encounters"
 import { plays, type PlayDoc } from "../../models/plays"
 import { Characters } from "../../models/preparation"
 import { paceScenes, readPacing, timeOf } from "../../play/pacing"
@@ -65,6 +67,7 @@ export async function loadSituation(campaignId: string, sessionId: string | null
     const used = await usedScript(play, session)
     const notes = await loadNotes(campaignId, play._id, session)
     const ended = await CombatFacts.find({ campaignId, kind: "end", at: { $gte: new Date(play.startedAt) } }).sort({ at: -1 }).limit(FIGHTS).session(session ?? null).lean()
+    const settled = await encounters().find({ campaignId, sessionId: play.sessionId!, "outcome.at": { $gte: new Date(play.startedAt) } }, { session, projection: { outcome: 1, "started.combat": 1 } }).toArray()
     const now = Date.now()
     const pace = paceOf(play)!
     const reading = readPacing({ pace, marks: play.scenes, scenes: paceScenes(used.scenes, used.blocks), endedAt: null }, now)
@@ -74,7 +77,7 @@ export async function loadSituation(campaignId: string, sessionId: string | null
         reading: pace.settings?.on ? reading : null,
         played: timeOf(pace, now).total,
         resolved: new Set(Object.entries(play.scenes).flatMap(([id, { mark }]) => (mark === "done" || mark === "skipped" ? [id] : []))),
-        facts: factsOf(play, used, notes, ended),
+        facts: factsOf(play, used, notes, ended, settled),
         notes: notes.length,
         token: digest([play._id, play.current.sceneId, Object.entries(play.scenes).map(([id, { mark }]) => [id, mark]).sort(), Object.entries(play.clues).flatMap(([id, { found }]) => (found ? [id] : [])).sort()]),
     }
@@ -82,7 +85,7 @@ export async function loadSituation(campaignId: string, sessionId: string | null
 
 const SCENE_FACTS = { done: "foi concluída", postponed: "ficou para depois", skipped: "foi pulada" } as const
 /** O que aconteceu na partida, na ordem em que se soube. Cada fato tem uma chave: é ela que o modelo cita e que o servidor confere. */
-function factsOf(play: PlayDoc, script: Awaited<ReturnType<typeof usedScript>>, notes: readonly PlayNote[], ended: readonly { encounter: string; round: number; at: Date; actors?: { name: string }[] }[]): ReadonlyMap<string, string> {
+function factsOf(play: PlayDoc, script: Awaited<ReturnType<typeof usedScript>>, notes: readonly PlayNote[], ended: readonly { encounter: string; round: number; at: Date; actors?: { name: string }[] }[], settled: readonly Pick<EncounterDoc, "_id" | "outcome" | "started">[]): ReadonlyMap<string, string> {
     const sceneTitle = (id: string) => script.scenes.find((scene) => scene.id === id)?.title
     const rows = [
         ...Object.entries(play.scenes).flatMap(([id, { mark, at }]) => {
@@ -94,9 +97,23 @@ function factsOf(play: PlayDoc, script: Awaited<ReturnType<typeof usedScript>>, 
             return found && block ? [{ key: `pista:${id}`, text: `Pista “${block.content.title || "sem nome"}” descoberta`, at }] : []
         }),
         ...notes.map(({ id, text, at }) => ({ key: `nota:${id}`, text, at })),
-        ...ended.map(({ encounter, round, at, actors }) => ({ key: `combate:${encounter}`, text: `Combate encerrado na rodada ${round}${actors?.length ? `: ${actors.map((actor) => actor.name).filter(Boolean).join(", ")}` : ""}`, at: at.getTime() })),
+        ...settled.flatMap(({ _id, outcome }) => {
+            const block = script.blocks.find((row) => row.id === _id)
+            return outcome ? [{ key: `encontro:${_id}`, text: `Encontro “${block?.content.title || "sem nome"}”: ${OUTCOME_LABELS[outcome.kind].toLowerCase()}${outcome.note ? `. ${outcome.note}` : ""}`, at: outcome.at.getTime() }] : []
+        }),
+        // O desfecho do encontro já conta a luta dele.
+        ...ended.filter(({ encounter }) => !settled.some((row) => row.started?.combat === encounter)).map(({ encounter, round, at, actors }) => ({ key: `combate:${encounter}`, text: `Combate encerrado na rodada ${round}${actors?.length ? `: ${actors.map((actor) => actor.name).filter(Boolean).join(", ")}` : ""}`, at: at.getTime() })),
     ]
     return new Map(rows.sort((a, b) => a.at - b.at).map(({ key, text }) => [key, clip(text)]))
+}
+
+/** As saídas que o mestre já preparou para os encontros da sessão (DND-177): resolver sem luta parte delas. */
+export async function preparedExits(campaignId: string, sessionId: string, title: (blockId: string) => string | undefined) {
+    const docs = await encounters().find({ campaignId, sessionId, outcome: null, "alternatives.0": { $exists: true } }, { projection: { alternatives: 1 } }).toArray()
+    return docs.flatMap(({ _id, alternatives = [] }) => {
+        const encounter = title(_id)
+        return encounter === undefined ? [] : alternatives.map((row) => ({ bloco: _id, encontro: encounter, tipo: ALTERNATIVE_LABELS[row.kind], titulo: row.title, quando: row.condition, como: row.how, depois: row.consequences }))
+    })
 }
 
 /** Como o grupo está: vida, condições e o que resta de magias e recursos. */

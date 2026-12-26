@@ -287,7 +287,7 @@ describe("improviso no chat", () => {
 })
 
 const scene = { id: SCENE, title: "Praça", summary: "", sceneId: null, imageId: null } as unknown as PlayScriptDto["scenes"][number]
-const shield = { campaign: { id: C, status: "active" } as Campaign, script: { session: { id: SESSION, title: "Chegada" }, scenes: [scene], blocks: [], entries: [], catalog: {} } } as unknown as Shield
+const shield = { campaign: { id: C, status: "active" } as Campaign, script: { session: { id: SESSION, title: "Chegada" }, scenes: [scene], blocks: [], entries: [], catalog: {} }, state: {}, pacing: null, view: {}, set: () => undefined } as unknown as Shield
 const Focus = () => <output data-testid="focus">{useOpexFocus(C).map((item) => `${item.kind}:${item.label}`).join()}</output>
 
 describe("improvisar na cena do Escudo", () => {

@@ -114,6 +114,8 @@ export interface TimeBasis {
     action: TimeAction
     /** Duração dita pelo mestre, que vence o relógio; `null`, vale o relógio da partida. */
     asked: number | null
+    /** O que o mestre contou ao pedir, inteiro: refazer leva o mesmo relato. */
+    told: string
     /** O que havia na última conferência, em minutos. */
     limit: number | null
     /** Por que nada coube; vazio, alguma opção coube. */
