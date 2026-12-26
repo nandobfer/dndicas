@@ -20,6 +20,7 @@ import {
 import { aiTextProviderIdWith } from "@nandobfer/integracoes/modules/integrations/ia/ai/schemas"
 import { getAiProvider } from "@/lib/ai/providers"
 import { DEFAULT_OPEX_TOOL_LOADING, OPEX_TOOL_LOADING_MODES } from "./dynamic-tools"
+import { timeRequestSchema } from "@/features/campaigns/improvisation/schema"
 import { opexFocusSchema } from "./focus"
 
 /**
@@ -152,6 +153,8 @@ export const sendOpexMessageSchema = z
         campaignId: campaignContext,
         /** O que está aberto ou selecionado na tela da campanha (DND-144). */
         focus: opexFocusSchema.default([]),
+        /** Pedido de tempo do Escudo (DND-176). */
+        time: timeRequestSchema.optional(),
     })
     .refine((value) => value.text.length > 0 || value.fileIds.length > 0, { message: "Escreva uma mensagem ou anexe um arquivo", path: ["text"] })
 export type SendOpexMessageInput = z.infer<typeof sendOpexMessageSchema>
@@ -160,6 +163,7 @@ export const createOpexSessionSchema = z.object({
     text: messageText.min(1, "Escreva uma mensagem").optional(),
     campaignId: campaignContext,
     focus: opexFocusSchema.default([]),
+    time: timeRequestSchema.optional(),
 })
 
 export const updateOpexSessionSchema = z

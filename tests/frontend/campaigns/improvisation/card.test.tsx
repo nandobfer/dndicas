@@ -54,6 +54,7 @@ const shop = (over: Partial<ImprovisationDto> = {}): ImprovisationDto => ({
         blocks: [],
         difficulty: null,
     },
+    time: null,
     scenes: [{ id: SCENE, title: "Praça" }],
     entries: [{ id: CITY, kind: "location", title: "Vallaki", status: null, portraitUrl: null }],
     catalog: {},

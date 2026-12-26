@@ -6,13 +6,14 @@ import { recordAiConsumption } from "@/lib/ai/consumption"
 import { describeAiError, prepareModel, samplingOptions, type PreparedModel } from "@/lib/ai/stream"
 import { aiEndUser } from "@/lib/ai/end-user"
 import { loggerFor } from "@/lib/logger"
-import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CAMPAIGN_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
+import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CAMPAIGN_CONSUMPTION_ORIGIN, OPEX_CAMPAIGN_TIME_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
 import { appDocsInstructions } from "../app-docs"
 import { omitOtherCampaigns, redactToolCalls, selectHistory, stripPastReasoning, summaryFromOtherCampaign, withTurnContext } from "../history"
 import type { OpexFocusInput } from "../focus"
+import type { TimeRequest } from "@/features/campaigns/improvisation/time"
 import { closeRunningTools, partsText } from "../live-message"
 import type { OpexAgentSettings } from "../schemas"
-import type { OpexTool, OpexToolContext } from "./tools/define"
+import type { OpexTimeTurn, OpexTool, OpexToolContext } from "./tools/define"
 import type { OpexMessageDto, OpexMessageStatus, OpexPart, OpexSessionStatus, OpexUsageDto } from "../types"
 import { refreshConfirmations, requestConfirmation } from "./confirmations"
 import { beginTurn, endTurn, enqueueFollowUp, isTurnActive, liveMessageOf, publishLine, takeFollowUp, abortTurn, type OpexFollowUp } from "./hub"
@@ -64,7 +65,9 @@ export function instructionsFor(settings: OpexAgentSettings, scope: OpexServerSc
     ].join("\n")
 }
 
-const consumptionOrigin = (scope: OpexServerScope) => (scope.kind === "anonymous" ? OPEX_ANONYMOUS_CONSUMPTION_ORIGIN : scope.campaign ? OPEX_CAMPAIGN_CONSUMPTION_ORIGIN : OPEX_CONSUMPTION_ORIGIN)
+/** Um pedido digitado direto no chat fica na origem da campanha: ela é definida antes de o modelo responder. */
+const consumptionOrigin = (scope: OpexServerScope, time: OpexTimeTurn | null) =>
+    scope.kind === "anonymous" ? OPEX_ANONYMOUS_CONSUMPTION_ORIGIN : !scope.campaign ? OPEX_CONSUMPTION_ORIGIN : time?.request ? OPEX_CAMPAIGN_TIME_CONSUMPTION_ORIGIN : OPEX_CAMPAIGN_CONSUMPTION_ORIGIN
 
 /** Ferramentas e política do turno, conforme o papel. */
 function toolsForTurn(scope: OpexServerScope, settings: OpexAgentSettings): { tools: OpexTool[]; overrides: Record<string, boolean> } {
@@ -146,17 +149,35 @@ async function startTurn(sessionId: string, followUp: OpexFollowUp, actorId: str
         modelMessages: JSON.stringify([{ role: "user", content }]),
         campaignId: origin,
         ...(followUp.journalRefs ? { journalRefs: followUp.journalRefs } : {}),
+        ...(followUp.focus?.length || followUp.time ? { request: { focus: followUp.focus ?? [], time: followUp.time ?? null } } : {}),
         status: "complete",
     })
     await publishSessionUpdated(sessionId)
     const userText = files.length ? `${text}${text ? "\n" : ""}(arquivos: ${files.map((file) => file.name).join(", ")})` : text
-    void executeTurn({ sessionId, assistantId, seq: claimed.nextSeq + 1, controller, settings, actorId, scope, userText, jobId: followUp.job?.id ?? null, journalRefs, focus: followUp.focus ?? [] })
+    void executeTurn({ sessionId, assistantId, seq: claimed.nextSeq + 1, controller, settings, actorId, scope, userText, jobId: followUp.job?.id ?? null, journalRefs, focus: followUp.focus ?? [], time: timeTurnOf(scope, followUp.time) })
     return toMessageDto(userDoc.toObject() as IOpexMessage & { _id: Types.ObjectId })
 }
 
-export async function sendMessage(sessionId: string, input: { text: string; fileIds?: string[]; campaignId?: string | null; focus?: OpexFocusInput }, actorId: string, scope: OpexServerScope, request: { ip?: string | null } = {}): Promise<OpexMessageDto> {
+export async function sendMessage(sessionId: string, input: { text: string; fileIds?: string[]; campaignId?: string | null; focus?: OpexFocusInput; time?: TimeRequest }, actorId: string, scope: OpexServerScope, request: { ip?: string | null } = {}): Promise<OpexMessageDto> {
     await opexDb()
-    return startTurn(sessionId, { kind: "message", text: input.text, fileIds: input.fileIds ?? [], focus: input.focus ?? [] }, actorId, await withCampaignContext(scope, input.campaignId), request)
+    const current = await withCampaignContext(scope, input.campaignId)
+    return startTurn(sessionId, { kind: "message", text: input.text, fileIds: input.fileIds ?? [], focus: input.focus ?? [], time: input.time }, actorId, current, request).catch(async (error: unknown) => {
+        // O agente desligado ou ocupado também é uma tentativa que não deu em rascunho.
+        if (input.time && campaignOf(current)?.owner) await countTimeAttempt("refused")
+        throw error
+    })
+}
+
+/** O pedido de tempo deste turno (DND-176). Só o mestre da campanha aberta o tem. */
+const timeTurnOf = (scope: OpexServerScope, request: TimeRequest | undefined): OpexTimeTurn | null => (campaignOf(scope)?.owner ? { request: request ?? null, startedAt: performance.now(), outcome: "none" } : null)
+
+async function countTimeAttempt(outcome: "refused" | "error" | "cancelled", startedAt?: number): Promise<void> {
+    try {
+        const { countCampaign } = await import("@/features/campaigns/server/telemetry")
+        countCampaign("pacing.improvise", outcome, startedAt === undefined ? undefined : (performance.now() - startedAt) / 1000)
+    } catch (error) {
+        log.warn({ err: error }, "[opex] falha ao contar o pedido de tempo")
+    }
 }
 
 /** Mensagem do sistema (decisão de confirmação): roda já ou depois do turno atual. */
@@ -240,9 +261,11 @@ interface TurnArgs {
     journalRefs: OpexJournalRefs
     /** O que estava aberto na tela da campanha. */
     focus: OpexFocusInput
+    /** Pedido de tempo do mestre (DND-176); nulo para quem não é o mestre da campanha aberta. */
+    time: OpexTimeTurn | null
 }
 
-async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summary" | "summaryCampaigns" | "journalRefs" | "anonymousId">, provider: OpexProviderId, scope: OpexServerScope, journalRefs: OpexJournalRefs, focus: OpexFocusInput): Promise<ModelMessage[]> {
+async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summary" | "summaryCampaigns" | "journalRefs" | "anonymousId">, provider: OpexProviderId, scope: OpexServerScope, journalRefs: OpexJournalRefs, focus: OpexFocusInput, time: TimeRequest | null): Promise<ModelMessage[]> {
     const campaignId = campaignOf(scope)?.id ?? null
     const rows = await OpexMessage.find({ sessionId: new Types.ObjectId(sessionId) }).sort({ seq: 1 }).select({ role: 1, modelMessages: 1, journalRefs: 1, campaignId: 1 }).lean<Pick<IOpexMessage, "role" | "modelMessages" | "journalRefs" | "campaignId">[]>()
     // Campanhas não se misturam no que o modelo recebe (DND-144): o que nasceu em outra vira só um aviso.
@@ -261,7 +284,8 @@ async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summa
     // A data e a hora do turno vão só no envio, ao fim da mensagem do usuário, para o prompt de sistema não mudar.
     // O foco da tela (DND-144) vai junto: vale só para este turno.
     const note = campaignId && focus.length ? await (await import("@/features/campaigns/server/improvisation/focus")).focusNote(scope, focus, journalRefs) : null
-    return withTurnContext(messages, [turnContext(), note].filter(Boolean).join(" ")) as ModelMessage[]
+    const asked = time ? (await import("@/features/campaigns/server/improvisation/time-tool")).requestNote(time) : null
+    return withTurnContext(messages, [turnContext(), note, asked].filter(Boolean).join(" ")) as ModelMessage[]
 }
 
 function parseModelMessages(json: string): unknown[] {
@@ -294,11 +318,11 @@ async function executeTurn(args: TurnArgs): Promise<void> {
     try {
         const session = await loadSession(sessionId, scope)
         const campaign = campaignOf(scope)
-        const history = await loadHistory(sessionId, session, main.provider!, scope, args.journalRefs, args.focus)
+        const history = await loadHistory(sessionId, session, main.provider!, scope, args.journalRefs, args.focus, args.time?.request ?? null)
         const { tools, overrides } = toolsForTurn(scope, settings)
         // O escopo é mutável: a revalidação antes de cada ferramenta troca o usuário pelo atual (papel
         // pode ter mudado no meio do turno). As ferramentas leem sempre `context.scope`.
-        const toolContext: OpexToolContext = { sessionId, actorId: args.actorId, signal: controller.signal, scope, journalRefs: args.journalRefs }
+        const toolContext: OpexToolContext = { sessionId, actorId: args.actorId, signal: controller.signal, scope, journalRefs: args.journalRefs, ...(args.time ? { time: args.time } : {}) }
         const dynamic = settings.toolLoading === "dynamic" ? createOpexDynamicTurn(tools) : null
         const runtime = buildToolRuntime(tools, toolContext, overrides, {
             requestConfirmation: (tool, input, toolCallId) => requestConfirmation(sessionId, assistantId.toString(), tool, input, toolCallId, toolContext),
@@ -336,7 +360,7 @@ async function executeTurn(args: TurnArgs): Promise<void> {
             variant: main.variant,
             sessionKey: `opex:${sessionId}`,
             endUser,
-            consumption: { origin: consumptionOrigin(scope), subject: sessionId },
+            consumption: { origin: consumptionOrigin(scope, args.time), subject: sessionId },
         })
         meter = createStepCostMeter(prepared)
         const result = streamText({
@@ -520,13 +544,15 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
     }
     endTurn(sessionId, controller, { type: "turn-end", messageId: assistantId.toString(), status, error })
     await publishSessionUpdated(sessionId)
+    // O rascunho pronto já foi contado ao ser guardado; um que espera a confirmação do mestre será contado então.
+    if (args.time && args.time.outcome !== "done" && (args.time.request || args.time.outcome === "tried") && !pendingConfirmation) await countTimeAttempt(status === "interrupted" ? "cancelled" : status === "error" ? "error" : "refused", args.time.startedAt)
     if (args.jobId) await settleJobTurn(args.jobId, { status, error, pendingConfirmation })
 
     if (outcome.usage && settings.main.provider && settings.main.model) {
         await recordAiConsumption({
             dedupKey: `opex:${assistantId.toString()}`,
             provider: settings.main.provider,
-            origin: consumptionOrigin(scope),
+            origin: consumptionOrigin(scope, args.time),
             subject: sessionId,
             model: settings.main.model,
             ...outcome.usage,

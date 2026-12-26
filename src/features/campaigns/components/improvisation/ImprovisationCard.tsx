@@ -10,12 +10,15 @@ import { IMPROVISATION_LABELS, IMPROVISATION_STATUS_LABELS } from "../../improvi
 import { keptDraft } from "../../improvisation/edit"
 import { PLAY_TEXT } from "../../improvisation/incorporation"
 import type { ImprovisationDto, ImprovisationResult } from "../../improvisation/types"
+import { TIME_ACTION_LABELS } from "../../improvisation/time"
 import { lostAccess } from "../../hooks/useCampaignWorld"
 import { useImprovisation, useImprovisationAction } from "../../hooks/useImprovisations"
 import { JournalMentionBadge } from "../journal/entity/JournalMentionBadge"
 import { ImprovisationEditor } from "./ImprovisationEditor"
 import { ImprovisationSkeleton } from "./ImprovisationSkeleton"
 import { ImprovisationView } from "./ImprovisationView"
+import { StaleNotice } from "./StaleNotice"
+import { TimeFitChip } from "./TimePlanView"
 import { IncorporateForm } from "./IncorporateForm"
 
 /** Improviso no chat do Agente Opex: lido de novo pela rota do mestre, nunca do texto que a ferramenta devolveu. */
@@ -29,14 +32,20 @@ export default function ImprovisationCard({ campaignId, id }: { campaignId: stri
 
 const Frame = ({ className, children }: { className?: string; children: ReactNode }) => <div className={cn("min-w-0 rounded-2xl border border-white/10 bg-white/5 p-3 backdrop-blur-md", className)}>{children}</div>
 
-/** `folded`: na cena, só o título até o mestre abrir. */
-export function ImprovisationPanel({ dto, folded = false }: { dto: ImprovisationDto; folded?: boolean }) {
+/** `folded`: na cena, só o título até o mestre abrir. `opened`: dobrável, mas já aberto. */
+export function ImprovisationPanel({ dto, folded = false, opened = false }: { dto: ImprovisationDto; folded?: boolean; opened?: boolean }) {
     const heading = (
         <span className="min-w-0 flex-1">
             <span className="block text-[11px] text-white/60">
-                {IMPROVISATION_LABELS[dto.kind]} · {IMPROVISATION_STATUS_LABELS[dto.status]}
+                {dto.time ? (folded ? `Opção ${dto.time.option + 1}` : TIME_ACTION_LABELS[dto.time.action]) : IMPROVISATION_LABELS[dto.kind]} · {IMPROVISATION_STATUS_LABELS[dto.status]}
             </span>
             <span className="block break-words text-sm font-semibold text-white">{dto.content.title}</span>
+            {dto.time && (
+                <span className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <TimeFitChip {...dto.time} />
+                    {dto.time.stale.length > 0 && <span className="rounded-full border border-amber-400/30 px-2 py-0.5 text-[11px] font-semibold text-amber-100">A partida mudou</span>}
+                </span>
+            )}
             {!folded && dto.place && (
                 <span className="block break-words text-xs text-white/60">
                     {dto.place.sceneTitle ? `Cena “${dto.place.sceneTitle}” · ` : ""}
@@ -49,7 +58,7 @@ export function ImprovisationPanel({ dto, folded = false }: { dto: Improvisation
     if (folded)
         return (
             <Frame>
-                <details>
+                <details open={opened || undefined}>
                     <summary className="flex min-h-9 cursor-pointer list-none items-start gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary/60 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
                         {icon}
                         {heading}
@@ -97,16 +106,21 @@ function PanelBody({ dto }: { dto: ImprovisationDto }) {
                 Descartado. Nada dele entrou na campanha.
             </p>
         )
+    // Vencido, o servidor recusa: a decisão vem antes de incorporar.
+    const stale = Boolean(dto.time?.stale.length)
     return (
         <div className="space-y-3">
             <ImprovisationView dto={dto} />
             {dto.result && <Result dto={dto} result={dto.result} />}
+            <StaleNotice dto={dto} onChecked={() => actions.current?.focus()} />
             <div ref={actions} tabIndex={-1} className="outline-none">
-                {dto.canEdit && mode === "read" && (
+                {dto.canEdit && (mode === "read" || (mode === "incorporate" && stale)) && (
                     <div className="flex flex-wrap gap-1.5">
-                        <Button size="sm" className="pointer-coarse:min-h-11" onClick={() => setMode("incorporate")}>
-                            <Check aria-hidden /> Incorporar
-                        </Button>
+                        {!stale && (
+                            <Button size="sm" className="pointer-coarse:min-h-11" onClick={() => setMode("incorporate")}>
+                                <Check aria-hidden /> Incorporar
+                            </Button>
+                        )}
                         <Button size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={() => setMode("edit")}>
                             <Pencil aria-hidden /> Editar
                         </Button>
@@ -115,7 +129,7 @@ function PanelBody({ dto }: { dto: ImprovisationDto }) {
                         </Button>
                     </div>
                 )}
-                {dto.canEdit && mode === "incorporate" && <IncorporateForm dto={dto} onClose={close} />}
+                {dto.canEdit && mode === "incorporate" && !stale && <IncorporateForm dto={dto} onClose={close} />}
                 {dto.canEdit && mode === "discard" && <Discard dto={dto} onClose={close} />}
             </div>
         </div>

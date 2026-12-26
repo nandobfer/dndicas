@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react"
 import type { OpexComposeRequest, OpexDraftText } from "../../compose"
 import type { OpexFocusItem } from "../../focus"
+import type { TimeRequest } from "@/features/campaigns/improvisation/time"
 import { useOpexView } from "../../hooks/useOpexSettings"
 import { useCreateOpexSession } from "../../hooks/useOpexSessions"
 import { useOpexUploads } from "../../hooks/useOpexUploads"
@@ -32,13 +33,13 @@ export function OpexDraftChat({ onCreated, request, onRequestTaken }: { onCreate
         const draft = composerRef.current?.getDraft()
         return draft && Object.values(draft).some((entry) => entry.text) ? draft : undefined
     }
-    const start = (text: string, focus: readonly OpexFocusItem[] = []) =>
+    const start = (text: string, focus: readonly OpexFocusItem[] = [], time?: TimeRequest) =>
         create.mutate(
-            { text, focus },
+            { text, focus, time },
             {
                 // Num pedido vindo de outra parte da tela, o que estava no campo segue para a conversa nova.
                 onSuccess: ({ session }) => onCreated(session.id, written()),
-                onError: () => composerRef.current?.restore(text, campaignId ? { campaignId, focus } : null),
+                onError: () => composerRef.current?.restore(text, campaignId ? { campaignId, focus, time } : null),
             },
         )
     const taken = useRef<OpexComposeRequest | null>(null)
@@ -48,7 +49,7 @@ export function OpexDraftChat({ onCreated, request, onRequestTaken }: { onCreate
         onRequestTaken?.()
         // Se a pessoa já trocou de campanha, o pedido espera no campo até ela voltar.
         if (disabledReason || create.isPending || request.campaignId !== campaignId) composerRef.current?.restore(request.text, request)
-        else start(request.text, request.focus)
+        else start(request.text, request.focus, request.time)
     })
     const attach = (files: File[]) => {
         if (create.isPending) return

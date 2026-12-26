@@ -1,0 +1,101 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { AlertTriangle, Loader2, MessageSquare, Pencil, RefreshCw, X } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
+import { OpexScopeProvider } from "@/features/opex-agent/components/OpexScopeProvider"
+import { useOpexSessions } from "@/features/opex-agent/hooks/useOpexSessions"
+import { useOpexView } from "@/features/opex-agent/hooks/useOpexSettings"
+import { requestOpenOpexSession } from "@/features/opex-agent/open-session"
+import { useRequestImprovisations } from "../../hooks/useImprovisations"
+import { askTime } from "../../improvisation/ask"
+import { clearTimeRequest, type PendingTimeRequest } from "../../improvisation/requests"
+import { TIME_ACTION_LABELS } from "../../improvisation/time"
+import { timeText } from "../../session-prep/timing"
+
+/** Quanto esperar o chat receber o pedido antes de dizer que ele não saiu. */
+const SENDING = 4_000
+
+interface Props {
+    campaignId: string
+    row: PendingTimeRequest
+    onEdit: (row: PendingTimeRequest) => void
+}
+/** O pedido de tempo até as opções existirem. Se o agente falhar, cair ou estiver desligado, nada precisa ser escrito de novo. */
+export function PendingTime(props: Props) {
+    return (
+        <OpexScopeProvider>
+            <Pending key={props.row.request.requestId} {...props} />
+        </OpexScopeProvider>
+    )
+}
+
+function Pending({ campaignId, row, onEdit }: Props) {
+    const { request, chat } = row
+    const { requestId } = request
+    const { data: view } = useOpexView()
+    const sessions = useOpexSessions()
+    const [late, setLate] = useState(false)
+    useEffect(() => {
+        if (chat || late) return
+        const timer = setTimeout(() => setLate(true), SENDING)
+        return () => clearTimeout(timer)
+    }, [chat, late])
+
+    const session = chat ? sessions.data?.find((item) => item.id === chat) : undefined
+    const working = Boolean(chat) && (sessions.isLoading || session?.status === "running" || session?.status === "awaiting_confirmation")
+    // Lido de novo a cada resposta que termina: o rascunho pode ter ficado pronto sem o aviso chegar.
+    const found = useRequestImprovisations(campaignId, requestId, `${chat ?? "-"}:${session?.status ?? "-"}:${session?.lastMessageAt ?? "-"}`)
+    const ready = Boolean(found.data?.items.length)
+    useEffect(() => {
+        if (ready) clearTimeRequest(campaignId, requestId)
+    }, [ready, campaignId, requestId])
+    if (ready) return null
+
+    const off = view && !view.availability.available ? (view.availability.reason ?? "O Agente Opex não está disponível agora.") : null
+    const waiting = chat ? working || found.isFetching : !late && !off
+    const confirm = session?.status === "awaiting_confirmation"
+    const name = TIME_ACTION_LABELS[request.action]
+    const again = () => {
+        setLate(false)
+        askTime(campaignId, row)
+    }
+    return (
+        <div role="group" aria-label={`Pedido: ${name}`} className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-3">
+            <p className="text-sm font-semibold text-white">
+                {name}
+                <span className="font-normal text-white/60"> · {request.minutes === null ? "no que resta" : timeText(request.minutes)}</span>
+            </p>
+            <p role="status" className="flex items-start gap-1.5 text-xs text-white/75">
+                {waiting && !confirm ? <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden /> : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-200" aria-hidden />}
+                <span className="min-w-0 break-words">
+                    {confirm ? "O Agente Opex espera a sua confirmação no chat." : waiting ? (chat ? "Preparando as opções. Você pode seguir com a cena." : "Enviando ao Agente Opex.") : `${off ?? (chat ? "O Agente Opex parou sem guardar nenhuma opção." : "O Agente Opex ainda não recebeu este pedido.")} Nada mudou na partida, e o pedido continua aqui.`}
+                </span>
+            </p>
+            {(confirm || !waiting) && (
+                <div className="flex flex-wrap gap-1.5">
+                    {!confirm && (
+                        <>
+                            <Button size="sm" className="pointer-coarse:min-h-11" onClick={again}>
+                                <RefreshCw aria-hidden /> Pedir de novo
+                            </Button>
+                            <Button size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={() => onEdit(row)}>
+                                <Pencil aria-hidden /> Editar pedido
+                            </Button>
+                        </>
+                    )}
+                    {chat && session && (
+                        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => requestOpenOpexSession(chat)}>
+                            <MessageSquare aria-hidden /> Abrir conversa
+                        </Button>
+                    )}
+                    {!confirm && (
+                        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => clearTimeRequest(campaignId, requestId)}>
+                            <X aria-hidden /> Desistir
+                        </Button>
+                    )}
+                </div>
+            )}
+        </div>
+    )
+}

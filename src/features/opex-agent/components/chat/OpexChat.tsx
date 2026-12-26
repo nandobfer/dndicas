@@ -11,6 +11,7 @@ import { ReplyTargetProvider } from "@/components/agent-reply/ReplyTargetProvide
 import { apiErrorMessage } from "@/lib/api"
 import type { OpexComposeRequest, OpexDraftText } from "../../compose"
 import type { OpexFocusItem } from "../../focus"
+import type { TimeRequest } from "@/features/campaigns/improvisation/time"
 import { useOpexView } from "../../hooks/useOpexSettings"
 import { useOpexScope, OPEX_SETTINGS_PAGE_HREF } from "../OpexScopeProvider"
 import { useDecideOpexAction, useInterruptOpex, useOpexSession, useSendOpexMessage } from "../../hooks/useOpexSessions"
@@ -68,7 +69,7 @@ export function OpexChat({ sessionId, initialDraft, request, onRequestTaken }: {
         // Com uma resposta em andamento, o pedido espera no campo: enviar agora seria recusado. Também espera se a pessoa já trocou de campanha.
         const restore = () => composerRef.current?.restore(request.text, request)
         if (disabledReason || running || request.campaignId !== campaignId) restore()
-        else send.mutate({ text: request.text, focus: request.focus }, { onError: restore })
+        else send.mutate({ text: request.text, focus: request.focus, time: request.time }, { onError: restore })
     })
 
     if (query.isLoading) {
@@ -85,11 +86,11 @@ export function OpexChat({ sessionId, initialDraft, request, onRequestTaken }: {
     }
 
     const items = buildChatItems(query.data.messages, stream.live, stream.settled)
-    const onSend = (text: string, focus: readonly OpexFocusItem[] = []) => {
+    const onSend = (text: string, focus: readonly OpexFocusItem[] = [], time?: TimeRequest) => {
         const ready = uploads.ready
         send.mutate(
-            { text, files: ready.map((item) => item.uploaded!), focus },
-            { onSuccess: () => uploads.clearSent(ready.map((item) => item.localId)), onError: () => composerRef.current?.restore(text, campaignId ? { campaignId, focus } : null) },
+            { text, files: ready.map((item) => item.uploaded!), focus, time },
+            { onSuccess: () => uploads.clearSent(ready.map((item) => item.localId)), onError: () => composerRef.current?.restore(text, campaignId ? { campaignId, focus, time } : null) },
         )
     }
     const attachments: OpexComposerAttachments = {
@@ -120,7 +121,7 @@ export function OpexChat({ sessionId, initialDraft, request, onRequestTaken }: {
                     busy={running}
                     deciding={decide.isPending}
                     onDecide={(actionId, decision) => decide.mutate({ actionId, decision })}
-                    onRetry={(text) => send.mutate({ text })}
+                    onRetry={({ text, request }) => send.mutate({ text, focus: request?.focus, time: request?.time ?? undefined })}
                 />
             )}
             <OpexComposer

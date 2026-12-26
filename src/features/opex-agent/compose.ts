@@ -1,3 +1,4 @@
+import { requestText, type TimeRequest } from "@/features/campaigns/improvisation/time"
 import type { OpexFocusItem } from "./focus"
 
 /**
@@ -12,15 +13,18 @@ export interface OpexComposeRequest {
     campaignId: string
     /** Vai com a mensagem mesmo que a pessoa tenha tirado a etiqueta do campo: foi daqui que ela pediu. */
     focus: readonly OpexFocusItem[]
+    /** Pedido de tempo do Escudo (DND-176): segue com a mensagem, inclusive ao tentar de novo. */
+    time?: TimeRequest
 }
 
 /** De onde veio um texto que voltou ao campo: enviar de novo exige a mesma campanha. */
-export type OpexTextOrigin = Pick<OpexComposeRequest, "campaignId" | "focus">
+export type OpexTextOrigin = Pick<OpexComposeRequest, "campaignId" | "focus" | "time">
 
 interface DraftEntry {
     text: string
     /** Foco dos pedidos que voltaram ao campo. */
     focus: readonly OpexFocusItem[]
+    time?: TimeRequest
 }
 
 /** O que está escrito no campo, separado pela campanha aberta ao escrever (ou fora de campanha): só aparece, e só sai, no mesmo lugar. */
@@ -35,13 +39,20 @@ export const draftIn = (draft: OpexDraftText, campaignId: string | null): DraftE
 /** Há texto esperando em outro lugar? */
 export const draftWaitsElsewhere = (draft: OpexDraftText, campaignId: string | null) => Object.entries(draft).some(([place, entry]) => place !== (campaignId ?? OUTSIDE) && entry.text.trim() !== "")
 
+/** O pedido de tempo só segue com o texto que o escreveu: mudou a frase, vale o que a pessoa escreveu. */
+const timeIn = (text: string, time: TimeRequest | undefined) => (time && text.includes(requestText(time)) ? { time } : {})
+
 /** Troca o texto do campo, sem mexer nos outros lugares. Apagar tudo solta também o foco dos pedidos. */
-export const editDraft = (draft: OpexDraftText, campaignId: string | null, text: string): OpexDraftText => ({ ...draft, [campaignId ?? OUTSIDE]: { text, focus: text.trim() ? draftIn(draft, campaignId).focus : [] } })
+export function editDraft(draft: OpexDraftText, campaignId: string | null, text: string): OpexDraftText {
+    const { focus, time } = draftIn(draft, campaignId)
+    return { ...draft, [campaignId ?? OUTSIDE]: { text, focus: text.trim() ? focus : [], ...timeIn(text, time) } }
+}
 
 /** Devolve um texto ao lugar de onde ele saiu, sem apagar o que a pessoa já tinha escrito lá. */
 export function restoreDraft(draft: OpexDraftText, text: string, origin: OpexTextOrigin | null): OpexDraftText {
     const now = draftIn(draft, origin?.campaignId ?? null)
-    return { ...draft, [origin?.campaignId ?? OUTSIDE]: { text: [now.text.trim(), text].filter(Boolean).join("\n\n"), focus: [...now.focus, ...(origin?.focus ?? [])] } }
+    const joined = [now.text.trim(), text].filter(Boolean).join("\n\n")
+    return { ...draft, [origin?.campaignId ?? OUTSIDE]: { text: joined, focus: [...now.focus, ...(origin?.focus ?? [])], ...timeIn(joined, origin?.time ?? now.time) } }
 }
 
 /** `true` = o chat abriu com o pedido. */

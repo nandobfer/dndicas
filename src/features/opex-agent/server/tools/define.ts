@@ -1,6 +1,7 @@
 import type { ZodType } from "zod"
 import { DomainError } from "@/lib/api/route"
 import type { OpexToolGroup } from "../../constants"
+import type { TimeRequest } from "@/features/campaigns/improvisation/time"
 import type { OpexServerScope } from "../scope"
 
 /**
@@ -19,6 +20,15 @@ export interface OpexToolContext {
     scope: OpexServerScope
     /** Diário da campanha (DND-102): fontes de que os resultados das ferramentas dependem, gravadas com a resposta. */
     journalRefs?: { campaigns: Set<string>; entries: Set<string>; notes: Set<string>; recordings: Set<string>; analyses: Set<string>; blocks: Set<string>; knowledge: Set<string>; moments: Set<string> }
+    time?: OpexTimeTurn
+}
+
+/** Pedido de tempo do mestre (DND-176) neste turno. O que não virou rascunho até o fim dele é contado como falha, uma vez só. */
+export interface OpexTimeTurn {
+    /** Do menu do Escudo; nulo quando o mestre digitou no chat. */
+    request: TimeRequest | null
+    startedAt: number
+    outcome: "none" | "tried" | "done"
 }
 
 export interface OpexToolDef<I = unknown> {

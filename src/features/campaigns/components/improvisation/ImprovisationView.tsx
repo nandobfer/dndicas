@@ -11,6 +11,7 @@ import { JournalMentionBadge } from "../journal/entity/JournalMentionBadge"
 import { JournalBody } from "../journal/JournalBody"
 import { BlockHeading } from "../preparation/sessions/BlockCard"
 import { BlockText, type Known } from "../preparation/sessions/BlockText"
+import { TimePlanView } from "./TimePlanView"
 
 const NONE: never[] = []
 const section = "min-w-0 space-y-2 rounded-xl border border-white/10 bg-zinc-950/60 p-3"
@@ -32,6 +33,7 @@ export function ImprovisationView({ dto }: { dto: ImprovisationDto }) {
     const known = knownOf(dto)
     return (
         <div className="space-y-2">
+            <TimePlanView dto={dto} known={known} />
             {records.map((record) => (
                 <RecordView key={record.id} record={record} dto={dto} known={known} />
             ))}

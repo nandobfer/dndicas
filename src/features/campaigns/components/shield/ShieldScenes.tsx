@@ -49,7 +49,7 @@ export function ShieldScenes() {
 }
 
 function SceneList() {
-    const { script, state, set, openScript } = useShield()
+    const { script, state, play, set, openScript } = useShield()
     const { end } = sessionEnds(script.blocks)
     const sessionId = script.session.id
     if (sessionId === null) return <p className="rounded-xl border border-dashed border-white/15 p-4 text-sm text-white/70">Esta sessão não estava no plano, então não há roteiro para mostrar.</p>
@@ -66,6 +66,7 @@ function SceneList() {
     return (
         <div className="space-y-3">
             <p className="text-xs text-white/60">Abra as cenas em qualquer ordem. Consultar não muda a partida nem a mesa; pôr em jogo leva o mapa junto.</p>
+            {play?.play.status === "open" && <SceneImprovisations scene={null} />}
             <ol aria-label="Cenas do roteiro" className="space-y-1.5">
                 {script.scenes.map((scene, index) => (
                     <li key={scene.id}>

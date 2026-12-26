@@ -4,7 +4,9 @@ import { fitsPlace, PREP_LIMITS } from "../session-prep/constants"
 import type { PrepContent, PrepRef } from "../session-prep/schema"
 import { refsOf, textsOf } from "../session-prep/types"
 import type { ImprovisationKind } from "./constants"
-import type { ImprovisationContent, ImprovisationEdit, ImprovisedRecord, StockRow } from "./schema"
+import { timeText } from "../session-prep/timing"
+import type { ImprovisationContent, ImprovisationEdit, ImprovisedRecord, StockRow, TimePlan } from "./schema"
+import { totalOf } from "./time"
 
 /** Contas dos improvisos (DND-144). Módulo puro: a tela e o servidor fazem a mesma leitura. */
 
@@ -90,6 +92,12 @@ export function shownIn({ records, blocks }: Pick<ImprovisationContent, "records
     }
 }
 
+/** O plano de tempo como nota privada da cena (DND-176). O tamanho dos campos garante que ela cabe num trecho. */
+export function timeNote({ title, time }: { title: string; time: TimePlan }): PrepContent {
+    const parts = [time.transition, time.steps.map((step) => `- **${timeText(step.minutes)}** ${step.text.replace(/\s+/g, " ")}`).join("\n"), time.consequences && `**Consequências**\n\n${time.consequences}`]
+    return { kind: "notes", title: `${title} · ${timeText(totalOf(time.steps))}`.slice(0, PREP_LIMITS.title), text: parts.filter(Boolean).join("\n\n") }
+}
+
 /** Onde o trecho fica: na cena quando o tipo cabe nela; senão, na sessão. */
 export const inScene = (content: Pick<PrepContent, "kind">) => fitsPlace(content.kind, true)
 
@@ -100,11 +108,14 @@ export function edited(content: ImprovisationContent, input: ImprovisationEdit):
     const kept = content.records.filter((row) => records.has(row.id))
     const gone = new Set(content.records.filter((row) => !records.has(row.id)).map((row) => row.id))
     const next = { ...content, title: input.title, records: kept.map((row) => ({ ...row, ...records.get(row.id)!, relations: row.relations.filter((relation) => !gone.has(relation.entryId)) })) }
-    return { ...next, blocks: content.blocks.flatMap((row) => (blocks.has(row.id) ? [{ ...row, content: blocks.get(row.id)!.content }] : [])) }
+    // O mestre muda textos e minutos e tira passos; a cena de cada um e as estimativas ficam como o servidor as montou.
+    const steps = new Map(input.time?.steps.map((step) => [step.id, step]))
+    const time = content.time && input.time ? { ...content.time, transition: input.time.transition, consequences: input.time.consequences, steps: content.time.steps.flatMap((step) => (steps.has(step.id) ? [{ ...step, ...steps.get(step.id)! }] : [])) } : content.time
+    return { ...next, ...(time ? { time } : {}), blocks: content.blocks.flatMap((row) => (blocks.has(row.id) ? [{ ...row, content: blocks.get(row.id)!.content }] : [])) }
 }
 
 /** O que falta para o improviso ser o que o mestre pediu; nulo, está completo. */
-export function improvisationGap(kind: ImprovisationKind, { records, blocks, difficulty }: ImprovisationContent): string | null {
+export function improvisationGap(kind: ImprovisationKind, { records, blocks, difficulty, time }: ImprovisationContent): string | null {
     const record = (value: ImprovisedRecord["kind"]) => records.some((row) => row.kind === value)
     const block = (value: PrepContent["kind"]) => blocks.some((row) => row.content.kind === value)
     switch (kind) {
@@ -129,5 +140,7 @@ export function improvisationGap(kind: ImprovisationKind, { records, blocks, dif
             return blocks.some(({ content }) => content.kind === "clue" && content.ways.length > 0) ? null : "Falta a pista em `pistas`, com os `caminhos` para descobri-la."
         case "consequences":
             return blocks.length || records.length ? null : "Falta a consequência em `textos` (hook ou notes) ou em `registros`."
+        case "time":
+            return time ? null : "Falta `tempo`, com os `passos`."
     }
 }

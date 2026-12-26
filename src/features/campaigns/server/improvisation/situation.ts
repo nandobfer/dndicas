@@ -1,0 +1,130 @@
+import { createHash } from "node:crypto"
+import type { ClientSession } from "mongoose"
+import { conditions as CONDITION_LABELS } from "../../combat/schema"
+import { TIME_LIMITS, type TimeSituation } from "../../improvisation/time"
+import { MemberModel } from "../../models"
+import { CombatFacts } from "../../models/combat-facts"
+import { Combats } from "../../models/combats"
+import { plays, type PlayDoc } from "../../models/plays"
+import { Characters } from "../../models/preparation"
+import { paceScenes, readPacing, timeOf } from "../../play/pacing"
+import type { PlayNote } from "../../play/types"
+import type { PlanContent } from "../../plan/types"
+import { knowledgeFor } from "../journal/knowledge-view"
+import type { Master } from "../materials/access"
+import { loadNotes, usedScript } from "../plays/access"
+import { paceOf } from "../plays/pacing"
+import { readScript } from "../session-prep/versions"
+
+/** A partida como está agora, para improvisar dentro do tempo (DND-176). Sempre lida no servidor: o modelo não informa nada daqui. Só o mestre recebe. */
+
+const FIGHTS = 10
+const KNOWN = 40
+const clip = (text: string, max: number = TIME_LIMITS.factText) => {
+    const line = text.replace(/\s+/g, " ").trim()
+    return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16)
+
+const SHEET = "memberId conditions sheet.name sheet.level sheet.hpCurrent sheet.hpMax sheet.hpTemp sheet.exhaustion sheet.spellSlots sheet.resourceCharges"
+/** Personagens de quem está na campanha. */
+async function partyOf(campaignId: string, session?: ClientSession) {
+    const members = await MemberModel.find({ campaignId, status: "joined" }).select("_id").session(session ?? null).lean()
+    return Characters.find({ campaignId, active: true, memberId: { $in: members.map((row) => String(row._id)) } }).select(SHEET).sort({ _id: 1 }).session(session ?? null).lean()
+}
+type Party = Awaited<ReturnType<typeof partyOf>>
+
+export interface Situation extends TimeSituation {
+    play: PlayDoc | null
+    /** Cenas da sessão, como o plano está agora. */
+    scenes: { id: string; title: string }[]
+    members: Party
+    /** Muda com o que faria o modelo improvisar outra coisa: cena em jogo, marcas e pistas. Anotação nova não invalida a leitura dele. */
+    token: string
+}
+
+/** `sessionId`: a sessão do pedido. Uma partida de outra sessão não conta. As leituras são em sequência porque podem estar numa transação. */
+export async function loadSituation(campaignId: string, sessionId: string | null, content: PlanContent, session?: ClientSession): Promise<Situation> {
+    const open = await plays().findOne({ campaignId, status: "open" }, { session })
+    const play = open && open.sessionId === sessionId ? open : null
+    const script = sessionId && content.nodes.some((node) => node.id === sessionId && node.kind === "session") ? await readScript(campaignId, sessionId, content, session) : { scenes: [], blocks: [] }
+    const estimates = new Map(paceScenes(script.scenes, script.blocks).map(({ id, minutes, required }) => [id, { minutes, required }]))
+    const members = await partyOf(campaignId, session)
+    const fight = (await Combats.findOne({ campaignId }).session(session ?? null).lean())?.fight
+    const base = {
+        play,
+        playId: play?._id ?? null,
+        scenes: script.scenes.map(({ id, title }) => ({ id, title })),
+        estimates,
+        members,
+        party: digest(members.map(({ _id, conditions, sheet }) => [String(_id), conditions, sheet.hpCurrent, sheet.hpTemp, sheet.exhaustion, sheet.spellSlots, sheet.resourceCharges])),
+        fight: fight?.status === "running" ? fight.encounter : null,
+    }
+    if (!play) return { ...base, sceneId: null, reading: null, played: 0, resolved: new Set(), facts: new Map(), notes: 0, token: digest([sessionId]) }
+
+    const used = await usedScript(play, session)
+    const notes = await loadNotes(campaignId, play._id, session)
+    const ended = await CombatFacts.find({ campaignId, kind: "end", at: { $gte: new Date(play.startedAt) } }).sort({ at: -1 }).limit(FIGHTS).session(session ?? null).lean()
+    const now = Date.now()
+    const pace = paceOf(play)!
+    const reading = readPacing({ pace, marks: play.scenes, scenes: paceScenes(used.scenes, used.blocks), endedAt: null }, now)
+    return {
+        ...base,
+        sceneId: play.current.sceneId,
+        reading: pace.settings?.on ? reading : null,
+        played: timeOf(pace, now).total,
+        resolved: new Set(Object.entries(play.scenes).flatMap(([id, { mark }]) => (mark === "done" || mark === "skipped" ? [id] : []))),
+        facts: factsOf(play, used, notes, ended),
+        notes: notes.length,
+        token: digest([play._id, play.current.sceneId, Object.entries(play.scenes).map(([id, { mark }]) => [id, mark]).sort(), Object.entries(play.clues).flatMap(([id, { found }]) => (found ? [id] : [])).sort()]),
+    }
+}
+
+const SCENE_FACTS = { done: "foi concluída", postponed: "ficou para depois", skipped: "foi pulada" } as const
+/** O que aconteceu na partida, na ordem em que se soube. Cada fato tem uma chave: é ela que o modelo cita e que o servidor confere. */
+function factsOf(play: PlayDoc, script: Awaited<ReturnType<typeof usedScript>>, notes: readonly PlayNote[], ended: readonly { encounter: string; round: number; at: Date; actors?: { name: string }[] }[]): ReadonlyMap<string, string> {
+    const sceneTitle = (id: string) => script.scenes.find((scene) => scene.id === id)?.title
+    const rows = [
+        ...Object.entries(play.scenes).flatMap(([id, { mark, at }]) => {
+            const title = sceneTitle(id)
+            return mark && title ? [{ key: `cena:${id}`, text: `“${title}” ${SCENE_FACTS[mark]}`, at }] : []
+        }),
+        ...Object.entries(play.clues).flatMap(([id, { found, at }]) => {
+            const block = script.blocks.find((row) => row.id === id)
+            return found && block ? [{ key: `pista:${id}`, text: `Pista “${block.content.title || "sem nome"}” descoberta`, at }] : []
+        }),
+        ...notes.map(({ id, text, at }) => ({ key: `nota:${id}`, text, at })),
+        ...ended.map(({ encounter, round, at, actors }) => ({ key: `combate:${encounter}`, text: `Combate encerrado na rodada ${round}${actors?.length ? `: ${actors.map((actor) => actor.name).filter(Boolean).join(", ")}` : ""}`, at: at.getTime() })),
+    ]
+    return new Map(rows.sort((a, b) => a.at - b.at).map(({ key, text }) => [key, clip(text)]))
+}
+
+/** Como o grupo está: vida, condições e o que resta de magias e recursos. */
+export const partyView = (members: Party) =>
+    members.map(({ conditions, sheet }) => ({
+        personagem: sheet.name,
+        nivel: sheet.level ?? null,
+        ...(sheet.hpMax ? { vida: `${sheet.hpCurrent ?? 0} de ${sheet.hpMax}${sheet.hpTemp ? ` (+${sheet.hpTemp} temporários)` : ""}` } : {}),
+        ...(conditions?.length ? { condicoes: conditions.map((name) => CONDITION_LABELS[name as keyof typeof CONDITION_LABELS] ?? name) } : {}),
+        ...(sheet.exhaustion ? { exaustao: sheet.exhaustion } : {}),
+        espacosDeMagia: Object.entries((sheet.spellSlots ?? {}) as Record<string, { total: number; used: number }>).flatMap(([level, { total, used }]) => (total ? [`nível ${level}: ${Math.max(0, total - used)} de ${total}`] : [])),
+    }))
+
+/** O que cada jogador sabe, pelo mesmo caminho que ele lê o diário. As mais recentes primeiro; o que vários sabem vem uma vez só. */
+export async function knowledgeView(master: Master, members: Party) {
+    const known = new Map<string, { texto: string; quem: string[]; since: number }>()
+    const users = new Map((await MemberModel.find({ campaignId: master.campaignId, _id: { $in: members.map((row) => row.memberId) } }).select("userId").lean()).map((row) => [String(row._id), row.userId]))
+    for (const { memberId, sheet } of members) {
+        const userId = users.get(memberId)
+        if (!userId) continue
+        const rows = [...(await knowledgeFor({ ...master, ownerId: master.userId, name: sheet.name, userId, memberId, owner: false, inspected: true })).values()].flat()
+        for (const { dto, since } of rows) {
+            const text = [dto.identity?.name, dto.text].filter(Boolean).join(": ")
+            if (!text) continue
+            const row = known.get(dto.id) ?? { texto: clip(text), quem: [], since }
+            row.quem.push(sheet.name)
+            known.set(dto.id, row)
+        }
+    }
+    return [...known.values()].sort((a, b) => b.since - a.since).slice(0, KNOWN).map(({ texto, quem }) => ({ texto, quem: quem.length === members.length ? "todos" : quem }))
+}

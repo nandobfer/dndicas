@@ -4,16 +4,18 @@ import { DIFFICULTIES, RATING_LABELS } from "../../encounters/constants"
 import { assess, suggest } from "../../encounters/difficulty"
 import { IMPROVISATION_LABELS, IMPROVISATION_STATUS_LABELS } from "../../improvisation/constants"
 import { improvisationGap, lostInWorld } from "../../improvisation/rules"
+import { clockLimit, minutesLeft, STALE_TEXT, TIME_ACTION_LABELS, TIME_ACTIONS, TOLD } from "../../improvisation/time"
 import type { ImprovisationDestination, ImprovisationPlace, ImprovisedDifficulty, IncorporateInput } from "../../improvisation/schema"
 import type { ImprovisationDto } from "../../improvisation/types"
 import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KIND_LABELS } from "../../journal/constants"
 import { entryLink } from "../../journal/links"
-import { improvisations } from "../../models/improvisations"
+import { improvisations, type ImprovisationDoc } from "../../models/improvisations"
 import { plays, type PlayDoc } from "../../models/plays"
 import { sessionBlocks } from "../../models/session-prep"
 import type { PlanContent } from "../../plan/types"
 import { hasHappened } from "../../plan/view"
 import { NOTE_KIND_LABELS, SCENE_MARK_LABELS } from "../../play/constants"
+import { leftText, playedText } from "../../play/pacing"
 import { shieldTarget } from "../../play/view"
 import { PREP_BLOCK_LABELS } from "../../session-prep/constants"
 import { loadIdentities } from "../analysis/records"
@@ -29,9 +31,11 @@ import { blockMissing } from "../session-prep/access"
 import { scenesOf } from "../session-prep/blocks"
 import { readScript } from "../session-prep/versions"
 import { contentFrom, destinationInput, improvisationInput, improvisationTarget, uuid, type ImprovisationInput } from "./agent-schema"
-import { createImprovisation, loadImprovisation, rewriteImprovisation } from "./drafts"
+import { createImprovisation, improvisationEnded, loadImprovisation, rewriteImprovisation, situationOf } from "./drafts"
 import { incorporateImprovisation } from "./incorporate"
 import { fitsRecord, matchesOf, partyLevels, previewImprovisation, readImprovisation } from "./queries"
+import { knowledgeView, loadSituation, partyView, type Situation } from "./situation"
+import { rebuiltTime, timeTool, timeUpdateInput } from "./time-tool"
 
 /**
  * Ferramentas do improviso no Agente Opex (DND-144). Só o mestre, com a campanha aberta: identidade, vínculo, permissões e propriedade são
@@ -108,7 +112,7 @@ function draftView(dto: ImprovisationDto) {
         campanhaId: dto.campaignId,
         revisao: dto.revision,
         situacao: IMPROVISATION_STATUS_LABELS[dto.status],
-        tipo: IMPROVISATION_LABELS[dto.kind],
+        tipo: dto.time ? TIME_ACTION_LABELS[dto.time.action] : IMPROVISATION_LABELS[dto.kind],
         titulo: dto.content.title,
         ...(dto.place ? { sessao: dto.place.sessionTitle, cena: dto.place.sceneTitle } : {}),
     }
@@ -131,13 +135,27 @@ async function draftResult(master: Master, id: string) {
     }
 }
 
+/** O que resta para cada tipo de pedido, já com a conta das reservas feita. */
+function clockView({ reading, sceneId, play }: Situation) {
+    if (!play) return null
+    if (!reading) return { acompanhado: false }
+    return {
+        acompanhado: true,
+        jogado: playedText(reading.time.total),
+        ...(reading.paused ? { pausada: true } : {}),
+        resta: reading.remaining === null ? "sem término combinado" : reading.remaining > 0 ? leftText(reading.remaining) : "o tempo combinado acabou",
+        guardado: reading.reserved.rows.map((row) => ({ cena: row.id, titulo: row.title, tempo: row.left === null ? "sem estimativa" : leftText(row.left) })),
+        minutosPorPedido: Object.fromEntries(TIME_ACTIONS.map((action) => [action, clockLimit(action, reading, sceneId)])),
+    }
+}
+
 const contextTool = defineTool({
     ...common,
     risk: "read",
     name: "get_campaign_play_context",
     label: "Ler a partida",
     description:
-        "Situação da partida desta campanha para improvisar: a cena em jogo, as cenas da sessão com ids, as pistas já descobertas ou não, os fatos anotados, os níveis do grupo e os improvisos em rascunho. Sem partida aberta, traz a próxima sessão. Com `improviso`, traz também o conteúdo inteiro dele, para refazê-lo.",
+        "Situação da partida desta campanha para improvisar: a cena em jogo, as cenas da sessão com ids, as pistas já descobertas ou não, os fatos anotados, os níveis do grupo e os improvisos em rascunho. Traz também o que um pedido de tempo precisa: `tempo` (o que resta e o que está guardado), `fatos` com a chave de cada um, a vida, as condições e as magias do grupo, o combate em curso, o que cada jogador sabe e a `situacao` a devolver. Sem partida aberta, traz a próxima sessão. Com `improviso`, traz também o conteúdo inteiro dele, para refazê-lo.",
     input: z.strictObject({ sessao: uuid.optional().describe("Outra sessão do plano"), improviso: uuid.optional().describe("Id de um improviso") }),
     async execute(input, context) {
         const master = await masterOf(context)
@@ -154,18 +172,25 @@ const contextTool = defineTool({
         const session = content.nodes.find((node) => node.id === sessionId && node.kind === "session")
         if (input.sessao && !session) throw new OpexToolError("Esta sessão não está no plano desta campanha.")
         const mine = play && play.sessionId === session?.id ? play : null
-        const [script, notes, lived] = await Promise.all([session ? readScript(campaignId, session.id, content) : null, play ? loadNotes(campaignId, play._id) : [], livedEntries(campaignId, content)])
+        const situation = await loadSituation(campaignId, session?.id ?? null, content)
+        const [known, script, notes, lived] = await Promise.all([knowledgeView(master, situation.members), session ? readScript(campaignId, session.id, content) : null, play ? loadNotes(campaignId, play._id) : [], livedEntries(campaignId, content)])
         const scenes = script?.scenes ?? []
         const titleOf = (id: string | null | undefined) => scenes.find((scene) => scene.id === id)?.title ?? null
         return {
+            situacao: situation.token,
             partida: play ? { titulo: play.title, capitulo: play.chapter, comecou: new Date(play.startedAt).toISOString(), cenaEmJogo: play.current.sceneId ? { cena: play.current.sceneId, titulo: titleOf(play.current.sceneId) } : null } : null,
             sessao: session ? { sessao: session.id, titulo: session.title, resumo: session.summary } : null,
             cenas: scenes.map((scene) => {
                 const mark = mine?.scenes[scene.id]?.mark
-                return { cena: scene.id, titulo: scene.title, resumo: scene.summary, ...(mark ? { marca: SCENE_MARK_LABELS[mark] } : {}), ...(hasHappened(content.nodes.find((node) => node.id === scene.id), lived) ? { jaAconteceu: true } : {}) }
+                return { cena: scene.id, titulo: scene.title, resumo: scene.summary, ...(mark ? { marca: SCENE_MARK_LABELS[mark] } : {}), ...(situation.estimates.get(scene.id)?.minutes ? { minutos: situation.estimates.get(scene.id)!.minutes } : {}), ...(situation.estimates.get(scene.id)?.required === false ? { opcional: true } : {}), ...(hasHappened(content.nodes.find((node) => node.id === scene.id), lived) ? { jaAconteceu: true } : {}) }
             }),
             pistas: (script?.blocks ?? []).flatMap((block) => (block.removed || block.content.kind !== "clue" ? [] : [{ bloco: block.id, titulo: block.content.title, importante: block.content.important, cena: titleOf(block.sceneId), descoberta: !!mine?.clues[block.id]?.found }])),
             anotacoes: notes.slice(-NOTES).map((note) => ({ tipo: NOTE_KIND_LABELS[note.kind], texto: note.text, cena: titleOf(note.sceneId) })),
+            tempo: clockView(situation),
+            fatos: [...situation.facts].map(([chave, texto]) => ({ chave, texto })),
+            grupo: partyView(situation.members),
+            combateEmCurso: situation.fight !== null,
+            oQueOsJogadoresSabem: known,
             niveisDoGrupo: levels,
             improvisosEmRascunho: drafts.map((doc) => ({ improvisacaoId: doc._id, revisao: doc.revision, tipo: IMPROVISATION_LABELS[doc.kind], titulo: doc.content.title })),
             ...(wanted ? { improviso: { ...draftView(wanted), conteudo: wanted.content } } : {}),
@@ -257,6 +282,13 @@ const prepareTool = defineTool({
     },
 })
 
+/** Refazer uma opção de tempo recomeça a conta com a partida de agora; a que nasceu numa partida encerrada não volta. */
+async function rebuild(doc: ImprovisationDoc, tempo: z.output<typeof timeUpdateInput>) {
+    const now = await situationOf(doc)
+    if (doc.playId && doc.playId !== now.playId) throw improvisationEnded()
+    return { ...rebuiltTime(doc, tempo, now, minutesLeft(doc.time!, now, doc.place?.sceneId ?? null)), playId: now.playId }
+}
+
 const updateTool = defineTool({
     ...common,
     risk: "write",
@@ -264,17 +296,18 @@ const updateTool = defineTool({
     label: "Refazer improviso",
     description:
         "Refaz um improviso em rascunho a pedido do mestre. Mande o conteúdo inteiro: registro ou trecho que não vier sai do improviso. A mesma `chave` continua sendo o mesmo registro, e `trecho` mantém o trecho. Se a revisão não bater, o mestre mudou o texto na tela: leia de novo com get_campaign_play_context (`improviso`).",
-    input: z.strictObject({ improvisacaoId: uuid, revisao: z.number().int().min(1), ...improvisationInput }),
-    async execute({ improvisacaoId, revisao, ...input }, context) {
+    input: z.strictObject({ improvisacaoId: uuid, revisao: z.number().int().min(1), ...improvisationInput, tempo: timeUpdateInput.optional().describe("Obrigatório ao refazer uma opção de tempo, e só nela") }),
+    async execute({ improvisacaoId, revisao, tempo, ...input }, context) {
         const master = await masterOf(context, true)
         const [doc, content, play] = await Promise.all([loadImprovisation(master.campaignId, improvisacaoId), planOf(master.campaignId), openPlay(master.campaignId)])
         const { place, difficulty, blocks } = await lookups(master, input, content, doc.place, play)
         // O ajuste é aplicado no encontro da sessão em que o improviso nasceu.
         if (difficulty && place?.sessionId !== doc.place?.sessionId) throw new OpexToolError("Este encontro é de outra sessão. Prepare outro improviso para ele.")
-        const draft = contentFrom(input, { before: doc.content, blocks, difficulty })
+        const rebuilt = doc.time && tempo ? await rebuild(doc, tempo) : null
+        const draft = { ...contentFrom(input, { before: doc.content, blocks, difficulty }), ...(rebuilt ? { time: rebuilt.plan } : {}) }
         const gap = improvisationGap(doc.kind, draft)
         if (gap) throw new OpexToolError(gap)
-        await rewriteImprovisation(master, improvisacaoId, revisao, draft)
+        await rewriteImprovisation(master, improvisacaoId, revisao, draft, rebuilt ? { time: rebuilt.time, playId: rebuilt.playId } : undefined)
         return draftResult(master, improvisacaoId)
     },
 })
@@ -315,7 +348,7 @@ async function incorporation(master: Master, input: Incorporate): Promise<{ dto:
         return { dto, choices, destination: { type: "scene", sessionId: session.id, sceneId: wanted.cena }, where: `na cena “${content.nodes.find((node) => node.id === wanted.cena)!.title}”` }
     }
     if (dto.place?.sceneId) return { dto, choices, destination: { type: "scene", sessionId: dto.place.sessionId, sceneId: dto.place.sceneId }, where: `na cena “${dto.place.sceneTitle}”` }
-    if (dto.content.blocks.length) throw new OpexToolError("Diga em `destino` a cena em que este improviso entra.")
+    if (dto.content.blocks.length || dto.content.time) throw new OpexToolError("Diga em `destino` a cena em que este improviso entra.")
     return dto.content.records.length ? { dto, choices, destination: { type: "world" }, where: "só no mundo, sem mexer no roteiro" } : { dto, choices, destination: undefined, where: "no encontro" }
 }
 /** O destino na forma da entrada da ferramenta, para a confirmação guardar o lugar que mostrou. */
@@ -339,8 +372,9 @@ const incorporateTool = defineTool({
         const master = await masterOf(context, true)
         const { dto, choices, destination, where } = await incorporation(master, input)
         if (dto.status !== "draft") throw new OpexToolError(`Este improviso já foi ${dto.status === "discarded" ? "descartado" : "incorporado"}.`)
+        if (dto.time?.stale.length) throw new OpexToolError(`Este rascunho envelheceu. ${dto.time.stale.map((reason) => STALE_TEXT[reason]).join(" ")} O mestre pode conferir no cartão, ou você refaz com update_campaign_improvisation.`)
         if (dto.revision !== input.revisao) throw new OpexToolError("O mestre mudou este improviso. Leia de novo com get_campaign_play_context antes de incorporar.")
-        const { records, blocks, difficulty, title } = dto.content
+        const { records, blocks, difficulty, title, time } = dto.content
         const known = await loadIdentities(master.campaignId)
         const matches = matchesOf(records, known)
         // Cada registro sai daqui decidido: a confirmação vale pelas entradas que o mestre leu, mesmo que o diário mude até o clique.
@@ -364,6 +398,7 @@ const incorporateTool = defineTool({
             used.length ? `usa ${used.map((entry) => `“${entry.title}”`).join(", ")}, que já ${used.length === 1 ? "existe" : "existem"}` : "",
             blocks.length ? (world ? `deixa de fora ${trechos} de roteiro` : `leva ${trechos} para o roteiro`) : "",
             difficulty ? `deixa “${difficulty.title}” em ${difficulty.after}` : "",
+            time ? `guarda o plano como nota da cena${time.scenes.length ? ` e muda a duração de ${plural(time.scenes.length, "cena", "cenas")}` : ""}${dto.time?.siblings ? `; descarta ${plural(dto.time.siblings, "outra opção", "outras opções")} deste pedido` : ""}` : "",
         ].filter(Boolean)
         return {
             summary: `Incorporar “${title}” ${where}: ${parts.join("; ")}. Nada é revelado aos jogadores; fichas e retratos continuam no Elenco.`,
@@ -388,7 +423,15 @@ const incorporateTool = defineTool({
     },
 })
 
-export const campaignPrepTools = [contextTool, sceneTool, assessTool, prepareTool, updateTool, incorporateTool] as OpexToolDef<unknown>[]
+const timeOptionsTool = timeTool({
+    masterOf,
+    locate: async (master, sceneId) => {
+        const [content, play] = await Promise.all([planOf(master.campaignId), openPlay(master.campaignId)])
+        return { content, place: placeOf(content, sceneId, play) }
+    },
+})
+
+export const campaignPrepTools = [contextTool, sceneTool, assessTool, prepareTool, timeOptionsTool, updateTool, incorporateTool] as OpexToolDef<unknown>[]
 
 /** Bloco do prompt de sistema do mestre com as ferramentas de improviso ligadas. */
 export const campaignPrepInstructions = (): string =>
@@ -397,6 +440,10 @@ export const campaignPrepInstructions = (): string =>
         "Quem conversa é o mestre desta campanha, talvez no meio do jogo: seja breve e entregue algo pronto para usar.",
         "- Pedido de improviso (NPC, loja, estoque, rumor, perseguição, encontro, adaptar a cena, ajustar a dificuldade, recuperar uma pista, consequências): leia a situação com get_campaign_play_context e get_campaign_script_scene, consulte o diário e o catálogo e guarde com prepare_campaign_improvisation. Não pergunte o que dá para decidir.",
         "- Respeite o que já aconteceu e o que já existe: ligue o que é novo a lugares e pessoas do diário pelo id, em vez de criar outro com o mesmo nome.",
+        `- Pedido de tempo (${TIME_ACTIONS.map((action) => TIME_ACTION_LABELS[action].toLowerCase()).join(", ")}): leia get_campaign_play_context e guarde com prepare_campaign_time_options de uma a três opções bem diferentes entre si, da mais simples à mais completa.`,
+        `- Cada opção parte do que aconteceu: cite em \`fatos\` as chaves da partida, ou \`${TOLD}\` para o que o mestre contou. Não trate como vivido o que só estava no roteiro, nem como sabido o que os jogadores não descobriram.`,
+        "- Os minutos dos passos precisam caber no tempo do pedido. Encerrar, ir para o clímax e adaptar o restante vão até o fim da sessão e contam as cenas com tempo guardado e o epílogo; os outros pedidos não usam esse tempo. Se nada couber, diga o motivo em `impasse` e mande a menor saída, nem que seja um gancho para a próxima sessão.",
+        "- Conte com a vida, as condições e as magias que o grupo tem agora. Descreva situações e saídas, nunca o que os personagens decidem ou sentem.",
         "- O improviso vira um cartão no chat: responda em uma ou duas frases, sem repetir o conteúdo. Ele é um rascunho; nunca diga que já faz parte da campanha.",
         "- Só chame incorporate_campaign_improvisation quando o mestre pedir. Ele também pode incorporar pelo cartão.",
         "- Você não publica, não revela, não inicia combate, não vende itens e não gera fichas ou retratos: diga onde o mestre faz isso (diário, Escudo, Elenco).",
