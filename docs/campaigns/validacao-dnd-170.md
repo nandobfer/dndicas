@@ -35,7 +35,7 @@ Caminhos a partir de `tests/`.
 | Queda no meio | A passada seguinte aproveita a resposta já paga |
 | Edição do mestre durante a geração | Fica; a parte termina com aviso, sem sobrescrever |
 | Regras de ficha | Arco com Destreza, Bardo com qualquer perícia e classe sem progressão até o nível |
-| Telemetria | Um desfecho por personagem e por lote. Aprovar de novo não conta outra vez, nem quando parte do pedido foi recusada. Sem coleta, criar e aprovar funcionam igual |
+| Telemetria | Um desfecho por personagem e por lote. Aprovar de novo não conta outra vez, nem quando parte do pedido foi recusada ou o reenvio conta antes do primeiro envio. Sem coleta, criar e aprovar funcionam igual |
 | Telas | `frontend/campaigns/pregens.test.tsx`: pedido, progresso, pendência, aprovação, três blocos, texto que falhou ao salvar e estado vazio |
 
 ## Defeitos achados e corrigidos durante a entrega
@@ -54,6 +54,9 @@ A cota da Preparação foi de 832 para 871 séries, medida pelo teste de `backen
 
 Em 26/12/2026, após a rodada 2 da revisão, com `vitest run` em `tests/{backend,frontend}/campaigns`, `tests/{backend,frontend}/character-sheets` e
 `tests/backend/telemetry`, mais os testes do montador de ficha do Maddox: 351 arquivos e 5.754 testes passaram, 1 ignorado. `tsc --noEmit` sem erros. A suíte completa fica para o CI.
+
+Após a rodada 3, que só mudou a contagem da aprovação, rodaram os testes de personagens preparados (servidor, banco e tela) e de telemetria: 11 arquivos e
+143 testes passaram. `tsc --noEmit` sem erros.
 
 ## Lacunas
 

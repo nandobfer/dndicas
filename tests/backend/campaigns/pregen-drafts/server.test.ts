@@ -40,6 +40,20 @@ vi.mock("@/features/ai/server/image-generator", async () => (await import("../ca
 vi.mock("@/features/ai/server/settings", async () => (await import("../cast/mocks")).settings)
 vi.mock("@/features/perfix/server/access", async () => (await import("../cast/mocks")).access)
 vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U), notifyScenes: vi.fn() }))
+/** Segura o registro do resultado de um pedido: a aprovação já foi gravada, e a contagem ainda não. */
+const outcome = vi.hoisted(() => ({ hold: undefined as (() => Promise<void>) | undefined }))
+vi.mock("@/features/campaigns/server/telemetry", async (original) => {
+    const real = await original<typeof import("@/features/campaigns/server/telemetry")>()
+    return {
+        ...real,
+        firstOutcome: async (...args: Parameters<typeof real.firstOutcome>) => {
+            const hold = outcome.hold
+            outcome.hold = undefined
+            await hold?.()
+            return real.firstOutcome(...args)
+        },
+    }
+})
 
 let cat: SheetCatalogIds
 const describeSpell = (_id: unknown, description: string) => mongoose.connection.collection("spells").updateOne({ _id } as never, { $set: { description } })
@@ -645,6 +659,30 @@ describe("custo e métricas", () => {
         expect(results("pregen.approve")).toEqual({ ok: 1 })
         expect(preparation("suggestions_total", "pregens")).toEqual({ accepted: 1 })
         await approve(item(lia))
+        expect(results("pregen.approve")).toEqual({ ok: 1, refused: 1 })
+    })
+    it("reenvio que conta antes do primeiro pedido registra a aprovação dele, e não uma recusa", async () => {
+        const [brann, lia] = (await generate({ count: 2 })).drafts as [PregenDraftDto, PregenDraftDto]
+        await Pregens.updateOne({ _id: lia.pregenId }, { $set: { items: [] } })
+        const operation = randomUUID()
+        const sent = () => approveAs(operation, item(brann), item(lia))
+        const reached = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        outcome.hold = () => (reached.resolve(), release.promise)
+        const first = sent()
+        try {
+            await reached.promise
+            expect(await stored(brann)).toMatchObject({ available: true })
+            expect(await sent()).toMatchObject({ approved: [brann.id], refused: [{ id: lia.id }] })
+            expect(results("pregen.approve")).toEqual({ ok: 1 })
+        } finally {
+            release.resolve()
+        }
+        expect(await first).toMatchObject({ approved: [brann.id], refused: [{ id: lia.id }] })
+        expect(results("pregen.approve")).toEqual({ ok: 1 })
+        expect(preparation("suggestions_total", "pregens")).toEqual({ accepted: 1 })
+        // Outro pedido, com quem já estava aprovado, só recusa: a aprovação não é dele.
+        await approve(item(brann), item(lia))
         expect(results("pregen.approve")).toEqual({ ok: 1, refused: 1 })
     })
 })

@@ -46,6 +46,8 @@ export interface PregenDraftDoc extends Queued {
     n: number
     level: number
     status: "draft" | "approved" | "discarded"
+    /** O pedido que aprovou. O reenvio dele, em qualquer ordem, conta o mesmo resultado. */
+    approval?: string
     concept: PregenConcept | null
     idea: string
     /** Contexto lido de novo, quando o mestre refaz uma parte. Ausente: vale o do lote. */

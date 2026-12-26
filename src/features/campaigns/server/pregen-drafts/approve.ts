@@ -17,9 +17,10 @@ import { auditPregenDrafts } from "./realtime"
 
 type Item = PregenApproval["items"][number]
 type Refusal = PregenApprovalDto["refused"][number]
-type Outcome = { id: string; pregenId: string; edited: boolean; repeated: boolean } | { refused: Refusal }
+/** `own`: este pedido aprovou o personagem, agora ou em outro envio. */
+type Outcome = { own: boolean } & ({ id: string; pregenId: string; edited: boolean; repeated: boolean } | { refused: Refusal })
 
-const approveOne = (master: Master, item: Item) =>
+const approveOne = (master: Master, operation: string, item: Item) =>
     ownerTransaction(master.campaignId, master.userId, async (_viewer, session): Promise<Outcome> => {
         const { campaignId, userId } = master
         // A mesma trava da escolha e do editor: quem chegou antes termina antes.
@@ -27,20 +28,21 @@ const approveOne = (master: Master, item: Item) =>
         const draft = await pregenDrafts().findOne({ _id: item.id, campaignId }, { session })
         const doc = draft?.pregenId ? await Pregens.findOne({ _id: draft.pregenId, campaignId, active: true }).session(session).lean<PregenRow>() : null
         const name = plainText(doc?.sheet.name) || draft?.concept?.name || "Personagem"
-        const refuse = (code: Refusal["code"], ...reasons: string[]): Outcome => ({ refused: { id: item.id, name, reasons, code } })
+        const own = draft?.approval === operation
+        const refuse = (code: Refusal["code"], ...reasons: string[]): Outcome => ({ own, refused: { id: item.id, name, reasons, code } })
         if (!draft || draft.status === "discarded") return refuse("conflict", "Este personagem foi descartado.")
         if (!doc) return refuse("blocked", "A ficha não foi criada.")
         const pregenId = draft.pregenId!
-        if (draft.status === "approved") return { id: item.id, pregenId, edited: false, repeated: true }
+        if (draft.status === "approved") return { own, id: item.id, pregenId, edited: false, repeated: true }
         if (draft.revision !== item.revision || doc.revision !== item.sheet) return refuse("conflict", "Mudou depois que você abriu esta tela. Confira de novo antes de aprovar.")
         const blocks = [...textBlocks(draft, doc), ...checkSheet(doc, await loadCheckCatalog([doc])).blocks]
         if (!doc.portraitKey && !item.withoutPortrait) blocks.push("Falta o retrato. Gere, envie ou escolha “Usar sem retrato”.")
         if (blocks.length) return refuse("blocked", ...blocks)
         if (!item.exposure && (await masterOnlyPortraits(campaignId, [doc])).size) return refuse("exposure", "O retrato está marcado como “Só mestre”. Confirme para mostrar aos jogadores.")
         await Pregens.updateOne({ _id: pregenId }, { $set: { available: true, updatedBy: userId }, $unset: { review: 1 }, $inc: { revision: 1 } }, { session })
-        await pregenDrafts().updateOne({ _id: item.id }, { $set: { status: "approved", updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
+        await pregenDrafts().updateOne({ _id: item.id }, { $set: { status: "approved", approval: operation, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
         await auditPregenDrafts(userId, pregenId, { campaignId, action: "aprovar", available: true, withoutPortrait: !doc.portraitKey }, session)
-        return { id: item.id, pregenId, edited: editedParts(draft, doc).length > 0, repeated: false }
+        return { own: true, id: item.id, pregenId, edited: editedParts(draft, doc).length > 0, repeated: false }
     })
 
 export async function approveDrafts(master: Master, { operation, items }: PregenApproval): Promise<PregenApprovalDto> {
@@ -50,15 +52,15 @@ export async function approveDrafts(master: Master, { operation, items }: Pregen
         "pregen.approve",
         async () => {
             const out: Outcome[] = []
-            for (const item of new Map(items.map((item) => [item.id, item])).values()) out.push(await approveOne(master, item))
-            // O mesmo personagem aprovado de novo não aprova nada: contar inventaria outro sucesso.
-            const counts = !out.every((row) => "id" in row && row.repeated) && (await first())
+            for (const item of new Map(items.map((item) => [item.id, item])).values()) out.push(await approveOne(master, operation, item))
+            // Só personagens que outro pedido já tinha aprovado: contar inventaria outro sucesso.
+            const counts = out.some((row) => row.own || "refused" in row) && (await first())
             return { outcomes: out, counts }
         },
         {
             skip: ({ counts }) => !counts,
             ignore: async () => !(await first()),
-            result: ({ outcomes: out }) => (out.some((row) => "id" in row && !row.repeated) ? "ok" : "refused"),
+            result: ({ outcomes: out }) => (out.some((row) => row.own) ? "ok" : "refused"),
         },
     )
     const approved = outcomes.flatMap((row) => ("id" in row ? [row] : []))
