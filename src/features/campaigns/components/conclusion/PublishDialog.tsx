@@ -5,7 +5,7 @@ import { EyeOff, Loader2, Users } from "lucide-react"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Button } from "@/components/ui/opex/button"
 import { JournalText } from "@/features/campaign-shared/journal/JournalLists"
-import { apiErrorMessage } from "@/lib/api"
+import { apiErrorCode, apiErrorMessage } from "@/lib/api"
 import { CONCLUSION_LIMITS as L, CONCLUSION_SECTION_LABELS } from "../../conclusion/constants"
 import { fromMasterNotes, hiddenSources, isDraft, readingByPlayer, suggestedAudience } from "../../conclusion/rules"
 import type { ConclusionAudience, ConclusionItemDto } from "../../conclusion/types"
@@ -42,13 +42,17 @@ export function PublishDialog({ items, current, players, actions, onClose }: { i
         if (!now || !isDraft(now)) return "gone"
         return now.revision === row.item.revision ? null : now
     }
-    // Nada sai do lote sem o mestre ver: um texto mudado ou um destinatário que saiu seguram a publicação.
-    const complete = chosen.every((row) => !changeOf(row) && (row.mode === "party" || (row.mode === "members" && row.readers.length > 0 && !leftOf(row, players).length)))
     const plans = chosen.flatMap((row) => (row.mode ? [{ item: row.item, audience: audienceOf(row, row.mode) }] : []))
+    const input = { items: plans.map(({ item, audience }) => ({ id: item.id, revision: item.revision, audience })) }
+    // Sem resposta, o lote pode já ter sido publicado: a lista de agora não diz de quem foi a mudança. Repetir o mesmo pedido é seguro, e o
+    // servidor é quem confirma ou recusa. Mudou qualquer escolha, já é outro pedido.
+    const unanswered = actions.isError && !apiErrorCode(actions.error) && actions.variables?.type === "publish" && JSON.stringify(actions.variables.input) === JSON.stringify(input)
+    // Nada sai do lote sem o mestre ver: um texto mudado ou um destinatário que saiu seguram a publicação.
+    const complete = unanswered || chosen.every((row) => !changeOf(row) && (row.mode === "party" || (row.mode === "members" && row.readers.length > 0 && !leftOf(row, players).length)))
     const reading = readingByPlayer(plans, players)
     const send = () => {
         if (busy || !plans.length || !complete) return
-        actions.mutate({ type: "publish", input: { items: plans.map(({ item, audience }) => ({ id: item.id, revision: item.revision, audience })) } }, { onSuccess: onClose })
+        actions.mutate({ type: "publish", input }, { onSuccess: onClose })
     }
     return (
         <GuardedModal title={rows.length === 1 ? "Publicar este texto?" : "Publicar os textos do final?"} description="Escolha quem lê cada um. Eles aparecem no Diário e na Recordação dessas pessoas." dirty={JSON.stringify(rows) !== JSON.stringify(initial)} busy={busy} onClose={onClose}>
@@ -68,8 +72,8 @@ export function PublishDialog({ items, current, players, actions, onClose }: { i
                                 <CheckboxField checked={row.on} disabled={busy} label={`Publicar ${row.item.title}`} onChange={(on) => set(row.item.id, { on })}>
                                     <span className="font-semibold text-white">{row.item.title}</span> <span className="text-white/60">· {CONCLUSION_SECTION_LABELS[row.item.section]}</span>
                                 </CheckboxField>
-                                {row.on && <Changed change={changeOf(row)} disabled={busy} onAccept={(item) => (set(row.item.id, { item }), actions.reset())} />}
-                                {row.on && <Audience row={row} players={players} disabled={busy} onChange={(change) => set(row.item.id, change)} />}
+                                {row.on && !unanswered && <Changed change={changeOf(row)} disabled={busy} onAccept={(item) => (set(row.item.id, { item }), actions.reset())} />}
+                                {row.on && <Audience row={row} players={players} settling={unanswered} disabled={busy} onChange={(change) => set(row.item.id, change)} />}
                                 {row.on && row.mode && <Warnings plan={{ item: row.item, audience: audienceOf(row, row.mode) }} players={players} />}
                             </li>
                         ))}
@@ -93,7 +97,7 @@ export function PublishDialog({ items, current, players, actions, onClose }: { i
                     </section>
                     {actions.isError && (
                         <FormError>
-                            <p>{apiErrorMessage(actions.error, "Não foi possível publicar.")}</p>
+                            <p>{unanswered ? "Não deu para confirmar se os textos foram publicados. Tente de novo: se já foram, nada se repete." : apiErrorMessage(actions.error, "Não foi possível publicar.")}</p>
                         </FormError>
                     )}
                     <DialogActions>
@@ -137,7 +141,7 @@ function Changed({ change, disabled, onAccept }: { change: ConclusionItemDto | "
     )
 }
 
-function Audience({ row, players, disabled, onChange }: { row: Row; players: Player[]; disabled: boolean; onChange: (change: Partial<Row>) => void }) {
+function Audience({ row, players, settling, disabled, onChange }: { row: Row; players: Player[]; /** O pedido sem resposta vai ser repetido como estava. */ settling: boolean; disabled: boolean; onChange: (change: Partial<Row>) => void }) {
     const { item, mode, readers } = row
     const left = leftOf(row, players)
     return (
@@ -162,7 +166,7 @@ function Audience({ row, players, disabled, onChange }: { row: Row; players: Pla
                     ))}
                 </div>
             )}
-            {mode === "members" && left.length > 0 && (
+            {mode === "members" && !settling && left.length > 0 && (
                 <p role="alert" className="text-xs text-amber-300">
                     {NAMES.format(left.map((reader) => reader.name))} {left.length > 1 ? "saíram" : "saiu"} da campanha. Desmarque para publicar.
                 </p>

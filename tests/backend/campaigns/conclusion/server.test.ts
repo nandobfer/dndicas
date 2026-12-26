@@ -447,6 +447,47 @@ describe("sugestões da IA", () => {
         expect(await conclusionItems().countDocuments()).toBe(0)
         expect(await conclusions().findOne({ _id: world.id })).toMatchObject({ state: "idle" })
     })
+
+    it("uma rodada pedida com o arquivamento já aberto também não grava nada", async () => {
+        await choose("conclude")
+        const transaction = mongoose.connection.transaction.bind(mongoose.connection)
+        type Run = (session: mongoose.ClientSession) => Promise<unknown>
+        const [opened, enqueued, archived] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+        let turn: "archive" | "worker" | null = "archive"
+        const spy = vi.spyOn(mongoose.connection, "transaction").mockImplementation(((run: Run) => {
+            const mine = turn
+            turn = null
+            let first = true
+            return transaction(async (session) => {
+                if (!mine || !first) return run(session)
+                first = false
+                // As duas leem a campanha ativa e a decisão antes de a outra confirmar qualquer coisa.
+                expect(await CampaignModel.findById(world.id).session(session).lean()).toMatchObject({ status: "active" })
+                const { state } = (await conclusions().findOne({ _id: world.id }, { session }))!
+                if (mine === "archive") {
+                    expect(state).toBe("idle")
+                    opened.resolve()
+                    await enqueued.promise
+                } else {
+                    expect(state).toBe("running")
+                    enqueued.resolve()
+                    await archived.promise
+                }
+                return run(session)
+            })
+        }) as never)
+        const archiving = archiveCampaign(world.id, U.gm).finally(archived.resolve)
+        await opened.promise
+        await propose()
+        ai.before = (stage) => void (stage === "write" && (turn = "worker"))
+        await sweep()
+        await archiving
+        spy.mockRestore()
+        expect(calls()).toContain("write")
+        expect(await CampaignModel.findById(world.id).lean()).toMatchObject({ status: "archived" })
+        expect(await conclusionItems().countDocuments()).toBe(0)
+        expect((await conclusions().findOne({ _id: world.id }))!.state).not.toBe("running")
+    })
 })
 
 describe("telemetria", () => {

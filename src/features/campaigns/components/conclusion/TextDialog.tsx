@@ -1,17 +1,19 @@
 "use client"
 
 import { useId, useState } from "react"
-import { Loader2 } from "lucide-react"
+import Link from "next/link"
+import { Loader2, SquareArrowOutUpRight } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { apiErrorMessage } from "@/lib/api"
-import { CONCLUSION_LIMITS as L, CONCLUSION_SECTION_LABELS, type ConclusionSection } from "../../conclusion/constants"
+import { CONCLUSION_ENTRY_KIND, CONCLUSION_LIMITS as L, CONCLUSION_SECTION_LABELS, type ConclusionSection } from "../../conclusion/constants"
 import { slotOf } from "../../conclusion/rules"
 import type { ConclusionSubject } from "../../conclusion/schema"
 import type { ConclusionItemDto } from "../../conclusion/types"
 import type { ConclusionActions } from "../../hooks/useConclusion"
+import { journalHref } from "../../journal/links"
 import { DialogActions, FormError, GuardedModal } from "../closing/ClosingDialog"
 
 export interface TextStart {
@@ -22,7 +24,7 @@ export interface TextStart {
 }
 
 /** Escrever ou corrigir um texto do final. O que foi digitado só se perde se o mestre descartar. */
-export function TextDialog({ start, items, npcs, actions, onClose }: { start: TextStart; /** Como estão agora: outra janela pode ter mudado um deles, e uma rodada da IA troca as sugestões. */ items: ConclusionItemDto[]; /** Os que ainda não têm um destino escrito. */ npcs: { id: string; name: string }[]; actions: ConclusionActions; onClose: () => void }) {
+export function TextDialog({ campaignId, start, items, npcs, actions, onClose }: { campaignId: string; start: TextStart; /** Como estão agora: outra janela pode ter mudado um deles, e uma rodada da IA troca as sugestões. */ items: ConclusionItemDto[]; /** Os que ainda não têm um destino escrito. */ npcs: { id: string; name: string }[]; actions: ConclusionActions; onClose: () => void }) {
     const id = useId()
     const { section, subject } = start
     const [base, setBase] = useState({ id: start.item?.id ?? null, title: start.item?.title ?? "", body: start.item?.body ?? "", revision: start.item?.revision ?? 0 })
@@ -40,6 +42,8 @@ export function TextDialog({ start, items, npcs, actions, onClose }: { start: Te
     const slot = slotOf({ section, subject: target })
     const next = !item && !busy && slot ? items.find((row) => row.status !== "discarded" && slotOf(row) === slot) : undefined
     const replaced = !item && !busy && (base.id !== null || Boolean(next))
+    /** O que ocupa o lugar já foi publicado: a única cópia é a do Diário, e salvar aqui seria sempre recusado. */
+    const published = [replaced ? next : behind ? item : undefined].find((row) => row?.status === "published")
     const missing = (picking && !npc) || !title.trim() || !body.trim()
     /** O texto do mestre passa a valer sobre o que existe agora. Só grava quando ele salvar. */
     const rebase = (onto: { id: string | null; title: string; body: string; revision: number }, adopt = false) => {
@@ -95,7 +99,18 @@ export function TextDialog({ start, items, npcs, actions, onClose }: { start: Te
                         </label>
                         <Textarea id={`${id}-body`} rows={10} value={body} maxLength={L.body} disabled={busy} onChange={(event) => setBody(event.target.value)} />
                     </div>
-                    {replaced ? (
+                    {published ? (
+                        <FormError>
+                            <p>“{published.title}” já foi publicado, e agora a correção é na entrada do Diário. O que você escreveu continua aqui, para copiar.</p>
+                            {published.entry && (
+                                <Button asChild size="sm" variant="outline">
+                                    <Link href={journalHref(campaignId, { entryId: published.entry.id, kind: CONCLUSION_ENTRY_KIND[published.section] })} target="_blank" rel="noopener">
+                                        <SquareArrowOutUpRight aria-hidden /> Abrir no Diário
+                                    </Link>
+                                </Button>
+                            )}
+                        </FormError>
+                    ) : replaced ? (
                         <FormError>
                             <p>{next ? `Este lugar do final agora é de “${next.title}”.` : "Uma nova rodada tirou esta sugestão da lista."} O que você escreveu continua aqui.</p>
                             <div className="flex flex-wrap gap-2">

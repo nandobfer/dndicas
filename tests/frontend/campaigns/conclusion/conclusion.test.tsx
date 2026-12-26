@@ -252,6 +252,15 @@ describe("a página do final", () => {
             expect(http.request).not.toHaveBeenCalled()
         })
 
+        it("se a sugestão nova já foi publicada, o texto fica para copiar e a correção é no Diário", async () => {
+            await edit("Lia volta ao mar", [{ ...next, status: "published", entry: { id: "e9", visibility: { mode: "members", memberIds: [BIA] } } }, wave])
+            expect(dialog().queryByRole("button", { name: /Manter o meu|Usar o que está lá/ })).toBeNull()
+            const link = dialog().getByRole("link", { name: /Abrir no Diário/ })
+            expect([link.getAttribute("href"), link.getAttribute("target")]).toEqual([expect.stringContaining("#entrada-e9"), "_blank"])
+            fireEvent.submit(dialog().getByLabelText("Texto").closest("form")!)
+            expect(http.request).not.toHaveBeenCalled()
+        })
+
         it("sem uma sugestão no mesmo lugar, o texto é guardado como novo", async () => {
             await edit("Ravena isolada", [lia, { ...wave, id: "i8", title: "O rio sobe" }])
             fireEvent.click(dialog().getByRole("button", { name: "Guardar como um texto novo" }))
@@ -259,6 +268,18 @@ describe("a página do final", () => {
             await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
             expect(sent()).toMatchObject({ url: "/campaigns/c1/story/items", method: "post", data: { section: "consequence", subject: null, title: "Ravena isolada", body: "O meu." } })
         })
+    })
+
+    it("o texto aberto foi publicado em outra janela: a correção é no Diário", async () => {
+        await page()
+        fireEvent.click(await screen.findByRole("button", { name: "Corrigir O fim" }))
+        fireEvent.change(dialog().getByLabelText("Texto"), { target: { value: "O meu." } })
+        dto = dtoOf({ items: [itemOf({ status: "published", revision: 2, entry: { id: "e8", visibility: { mode: "party", memberIds: [] } } }), lia] })
+        await refresh()
+        expect((await dialog().findByRole("link", { name: /Abrir no Diário/ })).getAttribute("href")).toContain("#entrada-e8")
+        expect(dialog().queryByRole("button", { name: "Manter o meu" })).toBeNull()
+        expect(dialog().getByRole<HTMLButtonElement>("button", { name: "Salvar" }).disabled).toBe(true)
+        expect(dialog().getByLabelText<HTMLTextAreaElement>("Texto").value).toBe("O meu.")
     })
 
     it("a rodada nova ocupa o lugar do texto que o mestre escreve do zero: ele escolhe qual fica", async () => {
@@ -384,6 +405,45 @@ describe("publicar, com a lista mudando", () => {
             { id: "i1", revision: 2, audience: { mode: "party", memberIds: [] } },
             { id: "i2", revision: 1, audience: { mode: "members", memberIds: [BIA, CAIO] } },
         ])
+    })
+
+    describe("a resposta se perdeu", () => {
+        const published = (item: ConclusionItemDto): ConclusionItemDto => ({ ...item, status: "published", revision: 2, entry: { id: `e-${item.id}`, visibility: { mode: "party", memberIds: [] } } })
+        const dropped = async (over: Partial<ConclusionDto>) => {
+            const modal = await open()
+            dto = dtoOf(over)
+            http.request.mockRejectedValueOnce(lost())
+            fireEvent.click(submit())
+            expect((await modal.findByRole("alert")).textContent).toContain("Não deu para confirmar")
+            await refresh()
+            return modal
+        }
+
+        it("e a publicação valeu: repetir o mesmo pedido confirma, sem desmarcar nada", async () => {
+            // Além de publicados, um destinatário saiu depois: nada disso muda o que já foi pedido.
+            const modal = await dropped({ items: [published(itemOf()), published(lia)], players: [{ id: CAIO, name: "Caio" }] })
+            expect(modal.queryByText(/não está mais entre os rascunhos|saiu da campanha/)).toBeNull()
+            expect(submit().disabled).toBe(false)
+            fireEvent.click(submit())
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            expect(sent(1).data).toEqual(sent(0).data)
+            expect(sent(1).headers["X-Operation"]).toBe(sent(0).headers["X-Operation"])
+        })
+
+        it("e a publicação não valeu: a recusa do servidor volta a pedir a conferência", async () => {
+            const modal = await dropped({ items: [itemOf({ body: "A ponte sumiu.", revision: 2 }), lia] })
+            http.request.mockRejectedValueOnce(failure(409, "Mudou.", "REVISION_CONFLICT"))
+            fireEvent.click(submit())
+            expect(await modal.findByRole("button", { name: "Publicar a versão atual de O fim" })).toBeTruthy()
+            expect(submit().disabled).toBe(true)
+        })
+
+        it("e o mestre mudou as escolhas: já é outro pedido, com as regras de sempre", async () => {
+            const modal = await dropped({ items: [published(itemOf()), lia] })
+            fireEvent.click(modal.getByRole("checkbox", { name: "Caio lê Lia volta ao mar" }))
+            expect(await modal.findByText(/não está mais entre os rascunhos/)).toBeTruthy()
+            expect(submit().disabled).toBe(true)
+        })
     })
 
     it("o que não dá mais para publicar sai do lote quando o mestre o desmarca", async () => {

@@ -200,7 +200,7 @@ function Texts({ campaignId, data }: { campaignId: string; data: ConclusionDto }
                 </details>
             )}
             {deciding && <StoryDialog campaignId={campaignId} onClose={() => decide(false)} />}
-            {writing && <TextDialog start={writing} items={items} npcs={npcs.filter((row) => !has("npc", row.id))} actions={dialog} onClose={() => setWriting(null)} />}
+            {writing && <TextDialog campaignId={campaignId} start={writing} items={items} npcs={npcs.filter((row) => !has("npc", row.id))} actions={dialog} onClose={() => setWriting(null)} />}
             {publishing && <PublishDialog items={publishing} current={items} players={players} actions={dialog} onClose={() => setPublishing(null)} />}
         </>
     )

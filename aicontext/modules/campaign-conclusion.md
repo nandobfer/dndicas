@@ -32,6 +32,8 @@ O mestre decide se a história continua, terminou ou vira campanha, e publica os
 - Um lote vale inteiro ou não vale: texto mudado em outra janela ou destinatário que saiu recusa todos.
 - A janela mostra a mudança com ela aberta e **não tira ninguém sozinha**: o texto mudado pede para conferir a versão atual, e quem saiu da campanha
   segura o lote até o mestre desmarcá-lo. As outras escolhas ficam.
+- Sem resposta do servidor (falha de rede), o lote pode já ter valido: a janela deixa repetir o **mesmo** pedido, com o mesmo `X-Operation`, sem pedir
+  conferência. Se o servidor recusar ou o mestre mudar uma escolha, voltam as regras acima.
 - Destinatário sugerido: o epílogo, para o jogador do personagem; os outros, para o grupo. Personagem sem jogador fica **sem** sugestão, e o mestre escolhe.
 - A confirmação lista por pessoa o que ela vai ler e avisa quando o texto se baseia em algo que ela ainda não lê (`hiddenSources`) ou em anotação de
   sessão (`fromMasterNotes`). O aviso depende da origem citada: um texto escrito à mão não tem origem.
@@ -57,11 +59,13 @@ Só quando o mestre pede. Usa o Estruturador de campanhas, na origem `campaign-c
 - Passando de `CONCLUSION_LIMITS.facts`, os fatos mais antigos ficam de fora, e a tela diz quantos.
 - Pedir de novo troca só as sugestões em que o mestre não tocou (`mergeProposals`). O descartado não volta igual.
 - Se a rodada trocar a sugestão que está aberta para corrigir, ou ocupar o lugar do texto que o mestre escreve, a janela guarda o que foi digitado e
-  oferece mantê-lo no lugar da nova, usar a nova ou, se o lugar estiver livre, guardar como um texto novo.
+  oferece mantê-lo no lugar da nova, usar a nova ou, se o lugar estiver livre, guardar como um texto novo. Se o que está no lugar já foi publicado, a janela não
+  salva: mantém o texto para copiar e leva à entrada do Diário.
 - As entradas criadas pelo final **não voltam como fonte** (`sources.ts`): a IA leria a própria sugestão como fato.
 - Fila e posse em `campaign_conclusions`. Cada resposta fica em `campaign_structure_stages`: tentar de novo ou retomar não paga duas vezes.
 - Continuar a história, virar campanha, parar ou arquivar no meio interrompe sem gravar sugestão. Arquivar encerra a rodada na própria
-  transação (`interruptConclusion`): só conferir a situação da campanha antes de gravar deixaria passar um arquivamento simultâneo.
+  transação (`interruptConclusion`), e o worker segura a campanha (`hold`) ao gravar as sugestões. Assim os dois disputam o
+  mesmo documento, mesmo que o arquivamento tenha aberto antes de a rodada existir.
 - Retomada na subida do servidor, na leitura da tela e na rotina `campaign-conclusion-recovery`.
 
 ## Dados, acesso e telemetria
