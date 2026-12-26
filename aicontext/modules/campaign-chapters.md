@@ -71,6 +71,20 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 - Rotina `campaign-chapters-recovery` (1 min), subida do servidor e leitura da tela retomam as paradas.
 - Consumo: origem `campaign-chapters`, com o mesmo agente `campaign-structurer`.
 
+## One-shot (DND-169)
+
+- O capítulo recebe o tempo total menos o que os outros já têm em sessões, dividido entre os que ainda não foram preparados (`shotOf`, em
+  `chapters/timing.ts`). Fica fixo em `config.oneShot` no início. Regras da conta e da folga: [estruturação](campaign-structure.md#one-shot-dnd-169).
+- Seções a mais no plano: `together` (por que agir juntos), `spotlight` (chance para cada personagem) e `partial` (sucesso parcial). Sem fichas,
+  o grupo previsto (`players`, `level`, `experience`) entra no contexto, sem inventar personagem.
+- **Voltar o app para uma versão anterior à DND-169:** um plano que já recebeu essas seções, ou um desfecho com `outcome`, pode ser recusado por ela.
+  Só acontece com one-shots em que o mestre aplicou um capítulo ou aprovou um desfecho. Não há migração: todos os campos são opcionais.
+- Situação e marco têm `required` e `beat`. O tempo de um marco que só fecha uma situação já está nela.
+- `suggest` traz primeiro a divisão na **quantidade prevista** e, ao lado, a que o tempo do essencial pede, se for outra. O clímax e o que vem depois
+  ficam juntos, na última sessão. Com menos partes do que sessões, saem menos sessões e a tela avisa: nada é repartido à força.
+- `pacing` aceita `sessions` e refaz a conta sem a IA. Na aba Sessões, o painel "Duração do capítulo" fica acima do quadro.
+- Os pedidos seguem a mesma regra da estruturação (`server/chapters/one-shot.ts`): os da campanha convencional não mudam.
+
 ## Aplicação (`apply.ts`)
 
 Uma transação: fichas, plano, proposta e auditoria. Confere a revisão da preparação, a do plano e a lista de mudanças que o mestre viu
@@ -101,5 +115,5 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 
 ## Testes
 
-`tests/backend/campaigns/chapters/` (sessões, partes, vista, servidor e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e
+`tests/backend/campaigns/chapters/` (sessões, partes, vista, servidor, one-shot, os pedidos convencionais em `conventional.test.ts` e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e
 `tests/frontend/campaigns/chapters/`. Conferência no navegador em `docs/campaigns/validacao-dnd-129.md`.

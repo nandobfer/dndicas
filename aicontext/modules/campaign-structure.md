@@ -118,6 +118,32 @@ os [capítulos](campaign-chapters.md) e as [sessões](campaign-sessions.md). O [
   ficha; o que ela recusa fica em `unchecked`, à vista e fora da ficha. Item rejeitado conta como decidido.
 - `trimmed` só existe em propostas de antes da DND-161; as novas gravam zero.
 
+## One-shot (DND-169)
+
+A aventura é proposta para o tempo do grupo. **A IA só estima minutos; quem soma, compara e sugere saídas é `format/budget.ts`**, igual no
+servidor e na tela.
+
+| Regra | Como |
+|---|---|
+| Folga | 10% de cada sessão, em passos de 5 min. Em 4 h: 25 min de folga e 3 h 35 de conteúdo |
+| O que conta | Só o **essencial** pode passar do tempo. O "Se der tempo" aparece à parte. Item rejeitado ou reservado não ocupa tempo |
+| Situação | `over` passa, `spare` usa menos de 75%, `incomplete` falta estimar algo, `unknown` falta a duração ou o número de sessões, `fits` cabe |
+| "Não sei" | Nunca vira horas. A tela mostra curta, média ou longa e diz que não dá para saber se cabe |
+| Não cabe | `timeOptions`: mais sessões, sessão mais longa ou escolher o que reservar. **É aviso: não impede aprovar** e nada muda sem o clique |
+
+- O tempo é fixado em `config.oneShot` quando a rodada começa, lido da campanha no servidor. Continuar depois de uma falha repete os mesmos
+  pedidos. Mudar o tempo depois grava `time`, que vale para a conta e para refazer um item, sem nova rodada.
+- **A leitura dos materiais é inteira e não sabe do tempo.** Ele entra no primeiro pedido que junta a ideia e os fatos.
+- Os pedidos são os convencionais com um acréscimo no fim (`server/structure/one-shot.ts`) e `<mesa>` na frente. As formas de resposta são à parte
+  (`ONE_SHOT_SHAPES`). **Uma campanha convencional envia os mesmos pedidos de antes, letra por letra**: `conventional.test.ts` compara o hash.
+- Marco: `time` (`minutes`, `required`, `beat`). Abertura, clímax e conclusão são sempre essenciais, e aquilo de que o essencial depende também
+  (`promoted`). Desfecho: `outcome` (vitória, sucesso parcial, derrota). Campos ausentes na convencional e nas propostas antigas.
+- `cuts`: o que a fonte tem e não entrou inteiro. `condensed` e `reserved` vêm da IA, com motivo, e só valem se apontarem um fato lido. `unused` é
+  do servidor: acontecimentos e missões que a proposta não cita nem explica.
+- Modo Fiel: traz todo o indispensável, mesmo que passe do tempo, e não inventa clímax nem desfecho. A tela diz "A fonte não traz".
+- Nova rodada: mudar só minutos ou prioridade não vira "atualização sugerida".
+- Comandos sem IA: `estimate`, `reserve`, `restore` e `retime`. `restore` de um trecho cortado cria um marco pendente antes do clímax.
+
 ## Homônimos
 
 Um único registro com o mesmo nome e do mesmo tipo vincula sozinho (NPC também combina com personagem). Havendo mais de um, ou duas
@@ -176,7 +202,7 @@ serve para achá-la de novo se for única agora e também no texto inteiro de qu
 ## API (`/api/campaigns/[id]/structure/[[...path]]` → `server/structure/route.ts`)
 
 `GET /` e `GET identify/:id`. `POST estimate`, `start`, `retry`, `cancel`, `commands` (editar, reverter, rejeitar, reabrir, bloquear,
-escolher registro, dispensar atualização, trocar contradição, incluir ou dispensar o que faltou, dizer se duas fichas são a mesma), `items/:id/redo`, `approve`, `finish` e `identify`. As escritas levam
+escolher registro, dispensar atualização, trocar contradição, incluir ou dispensar o que faltou, dizer se duas fichas são a mesma e, na one-shot, `estimate`, `reserve`, `restore` e `retime`), `items/:id/redo`, `approve`, `finish` e `identify`. As escritas levam
 `If-Match` (0 quando ainda não há proposta), menos `estimate`, `cancel` e `identify`.
 
 ## Tela (`components/preparation/structure/`)
@@ -184,12 +210,13 @@ escolher registro, dispensar atualização, trocar contradição, incluir ou dis
 - Configurar → andamento → revisão nas abas História, Linha do tempo, Elenco e Decisões. O mapa e a lista são os da linha do tempo, sem as
   ações de edição (`structure/view.ts` converte a proposta).
 - Numa one-shot, a primeira configuração vem com 1 capítulo e o nível previsto na
-  [campanha](campaigns.md#formato-e-previsto-para-o-jogo-dnd-167). Nada é enviado sem o mestre pedir.
+  [campanha](campaigns.md#formato-e-previsto-para-o-jogo-dnd-167). Nada é enviado sem o mestre pedir. O tempo de jogo fica à vista, fora de
+  "Mais opções", e na revisão o painel "Duração da aventura" (`preparation/budget/`) abre a aba Linha do tempo. A soma se refaz na tela a cada mudança.
 - URL: `aba` e `proposta` (`world/links.ts`). Um material aberto pela origem leva `volta=proposta`, e o botão de voltar cai no mesmo item.
 - Texto não salvo segura o fechamento (`PreparationCloseGuard`). Se o item mudou em outra janela, o primeiro salvar é recusado com aviso.
 
 ## Testes
 
-`tests/backend/campaigns/structure/` (`rules.test.ts`, `server.test.ts` e `all-facts.test.ts`, com o livro grande de `big.ts`; a IA simulada em `mocks.ts` lê os códigos do próprio pedido),
+`tests/backend/campaigns/structure/` (`rules.test.ts`, `server.test.ts`, `one-shot.test.ts`, `conventional.test.ts` e `all-facts.test.ts`, com o livro grande de `big.ts`; a IA simulada em `mocks.ts` lê os códigos do próprio pedido),
 `tests/backend/ai/campaign-structurer.test.ts`, `tests/frontend/campaigns/structure/` e `tests/frontend/campaigns/journal/editor.test.tsx`.
 Roteiro manual em [validação da DND-128](../../docs/campaigns/validacao-dnd-128.md).

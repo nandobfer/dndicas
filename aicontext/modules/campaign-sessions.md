@@ -71,6 +71,13 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - Rotina `campaign-sessions-recovery` (1 min), subida do servidor e leitura da tela retomam as paradas.
 - Consumo: origem `campaign-sessions`, com o agente `campaign-structurer`. O gasto aparece por rodada e por etapa.
 
+## One-shot (DND-169)
+
+- O roteiro sabe qual sessão é (`placeOf`: "sessão N de M"), congelado no contexto. Um capítulo seguinte ainda sem sessões também é continuação.
+- Sessão que não é a última termina numa **pausa**, com gancho para a próxima. A última traz os três desfechos, e o gancho é opcional.
+- `timing.slack` guarda a [folga](campaign-structure.md#one-shot-dnd-169): as cenas obrigatórias precisam caber sem ela.
+- Os pedidos ficam em `server/session-prep/one-shot.ts`; os da campanha convencional não mudam.
+
 ## Edição e versões
 
 - `If-Match` de um trecho leva a revisão **do trecho**: mexer no vizinho não atrapalha. Cena leva a do plano; início, parada, refação e
@@ -122,5 +129,5 @@ que gravam várias sessões e o plano juntos. A versão `reconcile` guarda o rot
 
 ## Testes
 
-`tests/backend/campaigns/session-prep/` (regras, servidor e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
+`tests/backend/campaigns/session-prep/` (regras, servidor, one-shot e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
 Conferência no navegador em `docs/campaigns/validacao-dnd-130.md`.
