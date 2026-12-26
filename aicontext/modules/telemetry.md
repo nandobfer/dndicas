@@ -40,9 +40,11 @@ nem outra instância: a chave do SDK é uma só por processo.
   `telemetry_series_limited_total`. Até a DND-147 eram 500, o padrão do SDK.
 - **5.000 amostras por coleta**, no Prometheus. Acima disso a coleta inteira falha, inclusive as métricas de HTTP. **É o limite que decide:** uma
   série de tempo vale uma amostra por faixa, mais três. O teste falha acima de 4.500.
-- Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
-- Cotas: Campanhas, 497 séries, com as do próprio SDK; Preparação, 832. A DND-165 passou 16 da Preparação para Campanhas, e a DND-167, 12.
+- Uma operação de navegador custa 32 séries, ou 8 se declarar `outcomes: ["ok"]` no catálogo. Declare só os resultados que a medição pode dar. Cada par operação e resultado do servidor custa uma, e cada operação com tempo, mais uma.
+- Cotas: Campanhas, 481 séries, com as do próprio SDK; Preparação, 848, **as duas quase cheias**. A DND-165 passou 16 da Preparação para Campanhas, e a DND-167, 12.
   A DND-168 pediu 29 novas (escolha de personagem preparado, com conflito e falha separados): as amostras tinham folga, então o limite subiu.
+  A DND-173 não subiu o total: `campaigns.table.command` e `campaigns.table.render` reservavam resultados que nunca saem, e o espaço foi para as séries
+  do final da história, com 16 devolvidas à Preparação.
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
@@ -102,6 +104,8 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `journal.save` | Gravar no Diário (Só mestre) | Criar ou editar sem mudar o que os jogadores leem | `journal/entries.ts` | DND-102 |
 | `journal.publish` | Publicar no Diário | Mudou o que algum jogador lê, por qualquer caminho: tela, revelação no Escudo, análise | `journal/entries.ts`, `journal/realtime.ts` | DND-102 |
 | `journal.consult` | Consultar o Diário | Busca na tela e cada ferramenta do agente | `journal/route.ts`, `agent-tools.ts` | DND-102 |
+| `story.close` | Decidir o rumo da história | Continuar, concluir ou virar campanha. Encerrar uma partida não conta. Quem não é o mestre = `denied`; repetir o pedido não conta | `conclusion/commands.ts` | DND-173 |
+| `story.publish` | Publicar o final da história | Um pedido, com quantos textos levar. Cada entrada criada também conta em `journal.publish` | `conclusion/publish.ts` | DND-173 |
 
 `CAMPAIGN_UNTIMED` lista as operações sem tempo: pôr na fila não tem espera a medir, e o fim das etapas passa do que cabe no SDK e está nas
 etapas longas.
@@ -116,6 +120,8 @@ publicação. Só `createEntry` e `updateEntry` medem recusa e tempo; os outros 
 | Série | O que mede |
 |---|---|
 | `dndicas_campaign_format_saves_total{format,change}` | Adoção de cada formato. `created`: campanha nova, do zero ou ao concluir a cópia da biblioteca. `changed`: trocou de formato. `kept`: mudou só o previsto para o jogo |
+| `dndicas_campaign_story_choices_total{choice}` | Escolhas do mestre: `continue`, `conclude` ou `campaign` (one-shot que virou campanha) |
+| `dndicas_campaign_story_review_seconds` | Do fim das sugestões do final até a primeira publicação de uma delas, em segundos. Texto escrito à mão não entra. O Opex mostra em milissegundos |
 | `dndicas_campaign_sync_commands_total{transport,kind}` | Comandos confirmados, `new` ou `repeated`. `ws`: pela sala. `oversize`: HTTP porque não cabe nela. `fallback`: HTTP porque ela não respondeu. `http`: os demais |
 | `dndicas_campaign_sync_recoveries_total{outcome}` | Comandos sem resposta da sala. `confirmed`: já tinha valido. `resent`: valeu no reenvio. `discarded`: recusado, na consulta ou no reenvio. `failed`: a consulta ou o reenvio falhou |
 | `dndicas_campaign_sync_unsettled_total` | Comandos que o navegador desistiu de conferir. É diagnóstico: o servidor pode ter contado o desfecho e só a resposta ter se perdido. **Não some com os desfechos** |

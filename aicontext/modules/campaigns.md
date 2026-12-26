@@ -113,6 +113,7 @@ outra coisa, o modelo privado da biblioteca, que não tem formato (`ADVENTURE_FO
 - Regras puras em `format/`; campos em `components/FormatFields.tsx`, usados ao criar, ao editar e na cópia da biblioteca. A duração usa o
   `DurationField` da preparação: um valor pela metade bloqueia o envio, em vez de salvar o anterior.
 - Confirmar "Outra" leva o foco ao campo (`use-other-focus.ts`, `onConfirm` do `OptionTabs`); as setas ficam no seletor.
+- "Virar campanha", no [final da história](campaign-conclusion.md) (DND-173), troca o formato pela mesma regra (`setPlanning`) e não conta em `format.save`.
 - Telemetria: `format.save` e `dndicas_campaign_format_saves_total` ([telemetria](telemetry.md)). Reenviar o que já está salvo não conta.
 
 ## Dados e concorrência
