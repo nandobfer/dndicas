@@ -19,6 +19,7 @@ import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { decideAction, requestConfirmation } from "@/features/opex-agent/server/confirmations"
 import { queueFollowUp } from "@/features/opex-agent/server/runner"
+import { compactToolOutput } from "@/features/opex-agent/server/tool-runtime"
 import { countTimeRequest } from "@/features/opex-agent/server/time-outcome"
 import { withCampaignContext, type OpexServerScope } from "@/features/opex-agent/server/scope"
 import type { OpexTimeTurn, OpexToolContext } from "@/features/opex-agent/server/tools/define"
@@ -193,15 +194,25 @@ describe("depois de um desvio, um final em 30 minutos", () => {
         expect((await get(made.improvisacaoId)).content.time!.steps.map(({ text, epilogue }) => [text, epilogue])).toEqual([["O capitão oferece um acordo.", undefined], ["Epílogo, com o tempo guardado para ele.", true]])
     })
 
-    it("uma ficha com muitos recursos chega inteira, com o gasto do último", async () => {
+    it("com fichas cheias, o que o modelo recebe diz o que falta, e o último recurso é lido em páginas", async () => {
         await start()
-        const resourceCharges = Array.from({ length: 40 }, (_, at) => ({ name: `Recurso ${at + 1}`, total: 2, used: at === 39 ? 2 : 0 }))
-        await Characters.collection.insertOne({ campaignId: world.id, memberId: world.a, name: "Lia", active: true, conditions: [], sheet: { name: "Lia", resourceCharges } } as never)
-        const now = await context()
-        const recursos = now.grupo[0]!.recursos as { nome: string; restam: string }[]
-        expect([recursos.length, recursos[38], recursos[39]]).toEqual([40, { nome: "Recurso 39", restam: "2 de 2" }, { nome: "Recurso 40", restam: "0 de 2" }])
-        // Uma saída grande demais é cortada no fim: o grupo vem antes das listas da sessão.
-        expect(Object.keys(now).indexOf("grupo")).toBeLessThan(Object.keys(now).indexOf("cenas"))
+        const last = `Último ${"x".repeat(80)}`.slice(0, 80)
+        const charges = (used: number) => Array.from({ length: 80 }, (_, at) => (at === 79 ? { name: last, total: 2, used } : { name: `Recurso ${at + 1} ${"x".repeat(80)}`.slice(0, 80), total: 2, used: 0 }))
+        for (const name of ["Lia", "Bram", "Nara", "Teo"]) await Characters.collection.insertOne({ campaignId: world.id, createdBy: U.gm, operation: name, sourceSheetId: name, memberId: world.a, name, active: true, conditions: [], sheet: { name, resourceCharges: charges(name === "Teo" ? 2 : 0) } } as never)
+        // Pela saída que o runtime entrega: o que ele cortasse não chegaria ao modelo.
+        const seen = async (input: object = {}) => compactToolOutput(await run("get_campaign_play_context", input)) as Record<string, unknown>
+        const now = await seen()
+        expect(now.truncated).toBeUndefined()
+        const grupo = now.grupo as { id: string; personagem: string; recursos: unknown[]; maisRecursos: string }[]
+        expect(grupo.map((row) => [row.personagem, row.recursos.length, row.maisRecursos.split(":")[0]])).toEqual(["Lia", "Bram", "Nara", "Teo"].map((name) => [name, 20, "60 fora desta lista"]))
+        const lastOf = async (at: number) => {
+            const { paginas } = (await seen({ personagem: grupo[at]!.id })) as { paginas: number }
+            const page = await seen({ personagem: grupo[at]!.id, pagina: paginas })
+            expect(page).toMatchObject({ personagem: grupo[at]!.personagem, pagina: 2, paginas: 2, total: 80 })
+            return (page.recursos as unknown[]).at(-1)
+        }
+        expect([await lastOf(0), await lastOf(3)]).toEqual([{ nome: last, restam: "2 de 2" }, { nome: last, restam: "0 de 2" }])
+        await expect(run("get_campaign_play_context", { personagem: "f".repeat(24) })).rejects.toThrow("não está no grupo")
     })
 
     it("num final apressado, a cena guardada sai da conta quando o plano a deixa de fora", async () => {
@@ -357,6 +368,32 @@ describe("a partida mudou", () => {
         expect(checked.content.time!.steps.map(({ minutes, epilogue }) => [minutes, !!epilogue])).toEqual([[20, false], [20, true]])
         expect(checked.time).toMatchObject({ total: 40, fit: { type: "over", by: 10 }, stale: [] })
         await act(improvisacaoId, "incorporate")
+    })
+
+    it("um plano de dez passos aceita o tempo guardado depois: é conferido, editado e incorporado", async () => {
+        await detour()
+        after(200)
+        const passos = Array.from({ length: 10 }, (_, at) => ({ texto: `Passo ${at + 1}. ${"x".repeat(280)}`, minutos: 2 }))
+        const long = { passos, transicao: "t".repeat(800), consequencias: "c".repeat(1200) }
+        const { improvisacaoId } = await prepare([option("O acordo", 0, long)], request({ minutes: null }))
+        const { settings, settingsRevision } = (await plays().findOne({ _id: playId }))!.pace!
+        await command("pace/settings", { ...settings, epilogue: 5, reserves: { [HALL]: 10 } }, settingsRevision)
+        await stale(improvisacaoId, "reserve")
+        const checked = await act(improvisacaoId, "revalidate")
+        expect(checked.content.time!.steps).toHaveLength(12)
+        expect(checked.time).toMatchObject({ total: 35, fit: { type: "fits" }, stale: [] })
+        const steps = checked.content.time!.steps.map(({ id, text, minutes }) => ({ id, text, minutes }))
+        await read(api(improvisacaoId, "PATCH", { title: "O pacto", records: [], blocks: [], time: { transition: "t".repeat(800), consequences: "c".repeat(1200), steps } }, { rev: checked.revision }))
+        await act(improvisacaoId, "incorporate")
+        const notes = await sessionBlocks().find({ sceneId: GATE, "content.kind": "notes" }).toArray()
+        expect(JSON.stringify(notes)).toContain("Epílogo, com o tempo guardado para ele.")
+    })
+
+    it("dez passos do agente mais o tempo guardado também nascem; onze escritos por ele, não", async () => {
+        await detour({ climax: null, epilogue: 5 })
+        const passos = (count: number) => Array.from({ length: count }, (_, at) => ({ texto: `Passo ${at + 1}`, minutos: 2 }))
+        expect((await prepare([option("O acordo", 0, { passos: passos(10) })])).opcoes[0]).toMatchObject({ soma: "25 min", tempo: "Cabe" })
+        await expect(prepare([option("O acordo", 0, { passos: passos(11) })])).rejects.toThrow()
     })
 
     it("corrigir a anotação de que ele partiu vence o rascunho, mesmo com o mesmo registro", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { timeNotes } from "@/features/campaigns/improvisation/rules"
 import { byRequest, clockLimit, estimateChange, fitOf, fitText, forgotten, freshness, minutesLeft, redone, requestText, reviewed, TIME_ACTIONS, TOLD, totalOf, type TimeAction, type TimeBasis, type TimePlanParts, type TimeSituation } from "@/features/campaigns/improvisation/time"
 import { openingPace, paceScenes, readPacing } from "@/features/campaigns/play/pacing"
 import type { PaceSettings } from "@/features/campaigns/play/types"
@@ -118,6 +119,15 @@ describe("o pedido", () => {
         const item = (id: string, requestId?: string, option = 0) => ({ id, time: requestId ? { requestId, option } : null })
         const rows = byRequest([item("b", "r", 1), item("x"), item("a", "r", 0)])
         expect(rows.map((row) => (Array.isArray(row) ? row.map(({ id }) => id) : row.id))).toEqual([["a", "b"], "x"])
+    })
+    it("o plano grande vira notas em sequência, sem perder nenhum passo", () => {
+        const steps = Array.from({ length: 30 }, (_, at) => ({ id: `s${at}`, text: `Passo ${at + 1}. ${"x".repeat(280)}`, minutes: 1, sceneId: null }))
+        const notes = timeNotes({ title: "O acordo", time: { transition: "Saem.", steps, consequences: "Fim.", scenes: [], facts: [] } })
+        const texts = notes.map((note) => (note.kind === "notes" ? note.text : ""))
+        expect(texts.length).toBeGreaterThan(1)
+        expect(texts.every((text) => text.length <= 6000)).toBe(true)
+        expect(texts.join("\n").match(/Passo \d+\./g)).toHaveLength(30)
+        expect(timeNotes({ title: "O acordo", time: { transition: "Saem.", steps: steps.slice(0, 2).map((step) => ({ ...step, text: "Vão." })), consequences: "Fim.", scenes: [], facts: [] } })).toEqual([{ kind: "notes", title: "O acordo · 2 min", text: "Saem.\n\n- **1 min** Vão.\n- **1 min** Vão.\n\n**Consequências**\n\nFim." }])
     })
     it("mostra a duração de antes e a de depois", () => expect(estimateChange({ sceneId: "a", minutes: null, required: false, before: { minutes: 60, required: true } })).toBe("1 h → 1 h, opcional"))
 })

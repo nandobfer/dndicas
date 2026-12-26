@@ -35,7 +35,7 @@ export const planInput = {
         )
         .min(1, "Descreva ao menos um passo.")
         .max(L.steps)
-        .describe("Em ordem. O tempo da opção é a soma dos minutos"),
+        .describe("Em ordem. O tempo da opção é a soma dos minutos. Ao refazer, não repita os que vierem com `reserved`: o servidor os põe"),
     consequencias: text(L.consequences).default("").describe("O que muda depois, e o gancho que fica em aberto"),
     estimativas: z
         .array(z.strictObject({ cena: uuid, minutos: z.number().int().min(1).max(PLAN_LIMITS.minutes).optional().describe("Omita para manter a duração"), opcional: z.boolean().describe("`true`: a cena fica de fora deste plano") }))
@@ -85,7 +85,6 @@ function planOf(plan: PlanInput, now: Situation, { action, told }: { action: Tim
     // Pelas escolhas do modelo, e não por `scenes`: uma cena que já era opcional também pode ficar de fora.
     const chosen = plan.estimativas.map((row) => ({ sceneId: row.cena, required: !row.opcional }))
     const rest = forgotten(action, now.reading, { steps, scenes: chosen }).map((row) => reservedStep(row, randomUUID()))
-    if (steps.length + rest.length > L.steps) throw new OpexToolError(`Use menos passos: o tempo guardado (${rest.map((row) => row.text).join(" ")}) também conta.`)
     return { transition: plan.transicao, steps: [...steps, ...rest], consequences: plan.consequencias, scenes, facts: [...new Set(plan.fatos)].map((key) => ({ key, text: facts.get(key)! })) }
 }
 

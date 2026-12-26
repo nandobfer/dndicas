@@ -23,6 +23,8 @@ import { readScript } from "../session-prep/versions"
 
 const FIGHTS = 10
 const KNOWN = 40
+/** Recursos na leitura do grupo inteiro, divididos entre as fichas para ela caber na saída da ferramenta, e por página de um personagem. */
+const CHARGES = { party: 80, page: 50 }
 const clip = (text: string, max: number = TIME_LIMITS.factText) => {
     const line = text.replace(/\s+/g, " ").trim()
     return line.length > max ? `${line.slice(0, max - 1)}…` : line
@@ -31,7 +33,7 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 
 const SHEET = "memberId conditions sheet.name sheet.level sheet.hpCurrent sheet.hpMax sheet.hpTemp sheet.exhaustion sheet.spellSlots sheet.resourceCharges"
 /** Personagens de quem está na campanha. */
-async function partyOf(campaignId: string, session?: ClientSession) {
+export async function partyOf(campaignId: string, session?: ClientSession) {
     const members = await MemberModel.find({ campaignId, status: "joined" }).select("_id").session(session ?? null).lean()
     return Characters.find({ campaignId, active: true, memberId: { $in: members.map((row) => String(row._id)) } }).select(SHEET).sort({ _id: 1 }).session(session ?? null).lean()
 }
@@ -117,18 +119,34 @@ export async function preparedExits(campaignId: string, sessionId: string, title
     })
 }
 
-/** Como o grupo está: vida, condições e o que resta de magias e recursos. */
-export const partyView = (members: Party) =>
-    members.map(({ conditions, sheet }) => ({
-        personagem: sheet.name,
-        nivel: sheet.level ?? null,
-        ...(sheet.hpMax ? { vida: `${sheet.hpCurrent ?? 0} de ${sheet.hpMax}${sheet.hpTemp ? ` (+${sheet.hpTemp} temporários)` : ""}` } : {}),
-        ...(conditions?.length ? { condicoes: conditions.map((name) => CONDITION_LABELS[name as keyof typeof CONDITION_LABELS] ?? name) } : {}),
-        ...(sheet.exhaustion ? { exaustao: sheet.exhaustion } : {}),
-        espacosDeMagia: Object.entries((sheet.spellSlots ?? {}) as Record<string, { total: number; used: number }>).flatMap(([level, { total, used }]) => (total ? [`nível ${level}: ${Math.max(0, total - used)} de ${total}`] : [])),
-        recursos: ((sheet.resourceCharges ?? []) as { name: string; total: number; used: number }[])
-            .flatMap(({ name, total, used }) => (total > 0 && plainText(name) ? [{ nome: clip(plainText(name), 80), restam: `${Math.max(0, total - used)} de ${total}` }] : [])),
-    }))
+const chargesOf = ({ sheet }: Party[number]) => ((sheet.resourceCharges ?? []) as { name: string; total: number; used: number }[]).flatMap(({ name, total, used }) => (total > 0 && plainText(name) ? [{ nome: clip(plainText(name), 80), restam: `${Math.max(0, total - used)} de ${total}` }] : []))
+
+/** Como o grupo está: vida, condições e o que resta de magias e recursos. O que não cabe aqui é dito, e sai por `chargesView`. */
+export function partyView(members: Party) {
+    const each = Math.max(1, Math.floor(CHARGES.party / Math.max(1, members.length)))
+    return members.map((member) => {
+        const { _id, conditions, sheet } = member
+        const charges = chargesOf(member)
+        return {
+            id: String(_id),
+            personagem: sheet.name,
+            nivel: sheet.level ?? null,
+            ...(sheet.hpMax ? { vida: `${sheet.hpCurrent ?? 0} de ${sheet.hpMax}${sheet.hpTemp ? ` (+${sheet.hpTemp} temporários)` : ""}` } : {}),
+            ...(conditions?.length ? { condicoes: conditions.map((name) => CONDITION_LABELS[name as keyof typeof CONDITION_LABELS] ?? name) } : {}),
+            ...(sheet.exhaustion ? { exaustao: sheet.exhaustion } : {}),
+            espacosDeMagia: Object.entries((sheet.spellSlots ?? {}) as Record<string, { total: number; used: number }>).flatMap(([level, { total, used }]) => (total ? [`nível ${level}: ${Math.max(0, total - used)} de ${total}`] : [])),
+            recursos: charges.slice(0, each),
+            ...(charges.length > each ? { maisRecursos: `${charges.length - each} fora desta lista: leia todos com \`personagem\` e \`pagina\`` } : {}),
+        }
+    })
+}
+/** Os recursos de uma ficha, em páginas. Nulo: o personagem não está no grupo. */
+export function chargesView(members: Party, id: string, page: number) {
+    const member = members.find((row) => String(row._id) === id)
+    if (!member) return null
+    const charges = chargesOf(member)
+    return { id, personagem: member.sheet.name, pagina: page, paginas: Math.max(1, Math.ceil(charges.length / CHARGES.page)), total: charges.length, recursos: charges.slice((page - 1) * CHARGES.page, page * CHARGES.page) }
+}
 
 /** O que cada jogador sabe, pelo mesmo caminho que ele lê o diário. As mais recentes primeiro; o que vários sabem vem uma vez só. */
 export async function knowledgeView(master: Master, members: Party) {

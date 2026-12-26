@@ -16,6 +16,8 @@ const pendingSchema = z.object({
     focus: z.array(z.object({ kind: z.enum(["session", "scene", "entry", "token"]), id: z.string(), label: z.string() })),
     /** Conversa que recebeu o pedido; `null` = ainda não foi enviado. */
     chat: z.string().nullable(),
+    /** As opções existem, mas a lista da cena não as traz: é por aqui que elas aparecem. */
+    found: z.boolean().optional(),
 })
 export type PendingTimeRequest = z.infer<typeof pendingSchema>
 
@@ -59,14 +61,16 @@ function write(campaignId: string, rows: readonly PendingTimeRequest[]) {
     window.dispatchEvent(new Event(CHANGED))
 }
 
-/** Um pedido por lugar: pedir outra coisa na mesma cena substitui o que não vingou. */
+/** Um pedido por lugar: pedir outra coisa na mesma cena substitui o que não vingou, e só ele. */
 export const saveTimeRequest = (campaignId: string, row: PendingTimeRequest) =>
-    write(campaignId, [...readTimeRequests(campaignId).filter((other) => other.sceneId !== row.sceneId && other.request.requestId !== row.request.requestId), row])
+    write(campaignId, [...readTimeRequests(campaignId).filter((other) => (other.found || other.sceneId !== row.sceneId) && other.request.requestId !== row.request.requestId), row])
 
-export function markTimeRequestSent(campaignId: string, requestId: string, chat: string) {
+function change(campaignId: string, requestId: string, over: Partial<PendingTimeRequest>) {
     const rows = readTimeRequests(campaignId)
-    if (rows.some((row) => row.request.requestId === requestId)) write(campaignId, rows.map((row) => (row.request.requestId === requestId ? { ...row, chat } : row)))
+    if (rows.some((row) => row.request.requestId === requestId)) write(campaignId, rows.map((row) => (row.request.requestId === requestId ? { ...row, ...over } : row)))
 }
+export const markTimeRequestSent = (campaignId: string, requestId: string, chat: string) => change(campaignId, requestId, { chat })
+export const markTimeRequestFound = (campaignId: string, requestId: string) => change(campaignId, requestId, { found: true })
 
 export function clearTimeRequest(campaignId: string, requestId: string) {
     const rows = readTimeRequests(campaignId)

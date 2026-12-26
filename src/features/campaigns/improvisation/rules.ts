@@ -92,10 +92,21 @@ export function shownIn({ records, blocks }: Pick<ImprovisationContent, "records
     }
 }
 
-/** O plano de tempo como nota privada da cena (DND-176). O tamanho dos campos garante que ela cabe num trecho. */
-export function timeNote({ title, time }: { title: string; time: TimePlan }): PrepContent {
-    const parts = [time.transition, time.steps.map((step) => `- **${timeText(step.minutes)}** ${step.text.replace(/\s+/g, " ")}`).join("\n"), time.consequences && `**Consequências**\n\n${time.consequences}`]
-    return { kind: "notes", title: `${title} · ${timeText(totalOf(time.steps))}`.slice(0, PREP_LIMITS.title), text: parts.filter(Boolean).join("\n\n") }
+/** O plano de tempo como nota privada da cena (DND-176). Com muito tempo guardado, o que não cabe numa nota continua na seguinte. */
+export function timeNotes({ title, time }: { title: string; time: TimePlan }): PrepContent[] {
+    const parts = [
+        { text: time.transition, gap: "" },
+        ...time.steps.map((step, i) => ({ text: `- **${timeText(step.minutes)}** ${step.text.replace(/\s+/g, " ")}`, gap: i ? "\n" : "\n\n" })),
+        { text: time.consequences && `**Consequências**\n\n${time.consequences}`, gap: "\n\n" },
+    ]
+    const notes: string[] = []
+    for (const { text, gap } of parts) {
+        if (!text) continue
+        const joined = notes.length ? `${notes.at(-1)}${gap}${text}` : text
+        if (notes.length && joined.length <= PREP_LIMITS.text) notes[notes.length - 1] = joined
+        else notes.push(text)
+    }
+    return notes.map((text, i) => ({ kind: "notes", title: `${title} · ${i ? "continuação" : timeText(totalOf(time.steps))}`.slice(0, PREP_LIMITS.title), text }))
 }
 
 /** Onde o trecho fica: na cena quando o tipo cabe nela; senão, na sessão. */

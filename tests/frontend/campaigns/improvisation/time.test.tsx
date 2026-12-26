@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import { SceneImprovisations } from "@/features/campaigns/components/shield/SceneImprovisations"
 import { ShieldProvider, type Shield } from "@/features/campaigns/components/shield/shield-context"
@@ -275,18 +275,62 @@ describe("as opções ficam prontas sem o aviso chegar", () => {
         expect(readTimeRequests(C)).toEqual([])
     })
 
-    it("se a lista não puder ser lida, o pedido fica e dá para tentar de novo", async () => {
+    /** A lista da cena responde sem as opções: há 50 rascunhos dela mexidos depois. */
+    const crowded = () => {
+        const answer = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (path: string, config) => (config?.params?.scene ? ok({ campaignId: C, canEdit: true, items: [] }) : answer(path, config)))
+        return () => http.get.mockImplementation(answer)
+    }
+
+    it("se a lista não puder ser lida, as opções aparecem assim mesmo, e o pedido fica", async () => {
         const check = await finished()
         const answer = http.get.getMockImplementation()!
         http.get.mockImplementation(async (path: string, config) => (config?.params?.scene ? Promise.reject(new Error("fora")) : answer(path, config)))
         check()
-        const button = await screen.findByRole("button", { name: "Mostrar opções" })
-        expect(within(await pending()).getByRole("status").textContent).toBe("As opções estão prontas, mas não foi possível carregá-las.")
-        expect(readTimeRequests(C)).toHaveLength(1)
-        http.get.mockImplementation(answer)
-        fireEvent.click(button)
         expect(await options()).toBeTruthy()
+        expect(readTimeRequests(C)).toHaveLength(1)
+    })
+
+    it("se a lista vier sem elas, o cartão aparece pelo pedido, sobrevive a recarregar e nunca se repete", async () => {
+        const restore = crowded()
+        const check = await finished()
+        check()
+        expect(within(await options()).getByRole("button", { name: "Incorporar" })).toBeTruthy()
+        expect(readTimeRequests(C)).toHaveLength(1)
+        cleanup()
+        show()
+        expect(await options()).toBeTruthy()
+        expect(readTimeRequests(C)).toHaveLength(1)
+        // Quando a lista passa a trazê-las, sobra só o cartão dela.
+        restore()
+        cleanup()
+        show()
         await waitFor(() => expect(readTimeRequests(C)).toEqual([]))
+        expect(screen.getAllByRole("region", { name: "Opções: Encerrar a sessão" })).toHaveLength(1)
+        expect(screen.getByRole("list", { name: "Rascunhos desta cena" })).toBeTruthy()
+    })
+
+    it("pedir outra coisa na cena não tira da tela o que só aparece pelo pedido; descartar tira", async () => {
+        crowded()
+        const check = await finished()
+        check()
+        await options()
+        await waitFor(() => expect(readTimeRequests(C)[0]!.found).toBe(true))
+        click("Improvisar")
+        click("Ir para o clímax")
+        click("Pedir ao Agente Opex")
+        expect(readTimeRequests(C).map((row) => row.request.action)).toEqual(["end", "climax"])
+        expect(await options()).toBeTruthy()
+        http.delete.mockImplementation(async () => {
+            items = items.map((item) => ({ ...item, status: "discarded" as const, canEdit: false }))
+            return ok(items[0])
+        })
+        const card = within(await options())
+        fireEvent.click(card.getByRole("button", { name: "Descartar" }))
+        const confirm = screen.queryAllByRole("button", { name: /^Descartar/ })
+        if (!http.delete.mock.calls.length) fireEvent.click(confirm.at(-1)!)
+        await waitFor(() => expect(readTimeRequests(C).map((row) => row.request.action)).toEqual(["climax"]))
+        expect(screen.queryByRole("region", { name: "Opções: Encerrar a sessão" })).toBeNull()
     })
 })
 

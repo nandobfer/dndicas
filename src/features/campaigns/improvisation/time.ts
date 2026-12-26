@@ -44,6 +44,7 @@ export const TIME_LIMITS = {
     minutes: { min: 5, max: 720 },
     step: { min: 1, max: 720 },
     options: 3,
+    /** Os que o agente escreve. O tempo guardado que o servidor põe não gasta este limite. */
     steps: 10,
     stepText: 300,
     transition: 800,

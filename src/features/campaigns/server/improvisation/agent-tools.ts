@@ -34,7 +34,7 @@ import { contentFrom, destinationInput, improvisationInput, improvisationTarget,
 import { createImprovisation, improvisationEnded, loadImprovisation, rewriteImprovisation, situationOf } from "./drafts"
 import { incorporateImprovisation } from "./incorporate"
 import { fitsRecord, matchesOf, partyLevels, previewImprovisation, readImprovisation } from "./queries"
-import { knowledgeView, loadSituation, partyView, preparedExits, type Situation } from "./situation"
+import { chargesView, knowledgeView, loadSituation, partyOf, partyView, preparedExits, type Situation } from "./situation"
 import { rebuiltTime, timeTool, timeUpdateInput } from "./time-tool"
 
 /**
@@ -164,11 +164,16 @@ const contextTool = defineTool({
     name: "get_campaign_play_context",
     label: "Ler a partida",
     description:
-        "Situação da partida desta campanha para improvisar: a cena em jogo, as cenas da sessão com ids, as pistas já descobertas ou não, os fatos anotados, os níveis do grupo e os improvisos em rascunho. Traz também o que um pedido de tempo precisa: `tempo` (o que resta e o que está guardado), `fatos` com a chave de cada um, a vida, as condições, as magias e os recursos com carga do grupo, o combate em curso, as saídas já preparadas para os encontros, o que cada jogador sabe e a `situacao` a devolver. Sem partida aberta, traz a próxima sessão. Com `improviso`, traz também o conteúdo inteiro dele, para refazê-lo.",
-    input: z.strictObject({ sessao: uuid.optional().describe("Outra sessão do plano"), improviso: uuid.optional().describe("Id de um improviso") }),
+        "Situação da partida desta campanha para improvisar: a cena em jogo, as cenas da sessão com ids, as pistas já descobertas ou não, os fatos anotados, os níveis do grupo e os improvisos em rascunho. Traz também o que um pedido de tempo precisa: `tempo` (o que resta e o que está guardado), `fatos` com a chave de cada um, a vida, as condições, as magias e os recursos com carga do grupo, o combate em curso, as saídas já preparadas para os encontros, o que cada jogador sabe e a `situacao` a devolver. Sem partida aberta, traz a próxima sessão. Com `improviso`, traz também o conteúdo inteiro dele, para refazê-lo. Com `personagem`, traz só os recursos com carga dele, em páginas: use quando ele vier com `maisRecursos`.",
+    input: z.strictObject({ sessao: uuid.optional().describe("Outra sessão do plano"), improviso: uuid.optional().describe("Id de um improviso"), personagem: z.string().trim().toLowerCase().regex(/^[a-f0-9]{24}$/, "Use o `id` de `grupo`.").optional().describe("O `id` de um personagem de `grupo`, para ler todos os recursos dele"), pagina: z.number().int().min(1).default(1).describe("Página dos recursos de `personagem`") }),
     async execute(input, context) {
         const master = await masterOf(context)
         const { campaignId } = master
+        if (input.personagem) {
+            const charges = chargesView(await partyOf(campaignId), input.personagem, input.pagina)
+            if (!charges) throw new OpexToolError("Este personagem não está no grupo. Use o `id` de `grupo`.")
+            return charges
+        }
         const [play, content, levels, drafts, wanted] = await Promise.all([
             openPlay(campaignId),
             planOf(campaignId),
@@ -458,7 +463,7 @@ export const campaignPrepInstructions = (): string =>
         `- Cada opção parte do que aconteceu: cite em \`fatos\` as chaves da partida, ou \`${TOLD}\` para o que o mestre contou. Não trate como vivido o que só estava no roteiro, nem como sabido o que os jogadores não descobriram.`,
         "- Os minutos dos passos precisam caber no tempo do pedido. Encerrar, ir para o clímax e adaptar o restante vão até o fim da sessão e contam as cenas com tempo guardado e o epílogo: cite cada cena num passo, ou deixe-a de fora em `estimativas` com `opcional`, e marque com `epilogo` o passo que é o epílogo. O que faltar, o servidor soma. Os outros pedidos não usam esse tempo. Se nada couber, diga o motivo em `impasse` e mande a menor saída, nem que seja um gancho para a próxima sessão.",
         "- Para resolver sem luta, comece por `saidasPreparadas`, se houver, e adapte ao que aconteceu.",
-        "- Conte com a vida, as condições, as magias e os recursos que o grupo tem agora; o que está em 0 já foi gasto. Descreva situações e saídas, nunca o que os personagens decidem ou sentem.",
+        "- Conte com a vida, as condições, as magias e os recursos que o grupo tem agora; o que está em 0 já foi gasto. Se alguém vier com `maisRecursos`, leia os dele por `personagem` antes de contar com um recurso. Descreva situações e saídas, nunca o que os personagens decidem ou sentem.",
         "- O improviso vira um cartão no chat: responda em uma ou duas frases, sem repetir o conteúdo. Ele é um rascunho; nunca diga que já faz parte da campanha.",
         "- Só chame incorporate_campaign_improvisation quando o mestre pedir. Ele também pode incorporar pelo cartão.",
         "- Você não publica, não revela, não inicia combate, não vende itens e não gera fichas ou retratos: diga onde o mestre faz isso (diário, Escudo, Elenco).",

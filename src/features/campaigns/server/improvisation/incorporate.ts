@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { PLAY_LIMITS } from "../../play/constants"
-import { creationOrder, inScene, isCited, lostInWorld, movedEntries, notesFor, recordBody, timeNote, withEntries } from "../../improvisation/rules"
+import { creationOrder, inScene, isCited, lostInWorld, movedEntries, notesFor, recordBody, timeNotes, withEntries } from "../../improvisation/rules"
 import { incorporateSchema, type ImprovisationContent, type ImprovisationDestination, type IncorporateInput } from "../../improvisation/schema"
 import { freshness, STALE_TEXT, type SceneEstimate } from "../../improvisation/time"
 import type { ImprovisationResult } from "../../improvisation/types"
@@ -109,7 +109,7 @@ async function placeBlocks(editing: Editing, content: ImprovisationContent, entr
         for (const note of notesFor(record, entryId, created)) await add(randomUUID(), note)
     }
     if (content.time) {
-        await add(randomUUID(), timeNote({ title: content.title, time: content.time }))
+        for (const note of timeNotes({ title: content.title, time: content.time })) await add(randomUUID(), note)
         // As estimativas são da sessão em que o plano nasceu: em outra, as cenas dele não existem.
         if (own) for (const scene of content.time.scenes) blocks = await estimated({ ...editing, blocks }, sessionId, scene)
     }

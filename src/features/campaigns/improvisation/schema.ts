@@ -62,10 +62,12 @@ export type ImprovisedDifficulty = z.infer<typeof improvisedDifficultySchema>
 
 const estimateShape = { minutes: z.number().int().min(1).max(PLAN_LIMITS.minutes).nullable(), required: z.boolean() }
 const timeStepSchema = z.strictObject({ id: uuid, text: text(T.stepText).min(1, "Descreva o passo."), minutes: z.number({ error: "Diga quantos minutos." }).int("Use minutos inteiros.").min(T.step.min, "Use ao menos 1 minuto.").max(T.step.max, `Use até ${T.step.max} minutos.`), sceneId: uuid.nullable(), epilogue: z.boolean().optional(), reserved: z.boolean().optional() })
+/** Além dos passos do agente, cabe um por cena com tempo guardado e o do epílogo: guardar tempo depois não impede de conferir nem de editar. */
+const ALL_STEPS = T.steps + PLAN_LIMITS.nodes + 1
 /** O plano de uma opção de tempo (DND-176). O total é sempre a soma dos passos. */
 export const timePlanSchema = z.strictObject({
     transition: text(T.transition),
-    steps: z.array(timeStepSchema).min(1, "Deixe ao menos um passo.").max(T.steps, `Use até ${T.steps} passos.`),
+    steps: z.array(timeStepSchema).min(1, "Deixe ao menos um passo.").max(ALL_STEPS),
     consequences: text(T.consequences),
     /** `minutes` nulo: a duração fica como está. */
     scenes: z.array(z.strictObject({ sceneId: uuid, ...estimateShape, before: z.strictObject(estimateShape) })).max(T.scenes),
@@ -110,7 +112,7 @@ export const improvisationEditSchema = z.strictObject({
     title: improvisationContentSchema.shape.title,
     records: z.array(improvisedRecordSchema.pick({ id: true, title: true, text: true, secret: true, stock: true }).strict()).max(L.records),
     blocks: z.array(improvisedBlockSchema.pick({ id: true, content: true }).strict()).max(L.blocks),
-    time: timePlanSchema.pick({ transition: true, consequences: true }).extend({ steps: z.array(timeStepSchema.pick({ id: true, text: true, minutes: true }).strict()).min(1, "Deixe ao menos um passo.").max(T.steps) }).strict().optional(),
+    time: timePlanSchema.pick({ transition: true, consequences: true }).extend({ steps: z.array(timeStepSchema.pick({ id: true, text: true, minutes: true }).strict()).min(1, "Deixe ao menos um passo.").max(ALL_STEPS) }).strict().optional(),
 })
 export type ImprovisationEdit = z.infer<typeof improvisationEditSchema>
 
