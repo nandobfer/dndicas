@@ -11,7 +11,7 @@ import type { PlanContent } from "../../plan/types"
 import { bodyImages } from "../../journal/blocks"
 import { aliveIn, placeBlock, sceneIndex } from "../../session-prep/arrange"
 import { fitsPlace, PREP_BLOCK_LABELS, PREP_LIMITS as L, type PrepAlert } from "../../session-prep/constants"
-import { acceptSuggestion, sameContent } from "../../session-prep/merge"
+import { acceptSuggestion, sameContent, settledPlace } from "../../session-prep/merge"
 import type { BlockAddInput, BlockCommand, PrepContent, SceneCommand } from "../../session-prep/schema"
 import { independentRoutes, refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { requestDistribution } from "../cast/distribution/request"
@@ -154,13 +154,14 @@ async function changed(editing: Editing, block: PrepBlock, command: BlockCommand
         case "edit":
             if (command.content.kind !== block.content.kind) throw wrong("O tipo de um trecho não muda. Crie outro.")
             if (sameContent(command.content, block.content)) return [...blocks]
-            return swap(await rewritten(editing, block, command.content))
+            // O mestre responde à dúvida que o trecho tinha, também na sugestão que a herdou. Uma dúvida só da sugestão é nova e continua.
+            return swap(await rewritten(editing, block.alerts.includes("scene") ? settledPlace(block) : block, command.content))
         case "lock":
             return swap({ ...block, locked: command.locked })
         case "move":
             checkPlace(editing, block.content.kind, command.sceneId, block.id)
             // Levado para outra cena, o trecho é escolha do mestre: preparar de novo não o tira de lá.
-            return placeBlock(blocks, command.sceneId === block.sceneId ? block : { ...block, edited: true }, command.sceneId, command.index)
+            return placeBlock(blocks, command.sceneId === block.sceneId ? block : { ...settledPlace(block), edited: true }, command.sceneId, command.index)
         case "remove":
             return swap({ ...block, removed: true, suggestion: null })
         case "suggestion": {

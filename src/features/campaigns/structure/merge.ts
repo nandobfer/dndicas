@@ -26,6 +26,13 @@ export function changedFields<T extends { order: number }>(before: T, after: T):
     return fields.length ? (Object.fromEntries(fields.map((key) => [key, after[key]])) as Partial<T>) : null
 }
 
+/** O tempo e o tipo de desfecho são estimativas (DND-169): sozinhos não são novidade, e uma leitura sem eles não apaga os que havia. */
+function newsOf(before: StructureContent, after: StructureContent) {
+    const { time: _time, outcome: _outcome, ...rest } = changedFields(before, after) ?? {}
+    return Object.keys(rest).length ? rest : null
+}
+const withEstimates = (machine: StructureContent, { time, outcome }: StructureContent): StructureContent => (time || outcome ? { ...machine, ...(time ? { time } : {}), ...(outcome ? { outcome } : {}) } : machine)
+
 /** O bastante para reconhecer um item; serve também às partes de um capítulo (DND-129). */
 interface Known {
     id: string
@@ -68,10 +75,10 @@ export function mergeItem(item: StructureItem, draft: StructureDraft): Structure
     if (item.locked || item.status === "rejected") return item
     if (item.status === "approved") {
         // Os ids das frases mudam a cada geração, mas o texto igual não é novidade: `keepClauseIds` já os manteve.
-        const update = changedFields(item.machine, draft.content)
-        return { ...item, update: update && { ...item.update, ...update }, alerts: item.alerts.filter((alert) => alert !== "gone") }
+        const update = newsOf(item.machine, draft.content)
+        return { ...item, machine: withEstimates(item.machine, draft.content), update: update && { ...item.update, ...update }, alerts: item.alerts.filter((alert) => alert !== "gone") }
     }
-    const changed = changedFields(item.machine, draft.content) !== null
+    const changed = newsOf(item.machine, draft.content) !== null
     // A escolha do mestre entre homônimos fica; só o que ainda estava em aberto acompanha a nova leitura.
     const choice = item.target ? { target: item.target, options: item.options } : { target: draft.target, options: draft.options }
     return { ...item, ...choice, machine: draft.content, news: item.edit ? item.news || changed : false, alerts: draft.alerts }

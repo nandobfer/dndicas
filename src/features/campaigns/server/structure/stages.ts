@@ -1,12 +1,13 @@
 import { nameScore, relevantRecords, type WikiRecord } from "../../analysis/matching"
 import { nameKey } from "../../journal/aliases"
-import type { Contradiction, Doubt, MissingEntity, StructureDoc } from "../../models/structure"
+import type { Contradiction, Cut, Doubt, MissingEntity, StructureDoc } from "../../models/structure"
 import type { PlanLevels } from "../../plan/schema"
 import { isSheet, STORY_SECTION_LABELS, STORY_SECTIONS, STRUCTURE_KIND_LABELS, STRUCTURE_LIMITS as L, type SheetKind, type StructureKind, type StructureStage } from "../../structure/constants"
 import { coverageOf, entitiesOf, entityKey, placedOf, type Entity } from "../../structure/coverage"
 import { matchDrafts, type StructureDraft } from "../../structure/merge"
 import { pickRefs, plainRefs, refBook, type RefBook, type RefKind } from "../../structure/refs"
-import { castOutput, coverOutput, foundationOutput, milestonesOutput, outlineMoreOutput, outlineOutput, readOutput, redoOutput, storyOutput, type AiChapter, type AiContradiction, type AiMilestone, type AiMinor, type AiSegment, type AiSheet } from "../../structure/schema"
+import { CAMPAIGN_SHAPES, castOutput, coverOutput, ONE_SHOT_SHAPES, readOutput, redoOutput, type AiChapter, type AiCut, type AiContradiction, type AiMilestone, type AiMinor, type AiSegment, type AiSheet } from "../../structure/schema"
+import { neededBy, promoted, timeOf } from "../../structure/timing"
 import { effective, emptyContent, type Segment, type StructureContent, type StructureItem } from "../../structure/types"
 import { loadRecords } from "../analysis/records"
 import { sha256 } from "../materials/job"
@@ -15,7 +16,8 @@ import { decidedConflicts, loadBlocks, loadSources, passageAt } from "./blocks"
 import { roomFor, settleBudget } from "./capacity"
 import { readBlock } from "./paid"
 import { commit, StageError, TooLong, type Job } from "./job"
-import { bookRows, castInstructions, castInstructionsBefore, castPrompt, coverInstructions, coverPrompt, foundationInstructions, foundationPrompt, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, redoInstructions, redoPrompt, redoSheetInstructionsBefore, storyInstructions, type RedoShape } from "./prompts"
+import { oneShotFoundation, oneShotMilestones, oneShotOutline, oneShotRedo, oneShotStory, tableText } from "./one-shot"
+import { bookRows, castInstructions, castInstructionsBefore, castPrompt, coverInstructions, coverPrompt, foundationInstructions, foundationPrompt, join, milestonesInstructions, milestonesPrompt, outlineInstructions, outlinePrompt, redoInstructions, redoPrompt, redoSheetInstructionsBefore, storyInstructions, type RedoShape } from "./prompts"
 import { behind, checkRows, condenser, confirmed, draftOf, factsOf, fromRecord, gather, lanes, listFor, listRoom, masterFacts, mentionedIn, newId, overview, plain, REFERABLE, resolver, settleCast, SHEET_REFS, sheetContent, sheetPages, shorten, stands, target, writer, writeStage, type Cited, type Claim, type Fact, type Member, type Reading, type Resolve, type RunStage, type Writer } from "./reading"
 import { complete, condense, divide, fits, memberLabel, once, partition, sameMember, samePair, sizeOf } from "./split"
 import { castParts, survey, unify, type Found } from "./survey"
@@ -31,6 +33,8 @@ export interface Generated {
     /** O que ficou sem lugar e quem está dentro de quem, sobre os itens já mesclados com as decisões do mestre. */
     settle: <T extends StructureItem>(items: readonly T[]) => { items: T[]; missing: MissingEntity[] }
     doubts: Doubt[]
+    /** Só na one-shot: o que a fonte tem e não entrou inteiro. */
+    cuts?: Cut[]
     /** Só contagens, para acompanhar o uso das fontes. */
     counts: Record<string, number>
 }
@@ -50,6 +54,25 @@ interface Round extends Reading {
 }
 
 const asks = (job: Job): RunStage<StructureStage> => (stage, schema, request) => runStage(job, stage, schema, request)
+
+/** O que muda numa one-shot (DND-169): formas, instruções e o tempo na frente do pedido. Na convencional, tudo sai igual ao que era. */
+function formatOf({ doc, settings }: Job) {
+    const shot = doc.config.oneShot && { ...doc.config.oneShot, ...doc.time }
+    const [own, freedom] = [settings.structurer.instructions, doc.config.freedom]
+    const table = shot && tableText(shot)
+    return {
+        oneShot: Boolean(shot),
+        shapes: shot ? ONE_SHOT_SHAPES : CAMPAIGN_SHAPES,
+        rules: {
+            foundation: (shot ? oneShotFoundation : foundationInstructions)(own, freedom),
+            story: (shot ? oneShotStory : storyInstructions)(own, freedom),
+            outline: (shot ? oneShotOutline : outlineInstructions)(own, freedom),
+            milestones: (shot ? oneShotMilestones : milestonesInstructions)(own, freedom),
+            redo: (shape: RedoShape) => (shot && shape !== "sheet" ? oneShotRedo(own, freedom, shape) : redoInstructions(own, freedom, shape)),
+        },
+        timed: (prompt: string) => (table ? join(table, prompt) : prompt),
+    }
+}
 
 async function read(job: Job): Promise<Round> {
     const { config, _id: campaignId, contradictions, swapped } = job.doc
@@ -138,6 +161,34 @@ function milestoneContent(write: Writer, row: AiMilestone, order: number, parent
     }
 }
 
+/** Acontecimentos e missões que ninguém citou, nem a IA disse ter deixado de fora. */
+const UNUSED_KINDS = new Set(["event", "quest"])
+const UNUSED = { id: "unused", kind: "unused", title: "Trechos não usados", reason: "A proposta não cita estes trechos. Confira se algum faz falta.", minutes: null } as const
+/** O que não coube, com a origem. O que a IA diz ter cortado sem apontar um fato lido, ou sem a fonte confirmar, não vale. */
+function cutsOf(rows: readonly AiCut[], facts: readonly Fact[], listed: (code: string) => Fact[], stand: (fact: Fact) => boolean, used: ReadonlySet<string>): Cut[] {
+    const segment = ({ text, origin, sources }: Fact): Segment => ({ text, origin, sources })
+    const held = new Set<Fact>()
+    let groups: { row: AiCut; facts: Set<Fact> }[] = []
+    for (const row of rows) {
+        const own = [...new Set(row.facts.flatMap(listed))].filter(stand)
+        if (!own.length) continue
+        for (const fact of own) held.add(fact)
+        // O mesmo corte dito de novo junta os fatos; outro trecho com o mesmo nome continua sendo outro.
+        const same = groups.filter((group) => group.row.kind === row.kind && nameKey(group.row.title) === nameKey(row.title) && own.some((fact) => group.facts.has(fact)))
+        const [first = { row, facts: new Set<Fact>() }, ...others] = same
+        for (const fact of [...others.flatMap((group) => [...group.facts]), ...own]) first.facts.add(fact)
+        groups = same.length ? groups.filter((group) => !others.includes(group)) : [...groups, first]
+    }
+    const cuts = groups.map(({ row: { kind, title, reason, minutes }, facts: own }): Cut => {
+        const segments = [...own].map(segment)
+        return { id: sha256(kind, "\0", nameKey(title), ...[...own].map((fact) => `\0${fact.code}`)).slice(0, 24), kind, title, reason, minutes: kind === "reserved" ? minutes : null, segments }
+    })
+    // O mesmo acontecimento contado por dois materiais basta aparecer uma vez.
+    const told = new Set(facts.filter((fact) => held.has(fact) || used.has(fact.code)).map((fact) => nameKey(fact.text)))
+    const unused = facts.filter((fact) => UNUSED_KINDS.has(fact.kind) && !told.has(nameKey(fact.text)))
+    return [...cuts, ...(unused.length ? [{ ...UNUSED, segments: unused.map(segment) }] : [])]
+}
+
 const entityId = (name: string) => sha256(entityKey(name)).slice(0, 24)
 const upper = (codes: readonly string[]) => codes.map((code) => code.trim().toUpperCase())
 const bare = (code: string) => code.replace(/^\[\[|(?:\|.*)?\]\]$/g, "").trim()
@@ -157,6 +208,7 @@ export async function generate(job: Job): Promise<Generated> {
     const { config } = doc
     const own = settings.structurer.instructions
     const run = asks(job)
+    const { oneShot, shapes, rules, timed } = formatOf(job)
     const reading = await read(job)
     const { budget, width } = reading
     const { context, facts } = reading
@@ -177,12 +229,12 @@ export async function generate(job: Job): Promise<Generated> {
     // 1. Quem e o que faz parte: num pedido só, junto com a história, ou levantado por partes.
     const listed = listFor(existing, new Map(), listRoom(budget), mentionedIn(everything))
     const input = { idea: config.idea, rules: config.houseRules, levels: config.levels, list: listed }
-    const instructions = foundationInstructions(own, config.freedom)
+    const instructions = rules.foundation
     const count1 = facts.filter((fact) => !fact.code.startsWith("M")).length
     const together = async () => {
         await progress(job, "foundation", 0, 1)
         const { value, full, turns } = await complete(
-            (done) => writeStage(run, reading, existing, "foundation", foundationOutput, { instructions, prompt: foundationPrompt(context, { ...input, done }), divisible: count1 > 1 }, (output) => [...output.cast.map((row) => ({ text: row.role, cites: row.facts, invented: false })), ...output.contradictions.flatMap(checked)]),
+            (done) => writeStage(run, reading, existing, "foundation", shapes.foundation, { instructions, prompt: timed(foundationPrompt(context, { ...input, done })), divisible: count1 > 1 }, (output) => [...output.cast.map((row) => ({ text: row.role, cites: row.facts, invented: false })), ...output.contradictions.flatMap(checked)]),
             [
                 { key: "cast", max: L.cast, label: memberLabel, repeats: sameMember },
                 { key: "minor", max: L.cast, label: memberLabel, repeats: sameMember },
@@ -192,7 +244,7 @@ export async function generate(job: Job): Promise<Generated> {
         if (full && count1 > 1) throw new TooLong()
         return { ...value, parts: castParts(turns.map((turn) => turn.cast)) }
     }
-    const whole = fits(facts, roomFor(budget, budget.facts, instructions, foundationPrompt({ ...context, facts: [] }, input)), budget.count)
+    const whole = fits(facts, roomFor(budget, budget.facts, instructions, timed(foundationPrompt({ ...context, facts: [] }, input))), budget.count)
     const first = whole
         ? await together().catch((error: unknown) => {
               // A resposta não coube: as partes são menores que o pedido inteiro.
@@ -231,9 +283,9 @@ export async function generate(job: Job): Promise<Generated> {
     const told = first ?? (await (async () => {
         await progress(job, "foundation", 0, 1)
         const request = { ...input, list: names(roster, everything), settled: true }
-        const instructions = storyInstructions(own, config.freedom)
-        const all = await overview(reading, condenser(run, "foundation"), roomFor(budget, budget.facts, instructions, foundationPrompt({ ...context, facts: [] }, request)))
-        const output = await writeStage(run, reading, roster, "foundation", storyOutput, { instructions, prompt: foundationPrompt(all, request) }, (output) => output.contradictions.flatMap(checked))
+        const instructions = rules.story
+        const all = await overview(reading, condenser(run, "foundation"), roomFor(budget, budget.facts, instructions, timed(foundationPrompt({ ...context, facts: [] }, request))))
+        const output = await writeStage(run, reading, roster, "foundation", shapes.story, { instructions, prompt: timed(foundationPrompt(all, request)) }, (output) => output.contradictions.flatMap(checked))
         contradictory.push(...output.contradictions)
         return output
     })())
@@ -255,7 +307,7 @@ export async function generate(job: Job): Promise<Generated> {
         return draft
     }
     STORY_SECTIONS.forEach((section, order) => push("story", (write) => ({ ...emptyContent(STORY_SECTION_LABELS[section], order), segments: write.segments(told.story[section]) }), { section }, telling))
-    told.endings.forEach((ending, order) => push("ending", (write) => ({ ...emptyContent(ending.title, order), segments: write.segments(ending.text) }), { id: null }, telling))
+    told.endings.forEach((ending, order) => push("ending", (write) => ({ ...emptyContent(ending.title, order), segments: write.segments(ending.text), ...(oneShot ? { outcome: ending.outcome ?? null } : {}) }), { id: null }, telling))
     // Parte da história ou desfecho sem nada aproveitável não ocupa lugar na revisão.
     const kept1 = drafts.filter((draft) => draft.content.segments.length)
     drafts.splice(0, drafts.length, ...kept1)
@@ -322,15 +374,17 @@ export async function generate(job: Job): Promise<Generated> {
     await progress(job, "outline", 0, 1)
     const route = items.filter((item) => ["arc", "chapter", "milestone"].includes(item.kind)).map((item) => target(item.id, item.kind, item.machine.title))
     const book = refBook([...people, ...route])
-    const outlineRules = outlineInstructions(own, config.freedom)
+    const outlineRules = rules.outline
     const outlined = { story, list: names(roster, story), levels: config.levels, chapters: config.chapters, existing: book.rows.filter((row) => ["arc", "chapter"].includes(row.target.kind)).map((row) => `${row.code} | ${row.target.title}`).join("\n") }
-    const overall = await overview(reading, condenser(run, "outline"), roomFor(budget, budget.facts, outlineRules, outlinePrompt({ ...context, facts: [] }, outlined)))
+    const overall = await overview(reading, condenser(run, "outline"), roomFor(budget, budget.facts, outlineRules, timed(outlinePrompt({ ...context, facts: [] }, outlined))))
+    const listedFacts = (code: string) => upper(code.split(/[\s,;]+/)).flatMap((one) => reading.byCode.get(one) ?? [])
     const { value: outline } = await complete(
-        (done) => writeStage(run, reading, book, "outline", done.length ? outlineMoreOutput : outlineOutput, { instructions: outlineRules, prompt: outlinePrompt(overall, { ...outlined, done }) }),
+        (done) => writeStage(run, reading, book, "outline", done.length ? shapes.outlineMore : shapes.outline, { instructions: outlineRules, prompt: timed(outlinePrompt(overall, { ...outlined, done })) }, (output) => (output.cuts ?? []).flatMap((cut) => cut.facts.flatMap(listedFacts)).filter((fact) => fact.sources.length).map(factOf)),
         [
             { key: "arcs", max: L.arcs },
             // A quantidade pedida pelo mestre não é uma lista cheia.
             { key: "chapters", max: config.chapters ? Infinity : L.chapters },
+            ...(oneShot ? [{ key: "cuts" as const, max: L.cuts }] : []),
         ],
     )
     const claimed = (code: string | null, kind: RefKind) => {
@@ -353,7 +407,7 @@ export async function generate(job: Job): Promise<Generated> {
     const total = Math.ceil(chapters.length / CHAPTER_GROUP)
     const milestones: { id: string; title: string }[] = []
     const chapterText = chapters.map((chapter) => plain(reading, book, chapter.text))
-    const milestoneRules = milestonesInstructions(own, config.freedom)
+    const milestoneRules = rules.milestones
     for (let at = 0; at < total; at++) {
         await progress(job, "milestones", at, total)
         const group = chapters.slice(at * CHAPTER_GROUP, (at + 1) * CHAPTER_GROUP)
@@ -375,10 +429,10 @@ export async function generate(job: Job): Promise<Generated> {
                     reading,
                     condenser(run, "milestones"),
                     { codes: new Set(part.flatMap((chapter) => chapter.text.flatMap((row) => upper(row.cites)))), names: members.filter((member) => present.has(member.id)).map((member) => member.name), also: (fact) => fact.kind === "event" || fact.kind === "quest" },
-                    roomFor(budget, budget.share, milestoneRules, milestonesPrompt({ ...context, facts: [] }, request)),
+                    roomFor(budget, budget.share, milestoneRules, timed(milestonesPrompt({ ...context, facts: [] }, request))),
                 )
                 const byChapter = (list: readonly { chapter: string }[]) => part.some((chapter) => list.filter((row) => stage.get(bare(row.chapter))?.id === chapter.id).length >= L.milestones)
-                const { value, full } = await complete((done) => writeStage(run, reading, stage, "milestones", milestonesOutput, { instructions: milestoneRules, prompt: milestonesPrompt(facts, { ...request, done }), divisible }), [{ key: "milestones", max: Infinity, full: byChapter, label: (row: { chapter: string; title: string }) => `${row.chapter} ${row.title}` }])
+                const { value, full } = await complete((done) => writeStage(run, reading, stage, "milestones", shapes.milestones, { instructions: milestoneRules, prompt: timed(milestonesPrompt(facts, { ...request, done })), divisible }), [{ key: "milestones", max: Infinity, full: byChapter, label: (row: { chapter: string; title: string }) => `${row.chapter} ${row.title}` }])
                 if (full && divisible) throw new TooLong()
                 return value.milestones
             })
@@ -401,9 +455,15 @@ export async function generate(job: Job): Promise<Generated> {
                 const id = resolver(stage, ["chapter", "milestone"], titles)(code)
                 return id && (order.includes(id) || chapterIds.includes(id)) ? id : null
             }
-            push("milestone", (write) => milestoneContent(write, row, position, chapter, self, { before, next }), { id: self }, stage)
+            push("milestone", (write) => ({ ...milestoneContent(write, row, position, chapter, self, { before, next }), ...(oneShot ? { time: timeOf(row) } : {}) }), { id: self }, stage)
         })
         milestones.push(...placed.map(({ row }, i) => ({ id: reserved[i]!, title: row.title })))
+    }
+
+    if (oneShot) {
+        const steps = drafts.filter((draft) => draft.kind === "milestone").map((draft) => ({ id: draft.id!, content: draft.content }))
+        const raised = new Set(promoted(steps))
+        for (const draft of drafts) if (draft.content.time && raised.has(draft.id!)) draft.content = { ...draft.content, time: { ...draft.content.time, required: true } }
     }
 
     // 7. Tudo o que os materiais citam pelo nome tem de estar em alguma ficha ou marco.
@@ -514,7 +574,8 @@ export async function generate(job: Job): Promise<Generated> {
             missing: [...found.missing.map(row), ...refused.map((one) => ({ ...one, segments: [] }))],
         }
     }
-    const left = check().missing.length
+    const absent = check().missing
+    const left = absent.length
 
     await progress(job, "check", 0, 1)
     const contradictions = contradictory.flatMap((row): Contradiction[] => {
@@ -525,12 +586,20 @@ export async function generate(job: Job): Promise<Generated> {
         return [{ id: pairId(keep.text, drop.text), topic: row.topic, reason: row.reason, kept: side(keep), dropped: side(drop) }]
     })
     const all = [...reading.swapped, ...contradictions]
+    const used = new Set([
+        ...[...proof.values()].flatMap((codes) => [...codes]),
+        ...drafts.flatMap(({ content }) => content.segments.flatMap(codesOf)),
+        // Já à vista em outro lugar da revisão: o que faltou e os lados de uma contradição.
+        ...absent.flatMap((entity) => [...entity.codes]),
+        ...contradictory.flatMap((row) => [row.keep, row.drop].flatMap((code) => sideOf(code)?.code ?? [])),
+    ])
     const paged = drafts.flatMap((draft) => (isSheet(draft.kind) ? pagesOf(draft, items) : [draft]))
     return {
         drafts: paged,
         contradictions: all.filter((row, i) => all.findIndex((other) => other.id === row.id) === i),
         gaps: reading.gaps,
         settle,
+        ...(oneShot ? { cuts: cutsOf(outline.cuts ?? [], facts, listedFacts, (fact) => !fact.sources.length || stands(reading, existing, factOf(fact)), used) } : {}),
         doubts: doubts.map((row) => ({ id: sha256(...[members[row.a]!.id, members[row.b]!.id].sort().flatMap((id) => [id, "\0"])).slice(0, 24), a: members[row.a]!.id, b: members[row.b]!.id, reason: row.reason })),
         counts: { facts: facts.length, cited: new Set([...proof.values()].flatMap((codes) => [...codes])).size, parts: first ? 1 : levy.parts.length, members: members.length, entities: entities.length, completed: before - left },
     }
@@ -547,6 +616,7 @@ export async function regenerate(job: Job, item: StructureItem, all: readonly St
     const { config } = job.doc
     const reading = await read(job)
     const run = asks(job)
+    const { oneShot, shapes, rules: format, timed } = formatOf(job)
     const stage = isSheet(item.kind) ? "cast" : "outline"
     const ask = condenser(run, stage)
     await progress(job, isSheet(item.kind) ? "cast" : item.kind === "milestone" ? "milestones" : item.kind === "story" || item.kind === "ending" ? "foundation" : "outline", 0, 1)
@@ -556,36 +626,44 @@ export async function regenerate(job: Job, item: StructureItem, all: readonly St
     const story = await shorten(reading, ask, alive.filter((other) => other.kind === "story").map((other) => `${effective(other).title}: ${effective(other).segments.map((row) => row.text).join(" ")}`).join("\n"), STORY)
     const shape: RedoShape = isSheet(item.kind) ? "sheet" : (item.kind as Exclude<StructureKind, SheetKind>)
     const texts = [current.segments, current.conditions, current.choices, current.consequences].flat().map((row) => row.text)
-    const rules = redoInstructions(job.settings.structurer.instructions, config.freedom, shape)
+    const rules = format.redo(shape)
+    const framed = (context: Parameters<typeof redoPrompt>[0]) => (shape === "sheet" ? redoPrompt(context, now) : timed(redoPrompt(context, now)))
     const now = { story, label: current.title, current: texts.join("\n\n"), guidance, list: listFor(book, new Map(), listRoom(reading.budget), mentionedIn(story, current.title, ...texts, guidance)) }
     // O que a proposta já conta dentro deste item continua fazendo parte dele, mesmo o fato que não diz o nome.
     const codes = new Set(behind(reading.facts)([item.machine, current].flatMap((row) => [...row.segments, ...(row.motivation ? [row.motivation] : []), ...row.conditions, ...row.choices, ...row.consequences]).flatMap((row) => row.sources)))
-    const context = await gather(reading, ask, { codes, names: [current.title, ...current.aliases, ...(item.holds ?? [])], also: (fact) => !isSheet(item.kind) && (fact.kind === "event" || fact.kind === "theme") }, roomFor(reading.budget, reading.budget.share, rules, redoPrompt({ ...reading.context, facts: [] }, now)))
-    const request = { instructions: rules, prompt: redoPrompt(context, now) }
+    const context = await gather(reading, ask, { codes, names: [current.title, ...current.aliases, ...(item.holds ?? [])], also: (fact) => !isSheet(item.kind) && (fact.kind === "event" || fact.kind === "theme") }, roomFor(reading.budget, reading.budget.share, rules, framed({ ...reading.context, facts: [] })))
+    const request = { instructions: rules, prompt: framed(context) }
     const write = writer(reading, book)
     const titled = (row: { title: string; text: AiSegment[] }) => ({ ...item.machine, title: row.title, segments: write.segments(row.text) })
     const content = await (async (): Promise<StructureContent> => {
         switch (shape) {
             case "story":
                 return { ...item.machine, segments: write.segments((await writeStage(run, reading, book, stage, redoOutput.story, request)).text) }
-            case "ending":
+            case "ending": {
+                const row = await writeStage(run, reading, book, stage, shapes.ending, request)
+                return { ...titled(row), ...(oneShot ? { outcome: row.outcome ?? null } : {}) }
+            }
             case "arc":
-                return titled(await writeStage(run, reading, book, stage, redoOutput[shape], request))
+                return titled(await writeStage(run, reading, book, stage, redoOutput.arc, request))
             case "chapter":
                 return chapterContent(write, await writeStage(run, reading, book, stage, redoOutput.chapter, request), item.machine.order, config.levels, resolver(book, ["arc"], new Map()))
             case "milestone": {
-                const row = await writeStage(run, reading, book, stage, redoOutput.milestone, request)
+                const row = await writeStage(run, reading, book, stage, shapes.milestone, request)
                 const position = new Map(alive.filter((other) => other.kind === "chapter").map((other) => [other.id, effective(other).order]))
                 const place = (other: StructureItem) => (position.get(effective(other).parent ?? "") ?? 0) * 1000 + effective(other).order
                 const earlier = new Set(alive.filter((other) => other.kind === "milestone" && place(other) < place(item)).map((other) => other.id))
                 const find = resolver(book, ["milestone"], new Map())
-                return milestoneContent(write, row, item.machine.order, item.machine.parent!, item.id, {
-                    before: (code) => {
-                        const id = find(code)
-                        return id && earlier.has(id) ? id : null
-                    },
-                    next: resolver(book, ["chapter", "milestone"], new Map()),
-                })
+                const time = timeOf(row)
+                return {
+                    ...milestoneContent(write, row, item.machine.order, item.machine.parent!, item.id, {
+                        before: (code) => {
+                            const id = find(code)
+                            return id && earlier.has(id) ? id : null
+                        },
+                        next: resolver(book, ["chapter", "milestone"], new Map()),
+                    }),
+                    ...(oneShot ? { time: { ...time, required: time.required || neededBy(alive, item.id) !== null } } : {}),
+                }
             }
             case "sheet": {
                 const row = await writeStage(run, reading, book, stage, redoOutput.sheet, { ...request, earlier: [redoSheetInstructionsBefore(job.settings.structurer.instructions, config.freedom)] })

@@ -13,7 +13,9 @@ export interface BoardSession {
     summary: string
     minutes: number | null
     size: SessionSize | null
-    covers: { id: string; title: string; minutes: number | null; milestone: boolean }[]
+    /** Quanto de `minutes` só entra se der tempo. */
+    optional?: number
+    covers: { id: string; title: string; minutes: number | null; milestone: boolean; required?: boolean }[]
     /** Já aconteceu ou está acontecendo: não muda mais de lugar nem de tamanho. */
     fixed?: boolean
 }
@@ -22,6 +24,8 @@ export interface SessionBoardProps {
     sessions: readonly BoardSession[]
     /** Quanto o grupo joga; nulo quando o mestre não disse. */
     target: number | null
+    /** Folga de cada sessão de uma one-shot; `target` continua sendo a duração inteira. */
+    slack?: number
     editable: boolean
     busy: boolean
     /** Cada ação diz se deu certo. */
@@ -32,19 +36,30 @@ export interface SessionBoardProps {
     onEdit: (id: string) => void
 }
 
-/** Quanto a sessão deve durar perto do que o grupo joga. */
-export function DurationBar({ minutes, target }: { minutes: number; target: number }) {
-    const scale = Math.max(minutes, target) * 1.1
-    const over = minutes > target * 1.25
+/**
+ * Quanto a sessão deve durar perto do que o grupo joga. Com `slack` (one-shot, DND-169), `target` já é o que cabe sem a folga, e
+ * `minutes`, só o essencial: o que entra se der tempo (`optional`) aparece mais claro e não conta como excedente.
+ */
+export function DurationBar({ minutes, target, slack, optional = 0 }: { minutes: number; target: number; slack?: number; optional?: number }) {
+    const scale = Math.max(minutes + optional, target + (slack ?? 0)) * 1.1
+    const over = slack === undefined ? minutes > target * 1.25 : minutes > target
+    const at = (value: number) => `${(value / scale) * 100}%`
     return (
         <div className="space-y-1">
             <p className={cn("text-xs", over ? "text-amber-200" : "text-white/70")}>
-                Cerca de {durationText(minutes)} <span className="text-white/50">para {durationText(target)}</span>
+                {slack === undefined ? "Cerca de" : "Essencial"} {durationText(minutes)}{" "}
+                <span className="text-white/50">
+                    para {durationText(target)}
+                    {slack !== undefined && ` + ${durationText(slack)} de folga`}
+                </span>
             </p>
             <div aria-hidden className="relative h-2 rounded-full bg-white/10">
-                <div className={cn("h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none", over ? "bg-amber-400" : "bg-primary")} style={{ width: `${(minutes / scale) * 100}%` }} />
-                <span className="absolute -inset-y-0.5 w-0.5 rounded-full bg-white" style={{ left: `${(target / scale) * 100}%` }} />
+                {slack !== undefined && <span className="absolute inset-y-0 bg-white/15" style={{ left: at(target), width: at(slack) }} />}
+                {optional > 0 && <span className="absolute inset-y-0 left-0 rounded-full bg-primary/35 transition-[width] duration-300 motion-reduce:transition-none" style={{ width: at(minutes + optional) }} />}
+                <div className={cn("relative h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none", over ? "bg-amber-400" : "bg-primary")} style={{ width: at(minutes) }} />
+                <span className="absolute -inset-y-0.5 w-0.5 rounded-full bg-white" style={{ left: at(target) }} />
             </div>
+            {optional > 0 && <p className="text-xs text-white/50">Se der tempo: {durationText(optional)}</p>}
         </div>
     )
 }
@@ -53,7 +68,7 @@ export function DurationBar({ minutes, target }: { minutes: number; target: numb
  * As sessões lado a lado, ou empilhadas quando não cabem. Unir fica entre duas sessões, e dividir entre duas partes; arrastar é só
  * um atalho para os botões de mover.
  */
-export function SessionBoard({ sessions, target, editable, busy, onMerge, onSplit, onMove, onOpen, onEdit }: SessionBoardProps) {
+export function SessionBoard({ sessions, target, slack, editable, busy, onMerge, onSplit, onMove, onOpen, onEdit }: SessionBoardProps) {
     const root = useRef<HTMLOListElement>(null)
     const [dragging, setDragging] = useState<string | null>(null)
     const [over, setOver] = useState<string | null>(null)
@@ -140,7 +155,7 @@ export function SessionBoard({ sessions, target, editable, busy, onMerge, onSpli
                                     )}
                                 </div>
                                 {session.summary && <p className="line-clamp-4 break-words text-xs leading-relaxed text-white/70">{session.summary}</p>}
-                                {session.minutes !== null && target !== null ? <DurationBar minutes={session.minutes} target={target} /> : session.size && <p className="text-xs text-white/70">Sessão {SESSION_SIZE_LABELS[session.size].toLowerCase()}</p>}
+                                {session.minutes !== null && target !== null ? <DurationBar minutes={session.minutes - (session.optional ?? 0)} optional={session.optional} target={target - (slack ?? 0)} slack={slack} /> : session.size && <p className="text-xs text-white/70">Sessão {SESSION_SIZE_LABELS[session.size].toLowerCase()}</p>}
                                 <ul aria-label={`O que há em “${session.title}”`} className="text-xs">
                                     {session.covers.map((unit, at) => (
                                         <li key={unit.id}>
@@ -163,7 +178,10 @@ export function SessionBoard({ sessions, target, editable, busy, onMerge, onSpli
                                             )}
                                             <button type="button" onClick={() => onOpen(unit.id)} className="flex w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-white/85 outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-primary/60 pointer-coarse:min-h-9">
                                                 {unit.milestone ? <Flag className="size-3 shrink-0 text-primary" aria-label="Marco" /> : <span aria-hidden className="mx-[3px] size-1.5 shrink-0 rounded-full bg-white/50" />}
-                                                <span className="min-w-0 flex-1 break-words">{unit.title}</span>
+                                                <span className="min-w-0 flex-1 break-words">
+                                                    {unit.title}
+                                                    {unit.required === false && <span className="text-white/50"> · se der tempo</span>}
+                                                </span>
                                                 {unit.minutes !== null && target !== null && <span className="shrink-0 text-white/50">{durationText(unit.minutes)}</span>}
                                             </button>
                                         </li>

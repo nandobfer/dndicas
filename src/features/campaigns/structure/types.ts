@@ -1,6 +1,7 @@
 import type { MaterialRef } from "../materials/types"
 import type { PlanLevels } from "../plan/schema"
-import type { StorySection, StructureAlert, StructureItemStatus, StructureKind, StructureOrigin } from "./constants"
+import type { EndingOutcome } from "../plan/constants"
+import type { MilestoneBeat, StorySection, StructureAlert, StructureItemStatus, StructureKind, StructureOrigin } from "./constants"
 
 /** Ponto de um material com a citação que foi encontrada nele. */
 export type SourceRef = MaterialRef & { quote: string }
@@ -13,6 +14,15 @@ export interface Segment {
 }
 export type Clause = Segment & { id: string }
 export type Choice = Clause & { target: string | null }
+
+/** Quanto um marco da one-shot ocupa da mesa (DND-169). Ausente nas campanhas convencionais e nas propostas anteriores. */
+export interface MilestoneTime {
+    /** Nulo: ninguém estimou. */
+    minutes: number | null
+    /** Essencial. O resto entra se der tempo. */
+    required: boolean
+    beat: MilestoneBeat | null
+}
 
 /** Conteúdo de um item. Cada tipo usa só os campos que fazem sentido para ele; os demais ficam vazios. */
 export interface StructureContent {
@@ -35,6 +45,8 @@ export interface StructureContent {
     reward: string
     location: string | null
     relations: { id: string; label: string }[]
+    time?: MilestoneTime
+    outcome?: EndingOutcome | null
 }
 
 /**
@@ -64,6 +76,8 @@ export interface StructureItem {
     holds?: string[]
     /** O mestre pediu esta ficha: ela não sai da proposta porque a IA contou a pessoa em outro lugar. */
     included?: true
+    /** Tirado da one-shot para outra hora: fica como os rejeitados, mas aparece em Reservado. */
+    reserved?: true
 }
 
 export const emptyContent = (title: string, order = 0): StructureContent => ({

@@ -7,7 +7,7 @@ import type { CostDto, StructureDto } from "../structure/dto"
 import type { PrepStage, PrepVersionKind } from "./constants"
 import type { PrepResource } from "./resources"
 import type { PrepBlock } from "./types"
-import type { PrepTiming } from "./timing"
+import type { PrepTiming, SessionPlace } from "./timing"
 
 /** O que a tela recebe da preparação de sessões (DND-130). Só o mestre lê. */
 
@@ -74,6 +74,8 @@ export interface SessionPrepDto {
     scenes: PrepSceneDto[]
     blocks: PrepBlockDto[]
     timing: PrepTiming
+    /** O lugar da sessão na one-shot; nulo na campanha convencional. */
+    place: SessionPlace | null
     /** Registros da campanha citados e nomes do catálogo (`tipo:id`). O que foi excluído não vem. */
     entries: JournalMentionDto[]
     catalog: Record<string, string>

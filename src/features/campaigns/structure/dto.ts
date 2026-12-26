@@ -1,6 +1,9 @@
+import type { CampaignFormat } from "../format/constants"
+import type { PlayTime } from "../format/budget"
+import type { CampaignDefaults } from "../format/schema"
 import type { JournalEntryKind } from "../journal/constants"
 import type { PlanLevels } from "../plan/schema"
-import type { SheetKind, StructureFreedom, StructureStage, StructureState } from "./constants"
+import type { CutKind, SheetKind, StructureFreedom, StructureStage, StructureState } from "./constants"
 import type { Place } from "./identify"
 import type { Segment, StructureContent, StructureItem } from "./types"
 
@@ -43,6 +46,15 @@ export interface MissingDto {
     /** No modo Fiel, o que a conferência com a fonte não confirmou: não entra na ficha. */
     unchecked: Segment[]
 }
+/** Trecho da fonte que a one-shot condensou ou deixou de fora. */
+export interface CutDto {
+    id: string
+    kind: CutKind
+    title: string
+    reason: string
+    minutes: number | null
+    segments: Segment[]
+}
 /** Duas fichas que podem ser a mesma coisa. */
 export interface DoubtDto {
     id: string
@@ -65,6 +77,11 @@ export interface StructureRunDto {
     progress: { stage: StructureStage; done: number; total: number }
     /** Item sendo refeito sozinho. */
     redoing: string | null
+    /** O previsto da one-shot quando a proposta foi feita; nulo na campanha convencional e nas propostas anteriores à DND-169. */
+    oneShot: CampaignDefaults | null
+    /** O tempo com que a proposta é comparada agora. */
+    time: PlayTime | null
+    cuts: CutDto[]
     gaps: { materialId: string; title: string; parts: number }[]
     /** Informações que não couberam. Só em propostas anteriores à DND-161: hoje nada é cortado. */
     trimmed: number
@@ -85,6 +102,8 @@ export interface StructureDto {
     campaignId: string
     canEdit: boolean
     ai: { available: boolean; reason: string | null }
+    /** O previsto na campanha agora. */
+    planning: { format: CampaignFormat; defaults: CampaignDefaults }
     run: StructureRunDto | null
     items: StructureItemDto[]
     /** Registros citados pela proposta ou oferecidos como destino. */

@@ -41,8 +41,8 @@ export const SCENE_TYPE_LABELS: Record<SceneType, string> = { social: "Social", 
 export const ENCOUNTER_TYPES = ["social", "exploration", "investigation", "combat"] as const satisfies readonly SceneType[]
 export type EncounterType = (typeof ENCOUNTER_TYPES)[number]
 
-/** `reference`: a IA citou algo que não existe; `ambiguous`: há mais de um registro com o nome; `single`: só um caminho leva à pista. */
-export const PREP_ALERTS = ["reference", "ambiguous", "single"] as const
+/** `reference`: a IA citou algo que não existe; `ambiguous`: há mais de um registro com o nome; `single`: só um caminho leva à pista; `scene`: há mais de uma cena com o nome que a IA deu. */
+export const PREP_ALERTS = ["reference", "ambiguous", "single", "scene"] as const
 export type PrepAlert = (typeof PREP_ALERTS)[number]
 
 /** Etapas na ordem em que o mestre as vê. */

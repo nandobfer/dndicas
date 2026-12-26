@@ -133,7 +133,7 @@ export const resourceSchema = z.strictObject({ kind: z.enum(["scene", "image"]),
 /** Nenhuma lista é cortada aqui (DND-161): o que passar do que um bloco aceita continua em outro. */
 const { word, name, every, segment, segments } = aiShape
 const same = z.string().nullish().transform((value) => value ?? null)
-const minutes = z.coerce.number().transform((value) => Math.min(360, Math.max(5, Math.round(value))))
+const clamped = (value: number) => Math.min(360, Math.max(5, Math.round(value)))
 const amount = z.coerce.number().int().min(1).max(L.count).nullish().catch(null).transform((value) => value ?? 1)
 
 /** A continuação pode não trazer cena nenhuma; a primeira resposta, não. */
@@ -144,10 +144,13 @@ export const sceneOutlineMoreOutput = z.object({
             title: name(),
             type: z.enum(SCENE_TYPES).catch("exploration"),
             required: z.boolean().nullish().transform((value) => value ?? true),
-            minutes,
+            /** Zero: o que esta cena traz não muda o tempo da que já está pronta. */
+            minutes: z.coerce.number().transform((value) => (value > 0 ? clamped(value) : 0)),
             summary: segments,
             involved: every(z.string()),
             covers: every(z.string()),
+            /** Só quando o previsto vai em partes: depois de que cena pronta esta entra. */
+            after: same,
         }),
     ),
     clues: every(z.object({ code: same, title: name(), truth: segment.transform((value) => [value]), important: z.boolean().nullish().transform(Boolean), scenes: every(z.string()) })),

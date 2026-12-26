@@ -71,6 +71,25 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 - Rotina `campaign-chapters-recovery` (1 min), subida do servidor e leitura da tela retomam as paradas.
 - Consumo: origem `campaign-chapters`, com o mesmo agente `campaign-structurer`.
 
+## One-shot (DND-169)
+
+- O capítulo recebe as sessões que os outros não ocupam, divididas entre os que ainda não foram preparados (`shotOf`, em `chapters/timing.ts`).
+  O **essencial** dos outros só reduz isso quando passa das sessões deles; o "Se der tempo" deles, nunca. Sessão com uma parte essencial
+  sem estimativa conta o que se sabe e, no mínimo, uma noite: o desconhecido não vira tempo livre. Fica fixo em `config.oneShot` no início. Regras da conta e da folga: [estruturação](campaign-structure.md#one-shot-dnd-169).
+- Seções a mais no plano: `together` (por que agir juntos), `spotlight` (chance para cada personagem) e `partial` (sucesso parcial). Sem fichas,
+  o grupo previsto (`players`, `level`, `experience`) entra no contexto, sem inventar personagem.
+- **Voltar o app para uma versão anterior à DND-169:** um plano que já recebeu essas seções, um desfecho com `outcome` ou uma sessão com `required` em `covers`, pode ser recusado por ela.
+  Só acontece com one-shots em que o mestre aplicou um capítulo ou aprovou um desfecho. Não há migração: todos os campos são opcionais.
+- Situação e marco têm `required` e `beat`. O tempo de um marco que só fecha uma situação já está nela.
+- Aplicar leva à sessão os minutos e a prioridade de cada parte (`session.covers[].minutes` e `.required`), e o roteiro parte deles. O que ninguém
+  estimou vai sem minutos.
+- `suggest` traz primeiro a divisão na **quantidade prevista** e, ao lado, a que o tempo do essencial pede, se for outra. O clímax e o que vem depois
+  ficam **sempre** juntos, na última sessão. Quando não dá para chegar ao previsto (limite de sessões, poucas partes ou clímax cedo demais), saem
+  menos sessões e a tela diz por quê (`plannedSplit`). O mestre ainda pode repartir do jeito dele.
+- `pacing` aceita `sessions` e refaz a conta sem a IA. `minutes` e `sessions` são opcionais: só o que o mestre mudou vira o previsto da campanha.
+  Trocar só o ritmo não regrava o tempo da preparação, que pode ser anterior ao das Configurações. Na aba Sessões, o painel "Duração do capítulo" fica acima do quadro.
+- Os pedidos seguem a mesma regra da estruturação (`server/chapters/one-shot.ts`): os da campanha convencional não mudam.
+
 ## Aplicação (`apply.ts`)
 
 Uma transação: fichas, plano, proposta e auditoria. Confere a revisão da preparação, a do plano e a lista de mudanças que o mestre viu
@@ -101,5 +120,5 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 
 ## Testes
 
-`tests/backend/campaigns/chapters/` (sessões, partes, vista, servidor e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e
+`tests/backend/campaigns/chapters/` (sessões, partes, vista, servidor, one-shot, os pedidos convencionais em `conventional.test.ts` e o trecho grande em `all-facts.test.ts`, com a IA simulada em `mocks.ts`) e
 `tests/frontend/campaigns/chapters/`. Conferência no navegador em `docs/campaigns/validacao-dnd-129.md`.

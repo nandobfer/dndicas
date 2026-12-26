@@ -123,9 +123,18 @@ function withRest(blocks: readonly PrepBlock[], block: PrepBlock, rest: readonly
     return rest.reduce((list, piece, i) => placeBlock(list, { ...newBlock(piece, create(), block.sessionId, block.sceneId), ...(block.home ? { home: block.home } : {}) }, block.sceneId, at + 1 + i), next)
 }
 
+/** O mestre respondeu à dúvida sobre a cena: a do trecho e a da sugestão que já esperava por ele acabam. A de uma sugestão futura é outra. */
+export function settledPlace(block: PrepBlock): PrepBlock {
+    const sure = <T extends Pick<BlockDraft, "alerts">>(row: T): T => ({ ...row, alerts: row.alerts.filter((alert) => alert !== "scene") })
+    const { suggestion } = block
+    return { ...sure(block), suggestion: suggestion && { ...sure(suggestion), ...(suggestion.more ? { more: suggestion.more.map(sure) } : {}) } }
+}
+
 /** Refazer um trecho só. O que passa do espaço dele continua em outros; no texto do mestre, tudo espera a decisão dele. */
-export function rewriteBlock(blocks: readonly PrepBlock[], id: string, [first, ...rest]: readonly BlockDraft[], mode: PrepRewrite, create: () => string): PrepBlock[] {
+export function rewriteBlock(blocks: readonly PrepBlock[], id: string, drafts: readonly BlockDraft[], mode: PrepRewrite, create: () => string): PrepBlock[] {
     const block = blocks.find((row) => row.id === id)
+    // Refazer não escolhe a cena pelo mestre: a dúvida que o trecho ainda tem continua, também no que não coube nele.
+    const [first, ...rest] = block?.alerts.includes("scene") ? drafts.map((draft): BlockDraft => ({ ...draft, alerts: [...draft.alerts, "scene"] })) : drafts
     if (!block || !first || block.locked || block.removed) return [...blocks]
     if (mode !== "alternative" && !block.edited) return withRest(blocks, mergeBlock(block, first, mode), rest, create)
     const next = suggested(block, first, mode)
@@ -133,7 +142,7 @@ export function rewriteBlock(blocks: readonly PrepBlock[], id: string, [first, .
     return blocks.map((row) => (row !== block ? row : !more.length ? next : { ...block, suggestion: { ...pieceOf(first), content: keepRows(block.content, first.content), reason: mode, more } }))
 }
 
-/** O mestre fica com a versão sugerida, inteira. */
+/** O mestre fica com a versão sugerida, inteira, com os avisos dela: aceitar o texto não escolhe a cena de uma pista (`settledPlace`). */
 export function acceptSuggestion(blocks: readonly PrepBlock[], block: PrepBlock, { content, trace, alerts, more = [] }: PrepSuggestion, create: () => string): PrepBlock[] {
     return withRest(blocks, { ...block, content, trace, alerts, suggestion: null }, more, create)
 }

@@ -5,7 +5,7 @@ import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer
 import { logger } from "@/lib/logger"
 import { chapterPreps, type ChapterPrepDoc } from "../../models/chapters"
 import { instance } from "../materials/uploads"
-import { claimed, countResume, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countFit, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { settleBudget } from "../structure/capacity"
 import { roundSpent } from "../structure/costs"
 import { backoff, failureOf, free, LEASE, leased, LostLease } from "../structure/job"
@@ -110,8 +110,9 @@ async function run(job: ChapterJob) {
         return runEnded(operation, job.doc, "ok")
     }
     const generated = await prepare(job)
-    await saveRound(job, generated)
+    const fit = await saveRound(job, generated)
     runEnded(operation, job.doc, "ok")
+    if (fit) countFit("chapters", fit)
     const { campaignId, _id: chapterId, round, startedAt } = job.doc
     // Só contagens: nem campanha, nem nomes, nem textos.
     logger.info({ module: "campaign-chapters", ...generated.counts, seconds: Math.round((Date.now() - startedAt) / 1000), ...(await roundSpent("campaign-chapters", campaignId, round, chapterId)) }, "Preparação de capítulo concluída.")

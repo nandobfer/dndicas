@@ -16,9 +16,9 @@ import { hasHappened, type LivedEntries } from "../plan/view"
 export const CHAPTER_TAB_LABELS: Record<ChapterTab, string> = { situacoes: "Situações", elenco: "Elenco e pistas", sessoes: "Sessões", impactos: "Impactos" }
 
 /** Uma parte só: a seção é plural, a parte não. */
-const ONE: Record<PlanSection, string> = { ...PLAN_SECTION_LABELS, goal: "Objetivo", conflict: "Conflito", situation: "Situação", role: "Papel no capítulo", revelation: "Descoberta" }
+const ONE: Record<PlanSection, string> = { ...PLAN_SECTION_LABELS, goal: "Objetivo", conflict: "Conflito", spotlight: "Chance para um personagem", situation: "Situação", role: "Papel no capítulo", revelation: "Descoberta" }
 
-export type PartField = Exclude<keyof PartContent, "order" | "stop" | "levels" | "arcs">
+export type PartField = Exclude<keyof PartContent, "order" | "stop" | "levels" | "arcs" | "time" | "outcome" | "beat">
 /** Os campos da estruturação e os que só existem aqui. */
 export type SharedField = Extract<PartField, keyof StructureContent>
 export const isShared = (field: PartField): field is SharedField => field in STRUCTURE_FIELD_LABELS
@@ -37,7 +37,7 @@ const KIND_FIELDS: Record<Exclude<ChapterPartKind, "block">, readonly PartField[
 }
 
 /** `timed`: o grupo disse quanto joga. Sem isso, nenhum tempo aparece. */
-export function fieldsOf({ kind, section }: Pick<ChapterPartDto, "kind" | "section">, timed: boolean): PartField[] {
+export function fieldsOf({ kind, section, content }: Pick<ChapterPartDto, "kind" | "section"> & { content?: Pick<PartContent, "required"> }, timed: boolean): PartField[] {
     const fields: readonly PartField[] =
         kind !== "block"
             ? KIND_FIELDS[kind]
@@ -47,10 +47,11 @@ export function fieldsOf({ kind, section }: Pick<ChapterPartDto, "kind" | "secti
                 ? ["title", "segments", "ways", "entry"]
                 : section === "role"
                   ? ["segments", "entry"]
-                  : section === "goal" || section === "conflict"
+                  : section === "goal" || section === "conflict" || section === "spotlight"
                     ? ["title", "segments"]
                     : ["segments"]
-    return fields.filter((field) => timed || field !== "minutes")
+    // A prioridade só existe no que a one-shot soma.
+    return fields.filter((field) => timed || field !== "minutes").concat(content?.required === undefined ? [] : ["required"])
 }
 
 export function fieldLabel(field: PartField, { kind, section }: Pick<ChapterPartDto, "kind" | "section">): string {
@@ -61,6 +62,8 @@ export function fieldLabel(field: PartField, { kind, section }: Pick<ChapterPart
             return section === "revelation" ? "O que é descoberto" : "Quem ou o quê"
         case "minutes":
             return "Tempo de mesa"
+        case "required":
+            return "Prioridade"
         case "scope":
             return "Importância"
         case "participants":
@@ -74,7 +77,7 @@ export function fieldLabel(field: PartField, { kind, section }: Pick<ChapterPart
     }
 }
 
-export type PartForm = ProposalForm & Pick<PartEdit, "ways" | "entry" | "minutes" | "scope" | "participants">
+export type PartForm = ProposalForm & Pick<PartEdit, "ways" | "entry" | "minutes" | "required" | "scope" | "participants">
 
 /** Mudanças ainda não salvas de uma parte. Ficam na linha do tempo: trocar de parte, de aba ou de tela não as apaga. */
 export interface PartDraft {
@@ -86,12 +89,12 @@ export interface PartDraft {
     base: string
 }
 
-export function partEdit({ ways, entry, minutes, scope, participants, ...form }: PartForm, content: PartContent): PartEdit {
-    const own = Object.fromEntries(Object.entries({ ways, entry, minutes, scope, participants }).filter(([, value]) => value !== undefined))
+export function partEdit({ ways, entry, minutes, required, scope, participants, ...form }: PartForm, content: PartContent): PartEdit {
+    const own = Object.fromEntries(Object.entries({ ways, entry, minutes, required, scope, participants }).filter(([, value]) => value !== undefined))
     return { ...formEdit(form, content), ...own }
 }
 
-const HIDDEN: readonly string[] = ["order", "stop", "levels", "arcs"]
+const HIDDEN: readonly string[] = ["order", "stop", "levels", "arcs", "time", "outcome", "beat"]
 /** Campos em que duas versões diferem, para a comparação. */
 export const differing = (a: PartContent, b: PartContent) => (Object.keys(a) as (keyof PartContent)[]).filter((key): key is PartField => !HIDDEN.includes(key) && JSON.stringify(a[key]) !== JSON.stringify(b[key]))
 

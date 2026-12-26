@@ -1,4 +1,6 @@
 import mongoose, { type ClientSession } from "mongoose"
+import { budgetOf, fitOf, type Fit } from "../../format/budget"
+import { partsOf } from "../../structure/timing"
 import { nameScore, type WikiRecord } from "../../analysis/matching"
 import { structureItems, type ItemDoc } from "../../models/structure"
 import { isSheet } from "../../structure/constants"
@@ -52,15 +54,16 @@ async function store(campaignId: string, before: readonly StoredItem[], after: r
 }
 
 /** Resultado de uma rodada inteira, sobre os itens como estão agora: o que o mestre decidiu enquanto ela corria continua valendo. */
-export async function saveRound(job: Job, { drafts, contradictions, gaps, settle, doubts }: Generated): Promise<{ missing: number }> {
+export async function saveRound(job: Job, { drafts, contradictions, gaps, settle, doubts, cuts }: Generated): Promise<{ missing: number; fit?: Fit }> {
     const campaignId = job.doc._id
     return mongoose.connection.transaction(async (session) => {
         const before = await loadItems(campaignId, session)
         // `mergeStructure` devolve os próprios itens, com `applied` junto.
         const { items, missing } = settle(mergeStructure(before, drafts, (draft) => draft.id ?? newId(draft.kind)))
-        await commit(job, { state: "ready", attempts: 0, contradictions, gaps, missing, doubts, trimmed: 0, finishedAt: Date.now() }, { unset: ["failure", "redo"], bump: true, session })
+        await commit(job, { state: "ready", attempts: 0, contradictions, gaps, missing, doubts, ...(cuts ? { cuts } : {}), trimmed: 0, finishedAt: Date.now() }, { unset: ["failure", "redo", ...(cuts ? [] : ["cuts" as const])], bump: true, session })
         await store(campaignId, before, items, session)
-        return { missing: missing.length }
+        const { oneShot } = job.doc.config
+        return { missing: missing.length, ...(oneShot ? { fit: fitOf(partsOf(items), budgetOf({ ...oneShot, ...job.doc.time }).total).fit } : {}) }
     })
 }
 

@@ -21,10 +21,10 @@ export const PLAN_STATUSES = ["suggested", "prepared"] as const
 export type PlanStatus = (typeof PLAN_STATUSES)[number]
 export const PLAN_STATUS_LABELS: Record<PlanStatus, string> = { suggested: "Sugerido", prepared: "Preparado" }
 
-/** O que um capítulo preparado diz (DND-129), na ordem em que se lê. */
-export const PLAN_SECTIONS = ["opening", "goal", "conflict", "situation", "role", "revelation", "success", "failure", "future"] as const
+/** O que um capítulo preparado diz (DND-129), na ordem em que se lê. `together`, `spotlight` e `partial` são da one-shot (DND-169). */
+export const PLAN_SECTIONS = ["opening", "together", "goal", "conflict", "spotlight", "situation", "role", "revelation", "success", "partial", "failure", "future"] as const
 export type PlanSection = (typeof PLAN_SECTIONS)[number]
-export const PLAN_SECTION_LABELS: Record<PlanSection, string> = { opening: "Situação inicial", goal: "Objetivos", conflict: "Conflitos", situation: "Situações", role: "Quem e o que participa", revelation: "Descobertas", success: "Se der certo", failure: "Se der errado", future: "O que vem depois" }
+export const PLAN_SECTION_LABELS: Record<PlanSection, string> = { opening: "Situação inicial", together: "Por que agir juntos", goal: "Objetivos", conflict: "Conflitos", spotlight: "Chance para cada personagem", situation: "Situações", role: "Quem e o que participa", revelation: "Descobertas", success: "Se der certo", partial: "Se der certo só em parte", failure: "Se der errado", future: "O que vem depois" }
 
 /** Tamanho estimado de uma sessão quando o mestre não disse quanto ela dura: nunca vira horas na tela. */
 export const SESSION_SIZES = ["short", "medium", "long"] as const
@@ -35,6 +35,11 @@ export const SESSION_SIZE_LABELS: Record<SessionSize, string> = { short: "Curta"
 export const PLAN_VERSION_KINDS = ["original", "manual", "auto", "restore", "play", "import", "reconcile"] as const
 export type PlanVersionKind = (typeof PLAN_VERSION_KINDS)[number]
 export const PLAN_VERSION_LABELS: Record<PlanVersionKind, string> = { original: "Plano original", manual: "Versão salva", auto: "Cópia automática", restore: "Antes de restaurar", play: "Usado em jogo", import: "Antes da reconstrução", reconcile: "Antes dos ajustes" }
+
+/** Como a aventura termina (DND-169). Só a one-shot separa os desfechos. */
+export const ENDING_OUTCOMES = ["victory", "partial", "defeat"] as const
+export type EndingOutcome = (typeof ENDING_OUTCOMES)[number]
+export const ENDING_OUTCOME_LABELS: Record<EndingOutcome, string> = { victory: "Vitória", partial: "Sucesso parcial", defeat: "Derrota" }
 
 export const PLAN_LIMITS = {
     nodes: 600,

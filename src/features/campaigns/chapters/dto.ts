@@ -6,7 +6,9 @@ import type { ChapterStage } from "./constants"
 import type { ChapterImpact } from "./impacts"
 import type { ChapterPreview, PartPlace } from "./preview"
 import type { SessionUnit } from "./sessions"
-import type { ChapterPart, PartContent, PlanPacing, SessionOption } from "./types"
+import type { CampaignFormat } from "../format/constants"
+import type { CampaignDefaults } from "../format/schema"
+import type { ChapterPart, ChapterShot, PartContent, PlanPacing, SessionOption } from "./types"
 
 /** O que a tela recebe da preparação de capítulos (DND-129). Só o mestre lê. */
 
@@ -47,6 +49,8 @@ export interface ChaptersDto {
     pacing: PlanPacing | null
     /** Duração por sessão prevista na campanha (DND-167). Nula: o mestre não sabe. */
     planned: number | null
+    /** O previsto na campanha agora (DND-169). */
+    planning: { format: CampaignFormat; defaults: CampaignDefaults }
     /** Quanto duraram as últimas sessões gravadas. */
     recent: { minutes: number; sessions: number } | null
     party: PartyDto | null
@@ -73,6 +77,11 @@ export interface ChapterDto {
     title: string
     run: ChapterRunDto
     config: PlanPacing & { freedom: StructureFreedom; scopes: ScopeDto[]; guidance: string }
+    /** O tempo da one-shot que cabe a este capítulo; nulo na campanha convencional e nas preparações anteriores à DND-169. */
+    oneShot: ChapterShot | null
+    /** Se a aventura começa e termina neste capítulo. */
+    ends: { first: boolean; last: boolean }
+    planning: { format: CampaignFormat; defaults: CampaignDefaults }
     gaps: { materialId: string; title: string; parts: number }[]
     trimmed: number
     parts: ChapterPartDto[]

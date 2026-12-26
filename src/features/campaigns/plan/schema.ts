@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { ARC_KINDS } from "../arcs/constants"
-import { PLAN_KINDS, PLAN_LIMITS as L, PLAN_SECTIONS, PLAN_STATUSES, SESSION_SIZES } from "./constants"
+import { ENDING_OUTCOMES, PLAN_KINDS, PLAN_LIMITS as L, PLAN_SECTIONS, PLAN_STATUSES, SESSION_SIZES } from "./constants"
 
 /** Contratos do plano (DND-126). O conteúdo gravado tem exatamente esta forma: `applyPlan` parte dele e devolve outro igual. */
 
@@ -26,7 +26,7 @@ export const planStorySchema = z.strictObject({
     context: storyText,
     tone: storyText,
     conflict: storyText,
-    endings: z.array(z.strictObject({ id: planId, title, text: storyText })).max(L.endings),
+    endings: z.array(z.strictObject({ id: planId, title, text: storyText, outcome: z.enum(ENDING_OUTCOMES).optional() })).max(L.endings),
 })
 
 const way = z.strictObject({ id: planId, text: z.string().trim().min(1).max(L.way), entryId: objectId.nullable() })
@@ -48,7 +48,8 @@ const minutes = z.number().int().min(1).max(L.minutes)
 export const planSessionSchema = z.strictObject({
     minutes: minutes.nullable(),
     size: z.enum(SESSION_SIZES).nullable(),
-    covers: z.array(z.strictObject({ id: planId, minutes: minutes.nullable() })).max(L.covers),
+    /** `required`: só na one-shot (DND-169). Falso é "se der tempo". */
+    covers: z.array(z.strictObject({ id: planId, minutes: minutes.nullable(), required: z.boolean().optional() })).max(L.covers),
 })
 
 const fields = {

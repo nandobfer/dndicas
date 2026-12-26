@@ -12,6 +12,7 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { Label } from "@/core/ui/label"
 import { Skeleton } from "@/core/ui/skeleton"
 import { cn } from "@/lib/utils"
+import type { PlayTime } from "../../../format/budget"
 import type { CampaignFormat } from "../../../format/constants"
 import { plannedChapters, plannedLevels } from "../../../format/view"
 import { useMaterials } from "../../../hooks/useCampaignMaterials"
@@ -21,6 +22,9 @@ import { STRUCTURE_FREEDOM_LABELS, STRUCTURE_FREEDOMS, STRUCTURE_LIMITS as L, ty
 import type { StructureDto } from "../../../structure/dto"
 import { structureStartSchema, type StructureStartInput } from "../../../structure/schema"
 import { costText, countsText, KIND_ICON, plural } from "../materials/materials-ui"
+import { SessionCountField } from "../../FormatFields"
+import { PlayTimeSummary } from "../chapters/ChapterSetup"
+import { DurationField } from "../chapters/DurationField"
 import { LevelsField } from "../timeline/PlanItemPanel"
 
 const FREEDOM_HINTS: Record<StructureFreedom, string> = {
@@ -43,6 +47,11 @@ export function StructureSetup({ campaignId, format, level, data, actions, onMat
     const [levels, setLevels] = useState(before ? before.levels : plannedLevels(format, level))
     const [chapters, setChapters] = useState(String((before ? before.chapters : suggested) ?? ""))
     const [more, setMore] = useState(Boolean(before?.houseRules || levels || chapters))
+    const { planning } = data
+    const oneShot = planning.format === "one_shot"
+    const [time, setTime] = useState<PlayTime>({ sessions: planning.defaults.sessions, minutes: planning.defaults.minutes })
+    /** Digitado pela metade: não vira o valor de antes. */
+    const [typing, setTyping] = useState({ sessions: false, minutes: false })
     const [error, setError] = useState<string | null>(null)
     const [checking, setChecking] = useState<StructureStartInput | null>(null)
 
@@ -59,8 +68,14 @@ export function StructureSetup({ campaignId, format, level, data, actions, onMat
         touch()
         setPicked(chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id])
     }
+    const retime = (change: Partial<PlayTime>) => {
+        touch()
+        setTime((now) => ({ ...now, ...change }))
+    }
     const check = () => {
-        const parsed = structureStartSchema.safeParse({ materials: chosen, idea, houseRules, freedom, levels, chapters: chapters ? Number(chapters) : null })
+        if (oneShot && typing.sessions) return setError("Diga quantas sessões ou escolha “Não sei”.")
+        if (oneShot && typing.minutes) return setError("Diga quanto dura a sessão ou escolha “Não sei”.")
+        const parsed = structureStartSchema.safeParse({ materials: chosen, idea, houseRules, freedom, levels, chapters: chapters ? Number(chapters) : null, ...(oneShot ? { time } : {}) })
         if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Confira os dados.")
         setError(null)
         setChecking(parsed.data)
@@ -157,6 +172,17 @@ export function StructureSetup({ campaignId, format, level, data, actions, onMat
                 />
                 <p className="text-xs text-white/60">{FREEDOM_HINTS[freedom]}</p>
             </div>
+            {oneShot && (
+                <section aria-label="Tempo de jogo" className="space-y-3">
+                    <h5 className="text-sm font-semibold text-white">Tempo de jogo</h5>
+                    <div className="flex flex-wrap gap-x-6 gap-y-4">
+                        <SessionCountField value={time.sessions} onChange={(sessions) => retime({ sessions })} onPending={(sessions) => setTyping((now) => ({ ...now, sessions }))} />
+                        <DurationField value={time.minutes} unknown="A IA estima cada parte, mas não dá para saber se tudo cabe." onChange={(minutes) => retime({ minutes })} onPending={(minutes) => setTyping((now) => ({ ...now, minutes }))} />
+                    </div>
+                    <PlayTimeSummary {...time} />
+                    <p className="text-xs text-white/60">A IA lê tudo o que você escolheu e monta uma aventura para este tempo. Ele também passa a ser o previsto da campanha.</p>
+                </section>
+            )}
             <div className="space-y-3">
                 <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="flex items-center gap-1.5 rounded text-sm font-medium text-white/80 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60">
                     <ChevronDown className={cn("size-4 transition-transform motion-reduce:transition-none", more && "rotate-180")} aria-hidden /> Mais opções
@@ -195,7 +221,7 @@ export function StructureSetup({ campaignId, format, level, data, actions, onMat
                                 min={1}
                                 max={L.chapters}
                                 className="w-36"
-                                placeholder="A IA decide"
+                                placeholder={suggested === null ? "A IA decide" : String(suggested)}
                                 value={chapters}
                                 onChange={(event) => {
                                     touch()

@@ -2,9 +2,11 @@ import type { ClientSession } from "mongoose"
 import mongoose from "mongoose"
 import { mergeParts, redoPart, type PartDraft } from "../../chapters/merge"
 import { closestOption, settleOptions, withSuggestions } from "../../chapters/options"
+import { fitOf, type Fit } from "../../format/budget"
 import { openSessions, placesOf, unitsOf } from "../../chapters/preview"
 import { draftSessions, fitSessions, heldUnits, orderUnits, sessionUnits, type SessionUnit } from "../../chapters/sessions"
-import type { PlanPacing, SessionDraft, SessionOption } from "../../chapters/types"
+import { timedParts } from "../../chapters/timing"
+import { effectivePart, type ChapterPacing, type SessionDraft, type SessionOption } from "../../chapters/types"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import type { PlanContent } from "../../plan/types"
 import type { LivedEntries } from "../../plan/view"
@@ -28,7 +30,7 @@ export const sessionsIn = (content: PlanContent, chapterId: string, lived: Lived
 export const currentUnits = (parts: readonly StoredPart[], content: PlanContent, chapterId: string, lived: LivedEntries): SessionUnit[] => orderUnits(unitsOf(parts, placesOf(parts, content, chapterId, lived)))
 
 /** As divisões que o mestre mexeu e a do plano, com o que existe agora. */
-export function refitOptions(options: readonly SessionOption[], chosen: string | null, units: readonly SessionUnit[], pacing: PlanPacing): { options: SessionOption[]; chosen: string | null } {
+export function refitOptions(options: readonly SessionOption[], chosen: string | null, units: readonly SessionUnit[], pacing: ChapterPacing): { options: SessionOption[]; chosen: string | null } {
     const byId = new Map(units.map((unit) => [unit.id, unit]))
     const fitted = options.flatMap((option): SessionOption[] => {
         const sessions = fitSessions(option.sessions, units)
@@ -42,9 +44,10 @@ async function requireAccess({ doc }: ChapterJob) {
     if (!(await mayRead(doc.campaignId, doc.ownerId))) throw new StageError("access", true)
 }
 
-export async function saveRound(job: ChapterJob, generated: Generated) {
+/** Devolve como a one-shot coube no tempo dela. */
+export async function saveRound(job: ChapterJob, generated: Generated): Promise<Fit | null> {
     const { campaignId, _id: chapterId, config } = job.doc
-    await mongoose.connection.transaction(async (session) => {
+    return mongoose.connection.transaction(async (session) => {
         await requireAccess(job)
         const content = contentOf(await planDocOf(campaignId, session))
         const lived = await livedEntries(campaignId, content, session)
@@ -64,6 +67,8 @@ export async function saveRound(job: ChapterJob, generated: Generated) {
             { unset: ["failure", "redo"], bump: true, session },
         )
         await storeParts(campaignId, chapterId, parts, session)
+        const { oneShot, pace } = config
+        return oneShot ? fitOf(timedParts(units, parts.map((part) => ({ id: part.id, content: effectivePart(part) })), pace), oneShot.total).fit : null
     })
 }
 

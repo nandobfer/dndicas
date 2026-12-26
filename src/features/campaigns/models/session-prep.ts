@@ -2,6 +2,7 @@ import mongoose from "mongoose"
 import type { PlanPacing } from "../chapters/types"
 import type { PrepStage, PrepVersionKind, SceneType } from "../session-prep/constants"
 import type { RewriteInput } from "../session-prep/schema"
+import type { SessionPlace } from "../session-prep/timing"
 import type { PrepBlock } from "../session-prep/types"
 import type { StructureFailure, StructureFreedom, StructureState } from "../structure/constants"
 import type { Budget } from "../server/structure/capacity"
@@ -20,7 +21,8 @@ export type PrepConfig = PlanPacing & { freedom: StructureFreedom; scopes: Chapt
 export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "arcs" | "party" | "sheets" | "records" | "sources"> & {
     session: { title: string; summary: string; chapter: string; chapterSummary: string; levels: string }
     /** Situações, descobertas e marcos que esta sessão prevê, com código próprio. */
-    covers: { id: string; label: string; title: string; text: string }[]
+    /** Minutos, no ritmo do grupo, e prioridade: só na one-shot, como o mestre os deixou no capítulo (DND-169). */
+    covers: { id: string; label: string; title: string; text: string; minutes?: number | null; required?: boolean }[]
     /** O resto do capítulo, que é só plano. */
     chapterBrief: string
     /** Publicado para o grupo todo: o único que a recapitulação lê. */
@@ -33,6 +35,8 @@ export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "arcs
     before: string
     after: string
     houseRules: string
+    /** Só na one-shot (DND-169). */
+    place?: SessionPlace
     characters: { id: string; name: string; text: string; seen: number; low: boolean }[]
     /** Cenas que a sessão já tem, na ordem. */
     scenes: { id: string; title: string; summary: string; /** Criada ou mudada pelo mestre: a IA não a tira. */ mine: boolean; pace: { type: SceneType; required: boolean; minutes: number | null } | null }[]
