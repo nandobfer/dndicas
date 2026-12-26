@@ -78,6 +78,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `plan.restore` | Restaurar uma versão do plano | DND-126 |
 | `history.apply`, `history.withdraw` | Aplicar e retirar o histórico reconstruído | DND-145 |
 | `adventure.save`, `adventure.start` | Guardar uma aventura; começar por uma. Trazer trechos para outra campanha conta só em `adventure.run` | DND-146 |
+| `adventure.replay` | **Jogar novamente**: um desfecho por operação, com o tempo da confirmação até a campanha pronta. `partial`: concluiu sem algum arquivo ou token. Parada por falha, só conta quando o prazo de 24 h vence ou o mestre descarta. As tentativas ficam em `adventure.run`, e os pedidos aceitos, em `adventure.start` | DND-179 |
 | `improvise.incorporate` | Incorporar um improviso ao plano | DND-144 |
 | `presentation.publish` | A apresentação chegou ao convite e ao lobby. Publicar sem mudança não conta. A pergunta sobre nomes ocultos conta como `conflict` | DND-171 |
 | `route.choose` | Escolher o caminho de uma sessão. Escolher o que já está em uso não conta | DND-175 |
@@ -94,7 +95,7 @@ Prefixo `dndicas_preparation_`. Tempo em segundos, sem amostragem. O denominador
 | `requests_total{operation,scope}` | Trabalhos novos: `one`, `batch` ou `auto`. Cada arquivo, também o de dentro de um ZIP, é um |
 | `resumes_total{operation,cause}` | Retomadas: `interrupted`, `automatic` ou `master` |
 | `failures_total{operation,code}` | Motivo do que não terminou ou terminou em parte: `provider`, `timeout`, `limit`, `invalid`, `access`, `internal`. Inclui as recusas |
-| `items_total{area,kind}` | `created`, `reused`, `deduplicated` (repetição evitada), `preserved` (travado ou protegido), `new` (divergência inédita), `kept` (ficou ao desfazer ou retirar) |
+| `items_total{area,kind}` | `created`, `reused`, `deduplicated` (repetição evitada), `preserved` (travado ou protegido), `new` (divergência inédita), `kept` (ficou ao desfazer ou retirar). Na área `replay`, `taken` e `left`: o que foi e o que ficou da versão escolhida; o reaproveitamento é `taken` ÷ a soma |
 | `suggestions_total{area,decision}` | Sugestão da IA `accepted`, `adjusted` ou `discarded`. A que ficou parada não conta |
 | `duration_fit_total{area,fit}` | One-shot preparada, por como coube no tempo previsto: `fits`, `over`, `spare`, `incomplete`, `unknown`. Áreas `structure` e `chapters`. Uma vez por rodada concluída: refazer um item, editar ou mudar o tempo não conta (DND-169) |
 | `route_choices_total{path}` | Caminhos escolhidos: `essential`, `planned` ou `extended` (DND-175) |

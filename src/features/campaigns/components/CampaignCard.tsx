@@ -8,6 +8,7 @@ import { CAMPAIGN_FORMAT_LABELS } from "../format/constants"
 import { defaultsSummary } from "../format/view"
 import type { Campaign } from "../types"
 import { campaignRoutes } from "../routes"
+import { ReplayButton } from "./adventures/ReplayButton"
 
 export function CampaignBadges({ campaign }: { campaign: Campaign }) {
     const owner = campaign.me.role === "owner",
@@ -60,6 +61,8 @@ export function CampaignCard({ campaign, index }: { campaign: Campaign; index: n
                             {line}
                         </p>
                     ))}
+                    {/* Fora do link do cartão, que fica por baixo e não recebe este clique. */}
+                    {campaign.me.role === "owner" && (campaign.concluded || campaign.adventure?.played) && <ReplayButton source={campaign} size="sm" variant="outline" className="pointer-events-auto relative z-10 mt-2 h-auto min-h-8 whitespace-normal" />}
                 </div>
             }
             avatar={(m) => <StaticMemberAvatar key={m.id} name={m.name} color={m.primaryColor} imageUrl={m.avatarUrl} />}

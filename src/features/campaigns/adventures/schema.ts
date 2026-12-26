@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { DIFFICULTIES } from "../encounters/constants"
 import { campaignDefaultsSchema, campaignFormatSchema } from "../format/schema"
-import { COPY_LIMITS as L, COPY_VERSIONS } from "./constants"
+import { COPY_LIMITS as L, COPY_VERSIONS, TEXT_USES } from "./constants"
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Identificador inválido.").toLowerCase()
 const name = z.string().trim().min(1, "Dê um nome.").max(L.name, `Use até ${L.name} caracteres.`)
@@ -23,10 +23,12 @@ export const copySelectionSchema = z.strictObject({
     scenes: ids,
     maps: ids,
     materials: z.array(z.uuid()).max(L.picks).default([]),
+    /** Personagens preparados. Ausente nas cópias de antes da DND-179. */
+    pregens: z.array(objectId).max(L.picks).optional(),
     /** Escolhidos pelo conjunto que o mestre decidiu deixar de fora: as citações viram texto. */
     without: z.array(z.string().max(40)).max(L.picks).default([]),
 })
-export const hasPicks = ({ all, nodes, entries, scenes, maps, materials }: z.infer<typeof copySelectionSchema>) => all || [nodes, entries, scenes, maps, materials].some((rows) => rows.length > 0)
+export const hasPicks = ({ all, nodes, entries, scenes, maps, materials, pregens = [] }: z.infer<typeof copySelectionSchema>) => all || [nodes, entries, scenes, maps, materials, pregens].some((rows) => rows.length > 0)
 export type CopySelection = z.infer<typeof copySelectionSchema>
 
 export const copyTargetSchema = z.discriminatedUnion("kind", [
@@ -36,12 +38,25 @@ export const copyTargetSchema = z.discriminatedUnion("kind", [
 ])
 export type CopyTarget = z.infer<typeof copyTargetSchema>
 
-export const copyRequestSchema = z.strictObject({
-    sourceId: objectId,
-    version: z.enum(COPY_VERSIONS),
-    selection: copySelectionSchema.refine(hasPicks, "Escolha o que levar."),
-    target: copyTargetSchema,
-    /** Entradas em que o mestre preferiu o texto de agora, e não o de antes do jogo. */
-    current: ids,
-})
+/** `key`: o lugar do texto. `print`: como ele estava quando o mestre o conferiu. */
+const textDecision = z.strictObject({ key: z.string().min(1).max(400), print: z.string().max(40), use: z.enum(TEXT_USES) })
+
+export const copyRequestSchema = z
+    .strictObject({
+        sourceId: objectId,
+        version: z.enum(COPY_VERSIONS),
+        selection: copySelectionSchema.refine(hasPicks, "Escolha o que levar."),
+        target: copyTargetSchema,
+        /** Entradas em que o mestre preferiu o texto de agora, e não o de antes do jogo. */
+        current: ids,
+        /** "Jogar novamente com outro grupo" (DND-179). */
+        replay: z.literal(true).optional(),
+        /** Textos conferidos pelo mestre. Ausente: esta cópia não passou pela revisão. */
+        review: z.array(textDecision).max(L.texts).optional(),
+        /** O mestre já aceitou seguir sem os arquivos que não existem mais. */
+        skipMissing: z.boolean().optional(),
+    })
+    .refine(({ replay, target }) => !replay || target.kind === "campaign", "Jogar novamente cria uma campanha nova.")
+export type TextDecision = z.infer<typeof textDecision>
+export const copyRetrySchema = z.strictObject({ skipMissing: z.boolean().default(false) })
 export type CopyRequest = z.infer<typeof copyRequestSchema>

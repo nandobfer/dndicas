@@ -6,15 +6,12 @@ import { copyPieces } from "../../models/adventures"
 import { marks, parts, versions, type MarkDoc, type PartDoc } from "../../models/materials"
 import { mayCopy } from "./access"
 import { alive, commit, CopyError, type CopyJob } from "./job"
+import { isAbsent, missingOf } from "./missing"
 import { notifyCopy } from "./notify"
 
 /** Arquivos e leitura dos materiais (DND-146): o que pesa entra antes, sem que nada no destino aponte para ele. */
 
 const TOGETHER = 4
-const absent = (error: unknown) => {
-    const { name, $metadata } = (error ?? {}) as { name?: string; $metadata?: { httpStatusCode?: number } }
-    return name === "NoSuchKey" || name === "NotFound" || $metadata?.httpStatusCode === 404
-}
 
 /**
  * A primeira falha não começa mais nada, mas espera o que já estava indo: quem a recebe pode limpar, e um arquivo que chegasse depois da
@@ -44,7 +41,7 @@ export async function filesStage(job: CopyJob) {
     const copyId = copy._id
     let done = await copyPieces().countDocuments({ copyId, type: "file", done: true })
     for (;;) {
-        const rows = (await copyPieces().find({ copyId, type: "file", done: false }).sort({ order: 1 }).limit(TOGETHER * 5).toArray()).filter((row) => row.type === "file")
+        const rows = (await copyPieces().find({ copyId, type: "file", done: false, gone: { $ne: true } }).sort({ order: 1 }).limit(TOGETHER * 5).toArray()).filter((row) => row.type === "file")
         if (!rows.length) break
         if (!(await mayCopy(copy))) throw new CopyError("access")
         await inParallel(rows, async (row) => {
@@ -52,13 +49,22 @@ export async function filesStage(job: CopyJob) {
             try {
                 await copyFile(row.from, row.to)
             } catch (error) {
-                throw new CopyError(absent(error) ? "missing" : "storage")
+                if (!isAbsent(error)) throw new CopyError("storage")
+                // Os outros continuam: o mestre decide uma vez só, com tudo o que falta à vista.
+                return void (await copyPieces().updateOne({ _id: row._id }, { $set: { gone: true } as object }))
             }
             await copyPieces().updateOne({ _id: row._id }, { $set: { done: true } })
             done++
         })
         await commit(job, { progress: { ...copy.progress, done } })
         await notifyCopy(copyId, copy.ownerId, true)
+    }
+    const missing = (await copyPieces().find({ copyId, type: "file", gone: true }).sort({ order: 1 }).toArray()).flatMap((row) => (row.type === "file" ? [missingOf(row)] : []))
+    if (missing.length) {
+        // Separa de novo sem eles: a mesma cópia, o mesmo destino e os arquivos que já chegaram.
+        if (copy.request.skipMissing) return commit(job, { stage: "read", absent: [...(copy.absent ?? []), ...missing] })
+        await commit(job, { missing, progress: { ...copy.progress, done } })
+        throw new CopyError("missing")
     }
     await commit(job, { stage: "heavy", progress: { ...copy.progress, done } })
 }

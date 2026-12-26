@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import type { MissingKind } from "../../adventures/constants"
 import { forLevel } from "../../adventures/levels"
 import { leftovers } from "../../adventures/refs"
 import type { CopiedCollection } from "../../adventures/registry"
@@ -6,13 +7,18 @@ import type { CopyChoice } from "../../adventures/selection"
 import type { PlanFill, PlanOrigin } from "../../models/adventures"
 import type { CastMemberDoc } from "../../models/cast"
 import { impossibleNodes } from "../../plan/reachability"
+import { planTree } from "../../plan/tree"
 import type { PlanContent, PlanNode } from "../../plan/types"
+import type { SessionBlockDoc } from "../../models/session-prep"
+import { scenePrint } from "../../session-routes/effective"
 import * as board from "./clean/board"
 import { cleanMember, cleanNpc, cleanOccurrence } from "./clean/cast"
 import type { CleanContext } from "./clean/common"
 import { cleanEntry } from "./clean/journal"
 import * as library from "./clean/library"
 import { cleanPlan } from "./clean/plan"
+import { cleanPregen } from "./clean/pregens"
+import { cleanRoutes } from "./clean/routes"
 import * as script from "./clean/script"
 import { containerOf, type Graph } from "./graph"
 import type { Remap } from "./remap"
@@ -31,6 +37,9 @@ export interface AssembledDoc {
 export interface AssembledFile {
     from: string
     to: string
+    /** O que o arquivo é, para dizer ao mestre o que faltou. */
+    kind: MissingKind
+    title: string
 }
 export interface Assembled {
     docs: AssembledDoc[]
@@ -74,10 +83,14 @@ export interface AssembleInput {
     target: TargetState
     instance: string
     now: number
+    /** Arquivos da origem que não existem mais e sem os quais o mestre mandou seguir. */
+    absent?: ReadonlySet<string>
+    /** Impressão de cada cena do plano na versão escolhida, antes da revisão de texto (`scenePrints`). */
+    prints?: ReadonlyMap<string, string>
 }
 
 /** O que cada tipo de item conta para o mestre. Imagens de tokens, versões e afins só existem por causa dos outros. */
-const COUNTED: Record<string, string> = { encounter: "encounters", entry: "entries", npc: "npcs", scene: "scenes", map: "maps", material: "materials", media: "media", sound: "sounds" }
+const COUNTED: Record<string, string> = { encounter: "encounters", entry: "entries", npc: "npcs", scene: "scenes", map: "maps", material: "materials", media: "media", sound: "sounds", pregen: "pregens" }
 const PLAN_COUNTED: Record<string, string> = { chapter: "chapters", session: "sessions", scene: "planScenes" }
 
 export function countItems(graph: Graph, choice: Pick<CopyChoice, "going" | "shells">, skip: { has(id: string): boolean }) {
@@ -101,12 +114,32 @@ export const requiredBy = (node: Pick<PlanNode, "requires">) => [...new Set(node
 
 export class DanglingError extends Error {}
 
+type PrintBlock = Pick<SessionBlockDoc, "_id" | "sceneId" | "order" | "content" | "locked" | "removed">
+/** A impressão das cenas, na mesma conta da tela dos caminhos. */
+export const scenePrints = (nodes: readonly PlanNode[], blocks: readonly PrintBlock[]): Map<string, string> => {
+    const rows = blocks.map(({ _id: id, ...block }) => ({ id, ...block }))
+    return new Map(nodes.flatMap((node) => (node.kind === "scene" ? [[node.id, scenePrint(node, rows)] as const] : [])))
+}
+
+/** Sem o arquivo principal, o item não existe. Miniatura, retrato e vídeo são acessórios: o item vai sem eles. */
+function lostWith(absent: ReadonlySet<string>, { rows }: Source): string[] {
+    if (!absent.size) return []
+    const versions = rows.campaign_material_versions.filter((row) => absent.has(row.key))
+    const current = new Set(versions.map((row) => `${row.material}:${row.version}`))
+    return [
+        ...versions.map((row) => row._id),
+        // Uma versão antiga pode faltar; sem a de agora, não há material.
+        ...rows.campaign_materials.flatMap((row) => (current.has(`${row._id}:${row.current}`) ? [row._id] : [])),
+        ...[...rows.campaign_map_assets.map((row) => [row._id, row.storageKey]), ...rows.campaign_media_assets.map((row) => [row._id, row.key]), ...rows.campaign_token_assets.map((row) => [row._id, row.key]), ...rows.campaign_sound_tracks.map((row) => [row._id, row.key])].flatMap(([id, key]) => (absent.has(String(key)) ? [String(id)] : [])),
+    ]
+}
+
 /**
  * Um item escolhido pode não ter como existir: uma cena da mesa sem o mapa. Quem apontava para ele é montado de novo sem o vínculo, até que
  * só sobrem ligações com o que entra de verdade ou já está no destino.
  */
 export function assemble(input: AssembleInput): Assembled {
-    const dropped = new Set<string>()
+    const dropped = new Set(lostWith(input.absent ?? new Set(), input.source))
     for (;;) {
         const { size } = dropped
         const assembled = assembleOnce(input, dropped)
@@ -114,7 +147,7 @@ export function assemble(input: AssembleInput): Assembled {
     }
 }
 
-function assembleOnce({ source, graph, choice, remap, reused, identities, partial, filling, level, target, instance, now }: AssembleInput, dropped: Set<string>): Assembled {
+function assembleOnce({ source, graph, choice, remap, reused, identities, partial, filling, level, target, instance, now, absent = new Set(), prints = new Map() }: AssembleInput, dropped: Set<string>): Assembled {
     const { rows } = source
     /** Entra agora: escolhido e ainda não está no destino. */
     const fresh = (id: string) => choice.going.has(id) && !reused.has(id) && !dropped.has(id)
@@ -128,7 +161,11 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
     const cast = new Set(members.map((row) => row._id))
     const nodes = new Set(rows.campaign_atlas_nodes.flatMap((row) => (fresh(row.entryId) && !reused.has(String(row._id)) && !dropped.has(String(row._id)) ? [String(row._id)] : [])))
     // Versão nova de um material que o destino já tem fica de fora: lá, quem decide é o mestre.
-    const versions = new Set(rows.campaign_material_versions.flatMap((row) => (row.material && fresh(row.material) && !reused.has(row._id) && library.versionGoes(row) ? [row._id] : [])))
+    const versions = new Set(rows.campaign_material_versions.flatMap((row) => (row.material && fresh(row.material) && !reused.has(row._id) && !dropped.has(row._id) && library.versionGoes(row) ? [row._id] : [])))
+    const titles = new Map(rows.campaign_materials.map((row) => [row._id, row.title]))
+    const maps = new Map(rows.campaign_maps.map((row) => [String(row._id), row.name]))
+    /** Imagem → nome do mapa dela. */
+    const mapNames = new Map(rows.campaign_map_versions.map((row) => [row.assetId, maps.get(row.mapId) ?? ""]))
     const mapOf = new Map(rows.campaign_map_versions.map((row) => [String(row._id), row.mapId]))
     const known = [staged, cast, nodes, versions]
 
@@ -152,10 +189,10 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
         return moved
     }
     /** O arquivo ganha chave própria no destino: apagar de um lado não toca no outro. */
-    const file = (key: string | null | undefined) => {
-        if (!key) return undefined
+    const file = (key: string | null | undefined, kind: MissingKind, title = "") => {
+        if (!key || absent.has(key)) return undefined
         const to = remap.key(key)
-        files.set(to, { from: key, to })
+        files.set(to, { from: key, to, kind, title })
         return to
     }
 
@@ -185,7 +222,15 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
         const doc = put("campaign_npcs", row, cleanNpc(row, ctx))
         if (!doc) continue
         doc.instanceNumber = row.instanceNumber + (target.creatures.get(creatureOf(row)) ?? 0)
-        if (row.portraitKey) doc.portraitKey = file(row.portraitKey)
+        const portrait = file(row.portraitKey, "npc-portrait", graph.items.get(String(row._id))?.title)
+        if (portrait) doc.portraitKey = portrait
+        else for (const field of ["portraitKey", "portraitAsset", "portraitFrame"]) delete doc[field]
+    }
+    for (const row of rows.campaign_pregens) {
+        if (!fresh(String(row._id))) continue
+        const pictured = row.portraitKey && absent.has(row.portraitKey) ? { ...row, portraitKey: undefined } : row
+        const doc = put("campaign_pregens", row, cleanPregen(pictured, ctx))
+        if (doc?.portraitKey) doc.portraitKey = file(row.portraitKey, "pregen-portrait", row.sheet.name)
     }
 
     // Mapas e mesa
@@ -202,9 +247,12 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
         if (!fresh(String(row._id))) continue
         const doc = put("campaign_map_assets", row, board.cleanMapAsset(row, ctx, (id) => mapOf.get(id)))
         if (!doc) continue
-        doc.storageKey = file(row.storageKey)
-        doc.thumbnailKey = file(row.thumbnailKey)
-        if (row.video) doc.video = { ...(doc.video as object), key: file(row.video.key), upload: remap.key(row.video.upload) }
+        const title = mapNames.get(String(row._id))
+        doc.storageKey = file(row.storageKey, "map", title)
+        doc.thumbnailKey = file(row.thumbnailKey, "map-thumbnail", title) ?? doc.storageKey
+        const video = file(row.video?.key, "map-video", title)
+        if (row.video && video) doc.video = { ...(doc.video as object), key: video, upload: remap.key(row.video.upload) }
+        else delete doc.video
     }
     for (const row of rows.campaign_battlemap_versions) if (fresh(row.id)) put("campaign_battlemap_versions", row, board.cleanBattlemap(row, ctx))
     for (const row of rows.campaign_scenes) if (fresh(String(row._id))) put("campaign_scenes", row, board.cleanScene(row, ctx))
@@ -214,7 +262,7 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
     for (const row of rows.campaign_token_assets) {
         if (!fresh(String(row._id))) continue
         const doc = put("campaign_token_assets", row, board.cleanTokenAsset(row, ctx))
-        if (doc) doc.key = file(row.key)
+        if (doc) doc.key = file(row.key, "token")
     }
     // Uma cena que já está noutro lugar do destino não muda de lugar.
     const places = new Set(rows.campaign_places.flatMap((row) => (fresh(String(row._id)) && !row.floors.some((floor) => reused.has(floor.sceneId)) ? [String(row._id)] : [])))
@@ -226,20 +274,22 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
     for (const row of rows.campaign_material_versions) {
         if (!versions.has(row._id)) continue
         const doc = put("campaign_material_versions", row, library.cleanMaterialVersion(row, ctx))
-        if (doc) doc.key = file(row.key)
+        if (doc) doc.key = file(row.key, "material", titles.get(row.material ?? ""))
     }
     for (const row of rows.campaign_material_conflicts) if (versions.has(row.a.version) || versions.has(row.b.version)) put("campaign_material_conflicts", row, library.cleanConflict(row, ctx))
     for (const row of rows.campaign_media_assets) {
         if (!fresh(String(row._id))) continue
         const doc = put("campaign_media_assets", row, library.cleanMedia(row, ctx))
         if (!doc) continue
-        doc.key = file(row.key)
-        if (row.thumbnail) doc.thumbnail = file(row.thumbnail)
+        doc.key = file(row.key, "image", row.name)
+        const thumbnail = file(row.thumbnail, "image-thumbnail", row.name)
+        if (thumbnail) doc.thumbnail = thumbnail
+        else delete doc.thumbnail
     }
     for (const row of rows.campaign_sound_tracks) {
         if (!fresh(String(row._id))) continue
         const doc = put("campaign_sound_tracks", row, library.cleanTrack(row, ctx))
-        if (doc) doc.key = file(row.key)
+        if (doc) doc.key = file(row.key, "sound", row.title)
     }
 
     // Plano
@@ -258,6 +308,22 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
     const arriving = new Set([...plan.nodes, ...fills.map(({ node }) => node)].map((node) => node.id))
     const impossible = remap.doc([...impossibleNodes(graph.content)]).filter((id) => arriving.has(id))
     if (leftovers([plan, fills], forbidden).length) throw new DanglingError("campaign_plans")
+
+    // Caminhos de duração, por último: a impressão das cenas é a do que ficou montado aqui.
+    const stagedNodes = [...plan.nodes, ...fills.map(({ node }) => node)]
+    const arrived = scenePrints(stagedNodes, docs.flatMap((row) => (row.collection === "campaign_session_blocks" ? [row.doc as unknown as SessionBlockDoc] : [])))
+    // Num destino que já tem parte da cena, não se sabe daqui como ela ficou: o aviso de que o roteiro mudou aparece, e o mestre confere.
+    const mixed = new Set(graph.blocks.flatMap((block) => (block.sceneId && reused.has(block._id) ? [block.sceneId] : [])))
+    const tree = planTree(graph.content)
+    const planned = new Set(graph.content.nodes.map((node) => node.id))
+    let routes = 0
+    for (const row of rows.campaign_session_routes) {
+        if (!opened(row._id) || target.prepared.has(`campaign_session_routes:${row._id}`)) continue
+        const scenes = tree.childrenOf(row._id).flatMap((node) => (node.kind === "scene" ? [node.id] : []))
+        const print = (id: string, before: string) => (prints.get(id) === before && !mixed.has(id) ? (arrived.get(remap.docId(id)) ?? before) : before)
+        if (put("campaign_session_routes", row, cleanRoutes(row, ctx, { scenes, planned: (id) => planned.has(id), print }))) routes++
+    }
+    const total = countItems(graph, choice, { has: (id) => reused.has(id) || dropped.has(id) })
 
     const without = (id: string | null | undefined) => Boolean(id) && graph.items.has(id!) && !has(id)
     const unplaced = new Set([
@@ -282,7 +348,8 @@ function assembleOnce({ source, graph, choice, remap, reused, identities, partia
         fills,
         impossible,
         joined,
-        ...countItems(graph, choice, { has: (id) => reused.has(id) || dropped.has(id) }),
+        counts: { ...total.counts, ...(routes ? { routes } : {}) },
+        bytes: total.bytes,
         lost,
         dropped,
         unplaced: [...unplaced],

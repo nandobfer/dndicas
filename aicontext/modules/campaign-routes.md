@@ -81,8 +81,8 @@ A partida usa o caminho com que começou. Trocar ou adaptar **durante o jogo** �
 
 Sem chave nova no [Perfix](perfix.md): `campaigns.play`, vínculo ativo e propriedade da campanha em toda chamada. Simulação de outro usuário
 recebe 404, e campanha arquivada é só consulta. Nada vai para jogador, diário ou evento: reaproveita `campaigns.session-prep.changed` e o aviso do
-plano, só com a campanha. Auditoria leva ação, caminho e contagens. Na [biblioteca de aventuras](campaign-adventures.md), as duas coleções voltam
-ao começo: a escolha era daquele grupo. As cenas novas já criadas vão com o plano.
+plano, só com a campanha. Auditoria leva ação, caminho e contagens. Na [biblioteca de aventuras](campaign-adventures.md), os caminhos vão
+com as cenas, e a escolha volta ao Previsto: ela era daquele grupo. As propostas da IA em andamento não vão.
 
 ## Tela (`components/preparation/routes/`)
 

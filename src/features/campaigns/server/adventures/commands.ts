@@ -69,7 +69,7 @@ async function askCopy(userId: string, operation: string, request: CopyRequest):
         throw error
     }
     countRequest("adventure.run")
-    await auditCopy(userId, copy._id, "CRIAR", { sourceId: copy.sourceId, targetId: copy.targetId, target: request.target.kind, version: request.version })
+    await auditCopy(userId, copy._id, "CRIAR", { sourceId: copy.sourceId, targetId: copy.targetId, target: request.target.kind, version: request.version, ...(request.replay ? { replay: true, reviewed: request.review?.length ?? 0 } : {}) })
     wakeCopies()
     await notifyCopy(copy._id, userId)
     return { copy, repeated: false }
@@ -95,8 +95,8 @@ export async function cancelCopy(userId: string, copyId: string) {
     await notifyCopy(copyId, userId)
 }
 
-/** Retoma da etapa em que parou, aproveitando o que já foi copiado. */
-export async function retryCopy(userId: string, copyId: string) {
+/** Retoma da etapa em que parou, aproveitando o que já foi copiado. `skipMissing`: segue sem os arquivos que não existem mais. */
+export async function retryCopy(userId: string, copyId: string, { skipMissing = false }: { skipMissing?: boolean } = {}) {
     const copy = await copies().findOne({ _id: copyId, ownerId: userId })
     if (!copy) throw copyMissing()
     if (copy.state === "running") return
@@ -105,10 +105,11 @@ export async function retryCopy(userId: string, copyId: string) {
     const now = Date.now()
     // Com espaço, limite ou arquivo faltando, a origem ou o destino mudou: separa de novo.
     const again = copy.failure === "storage" || copy.failure === "internal" ? {} : { stage: "read" as const }
-    const saved = await copies().updateOne({ _id: copyId, state: "failed", $or: [{ until: { $exists: false } }, { until: { $lte: now } }] }, { $set: { state: "running", dirty: false, attempts: 0, next: now, updatedAt: now, ...again }, $unset: { failure: 1, detail: 1, claim: 1, until: 1, metered: 1 }, $inc: { revision: 1 } })
+    const without = skipMissing && copy.failure === "missing" ? (copy.missing ?? []) : []
+    const saved = await copies().updateOne({ _id: copyId, revision: copy.revision, state: "failed", $or: [{ until: { $exists: false } }, { until: { $lte: now } }] }, { $set: { state: "running", dirty: false, attempts: 0, next: now, updatedAt: now, ...again, ...(without.length ? { absent: [...(copy.absent ?? []), ...without], "request.skipMissing": true } : {}) }, $unset: { failure: 1, detail: 1, missing: 1, claim: 1, until: 1, metered: 1 }, $inc: { revision: 1 } })
     if (!saved.matchedCount) throw new DomainError(409, "A cópia está sendo limpa. Tente de novo em instantes.", "COPY_BUSY")
     countResume("adventure.run", "master")
-    await auditCopy(userId, copyId, "ATUALIZAR", { state: "running" })
+    await auditCopy(userId, copyId, "ATUALIZAR", { state: "running", ...(without.length ? { without: without.length } : {}) })
     wakeCopies()
     await notifyCopy(copyId, userId)
 }

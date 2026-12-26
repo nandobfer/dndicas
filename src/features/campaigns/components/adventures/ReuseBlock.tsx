@@ -9,6 +9,7 @@ import type { Campaign } from "../../types"
 import type { PreparationNavigation } from "../preparation/preparation-navigation"
 import { CopyWizard } from "./CopyWizard"
 import { PartyDialog } from "./PartyPanel"
+import { ReplayButton } from "./ReplayButton"
 
 /** Reaproveitar a preparação (DND-146), na Visão geral: guardar, trazer e ajustar para o grupo. */
 export function ReuseBlock({ campaign, navigation }: { campaign: Campaign; navigation: PreparationNavigation }) {
@@ -25,11 +26,16 @@ export function ReuseBlock({ campaign, navigation }: { campaign: Campaign; navig
             </h3>
             {campaign.origin && <p className="text-sm text-white/70">Esta {adventure ? "aventura" : "campanha"} começou por “{campaign.origin.name}”. As duas seguem separadas.</p>}
             <div className="flex flex-wrap gap-2">
-                {adventure ? (
+                {!adventure ? (
+                    <ReplayButton source={here} size="sm" variant={campaign.concluded ? "default" : "outline"} />
+                ) : campaign.adventure?.played ? (
+                    <ReplayButton source={here} size="sm" />
+                ) : (
                     <Button size="sm" onClick={() => show("campaign")}>
                         <Swords aria-hidden /> Criar campanha com esta aventura
                     </Button>
-                ) : (
+                )}
+                {!adventure && (
                     <Button size="sm" variant="outline" onClick={() => show("adventure")}>
                         <BookCopy aria-hidden /> Salvar como aventura
                     </Button>

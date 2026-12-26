@@ -8,7 +8,7 @@ export const audit = vi.fn().mockResolvedValue(undefined)
 export const db = { dbConnect: vi.fn(), recordAudit: audit }
 export const coreDb = { default: vi.fn() }
 export const pusher = { publishToChannels: publish }
-export const storage = { getFileObject: vi.fn(async () => ({ contentType: "image/png", body: new Response(new Uint8Array([1])).body })), uploadFile: vi.fn(), deleteFile: vi.fn(), copyFile: vi.fn() }
+export const storage = { getFileObject: vi.fn(async () => ({ contentType: "image/png", body: new Response(new Uint8Array([1])).body })), uploadFile: vi.fn(), deleteFile: vi.fn(), copyFile: vi.fn(), headFile: vi.fn(async (_key: string): Promise<unknown> => ({})), storageErrorInfo: (error: unknown) => ({ kind: (error as Error)?.name === "NoSuchKey" ? "not_found" : "unknown" }) }
 export const actor = {
     requirePermissionActor: async (key: string) => {
         if (key !== "campaigns.play") throw new Error(`Permissão inesperada: ${key}`)

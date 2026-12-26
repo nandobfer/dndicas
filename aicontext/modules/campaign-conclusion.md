@@ -76,6 +76,7 @@ Só quando o mestre pede. Usa o Estruturador de campanhas, na origem `campaign-c
 | `campaign_conclusions` | Um por campanha: situação, última escolha, revisão e a rodada da IA |
 | `campaign_conclusion_items` | Os textos do final, com origem e, depois de publicados, a entrada do Diário |
 
+- Com a história concluída, o mestre pode [jogar novamente com outro grupo](campaign-adventures.md#jogar-novamente-com-outro-grupo-dnd-179).
 - Nenhuma das duas vai para a [biblioteca de aventuras](campaign-adventures.md) nem para as campanhas que nascem dela.
 - API em `/api/campaigns/[id]/story`: `GET` (decisão), `GET conclusion`, `POST choice`, `propose`, `stop`, `publish`, `items`, `PUT items/:id` e
   `POST items/:id/discard|restore`.

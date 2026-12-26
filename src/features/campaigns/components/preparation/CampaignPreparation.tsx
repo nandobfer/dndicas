@@ -18,6 +18,7 @@ import { PreparationPanel, type PreparationTab } from "./PreparationPanel"
 import { LibrarySkeleton, ScenesSkeleton } from "./PreparationSkeletons"
 import { PreparationNavigationProvider, type PreparationNavigation } from "./preparation-navigation"
 import { PreparationOverview } from "./overview/PreparationOverview"
+import { PregenBank } from "./pregens/PregenBank"
 import { BackToMore, MoreResources } from "./oneshot/MoreResources"
 import { isSessionTab, ONE_SHOT_PLACES, ONE_SHOT_TABS, oneShotTab, type OneShotTab } from "./oneshot/one-shot-tabs"
 import { PreparationLinks } from "./world/PreparationLinks"
@@ -113,7 +114,7 @@ export function CampaignPreparation({
     const wanted = central ? AREA_TABS[central.location.area] : local
     const shot = central && isOneShot(campaign) ? oneShotTab(central.location) : null
     // Só a one-shot tem "Mais recursos".
-    const tab = !shot && wanted === "more" ? "overview" : adventure && (wanted === "history" || wanted === "characters") ? (central ? "overview" : "npcs") : wanted
+    const tab = !shot && wanted === "more" ? "overview" : adventure && (wanted === "history" || (wanted === "characters" && !central)) ? (central ? "overview" : "npcs") : wanted
     // Na one-shot várias abas usam o mesmo painel: ele responde pela aba ativa.
     const labelled = (id: PreparationTab) => (!shot || id === "overview" || id === "characters" ? id : id === "sessions" ? (isSessionTab(shot) ? shot : "script") : "more")
     const panelOf = (id: string) => (!shot ? id : id === "more" ? (shot === "more" ? tab : "more") : isSessionTab(id as OneShotTab) ? "sessions" : id)
@@ -165,7 +166,7 @@ export function CampaignPreparation({
                                           ...(adventure ? [] : [{ id: "history" as const, label: "Histórico", icon: Past }]),
                                       ]
                                     : []),
-                                ...(adventure ? [] : [{ id: "characters" as const, label: "Personagens", icon: Users }]),
+                                ...(adventure && !central ? [] : [{ id: "characters" as const, label: "Personagens", icon: Users }]),
                                 { id: "npcs", label: "NPCs", icon: Shield },
                                 ...(owner ? [{ id: "maps" as const, label: "Mapas", icon: MapIcon }] : []),
                                 ...(owner ? [{ id: "scenes" as const, label: "Cenas", icon: Layers }] : []),
@@ -272,7 +273,14 @@ export function CampaignPreparation({
                 )}
                 {mounted("characters") && (
                     <PreparationPanel scope={scope} id="characters" active={tab === "characters"}>
-                        <CampaignCharacters campaign={campaign} paused={paused} active={tab === "characters"} request={request} />
+                        {/* Uma aventura não tem jogadores: só os personagens preparados. */}
+                        {adventure ? (
+                            <div className="pt-4">
+                                <PregenBank campaign={campaign} paused={!!paused} active={tab === "characters"} release={() => undefined} />
+                            </div>
+                        ) : (
+                            <CampaignCharacters campaign={campaign} paused={paused} active={tab === "characters"} request={request} />
+                        )}
                     </PreparationPanel>
                 )}
                 {mounted("npcs") && (

@@ -1,5 +1,5 @@
 import mongoose from "mongoose"
-import type { CopyFailure, CopyStage, CopyState } from "../adventures/constants"
+import type { CopyFailure, CopyStage, CopyState, MissingKind } from "../adventures/constants"
 import type { CopiedCollection } from "../adventures/registry"
 import type { PlanContent, PlanNode } from "../plan/types"
 import type { Metered } from "../preparation-telemetry-catalog"
@@ -38,6 +38,19 @@ export type CopyDoc = {
     cover?: { key: string; url: string } | null
     /** Sobe quando a cópia manda apagar arquivos: o que for copiado depois ganha outra chave, e uma exclusão atrasada não o alcança. */
     fileRound?: number
+    /** Arquivos que pararam a cópia, à espera do mestre (DND-179). Os nomes são só para ele, como em `detail`. */
+    missing?: MissingFile[]
+    /** Arquivos sem os quais o mestre mandou seguir: a separação os deixa de fora. */
+    absent?: MissingFile[]
+    /** Cenas do plano e encontros que entram sem a cena da mesa ou o mapa. */
+    unplaced?: number
+    /** Textos que mudaram na origem depois da revisão do mestre. */
+    unreviewed?: number
+    /** Revisão do plano da origem e quando ela foi lida. */
+    from?: { revision: number; at: number }
+    /** Jogar novamente: quanto da versão escolhida vai, e se o desfecho já foi contado. Só para a coleta. */
+    replay?: { taken: number; left: number }
+    outcome?: true
     /** Tokens que ficaram de fora porque a posição de antes do jogo se perdeu. */
     lost?: number
     /** Terminou, e ainda há o que apagar: o que ela separou e, se não concluiu, o que já tinha gravado. */
@@ -54,6 +67,8 @@ export type CopyDoc = {
     metered?: Metered
 }
 
+/** `key`: a chave na origem. */
+export type MissingFile = { key: string; kind: MissingKind; title: string }
 /** `requires`: os pré-requisitos, com os ids do destino, que um item parcial trouxe. Os outros ainda faltam, e não foi o mestre quem os tirou. */
 export type PlanOrigin = { itemId: string; identity: string; partial?: true; requires?: string[] }
 /** Item do plano que só tinha vindo como lugar de outro e agora recebe o que falta. `whole`: a origem o tem por inteiro. */
@@ -68,7 +83,7 @@ export type CopyPieceDoc = {
 } & (
     /** `from`: o id na origem. `identity`: o do item na primeira campanha em que existiu. */
     | { type: "doc"; collection: CopiedCollection; doc: Record<string, unknown>; from: string; identity: string | null }
-    | { type: "file"; from: string; to: string; done: boolean; /** Entregue à limpeza: esta chave não volta a ser usada. */ dropped?: true }
+    | { type: "file"; from: string; to: string; done: boolean; /** O que ele é. Ausente numa cópia separada antes da DND-179. */ kind?: MissingKind; title?: string; /** Não existe mais na origem. */ gone?: true; /** Entregue à limpeza: esta chave não volta a ser usada. */ dropped?: true }
 )
 
 /** De onde veio cada item da campanha. Atravessa a aventura: trazer outro capítulo depois reaproveita quem já veio. */

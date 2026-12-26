@@ -34,6 +34,7 @@ import { defaultsSummary } from "../format/view"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CopiesPanel } from "./adventures/CopyProgress"
 import { CopyWizard } from "./adventures/CopyWizard"
+import { ReplayButton } from "./adventures/ReplayButton"
 import { askCharacter, askSheet, type CharacterRequest } from "./lobby/character-request"
 import { GroupReadiness } from "./lobby/GroupReadiness"
 import { LobbyPresentation } from "./lobby/LobbyPresentation"
@@ -152,7 +153,8 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                 badges={<CampaignBadges campaign={campaign} />}
                 actions={
                     <>
-                        {adventure && owner && (
+                        {owner && (adventure ? campaign.adventure?.played : campaign.concluded) && <ReplayButton source={campaign} />}
+                        {adventure && owner && !campaign.adventure?.played && (
                             <Button onClick={() => setCreating(true)}>
                                 <Swords />
                                 Criar campanha

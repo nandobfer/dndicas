@@ -9,7 +9,7 @@ import { randomId } from "@/lib/random-id"
 import type { ApiResponse } from "@/lib/types/api"
 import { COPY_LIMITS, type CopyVersion } from "../adventures/constants"
 import type { CopyRequest, ExpectedParty } from "../adventures/schema"
-import type { CopyContentDto, CopyDto, CopyPreviewDto, CopySourceDto, PartyDto, PartyEncounterDto } from "../adventures/types"
+import type { CopyContentDto, CopyDto, CopyFilesDto, CopyPreviewDto, CopySourceDto, PartyDto, PartyEncounterDto } from "../adventures/types"
 import type { EncounterDto } from "../encounters/dto"
 import type { EncounterCommand } from "../encounters/schema"
 import { campaignEncountersKey } from "./useCampaignEncounters"
@@ -78,6 +78,18 @@ export function useCopyPreview(request: CopyRequest | null) {
     })
 }
 
+/** Os arquivos desta escolha que não existem mais. À parte da prévia, que não espera o armazenamento. */
+export function useCopyFiles(request: CopyRequest | null) {
+    const { userId } = useAuth()
+    return useQuery({
+        queryKey: ["campaigns", userId, "adventures", "files", request],
+        queryFn: async ({ signal }) => unwrapApi((await api.post<ApiResponse<CopyFilesDto>>(`${root}/files`, request, { signal })).data),
+        enabled: !!request,
+        staleTime: 5 * 60_000,
+        retry: false,
+    })
+}
+
 export function useCopyActions() {
     const { userId } = useAuth()
     const client = useQueryClient()
@@ -113,7 +125,8 @@ export function useCopyActions() {
         },
         /** Para a que está andando ou dispensa a que falhou. */
         cancel: (id: string) => send(`copies/${id}/cancel`),
-        retry: (id: string) => send(`copies/${id}/retry`),
+        /** `skipMissing`: segue sem os arquivos que não existem mais. */
+        retry: (id: string, skipMissing = false) => send(`copies/${id}/retry`, skipMissing ? { skipMissing } : undefined),
     }
 }
 export type CopyActions = ReturnType<typeof useCopyActions>

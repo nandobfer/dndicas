@@ -6,13 +6,15 @@ import { targetLevel } from "../../adventures/levels"
 import { CampaignModel, MemberModel } from "../../models"
 import { copyPieces, type CopyDoc, type CopyPieceDoc } from "../../models/adventures"
 import { instance } from "../materials/uploads"
-import { assemble, DanglingError, type Assembled } from "./assemble"
-import { originalMissing } from "./baseline"
+import type { CopyTextDto } from "../../adventures/types"
+import { assemble, countItems, DanglingError, scenePrints, type Assembled } from "./assemble"
+import { blocksFor, originalMissing } from "./baseline"
 import { dropFiles, dropReading } from "./files"
 import { buildGraph, type Graph } from "./graph"
 import { alive, commit, CopyError, type CopyJob } from "./job"
 import { readSource, type Source } from "./read"
 import { createRemap } from "./remap"
+import { reviewTexts } from "./review"
 import { EMPTY_TARGET, findReused, identities, partialItems, readTarget, reuseCast, reusedItems, type Reused, type ReusedItem } from "./reuse"
 import { checkRoom } from "./room"
 
@@ -25,8 +27,11 @@ export interface Prepared {
     reused: Reused
     /** Itens do plano que o destino só tinha como lugar de outros e que esta cópia completa. */
     filling: ReadonlySet<string>
+    /** Textos que falam do primeiro grupo, só ao jogar novamente (DND-179), e quantos deles o mestre ainda não conferiu como estão. */
+    texts: CopyTextDto[]
+    unreviewed: number
 }
-type Plan = Pick<CopyDoc, "_id" | "sourceId" | "targetId" | "request" | "fileRound">
+type Plan = Pick<CopyDoc, "_id" | "sourceId" | "targetId" | "request" | "fileRound" | "absent">
 /** Arquivo da origem → a chave que ele já tem no destino. */
 type Kept = ReadonlyMap<string, string>
 
@@ -49,8 +54,12 @@ export async function prepareCopy(copy: Plan, source: Source, graph: Graph, kept
     const target = existing ? await readTarget(source, targetId, reused) : EMPTY_TARGET
     const remap = createRemap({ copyId: copy._id, sourceId: source.campaignId, targetId, own: source.own, reused, kept, round: copy.fileRound })
     const level = targetLevel(request.target)
-    const assembled = assemble({ source, graph, choice, remap, reused, identities: known, partial: await partialItems(source.campaignId), filling, level, target, instance: instance(), now: Date.now() })
-    return { assembled, used, choice, reused, filling }
+    // A impressão das cenas é a de antes da revisão: tirar um texto não é o mestre mudar o roteiro.
+    const prints = scenePrints(graph.content.nodes, blocksFor(source, graph.version))
+    const reviewed = request.replay ? reviewTexts(source, graph, choice, request.review) : { source, graph, texts: [], unreviewed: 0 }
+    const absent = new Set(copy.absent?.map((file) => file.key))
+    const assembled = assemble({ source: reviewed.source, graph: reviewed.graph, prints, absent, choice, remap, reused, identities: known, partial: await partialItems(source.campaignId), filling, level, target, instance: instance(), now: Date.now() })
+    return { assembled, used, choice, reused, filling, texts: reviewed.texts, unreviewed: reviewed.unreviewed }
 }
 
 export async function readStage(job: CopyJob) {
@@ -68,12 +77,12 @@ export async function readStage(job: CopyJob) {
         if (error instanceof DanglingError) throw new CopyError("internal")
         throw error
     }
-    const { assembled, used } = prepared
+    const { assembled, used, choice, unreviewed } = prepared
     const issue = await checkRoom(copy.targetId, copy.request.target, assembled)
     if (issue) throw new CopyError(issue)
 
     const cover = await coverOf(copy, kept)
-    if (cover) assembled.files.push({ from: cover.from, to: cover.key })
+    if (cover) assembled.files.push({ from: cover.from, to: cover.key, kind: "cover", title: "" })
     await savePieces(job, assembled)
     const heavy = assembled.docs.filter((row) => row.collection === "campaign_material_versions").length
     await commit(job, {
@@ -82,6 +91,10 @@ export async function readStage(job: CopyJob) {
         counts: assembled.counts,
         bytes: assembled.bytes,
         lost: assembled.lost,
+        unplaced: assembled.unplaced.length,
+        unreviewed,
+        from: { revision: source.plan?.revision ?? 0, at: Date.now() },
+        ...(copy.request.replay ? { replay: shareOf(graph, choice, assembled) } : {}),
         reused: used,
         joined: assembled.joined,
         plan: { content: assembled.plan, pacing: assembled.pacing, houseRules: assembled.houseRules, origins: assembled.planOrigins, fills: assembled.fills, impossible: assembled.impossible },
@@ -89,11 +102,18 @@ export async function readStage(job: CopyJob) {
     })
 }
 
+const sum = (counts: Record<string, number>) => Object.values(counts).reduce((total, amount) => total + amount, 0)
+/** Quanto da versão escolhida vai, na mesma conta dos dois lados. */
+function shareOf(graph: Graph, choice: CopyChoice, { dropped }: Assembled) {
+    const taken = sum(countItems(graph, choice, dropped).counts)
+    return { taken, left: Math.max(0, sum(countItems(graph, { going: new Set(graph.items.keys()), shells: new Set() }, new Set()).counts) - taken) }
+}
+
 /** A capa acompanha a aventura e a campanha nova que nasce dela. */
-async function coverOf({ request, sourceId, targetId }: CopyDoc, kept: Kept) {
+export async function coverOf({ request, sourceId, targetId, absent }: Omit<Plan, "_id">, kept: Kept = new Map()) {
     if (request.target.kind === "existing") return null
     const row = await CampaignModel.findById(sourceId).select({ coverKey: 1 }).lean()
-    if (!row?.coverKey) return null
+    if (!row?.coverKey || absent?.some((file) => file.key === row.coverKey)) return null
     const version = kept.get(row.coverKey)?.split("/").at(-1) ?? randomUUID()
     return { from: row.coverKey, key: `campaigns/${targetId}/${version}`, url: `/api/campaigns/${targetId}/cover?v=${version}` }
 }

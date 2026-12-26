@@ -5,7 +5,7 @@ import { COPY_LIMITS as L, FINAL_COPY_FAILURES } from "../../adventures/constant
 import { copies, copyOrigins, copyPieces, type CopyDoc } from "../../models/adventures"
 import { CampaignPlans } from "../../models/plan"
 import { instance } from "../materials/uploads"
-import { claimed, countItems, countResume, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countItems, countResume, measuring, replayEnded, runEnded, runStarted } from "../preparation-telemetry"
 import { changed } from "../realtime"
 import { backoff, free, leased, LostLease } from "../structure/job"
 import { mayCopy } from "./access"
@@ -18,7 +18,7 @@ import { wakeCopies } from "./wake"
 
 /** Fila das cópias de preparação (DND-146). Cada etapa é gravada ao terminar: uma parada no meio continua dela, e não do começo. */
 const REST = 60_000
-/** Quanto uma cópia que falhou guarda do que já fez, à espera de "Tentar de novo". */
+/** Quanto uma cópia que falhou guarda do que já fez, à espera de "Tentar de novo". Uma que joga novamente só tem desfecho depois disto. */
 const KEEP = 24 * 3600_000
 /** Só para a coleta: a cópia não tem número de rodada, e tentar de novo apaga o início gravado. */
 const ROUND = 1
@@ -89,7 +89,7 @@ async function failed(job: CopyJob, error: unknown) {
         await commit(job, { attempts, next: Date.now() + backoff(attempts) })
         return countResume("adventure.run", "automatic")
     }
-    await commit(job, { state: "failed", failure: code, ...(error instanceof CopyError && error.detail ? { detail: error.detail } : {}), attempts, dirty: true, next: Date.now() + (final ? 0 : KEEP) })
+    await commit(job, { state: "failed", failure: code, ...(error instanceof CopyError && error.detail ? { detail: error.detail } : {}), attempts, dirty: true, next: Date.now() + (final && code !== "missing" && !copy.request.replay ? 0 : KEEP) })
     // Aqui, "limit" é a escolha que não cabe no destino, e não o limite do provedor.
     runEnded("adventure.run", copy, "error", code === "limit" ? "size" : code)
     await auditCopy(copy.ownerId, copy._id, "ATUALIZAR", { state: "failed", stage: copy.stage, code })
@@ -97,13 +97,31 @@ async function failed(job: CopyJob, error: unknown) {
 
 async function announce(copy: CopyDoc) {
     const { target, version } = copy.request
-    await auditCopy(copy.ownerId, copy._id, "ATUALIZAR", { state: "ready", sourceId: copy.sourceId, targetId: copy.targetId, target: target.kind, version, counts: copy.counts, bytes: copy.bytes })
+    await auditCopy(copy.ownerId, copy._id, "ATUALIZAR", { state: "ready", sourceId: copy.sourceId, targetId: copy.targetId, target: target.kind, version, counts: copy.counts, bytes: copy.bytes, ...(copy.absent?.length ? { without: copy.absent.length } : {}) })
     await changed(copy.targetId, copy.ownerId, target.kind === "existing" ? "ATUALIZAR" : "CRIAR", { copyId: copy._id }).catch(() => undefined)
     if (target.kind === "existing") {
         const { notifyPlan } = await import("../plan/realtime")
         const { notifyJournal } = await import("../journal/realtime")
         const { notifyMaterials } = await import("../materials/realtime")
-        await Promise.all([notifyPlan(copy.targetId, copy.ownerId), notifyJournal(copy.targetId, copy.ownerId, { kind: "owner" }), notifyMaterials(copy.targetId, copy.ownerId)])
+        const { notifyPreps } = await import("../session-prep/realtime")
+        const { notifyPregens } = await import("../preparation")
+        await Promise.all([notifyPreps(copy.targetId, copy.ownerId), notifyPregens(copy.targetId, copy.ownerId, "owner"), notifyPlan(copy.targetId, copy.ownerId), notifyJournal(copy.targetId, copy.ownerId, { kind: "owner" }), notifyMaterials(copy.targetId, copy.ownerId)])
+    }
+}
+
+/**
+ * O desfecho de "Jogar novamente" (DND-179), uma vez por operação: concluída, desistida ou parada até vencer o prazo de retomar. Toda cópia
+ * passa pela limpeza, então a conta fica aqui; a marca é gravada antes, e uma retomada depois do prazo não conta outro.
+ */
+async function settleReplay({ _id, request, state, failure, outcome, replay, absent, lost, createdAt, finishedAt }: CopyDoc) {
+    if (!request.replay || outcome || !measuring()) return
+    try {
+        if (!(await copies().updateOne({ _id, outcome: { $exists: false } }, { $set: { outcome: true } })).modifiedCount) return
+        if (state === "ready") replayEnded(absent?.length || lost ? "partial" : "ok", { seconds: ((finishedAt ?? Date.now()) - createdAt) / 1000, ...replay })
+        else if (failure) replayEnded("error", { code: failure === "limit" ? "size" : failure })
+        else replayEnded("cancelled")
+    } catch {
+        // Sem a coleta, a cópia segue igual.
     }
 }
 
@@ -111,6 +129,7 @@ async function announce(copy: CopyDoc) {
 async function clean(copy: CopyDoc) {
     const { _id: copyId, targetId, request } = copy
     const mine = { _id: copyId, claim: copy.claim! }
+    await settleReplay(copy)
     /** Grava a posse na transação que apaga: quem volta depois de outro retomar a cópia não tira nada do que ele concluiu. */
     const hold = async (session: ClientSession) => {
         if (!(await copies().updateOne(mine, { $set: { until: Date.now() + L.leaseMs } }, { session })).matchedCount) throw new LostLease()

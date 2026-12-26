@@ -17,6 +17,7 @@ import { requireCampaignOwner } from "../access"
 import { lockAtlas } from "../atlas/realtime"
 import { contentOf, storePlan } from "../plan/plan"
 import { snapshot } from "../plan/versions"
+import { planningOf } from "../defaults"
 import { countFormat } from "../telemetry"
 import { mayCopy } from "./access"
 import { requiredBy } from "./assemble"
@@ -59,6 +60,9 @@ export async function finishStage(job: CopyJob) {
 /** A duração confirmada pelo mestre vale no lugar da que veio da origem, mesmo quando é "Não sei". Uma cópia de antes da DND-167 não a traz. */
 const confirmedPacing = (copied: PlanPacing | undefined, defaults: CampaignDefaults | undefined) => (copied && defaults ? { ...copied, minutes: defaults.minutes } : copied)
 
+/** A aventura guarda o formato e o previsto da campanha, para a próxima começar igual. Uma guardada antes da DND-179 não os diz, e nada é inventado. */
+const keptPlanning = (source: Parameters<typeof planningOf>[0] & { kind?: string | null; format?: unknown }) => (source.kind === "adventure" && !source.format ? {} : planningOf(source))
+
 async function finishNew(job: CopyJob) {
     const { copy } = job
     const { sourceId, targetId, ownerId, request, plan, cover } = copy
@@ -98,9 +102,10 @@ async function finishNew(job: CopyJob) {
             ownerId,
             kind: target.kind,
             copiedFrom: sourceId,
+            copiedVersion: { version: request.version, revision: copy.from?.revision ?? 0, at: copy.from?.at ?? Date.now() },
             ...(cover ? { coverKey: cover.key, coverUrl: cover.url } : {}),
             ...(target.kind === "campaign" && target.party ? { expectedParty: target.party } : {}),
-            ...(target.kind === "campaign" ? { format: target.format, defaults: target.defaults } : {}),
+            ...(target.kind === "campaign" ? { format: target.format, defaults: target.defaults } : keptPlanning(source)),
         }).save({ session })
         await new MemberModel({ _id: derive(copy._id, master), campaignId: targetId, userId: ownerId, role: "owner", primaryColor: CAMPAIGN_COLORS[0] }).save({ session })
         const copied = (plan.pacing as PlanPacing | null | undefined) ?? undefined

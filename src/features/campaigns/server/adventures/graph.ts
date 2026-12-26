@@ -11,6 +11,7 @@ import { blocksFor, bornInPlay, entryBaseline, planFor, type EntryChange } from 
 import { tokenBefore } from "./clean/board"
 import type { EntryText } from "./clean/journal"
 import { versionGoes } from "./clean/library"
+import { pregenGoes } from "./clean/pregens"
 import { blockGoes } from "./clean/script"
 import type { Source } from "./read"
 
@@ -92,6 +93,10 @@ export function buildGraph(source: Source, version: CopyVersion, current: Readon
     }
     for (const prep of rows.campaign_session_preps) if (nodes.has(prep._id)) link(prep._id, { needs: prep.config.scopes.map((scope) => scope.materialId) })
     for (const plan of rows.campaign_encounters) if (holder.has(plan._id)) link(plan._id, linksIn({ ...plan, party: null, started: null, outcome: null, runs: null }))
+    for (const { _id, routes } of rows.campaign_session_routes) {
+        // As cenas novas do Estendido citam registros, cenas da mesa e imagens que ainda não estão no plano.
+        if (nodes.has(_id)) link(_id, linksIn(routes))
+    }
     for (const member of rows.campaign_cast_members) {
         const at = new Set(member.places.flatMap((place) => holder.get(place.blockId) ?? []))
         if (!at.size && nodes.has(member.sessionId)) at.add(member.sessionId)
@@ -173,6 +178,12 @@ export function buildGraph(source: Source, version: CopyVersion, current: Readon
         const id = String(npc._id)
         put(id, "npc", String((npc.statBlock as { name?: unknown } | null)?.name ?? ""))
         link(id, { needs: present(npc.portraitAsset), cites: idsOf([npc.statBlock, npc.masterNotes]) })
+    }
+    for (const pregen of rows.campaign_pregens) {
+        if (!pregenGoes(pregen)) continue
+        const id = String(pregen._id)
+        put(id, "pregen", pregen.sheet.name, { born: firstPlay !== null && pregen.createdAt.getTime() > firstPlay })
+        link(id, { needs: present(pregen.portraitAsset), cites: idsOf([pregen.brief, pregen.sheet]) })
     }
     for (const image of rows.campaign_media_assets) if (image.status === "ready") put(String(image._id), "media", image.name, { bytes: image.size, aside: image.createdBy !== source.ownerId })
     for (const image of rows.campaign_token_assets) if (image.state === "ready") put(String(image._id), "token-asset", "", { aside: true })

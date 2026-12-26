@@ -38,7 +38,7 @@ export function cleanPrep(doc: SessionPrepDoc, ctx: CleanContext): SessionPrepDo
     }
 }
 
-const ref = (value: PrepRef | null, ctx: CleanContext): PrepRef | null => (value?.type === "entry" && !ctx.has(value.id) ? null : value)
+export const ref = (value: PrepRef | null, ctx: CleanContext): PrepRef | null => (value?.type === "entry" && !ctx.has(value.id) ? null : value)
 function contentRefs(content: PrepContent, ctx: CleanContext): PrepContent {
     if (content.kind === "npc") return { ...content, ref: ref(content.ref, ctx) }
     if (content.kind === "clue") return { ...content, ref: ref(content.ref, ctx), ways: content.ways.map((way) => ({ ...way, source: ref(way.source, ctx), sceneId: kept(way.sceneId, ctx) })) }

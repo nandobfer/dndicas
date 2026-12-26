@@ -1,7 +1,9 @@
 import type { Suggestion } from "../encounters/difficulty"
 import type { Difficulty, Rating } from "../encounters/constants"
 import type { PlanLevels } from "../plan/schema"
-import type { CampaignKind, CopyFailure, CopyStage, CopyState, CopyTargetKind, CopyVersion } from "./constants"
+import type { CampaignKind, CopyFailure, CopyStage, CopyState, CopyTargetKind, CopyVersion, MissingKind, TextArea } from "./constants"
+import type { CampaignFormat } from "../format/constants"
+import type { CampaignDefaults } from "../format/schema"
 import type { PlannedParty } from "../format/view"
 import type { ExpectedParty } from "./schema"
 import type { PickableType } from "./selection"
@@ -38,6 +40,45 @@ export interface CopyContentDto {
     level: number | null
     /** Duração por sessão que a origem usa. */
     minutes: number | null
+    /** Nulo: uma aventura guardada antes da DND-179 não diz o seu. */
+    format: CampaignFormat | null
+    defaults: CampaignDefaults
+    /** Dificuldade que o mestre usou com o primeiro grupo. */
+    difficulty: Difficulty | null
+    /** O que mudou da versão original para a revisada. Nulo: não há as duas. */
+    compare: CopyCompareDto | null
+    /** Só nas aventuras: de onde ela foi guardada e em que versão. */
+    origin: { id: string; name: string; version: CopyVersion | null } | null
+}
+export interface CopyCompareDto {
+    added: string[]
+    removed: string[]
+    changed: string[]
+    entries: string[]
+}
+/** Texto que o mestre confere antes de jogar de novo (DND-179). */
+export interface CopyTextDto {
+    key: string
+    print: string
+    area: TextArea
+    /** De que item é. */
+    title: string
+    field: string
+    /** `play`: mudou depois que o jogo começou. `name`: cita um personagem do primeiro grupo. */
+    reason: "play" | "name"
+    name: string | null
+    excerpt: string
+    /** O de antes do jogo, quando existe. */
+    before: string | null
+}
+export interface MissingFileDto {
+    kind: MissingKind
+    title: string
+}
+export interface CopyFilesDto {
+    missing: MissingFileDto[]
+    /** Nem todos puderam ser conferidos: o armazenamento não respondeu. */
+    unknown: boolean
 }
 export interface CopyRefDto {
     id: string
@@ -71,6 +112,9 @@ export interface CopyPreviewDto {
     lost: number
     levels: { id: string; title: string; from: PlanLevels; to: PlanLevels }[]
     issue: string | null
+    texts: CopyTextDto[]
+    /** Os que passaram do limite da lista. */
+    moreTexts: number
 }
 export interface CopyDto {
     id: string
@@ -82,6 +126,15 @@ export interface CopyDto {
     target: { kind: CopyTargetKind; id: string; name: string }
     counts: Record<string, number>
     lost: number
+    /** Arquivos que pararam a cópia, à espera da decisão do mestre. */
+    missing: MissingFileDto[]
+    /** Arquivos sem os quais ela seguiu. */
+    without: MissingFileDto[]
+    /** Cenas do plano e encontros que chegaram sem a cena da mesa ou o mapa. */
+    unplaced: number
+    /** Textos que mudaram na origem depois da revisão. */
+    unreviewed: number
+    replay: boolean
     updatedAt: string
 }
 export interface AdventureInfo {
@@ -90,6 +143,8 @@ export interface AdventureInfo {
     sessions: number
     /** Campanhas que começaram por ela. */
     created: { id: string; name: string }[]
+    /** Veio de uma campanha já jogada ou já deu origem a outra (DND-179). */
+    played: boolean
 }
 export interface PartyEncounterDto {
     sessionId: string
