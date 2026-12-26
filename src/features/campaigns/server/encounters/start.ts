@@ -172,7 +172,8 @@ export async function startEncounter(master: Master, sessionId: string, blockId:
         const joined = foreign || (isMine(state.doc, state.fight) && !!started?.joined)
         const tokens = await enter(state, units, session)
         // Reiniciar na mesma luta não troca a linha de quem já está na iniciativa.
-        const lines = joinLines((isMine(state.doc, state.fight) && started?.lines) || [], units, added)
+        const inside = units.filter((unit) => fight.slots.some((slot) => slot.key === `npc:${unit.npcId}`))
+        const lines = joinLines((isMine(state.doc, state.fight) && started?.lines) || [], inside, added)
         // Só quem entrou na iniciativa. Pela metade, a comparação com o tempo real não diria nada.
         const { range, atLeast } = estimateDuration({ units: state.units.filter((unit) => !benched.has(`npc:${unit.npcId}`)), heroes: state.heroes.filter((hero) => !benched.has(`character:${hero.characterId}`)), waves: state.doc.waves, terrain: state.doc.terrain, experience: planningOf(moved.campaign).defaults.experience })
         await saveEncounter({ ...state.doc, started: { combat: fight.encounter, joined, tokens, at: new Date(), estimate: atLeast ? null : range, lines }, outcome: null, runs: remember(state.doc.runs, { operation: input.operation, kind: "start", result }) }, session)
@@ -218,8 +219,7 @@ export async function applyWave(master: Master, sessionId: string, blockId: stri
         const waves = state.doc.waves.map((row) => (row.id === wave.id ? { ...row, appliedAt: new Date() } : row))
         const tokens = await enter(state, units, session)
         // Quem já lutava não entrou por este reforço, mesmo que a linha dele não esteja guardada.
-        const came = units.filter((unit) => added.includes(unit) || !fight.slots.some((slot) => slot.key === `npc:${unit.npcId}`))
-        const lines = joinLines(state.doc.started!.lines ?? [], came, added)
+        const lines = joinLines(state.doc.started!.lines ?? [], added, added)
         await saveEncounter({ ...state.doc, started: { ...state.doc.started!, tokens, lines }, waves, runs: remember(state.doc.runs, { operation: input.operation, kind: "wave", result }) }, session)
         await markEntered(campaignId, tokens, state.floors.map((floor) => floor.sceneId), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }

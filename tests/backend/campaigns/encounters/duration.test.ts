@@ -103,7 +103,7 @@ describe("o que ainda falta da luta", () => {
         // A linha saiu do roteiro: a ficha segue pela outra, no lado em que entrou.
         expect(remaining(fight({ units: [later], waves }), null, undefined, lines)).toEqual(alone)
         // Quem entrou como aliado também não vira inimigo.
-        const friend = joinLines([], [{ ...now, side: "ally" }], [])
+        const friend = joinLines([], [{ ...now, side: "ally" }], [{ ...now, side: "ally" }])
         expect(remaining(fight({ units: [{ ...out, side: "ally" }, { ...later, side: "enemy" }], waves }), null, undefined, friend)).toMatchObject({ over: true, range: null })
     })
     it("a linha guardada é a que levou a ficha à iniciativa, e outra chamada não a troca", () => {
@@ -112,8 +112,10 @@ describe("o que ainda falta da luta", () => {
         const first = joinLines([], [now], [now])
         expect(first).toEqual([{ npcId, key: now.key, side: "enemy" }])
         expect(joinLines(first, [later], [])).toEqual(first)
-        // Ficou fora da iniciativa no começo e só entrou nela pelo reforço.
-        expect(joinLines(joinLines([], [now], []), [later], [later])).toEqual([{ npcId, key: later.key, side: "ally" }])
+        // Já estava na luta de outro encontro quando este começou.
+        expect(joinLines([], [now], [])).toEqual(first)
+        // Saiu da ordem e voltou a ela pelo reforço.
+        expect(joinLines(first, [later], [later])).toEqual([{ npcId, key: later.key, side: "ally" }])
     })
     it("só lê: nem os PV, nem quem está em jogo, nem o grupo mudam", () => {
         const input = hurt(2)

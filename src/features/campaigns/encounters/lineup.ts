@@ -150,7 +150,10 @@ export function formation<T extends Pick<Unit, "npcId" | "listed" | "out" | "wav
 export const entered = (units: readonly Unit[], waves: readonly { id: string; appliedAt: unknown }[]) =>
     formation(units, waves).filter((unit) => unit.waveId === null || waves.some((wave) => wave.id === unit.waveId && wave.appliedAt))
 export const inWave = (units: readonly Unit[], waves: readonly { id: string }[], waveId: string) => formation(units, waves).filter((unit) => unit.waveId === waveId)
-/** As linhas por que as fichas entraram, com as que chegam agora. Quem já entrou fica com a sua, a não ser que só agora vá para a iniciativa. */
+/**
+ * As linhas por que as fichas entraram na iniciativa, com as destas, que já estão nela. Quem entrou antes fica com a sua, a não ser que só
+ * agora tenha ido para a ordem (`added`). Quem só foi para a cena não tem linha: se o mestre o puser na ordem à mão, vale o plano da hora.
+ */
 export function joinLines(before: readonly EnteredLine[], units: readonly Unit[], added: readonly Unit[]): EnteredLine[] {
     const lines = new Map(before.map((line) => [line.npcId, line]))
     for (const unit of units) if (unit.npcId && (added.includes(unit) || !lines.has(unit.npcId))) lines.set(unit.npcId, { npcId: unit.npcId, key: unit.key, side: unit.side })

@@ -4,6 +4,7 @@ import { NextRequest } from "next/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
 import type { CastDto } from "@/features/campaigns/cast/dto"
+import type { Command } from "@/features/campaigns/combat/schema"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import type { EncounterDto, EncounterRunDto } from "@/features/campaigns/encounters/dto"
@@ -1321,30 +1322,33 @@ describe("duração e saídas (DND-177)", () => {
         await endFight()
         expect((await load()).combat.fighters).toEqual([])
     })
-    it("chamar o reforço e depois tirar do plano a linha inicial não troca o lado de quem segue na iniciativa", async () => {
+    /** Varn e um goblin; o encapuzado é o próprio Varn: duas linhas do roteiro, uma ficha. */
+    async function twice() {
         const npc = await addNpc("Varn"), entry = await addEntry({ title: "Varn" })
         await read(link("npc", npc.id, { id: entry.id, revision: entry.revision }), 201)
         block = randomUUID()
         const participants = [{ id: randomUUID(), name: "Varn", ref: { type: "entry" as const, id: entry.id }, count: 1, role: "" }, { id: randomUUID(), name: "Encapuzado", ref: null, count: 1, role: "" }, { id: randomUUID(), name: "Goblin", ref: null, count: 1, role: "" }]
         await read(script(`${ONE}/blocks`, "POST", { id: block, sceneId: P("Portão"), index: null, content: { ...emptyBlock("encounter", "Traição"), type: "combat", participants } }))
-        // O encapuzado é o próprio Varn: duas linhas do roteiro, uma ficha.
         const hooded = ((await read(cast(ONE))) as CastDto).members.find((member) => member.name === "Encapuzado")!
         await read(cast(`${ONE}/${hooded.id}/update`, "POST", { sheet: { kind: "linked", npcId: npc.id } }, { rev: hooded.revision }))
         await prepareCast()
         await edit({ type: "scene", sceneId })
         const { units } = await load()
-        const varn = units.filter((unit) => unit.npcId === npc.id), goblin = units.find((unit) => unit.npcId !== npc.id)!
-        expect(varn).toHaveLength(2)
-        const [first, second] = varn.map((unit) => unit.key) as [string, string]
+        const [first, second] = units.flatMap((unit) => (unit.npcId === npc.id ? [unit.key] : [])) as [string, string]
+        return { npc, first, second, goblin: units.find((unit) => unit.npcId !== npc.id)! }
+    }
+    /** O que o Escudo calcula com o que o servidor manda. */
+    const left = async () => {
+        const { units, heroes, waves, terrain, experience, combat } = await load()
+        return remainingDuration({ units, heroes, waves, terrain, experience }, { measured: null, fighters: combat.fighters, lines: combat.lines })
+    }
+    it("chamar o reforço e depois tirar do plano a linha inicial não troca o lado de quem segue na iniciativa", async () => {
+        const { npc, first, second, goblin } = await twice()
         const wave = randomUUID()
         await edit({ type: "wave", wave: { id: wave, name: "Aliados", trigger: "", round: null, entryId: null } })
         await edit({ type: "units", keys: [second, goblin.key], patch: { waveId: wave, side: "ally" } })
         await start()
         await running()
-        const left = async () => {
-            const { units, heroes, waves, terrain, experience, combat } = await load()
-            return remainingDuration({ units, heroes, waves, terrain, experience }, { measured: null, fighters: combat.fighters, lines: combat.lines })
-        }
         const line = { npcId: npc.id, key: first, side: "enemy" }
         expect((await load()).combat.lines).toEqual([line])
         await callWave(wave)
@@ -1358,11 +1362,28 @@ describe("duração e saídas (DND-177)", () => {
         expect(await left()).toEqual(called)
         expect(await fight()).toEqual(order)
     })
-    /** Encerrar pela janela de Combate, sem passar pelo encontro. */
-    async function endFight() {
+    it("a ficha que ficou fora da iniciativa e o mestre põe na ordem à mão vale pela linha do plano daquela hora", async () => {
+        const { npc, first, second, goblin } = await twice()
+        await edit({ type: "units", keys: [first], patch: { side: "ally" } })
+        await edit({ type: "units", keys: [goblin.key], patch: { out: true } })
+        await start({ benched: [`npc:${npc.id}`] })
+        await running()
+        expect((await load()).combat).toMatchObject({ fighters: [`character:${ana}`, `character:${bia}`], lines: [] })
+        await edit({ type: "units", keys: [first], patch: { out: true } })
+        await command({ action: "add", key: `npc:${npc.id}` })
+        const { combat, units } = await load()
+        expect(combat.fighters).toContain(`npc:${npc.id}`)
+        expect(units.find((unit) => unit.key === second)).toMatchObject({ side: "enemy", out: false })
+        const now = await left()
+        expect(now).toMatchObject({ over: false, missing: null })
+        expect(now.range).not.toBeNull()
+    })
+    /** Pela janela de Combate, sem passar pelo encontro. */
+    async function command(cmd: Command) {
         const { table, accessVersion } = (await CampaignModel.findById(world.id).lean())!
-        await commitCombat({ id: world.id, sceneId, version: table!.version, accessVersion }, { id: U.gm, realUserId: U.gm }, { operation: randomUUID(), revision: (await fight())!.revision, cmd: { action: "end" } })
+        await commitCombat({ id: world.id, sceneId, version: table!.version, accessVersion }, { id: U.gm, realUserId: U.gm }, { operation: randomUUID(), revision: (await fight())!.revision, cmd })
     }
+    const endFight = () => command({ action: "end" })
     it.each(["pelo desfecho", "pela janela de Combate"])("compara o previsto com o real quando o combate termina de fato %s, sem as pausas e uma vez por luta", async (path) => {
         collect()
         const sum = () => published("dndicas_campaign_encounter_difference_minutes_sum")

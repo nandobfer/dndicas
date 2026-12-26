@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { act } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import type { EncounterDto } from "@/features/campaigns/encounters/dto"
 import type { Alternative, Hero, Unit } from "@/features/campaigns/encounters/types"
@@ -549,6 +549,18 @@ describe("duração e saídas no Escudo", () => {
         await openShield(pacing(62))
         expect(screen.getByText("Nenhum inimigo de pé na iniciativa")).toBeTruthy()
         expect(screen.queryByText(/passar da hora/)).toBeNull()
+    })
+    it("a ficha posta na ordem à mão segue o plano de agora; a que entrou pelo encontro segue a linha guardada", async () => {
+        // Uma ficha, duas linhas: a aliada saiu do plano no meio da luta.
+        dto.units = [goblin(1, { side: "ally", out: true }), goblin(2, { npcId: "n1" })]
+        dto.combat = { ...dto.combat, fighters: everyone.filter((key) => !/^npc:n[234]$/.test(key)), lines: [] }
+        await openShield(pacing(62))
+        expect(screen.queryByText("Nenhum inimigo de pé na iniciativa")).toBeNull()
+        expect(screen.getByText(/passar da hora/)).toBeTruthy()
+        cleanup()
+        dto.combat = { ...dto.combat, lines: [{ npcId: "n1", key: dto.units[0]!.key, side: "ally" }] }
+        await openShield(pacing(62))
+        expect(screen.getByText("Nenhum inimigo de pé na iniciativa")).toBeTruthy()
     })
     it("com tempo de sobra não avisa, e sem o ritmo diz por que não compara", async () => {
         await openShield(pacing(300))

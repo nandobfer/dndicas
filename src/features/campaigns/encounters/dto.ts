@@ -43,7 +43,7 @@ export interface EncounterDto extends Pick<EncounterPlan, "target" | "terrain" |
     /** O que cada confirmação mostra, em uma impressão: o pedido a devolve, e o servidor recusa se algo mudou. */
     stamps: { start: string; waves: Record<string, string> }
     /** `mine`: este encontro está no combate aberto. `ends`: foi ele que o abriu e está sozinho nele, então pode encerrá-lo. */
-    combat: { status: "preparing" | "running" | "ended"; mine: boolean; ends: boolean; round: number; /** Quem deste encontro está na iniciativa agora (`npc:<id>` ou `character:<id>`). */ fighters: string[]; /** Por qual linha do roteiro cada ficha entrou. */ lines: EnteredLine[] }
+    combat: { status: "preparing" | "running" | "ended"; mine: boolean; ends: boolean; round: number; /** Quem deste encontro está na iniciativa agora (`npc:<id>` ou `character:<id>`). */ fighters: string[]; /** Por qual linha do roteiro cada ficha entrou nela; sem quem o mestre pôs à mão. */ lines: EnteredLine[] }
     started: string | null
     /** Duração estimada no início, em minutos. Nula: não havia como estimar ou o encontro não começou. */
     estimate: Range | null
