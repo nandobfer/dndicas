@@ -12,7 +12,11 @@ const mocks = vi.hoisted(() => ({
     recordAiConsumption: vi.fn(async () => undefined),
     findOneAndUpdate: vi.fn(),
     messageCreate: vi.fn(),
+    count: vi.fn(),
 }))
+
+vi.mock("@/features/campaigns/server/telemetry", () => ({ countCampaign: mocks.count }))
+vi.mock("@/features/campaigns/server/improvisation/time-tool", () => ({ requestNote: () => "pedido" }))
 
 vi.mock("ai", () => ({ streamText: mocks.streamText, isLoopFinished: () => () => false }))
 vi.mock("@/lib/ai/stream", () => ({
@@ -72,6 +76,7 @@ vi.mock("@/features/opex-agent/app-docs", () => ({ appDocsInstructions: () => ""
 vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "") }))
 
 import { sendMessage } from "@/features/opex-agent/server/runner"
+import { opexAvailability } from "@/features/opex-agent/server/settings"
 
 const scope = { kind: "user" as const, actor: { id: "admin-1", name: "Admin", role: "admin" as const } }
 
@@ -136,5 +141,44 @@ describe("Agente Opex — custo do OpenCode Go no consumo", () => {
         await vi.waitFor(() => expect(mocks.recordAiConsumption).toHaveBeenCalledTimes(1))
 
         expect(mocks.recordAiConsumption).toHaveBeenCalledWith(expect.objectContaining({ costUsd: null }))
+    })
+
+    describe("pedido de tempo do mestre (DND-176)", () => {
+        const time = { requestId: "00000000-0000-4000-8000-000000000001", action: "end" as const, minutes: 30, told: "" }
+        const master = { ...scope, campaign: { id: "c1", owner: true } } as unknown as typeof scope
+        const ask = (as = master) => sendMessage(new Types.ObjectId().toString(), { text: "Encerre.", time, focus: [] }, "admin-1", as)
+        const ended = () => vi.waitFor(() => expect(mocks.recordAiConsumption).toHaveBeenCalledTimes(1))
+
+        it("o custo tem origem própria, a mensagem guarda o pedido, e a resposta sem rascunho conta uma vez", async () => {
+            await ask()
+            await ended()
+            expect(mocks.recordAiConsumption).toHaveBeenCalledWith(expect.objectContaining({ origin: "opex-agent-campaign-time" }))
+            expect(mocks.messageCreate).toHaveBeenCalledWith(expect.objectContaining({ request: { focus: [], time } }))
+            expect(mocks.count.mock.calls).toEqual([["pacing.improvise", "refused", expect.any(Number)]])
+        })
+
+        it("falha do modelo conta como erro", async () => {
+            mocks.streamText.mockReturnValue({
+                fullStream: (async function* () {
+                    yield { type: "error", error: new Error("caiu") }
+                })(),
+                responseMessages: Promise.resolve([]),
+            })
+            await ask()
+            await vi.waitFor(() => expect(mocks.count.mock.calls).toEqual([["pacing.improvise", "error", expect.any(Number)]]))
+        })
+
+        it("com o agente indisponível, a recusa conta uma vez e chega a quem pediu", async () => {
+            vi.mocked(opexAvailability).mockResolvedValueOnce({ available: false, reason: "Desligado." } as never)
+            await expect(ask()).rejects.toThrow("Desligado.")
+            expect(mocks.count.mock.calls).toEqual([["pacing.improvise", "refused", undefined]])
+        })
+
+        it("de quem não é o mestre, o pedido é só uma mensagem comum", async () => {
+            await ask({ ...scope, campaign: { id: "c1", owner: false } } as unknown as typeof scope)
+            await ended()
+            expect(mocks.recordAiConsumption).toHaveBeenCalledWith(expect.objectContaining({ origin: "opex-agent-campaign" }))
+            expect(mocks.count).not.toHaveBeenCalled()
+        })
     })
 })

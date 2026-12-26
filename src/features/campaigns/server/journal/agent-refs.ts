@@ -138,7 +138,7 @@ export function inheritJournalRefs(into: JournalRefs, refs: StoredRefs): void {
 /** DTO da sessão: mensagens que dependem de fonte perdida saem só com o aviso. */
 export async function redactJournalMessages<M extends Pick<IOpexMessage, "role" | "text" | "parts" | "journalRefs">>(scope: OpexServerScope, messages: M[]): Promise<M[]> {
     const lost = await lostRefs(scope, messages.map((message) => message.journalRefs))
-    return messages.map((message, index) => (lost[index] ? { ...message, text: JOURNAL_REDACTED_TEXT, parts: [{ type: "text", text: JOURNAL_REDACTED_TEXT }] as M["parts"] } : message))
+    return messages.map((message, index) => (lost[index] ? { ...message, text: JOURNAL_REDACTED_TEXT, parts: [{ type: "text", text: JOURNAL_REDACTED_TEXT }] as M["parts"], request: null } : message))
 }
 
 /** Mesmo critério para o histórico do modelo; as fontes das mensagens que seguem inteiras passam para o turno (`inherit`). */
