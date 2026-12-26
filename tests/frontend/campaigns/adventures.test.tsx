@@ -110,13 +110,19 @@ describe("janela de cópia", () => {
         await next("Dependências")
         await next("Confirmação")
         expect(button("Criar campanha")).toBeDisabled()
-        const level = screen.getByLabelText("Nível inicial")
-        expect(level).toHaveValue(3)
+        // O nível da origem é só uma sugestão.
+        const level = screen.getByLabelText("Nível dos personagens")
+        expect(level).toHaveValue("")
+        expect(screen.queryByRole("radiogroup", { name: "Dificuldade desejada" })).toBeNull()
+        fireEvent.click(button("Usar nível 3"))
+        expect(level).toHaveValue("3")
         expect(screen.queryByText("Níveis dos capítulos")).toBeNull()
         fireEvent.change(level, { target: { value: "25" } })
-        expect(screen.getByText("De 1 a 20.")).toBeTruthy()
+        expect(screen.queryByText("Níveis dos capítulos")).toBeNull()
         fireEvent.change(level, { target: { value: "5" } })
         expect(screen.getByText("níveis 5 a 6")).toBeTruthy()
+        fireEvent.change(screen.getByLabelText("Quantos jogadores"), { target: { value: "4" } })
+        fireEvent.click(within(screen.getByRole("radiogroup", { name: "Dificuldade desejada" })).getByRole("radio", { name: "Moderada" }))
         const previews = posts("preview").length
         fireEvent.change(screen.getByLabelText(/Nome da campanha/), { target: { value: "Mesa de sexta" } })
         fireEvent.click(button("Criar campanha"))
@@ -131,6 +137,17 @@ describe("janela de cópia", () => {
         })
         // Nome e grupo não refazem a conferência.
         expect(posts("preview")).toHaveLength(previews)
+    })
+
+    it("deixa em branco o grupo que o mestre ainda não conhece", async () => {
+        renderWithQueryClient(<CopyWizard kind="campaign" source={{ id: "adv", name: "Ponte partida" }} close={vi.fn()} />)
+        await next("Conteúdo")
+        await next("Dependências")
+        await next("Confirmação")
+        fireEvent.change(screen.getByLabelText(/Nome da campanha/), { target: { value: "Mesa aberta" } })
+        fireEvent.click(button("Criar campanha"))
+        await waitFor(() => expect(posts("copies")).toHaveLength(1))
+        expect(sent().target).toMatchObject({ party: null, defaults: { players: null, level: null, minutes: 240 } })
     })
 
     it("traz um capítulo para a campanha aberta, sem oferecê-la como origem", async () => {

@@ -3,7 +3,8 @@ import { dbConnect } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { CAMPAIGN_COLORS } from "../constants"
 import { CampaignModel, MemberModel } from "../models"
-import type { CampaignInput } from "../schemas"
+import type { CampaignEdit, CampaignInput } from "../schemas"
+import { sameDefaults } from "../format/view"
 import { requireCampaignOwner } from "./access"
 import { getCampaignDetail } from "./dto"
 import { planningOf } from "./defaults"
@@ -37,24 +38,26 @@ export async function createCampaign(input: CampaignInput, userId: string) {
     return getCampaignDetail(id, userId)
 }
 
-export async function updateCampaign(id: string, userId: string, input: Partial<CampaignInput>) {
+export async function updateCampaign(id: string, userId: string, input: CampaignEdit) {
     await dbConnect()
     const planning = input.format !== undefined || input.defaults !== undefined
     const save = () => mongoose.connection.transaction(async (session) => {
         const c = await requireCampaignOwner(id, userId, session)
         if (planning && c.kind === "adventure") throw new DomainError(400, "Uma aventura da biblioteca não tem formato: ele é escolhido na campanha que nasce dela.", "ADVENTURE_FORMAT")
-        const before = planningOf(c).format
+        const before = planningOf(c)
         if (input.name !== undefined) c.name = input.name
         if (input.description !== undefined) c.description = input.description
         if (input.format !== undefined) c.format = input.format
-        if (input.defaults !== undefined) c.defaults = input.defaults
-        const format = planningOf(c).format
-        const done = { format, moved: format !== before, shown: c.isModified("name") || c.isModified("description") }
+        if (input.defaults !== undefined) c.defaults = { ...before.defaults, ...input.defaults }
+        const { format, defaults } = planningOf(c)
+        const moved = format !== before.format
+        const done = { format, moved, repeated: !moved && sameDefaults(defaults, before.defaults), shown: c.isModified("name") || c.isModified("description") }
         await c.save({ session })
         return done
     })
-    const { format, moved, shown } = await (planning ? measureCampaign("format.save", save) : save())
-    if (planning) countFormat(format, moved ? "changed" : "kept")
+    // Reenviar o que já está salvo não é uso.
+    const { format, moved, repeated, shown } = await (planning ? measureCampaign("format.save", save, { skip: (done) => done.repeated }) : save())
+    if (planning && !repeated) countFormat(format, moved ? "changed" : "kept")
     // A sala não usa o formato nem o previsto: a mesa continua aberta quando só eles mudam.
     await changed(id, userId, "ATUALIZAR", input, "changed", undefined, shown)
     return getCampaignDetail(id, userId)

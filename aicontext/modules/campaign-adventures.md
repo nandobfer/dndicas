@@ -117,9 +117,13 @@ copiados outra vez. Por isso, use sempre a chave gravada no documento, nunca uma
 - `expectedParty` (quantidade, nível e dificuldade) vale para a conta dos [encontros](campaign-encounters.md) enquanto não há fichas de
   jogadores; com elas, valem elas. Nos encontros aparece como "Grupo previsto". Sem ele, valem jogadores e nível previstos na
   [campanha](campaigns.md#formato-e-previsto-para-o-jogo-dnd-167).
-- O pedido leva `format` e `defaults` (DND-167). A duração vem preenchida com a da origem, e a confirmada substitui a do ritmo copiado e a das
-  sessões que a seguiam, também quando é "Não sei". Uma cópia sem esses campos, pedida antes, conclui com a duração da origem.
-- Ao criar a campanha, os níveis dos capítulos são deslocados pela diferença, de 1 a 20 (`adventures/levels.ts`).
+- O pedido leva `format` e `defaults` (DND-167). A duração vem preenchida com a da origem, e a confirmada substitui a do ritmo copiado e a dos
+  roteiros que só a herdaram (`config.manual`), também quando é "Não sei". Um roteiro preparado fica com a duração dele, mesmo se for igual à
+  da origem. Uma cópia sem esses campos, pedida antes, conclui com a duração da origem.
+- Jogadores e nível são opcionais na cópia; o nível da origem é só uma sugestão. `expectedParty` só é gravado com quantidade, nível e
+  dificuldade escolhidos.
+- Ao criar a campanha com um nível, os dos capítulos são deslocados pela diferença, de 1 a 20 (`adventures/levels.ts`). Sem ele, ficam como na
+  origem.
 - "Ajustar para este grupo" mostra cada encontro com a sugestão de `encounters/difficulty.ts`. Só muda com o clique do mestre, sem IA.
   Aceitar é um comando só (`adjust`): dificuldade e criaturas mudam juntas ou não mudam.
 

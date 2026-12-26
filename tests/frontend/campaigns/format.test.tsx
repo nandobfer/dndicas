@@ -84,6 +84,29 @@ describe("criar", () => {
         await waitFor(() => expect(api.post).toHaveBeenCalledWith("/campaigns", expect.objectContaining({ defaults: { ...EMPTY_DEFAULTS, sessions: 6, minutes: 150 } })))
     })
 
+    it("pelo teclado, confirmar Outra leva ao campo, e as setas continuam no seletor", async () => {
+        const dialog = await create()
+        pick(dialog, "Formato", "One-shot")
+        for (const [group, label, known] of [["Quantas sessões", "Número de sessões", "4"], ["Quanto dura uma sessão", "Duração da sessão", "3h"]] as const) {
+            const options = within(dialog.getByRole("radiogroup", { name: group }))
+            const other = options.getByRole("radio", { name: "Outra" })
+            pick(dialog, group, known)
+            const before = other.previousElementSibling as HTMLElement
+            fireEvent.click(before)
+            before.focus()
+            fireEvent.keyDown(before, { key: "ArrowRight" })
+            expect(chosen(dialog, group)).toBe("Outra")
+            expect(document.activeElement).toBe(other)
+            // Enter e espaço num botão chegam como clique.
+            fireEvent.click(other)
+            expect(document.activeElement).toBe(dialog.getByLabelText(label))
+            pick(dialog, group, known)
+            expect(dialog.queryByLabelText(label)).toBeNull()
+            pick(dialog, group, "Outra")
+            expect(document.activeElement).toBe(dialog.getByLabelText(label))
+        }
+    })
+
     it("o formato escolhido acompanha a troca para a biblioteca", async () => {
         const dialog = await create()
         pick(dialog, "Formato", "One-shot")
@@ -127,7 +150,15 @@ describe("editar", () => {
         pick(dialog, "Formato", "One-shot")
         pick(dialog, "Quantas sessões", "1")
         fireEvent.click(dialog.getByRole("button", { name: "Salvar alterações" }))
-        await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/campaigns/c1", { name: "Ilha", description: "", format: "one_shot", defaults: { ...EMPTY_DEFAULTS, sessions: 1 } }))
+        await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/campaigns/c1", { name: "Ilha", description: "", format: "one_shot", defaults: { sessions: 1 } }))
+    })
+
+    it("envia só o campo do previsto que mudou", async () => {
+        campaigns = [{ ...base, format: "one_shot", defaults: nights }]
+        const dialog = await edit()
+        pick(dialog, "Quantas sessões", "3")
+        fireEvent.click(dialog.getByRole("button", { name: "Salvar alterações" }))
+        await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/campaigns/c1", { name: "Ilha", description: "", defaults: { sessions: 3 } }))
     })
 
     it("a aventura da biblioteca não tem formato", async () => {

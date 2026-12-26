@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { Types } from "mongoose"
 import { COPY_FAILURES, type CopyVersion } from "../../adventures/constants"
-import { firstLevel, forLevel } from "../../adventures/levels"
+import { firstLevel, forLevel, targetLevel } from "../../adventures/levels"
 import type { CopyRequest } from "../../adventures/schema"
 import { PICKABLE, type PickableType } from "../../adventures/selection"
 import type { CopyContentDto, CopyDto, CopyPreviewDto, CopyRefDto, CopySourceDto } from "../../adventures/types"
@@ -72,9 +72,9 @@ export async function previewCopy(userId: string, request: CopyRequest): Promise
     const theirs = target.kind === "existing" ? await JournalEntries.find({ campaignId: targetId, deletedAt: null }).select("draft.title").lean<{ draft: { title: string } }[]>() : []
     const names = new Set(theirs.map((row) => plain(row.draft.title)))
     const current = new Set(request.current)
-    const party = target.kind === "campaign" ? target.party : null
+    const level = targetLevel(target)
     const chapters = graph.content.nodes.filter((node) => node.levels && choice.going.has(node.id) && !choice.shells.has(node.id))
-    const moved = party ? new Map(forLevel({ ...graph.content, nodes: chapters }, party.level).nodes.map((node) => [node.id, node.levels!])) : null
+    const moved = level ? new Map(forLevel({ ...graph.content, nodes: chapters }, level).nodes.map((node) => [node.id, node.levels!])) : null
     return {
         counts: assembled.counts,
         bytes: assembled.bytes,

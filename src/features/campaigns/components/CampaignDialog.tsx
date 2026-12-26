@@ -7,13 +7,12 @@ import { Field } from "@/components/ui/opex/field"
 import { Input } from "@/components/ui/opex/input"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { useSaveCampaign } from "../hooks/useCampaigns"
-import { draftOf, readDraft, type FormatDraft, type FormatErrors } from "../format/view"
-import { campaignSchema, type CampaignInput } from "../schemas"
+import { EMPTY_DEFAULTS } from "../format/schema"
+import { changedDefaults, draftOf, readDraft, sameDefaults, type FormatDraft, type FormatErrors } from "../format/view"
+import { campaignSchema, type CampaignEdit, type CampaignInput } from "../schemas"
 import type { Campaign } from "../types"
 import { NewCampaignStart } from "./adventures/NewCampaignStart"
 import { FormatFields } from "./FormatFields"
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 export function CampaignDialog({ campaign, start, close, saved, copy }: { campaign?: Campaign; start?: FormatDraft; close: () => void; saved: (id: string) => void; copy?: (draft: FormatDraft) => void }) {
     const [name, setName] = useState(campaign?.name ?? ""),
@@ -59,7 +58,7 @@ export function CampaignDialog({ campaign, start, close, saved, copy }: { campai
                     setNameError(parsed.error.issues[0].message)
                     return
                 }
-                const input: CampaignInput = { ...parsed.data }
+                const input: CampaignInput | CampaignEdit = { ...parsed.data }
                 if (!adventure) {
                     const { value, errors } = readDraft(format)
                     if (errors) {
@@ -68,7 +67,8 @@ export function CampaignDialog({ campaign, start, close, saved, copy }: { campai
                     }
                     const known = readDraft(before).value
                     if (!campaign || value.format !== known?.format) input.format = value.format
-                    if (!same(value.defaults, known?.defaults)) input.defaults = value.defaults
+                    const planned = known?.defaults ?? EMPTY_DEFAULTS
+                    if (!sameDefaults(value.defaults, planned)) input.defaults = campaign ? changedDefaults(value.defaults, planned) : value.defaults
                 }
                 save.mutate({ input, file }, { onSuccess: saved })
             }}

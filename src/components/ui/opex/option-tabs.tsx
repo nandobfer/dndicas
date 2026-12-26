@@ -26,6 +26,8 @@ interface OptionTabsProps<T extends string> {
     options: readonly OptionTabsOption<T>[]
     value: T
     onChange: (value: T) => void
+    /** Clique, Enter ou espaço na opção, depois de `onChange`. As setas só selecionam e não passam por aqui. */
+    onConfirm?: (value: T) => void
     /** Rótulo acessível do grupo (quando não há `<Label>` associado por `aria-labelledby`). */
     "aria-label"?: string
     "aria-labelledby"?: string
@@ -39,6 +41,7 @@ export function OptionTabs<T extends string>({
     options,
     value,
     onChange,
+    onConfirm,
     id,
     disabled = false,
     size = "sm",
@@ -101,7 +104,10 @@ export function OptionTabs<T extends string>({
                         tabIndex={focusable ? 0 : -1}
                         title={option.title}
                         aria-label={option.title}
-                        onClick={() => select(index)}
+                        onClick={() => {
+                            select(index)
+                            onConfirm?.(option.value)
+                        }}
                         onKeyDown={(event) => onKeyDown(event, index)}
                         className={cn(
                             "flex-1 whitespace-nowrap rounded-md font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",

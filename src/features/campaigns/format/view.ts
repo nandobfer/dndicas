@@ -30,6 +30,11 @@ export function defaultsSummary(defaults: CampaignDefaults): string {
     return text && text[0]!.toUpperCase() + text.slice(1)
 }
 
+const FIELDS = Object.keys(EMPTY_DEFAULTS) as (keyof CampaignDefaults)[]
+/** Só o que mudou, para não devolver ao valor antigo o que outra janela salvou nesse meio-tempo. */
+export const changedDefaults = (next: CampaignDefaults, before: Readonly<CampaignDefaults>): Partial<CampaignDefaults> => Object.fromEntries(FIELDS.filter((key) => next[key] !== before[key]).map((key) => [key, next[key]]))
+export const sameDefaults = (a: Readonly<CampaignDefaults>, b: Readonly<CampaignDefaults>) => FIELDS.every((key) => a[key] === b[key])
+
 /** O formulário como o mestre o digita. Nulo: "Não sei". */
 export interface FormatDraft {
     format: CampaignFormat
@@ -54,6 +59,13 @@ export function draftOf({ format, defaults }: { format?: CampaignFormat; default
     return { format: format ?? "campaign", sessions: sessions === null ? null : String(sessions), minutes, pending: false, players: text(players), level: text(level), experience }
 }
 export const hasDetails = ({ sessions, minutes, players, level, experience }: FormatDraft) => sessions !== null || minutes !== null || !!players || !!level || experience !== null
+
+/** Jogadores e nível já digitados e válidos. Nulo: em branco ou ainda pela metade. */
+export function draftGroup({ players, level }: Pick<FormatDraft, "players" | "level">): Pick<CampaignDefaults, "players" | "level"> {
+    const { shape } = campaignDefaultsSchema
+    const read = (text: string) => (text.trim() ? Number(text) : null)
+    return { players: shape.players.safeParse(read(players)).data ?? null, level: shape.level.safeParse(read(level)).data ?? null }
+}
 
 /** Um campo pela metade nunca vira o valor de antes: o envio para e diz qual é. */
 export function readDraft({ format, sessions, minutes, pending, players, level, experience }: FormatDraft): { value: FormatValue; errors: null } | { value: null; errors: FormatErrors } {

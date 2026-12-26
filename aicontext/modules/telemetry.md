@@ -66,7 +66,7 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 
 | Operação | Nome para o Opex | O que conta | Ponto único | Entregas |
 |---|---|---|---|---|
-| `format.save` | Salvar formato da campanha | Toda criação do zero, e a edição que traz formato ou o previsto para o jogo. Mudar só nome, descrição ou capa não conta | `campaigns.ts` | DND-167 |
+| `format.save` | Salvar formato da campanha | Toda criação do zero, e a edição que traz formato ou o previsto para o jogo. Mudar só nome, descrição ou capa não conta, nem reenviar o que já está salvo | `campaigns.ts` | DND-167 |
 | `invite.accept` | Aceitar convite | Entrada nova. Voltar pelo convite estando dentro não conta | `invites.ts` | DND-84 |
 | `member.leave` | Sair da campanha | Saída voluntária | `members.ts` | DND-84 |
 | `member.remove` | Remover participante | Remoção pelo mestre. É revogação esperada, não falta de acesso | `members.ts` | DND-84 |

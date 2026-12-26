@@ -8,6 +8,7 @@ import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { cn } from "@/lib/utils"
 import { CAMPAIGN_FORMAT_HINTS, CAMPAIGN_FORMAT_LABELS, CAMPAIGN_FORMATS, GROUP_EXPERIENCE_LABELS, GROUP_EXPERIENCES, type CampaignFormat } from "../format/constants"
 import { hasDetails, playTimeText, readDraft, type FormatDraft, type FormatErrors } from "../format/view"
+import { useOtherFocus } from "./use-other-focus"
 import { DurationField } from "./preparation/chapters/DurationField"
 
 const FORMATS = CAMPAIGN_FORMATS.map((value) => ({ value, label: CAMPAIGN_FORMAT_LABELS[value] }))
@@ -35,6 +36,7 @@ export function FormatSelector({ value, onChange, note }: { value: CampaignForma
 function SessionsField({ value, error, onChange }: { value: string | null; error?: string; onChange: (value: string | null) => void }) {
     const id = useId()
     const [other, setOther] = useState(false)
+    const { field, focusField } = useOtherFocus()
     const choice = value === null ? UNKNOWN : other || !USUAL.includes(value) ? OTHER : value
     return (
         <div className="min-w-0 space-y-1.5">
@@ -51,8 +53,9 @@ function SessionsField({ value, error, onChange }: { value: string | null; error
                         if (next !== OTHER) onChange(next === UNKNOWN ? null : next)
                         else if (choice !== OTHER) onChange("")
                     }}
+                    onConfirm={(next) => next === OTHER && focusField()}
                 />
-                {choice === OTHER && <Input className="h-9 w-28" inputMode="numeric" aria-label="Número de sessões" aria-invalid={!!error} placeholder="Ex.: 6" value={value ?? ""} onChange={(event) => onChange(event.target.value)} />}
+                {choice === OTHER && <Input ref={field} className="h-9 w-28" inputMode="numeric" aria-label="Número de sessões" aria-invalid={!!error} placeholder="Ex.: 6" value={value ?? ""} onChange={(event) => onChange(event.target.value)} />}
             </div>
             {error && (
                 <p role="alert" className="text-xs text-amber-200">
@@ -64,15 +67,15 @@ function SessionsField({ value, error, onChange }: { value: string | null; error
 }
 
 /**
- * O que o mestre prevê para o jogo. Tudo opcional: o que ele não souber fica "Não sei". `bare`: jogadores e nível já estão no grupo
- * previsto, logo abaixo, e a duração vem da origem.
+ * O que o mestre prevê para o jogo. Tudo opcional: o que ele não souber fica "Não sei". `expanded`: à vista também na
+ * campanha convencional.
  */
-export function FormatFields({ value, onChange, errors, note, bare = false, hint }: { value: FormatDraft; onChange: (value: FormatDraft) => void; errors: FormatErrors | null; note?: string; bare?: boolean; hint?: string }) {
+export function FormatFields({ value, onChange, errors, note, expanded = false, hint }: { value: FormatDraft; onChange: (value: FormatDraft) => void; errors: FormatErrors | null; note?: string; expanded?: boolean; hint?: string }) {
     const id = useId()
     const [more, setMore] = useState(() => hasDetails(value))
     const box = useRef<HTMLDivElement>(null)
     const failed = !!errors && Object.keys(errors).length > 0
-    const optional = value.format === "campaign" && !bare
+    const optional = value.format === "campaign" && !expanded
     const open = !optional || more || failed
     // Quem enviou com um campo pela metade cai nele.
     useEffect(() => {
@@ -107,16 +110,14 @@ export function FormatFields({ value, onChange, errors, note, bare = false, hint
                 <DurationField value={value.minutes} error={errors?.minutes} unknown={hint ? undefined : "Dá para definir depois, em Editar."} onChange={(minutes) => set({ minutes, pending: false })} onPending={(pending) => set({ pending })} />
                 {hint && <p className="text-xs text-white/60">{hint}</p>}
                 {time && <p className="text-sm text-white/80">{time}</p>}
-                {!bare && (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        <Field id={`${id}-players`} label="Quantos jogadores" error={errors?.players}>
-                            <Input id={`${id}-players`} inputMode="numeric" placeholder="Não sei" aria-invalid={!!errors?.players} value={value.players} onChange={(event) => set({ players: event.target.value })} />
-                        </Field>
-                        <Field id={`${id}-level`} label="Nível dos personagens" error={errors?.level}>
-                            <Input id={`${id}-level`} inputMode="numeric" placeholder="Não sei" aria-invalid={!!errors?.level} value={value.level} onChange={(event) => set({ level: event.target.value })} />
-                        </Field>
-                    </div>
-                )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                    <Field id={`${id}-players`} label="Quantos jogadores" error={errors?.players}>
+                        <Input id={`${id}-players`} inputMode="numeric" placeholder="Não sei" aria-invalid={!!errors?.players} value={value.players} onChange={(event) => set({ players: event.target.value })} />
+                    </Field>
+                    <Field id={`${id}-level`} label="Nível dos personagens" error={errors?.level}>
+                        <Input id={`${id}-level`} inputMode="numeric" placeholder="Não sei" aria-invalid={!!errors?.level} value={value.level} onChange={(event) => set({ level: event.target.value })} />
+                    </Field>
+                </div>
                 <div className="space-y-1.5">
                     <p id={`${id}-experience`} className="text-sm font-medium text-white">
                         Experiência do grupo

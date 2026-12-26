@@ -7,6 +7,7 @@ import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { CHAPTER_LIMITS } from "../../../chapters/constants"
 import type { ChaptersDto } from "../../../chapters/dto"
 import { durationText, parseDuration } from "../../../chapters/view"
+import { useOtherFocus } from "../../use-other-focus"
 
 const USUAL = [180, 240, 300]
 const [OTHER, UNKNOWN] = ["outra", "nao-sei"]
@@ -37,6 +38,7 @@ export function DurationField({
 }) {
     const id = useId()
     const [typing, setTyping] = useState<string | null>(null)
+    const { field, focusField } = useOtherFocus()
     const choice = typing !== null ? OTHER : choiceOf(value)
     const text = typing ?? (value ? durationText(value) : "")
     const wrong = typing !== null && typing.trim() !== "" && parseDuration(typing) === null
@@ -67,10 +69,16 @@ export function DurationField({
                     disabled={disabled}
                     value={choice}
                     options={[...USUAL.map((minutes) => ({ value: String(minutes), label: durationText(minutes) })), { value: OTHER, label: "Outra" }, { value: UNKNOWN, label: "Não sei" }]}
-                    onChange={(next) => (next === OTHER ? type(value ? durationText(value) : "") : set(next === UNKNOWN ? null : Number(next)))}
+                    onChange={(next) => {
+                        if (next !== OTHER) set(next === UNKNOWN ? null : Number(next))
+                        // Confirmar o que as setas já marcaram não apaga o que está digitado.
+                        else if (choice !== OTHER) type(value ? durationText(value) : "")
+                    }}
+                    onConfirm={(next) => next === OTHER && focusField()}
                 />
                 {choice === OTHER && (
                     <Input
+                        ref={field}
                         className="h-9 w-28"
                         aria-label="Duração da sessão"
                         aria-invalid={wrong || !!error}

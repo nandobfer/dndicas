@@ -89,12 +89,16 @@ outra coisa, o modelo privado da biblioteca, que não tem formato (`ADVENTURE_FO
 | "Quantos capítulos" na estruturação | A última estruturação | 1, só na one-shot |
 | Níveis na estruturação | A última estruturação | `level`, só na one-shot: numa campanha longa a IA entenderia que o grupo nunca evolui |
 
+- A duração escolhida ao preparar uma sessão vale no roteiro dela, mesmo com "Não sei". Sem preparo, a lista e o roteiro usam a do plano ou a
+  prevista.
+- Na edição, `defaults` leva só os campos mudados, aplicados ao que está salvo na hora: duas janelas não se desfazem.
 - Quando a escolha guardada difere do previsto, a tela mostra o previsto com um atalho para usá-lo.
 - Mudar o formato ou o previsto não toca em mais nada, não chama a IA e não fecha a mesa aberta. Mudar nome ou descrição fecha.
 - O formato vai para todos os participantes; `defaults`, só para o mestre. Sem chave nova no Perfix: `campaigns.play` e propriedade.
 - Regras puras em `format/`; campos em `components/FormatFields.tsx`, usados ao criar, ao editar e na cópia da biblioteca. A duração usa o
   `DurationField` da preparação: um valor pela metade bloqueia o envio, em vez de salvar o anterior.
-- Telemetria: `format.save` e `dndicas_campaign_format_saves_total` ([telemetria](telemetry.md)).
+- Confirmar "Outra" leva o foco ao campo (`use-other-focus.ts`, `onConfirm` do `OptionTabs`); as setas ficam no seletor.
+- Telemetria: `format.save` e `dndicas_campaign_format_saves_total` ([telemetria](telemetry.md)). Reenviar o que já está salvo não conta.
 
 ## Dados e concorrência
 

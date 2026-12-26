@@ -1,16 +1,22 @@
 "use client"
 
+import { useId } from "react"
+import { Button } from "@/components/ui/opex/button"
 import { Field } from "@/components/ui/opex/field"
 import { Input } from "@/components/ui/opex/input"
+import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { COPY_LIMITS, COPY_VERSION_LABELS, type CopyTargetKind, type CopyVersion } from "../../adventures/constants"
 import { countTexts, levelsText, sizeText } from "../../adventures/labels"
 import { firstLevel, shiftLevels } from "../../adventures/levels"
 import type { ExpectedParty } from "../../adventures/schema"
 import type { CopyPreviewDto } from "../../adventures/types"
-import type { FormatDraft, FormatErrors } from "../../format/view"
+import { DIFFICULTIES, RATING_LABELS } from "../../encounters/constants"
+import { draftGroup, type FormatDraft, type FormatErrors } from "../../format/view"
 import { FormatFields } from "../FormatFields"
-import { PartyFields } from "./PartyFields"
+
+const OWN = "de-cada-encontro"
+const DIFFICULTY_OPTIONS = [{ value: OWN as string, label: "A de cada encontro" }, ...DIFFICULTIES.map((value) => ({ value: value as string, label: RATING_LABELS[value] }))]
 
 export function FinishStep({
     kind,
@@ -21,8 +27,8 @@ export function FinishStep({
     name,
     onName,
     nameError,
-    party,
-    onParty,
+    difficulty,
+    onDifficulty,
     format,
     onFormat,
     formatErrors,
@@ -36,8 +42,9 @@ export function FinishStep({
     name: string
     onName: (name: string) => void
     nameError?: string
-    party: ExpectedParty
-    onParty: (party: ExpectedParty) => void
+    /** Nulo: a de cada encontro. */
+    difficulty: ExpectedParty["difficulty"] | null
+    onDifficulty: (difficulty: ExpectedParty["difficulty"] | null) => void
     format: FormatDraft
     onFormat: (format: FormatDraft) => void
     formatErrors: FormatErrors | null
@@ -46,7 +53,9 @@ export function FinishStep({
 }) {
     const chapters = (preview?.levels ?? []).map((row) => ({ ...row, levels: row.from }))
     const first = firstLevel(chapters)
-    const by = first === null ? 0 : party.level - first
+    const { players, level } = draftGroup(format)
+    const by = first === null || level === null ? 0 : level - first
+    const id = useId()
     return (
         <div className="space-y-4">
             {kind !== "existing" && (
@@ -54,14 +63,31 @@ export function FinishStep({
                     <Input id="copy-name" required maxLength={COPY_LIMITS.name} value={name} onChange={(event) => onName(event.target.value)} />
                 </Field>
             )}
-            {kind === "campaign" && <FormatFields bare value={format} errors={formatErrors} onChange={onFormat} hint={inherited ? `A duração veio de “${source}”: confirme ou troque.` : undefined} />}
+            {kind === "campaign" && <FormatFields expanded value={format} errors={formatErrors} onChange={onFormat} hint={inherited ? `A duração veio de “${source}”: confirme ou troque.` : undefined} />}
             {kind === "campaign" && (
                 <section aria-label="Grupo previsto" className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
                     <div>
                         <h4 className="text-sm font-semibold text-white">Grupo previsto</h4>
                         <p className="text-xs text-white/60">Serve para calcular a dificuldade até os jogadores criarem as fichas. Nenhuma criatura muda sozinha: as sugestões ficam em “Ajustar para este grupo”.</p>
                     </div>
-                    <PartyFields value={party} onChange={onParty} />
+                    {players !== null && level !== null ? (
+                        <div className="space-y-1.5">
+                            <p id={id} className="text-xs font-semibold">
+                                Dificuldade desejada
+                            </p>
+                            <OptionTabs aria-labelledby={id} options={DIFFICULTY_OPTIONS} value={difficulty ?? OWN} onChange={(next) => onDifficulty(DIFFICULTIES.find((known) => known === next) ?? null)} />
+                        </div>
+                    ) : (
+                        <p className="text-xs text-white/60">Sem o número de jogadores e o nível, a dificuldade só é calculada quando houver fichas.</p>
+                    )}
+                    {first !== null && level !== first && (
+                        <p className="flex flex-wrap items-center gap-x-1 text-xs text-white/60">
+                            Na origem, começa no nível {first}.
+                            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onFormat({ ...format, level: String(first) })}>
+                                Usar nível {first}
+                            </Button>
+                        </p>
+                    )}
                     {by !== 0 && (
                         <div className="space-y-1">
                             <p className="text-xs font-semibold text-white/80">Níveis dos capítulos</p>

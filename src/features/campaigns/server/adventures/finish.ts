@@ -105,8 +105,8 @@ async function finishNew(job: CopyJob) {
         await new MemberModel({ _id: derive(copy._id, master), campaignId: targetId, userId: ownerId, role: "owner", primaryColor: CAMPAIGN_COLORS[0] }).save({ session })
         const copied = (plan.pacing as PlanPacing | null | undefined) ?? undefined
         const pacing = confirmedPacing(copied, target.kind === "campaign" ? target.defaults : undefined)
-        // As sessões que seguiam a duração da origem seguem a confirmada; a que tinha a sua fica como o mestre a deixou.
-        if (copied && pacing && pacing.minutes !== copied.minutes) await sessionPreps().updateMany({ campaignId: targetId, "config.minutes": copied.minutes }, { $set: { "config.minutes": pacing.minutes } }, { session })
+        // `manual`: o roteiro escrito sem passar pela janela de preparar só herdou a duração, então segue a confirmada. Nos outros, ela foi escolha do mestre.
+        if (target.kind === "campaign" && target.defaults) await sessionPreps().updateMany({ campaignId: targetId, "config.manual": true }, { $set: { "config.minutes": target.defaults.minutes } }, { session })
         await CampaignPlans.deleteOne({ campaignId: targetId }, { session })
         if (plan.content.nodes.length || plan.content.story || plan.houseRules) await CampaignPlans.create([{ campaignId: targetId, ...plan.content, pacing, houseRules: plan.houseRules, revision: 1, lastVersion: 0, originalVersion: null, lastOperation: copy._id, editedAt: new Date(), updatedBy: ownerId }], { session })
     })

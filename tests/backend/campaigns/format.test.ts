@@ -3,19 +3,21 @@ import { NextRequest } from "next/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import * as campaignsRoute from "@/app/api/campaigns/route"
 import * as detailRoute from "@/app/api/campaigns/[id]/route"
+import type { CopyPreviewDto } from "@/features/campaigns/adventures/types"
 import type { ChaptersDto } from "@/features/campaigns/chapters/dto"
 import { EMPTY_DEFAULTS, type CampaignDefaults } from "@/features/campaigns/format/schema"
 import { defaultsSummary, draftOf, playTimeText, readDraft } from "@/features/campaigns/format/view"
 import { CampaignModel } from "@/features/campaigns/models"
 import { encounters } from "@/features/campaigns/models/encounters"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
-import { sessionPreps } from "@/features/campaigns/models/session-prep"
+import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session-prep"
 import { holdCopyWorker } from "@/features/campaigns/server/adventures/wake"
 import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 import { chaptersRoute } from "@/features/campaigns/server/chapters/route"
 import { listMyCampaigns } from "@/features/campaigns/server/dto"
 import { readEncounter } from "@/features/campaigns/server/encounters/queries"
 import { loadMaster } from "@/features/campaigns/server/materials/access"
+import { readPrep } from "@/features/campaigns/server/session-prep/queries"
 import { sessionPrepRoute } from "@/features/campaigns/server/session-prep/route"
 import type { SessionPrepsDto } from "@/features/campaigns/session-prep/dto"
 import type { Campaign } from "@/features/campaigns/types"
@@ -69,7 +71,16 @@ describe("one-shot de duas sessões de 3 h", () => {
 
     it("criada da biblioteca, usa a duração confirmada no lugar da que veio da origem", async () => {
         await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { pacing: { minutes: 240, pace: "slow" } } })
-        await sessionPreps().updateMany({ campaignId: world.id }, { $set: { "config.minutes": 240 } })
+        // As duas noites têm 4 h: a primeira só herdou a duração, e na segunda o mestre a escolheu ao preparar.
+        const inherited = (await sessionPreps().findOne({ campaignId: world.id }))!
+        await sessionPreps().updateOne({ _id: inherited._id }, { $set: { "config.minutes": 240, "config.manual": true } })
+        const second = (await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.find((node) => node.title === "Noite 2")!.id
+        await sessionPreps().insertOne({ ...inherited, _id: second, config: { ...inherited.config, minutes: 240 } })
+        const durations = async (campaignId: string) => {
+            const { nodes } = (await CampaignPlans.findOne({ campaignId }).lean())!
+            const rows = await sessionPreps().find({ campaignId }).toArray()
+            return Object.fromEntries(rows.map((row) => [nodes.find((node) => node.id === row._id)!.title, row.config.minutes]))
+        }
         const base = await copy(request(adventure()))
         expect(await open(base)).not.toHaveProperty("format")
         expect((await read(api(`sources/${base}?version=prepared`))).minutes).toBe(240)
@@ -77,16 +88,53 @@ describe("one-shot de duas sessões de 3 h", () => {
         const id = await copy(request({ ...campaign("Mesa de sexta"), format: "one_shot", defaults: { ...NIGHTS, players: 5, level: 3 } }, { sourceId: base }))
         expect(await open(id)).toMatchObject({ format: "one_shot", defaults: { ...NIGHTS, players: 5, level: 3 } })
         expect((await chaptersOf(id)).pacing).toEqual({ minutes: 180, pace: "slow" })
-        expect((await sessionPreps().findOne({ campaignId: id }))!.config.minutes).toBe(180)
+        expect(await durations(id)).toEqual({ "Noite 1": 180, "Noite 2": 240 })
         // A aventura guardada continua como estava.
         expect((await CampaignPlans.findOne({ campaignId: base }).lean())!.pacing).toMatchObject({ minutes: 240 })
 
         const unknown = await copy(request({ ...campaign("Sem horário"), format: "one_shot", defaults: EMPTY_DEFAULTS }, { sourceId: base }))
         expect((await chaptersOf(unknown)).pacing).toEqual({ minutes: null, pace: "slow" })
+        expect(await durations(unknown)).toEqual({ "Noite 1": null, "Noite 2": 240 })
         // Um pedido de antes da DND-167 não diz a duração: vale a da origem.
         const old = await copy(request(campaign("Antiga"), { sourceId: base }))
         expect((await chaptersOf(old)).pacing).toEqual({ minutes: 240, pace: "slow" })
+        expect(await durations(old)).toEqual({ "Noite 1": 240, "Noite 2": 240 })
         expect(await open(old)).toMatchObject({ format: "campaign", defaults: EMPTY_DEFAULTS })
+    })
+})
+
+describe("roteiro ainda sem preparo", () => {
+    it("mostra a duração prevista na lista e ao abrir; a escolhida na sessão prevalece, mesmo quando é não sei", async () => {
+        const prep = (await sessionPreps().findOne({ campaignId: world.id }))!
+        await edit(world.id, { defaults: NIGHTS })
+        const master = await loadMaster(world.id, U.gm)
+        const seen = async () => [(await sessionsOf(world.id)).sessions.find((row) => row.id === prep._id)!.timing.target, (await readPrep(master, prep._id)).timing.target, (await readPrep(master, prep._id)).config.minutes]
+        await sessionPreps().deleteOne({ _id: prep._id })
+        expect(await seen()).toEqual([180, 180, 180])
+        for (const minutes of [300, null]) {
+            await sessionPreps().replaceOne({ _id: prep._id }, { ...prep, config: { ...prep.config, minutes } }, { upsert: true })
+            expect(await seen()).toEqual([minutes, minutes, minutes])
+        }
+        // Escrito à mão antes de haver uma duração: ninguém a escolheu.
+        await sessionPreps().updateOne({ _id: prep._id }, { $set: { "config.minutes": null, "config.manual": true } })
+        expect(await seen()).toEqual([180, 180, 180])
+        expect(await sessionBlocks().countDocuments({ campaignId: world.id })).toBeGreaterThan(0)
+    })
+})
+
+describe("cópia sem saber o grupo", () => {
+    it("jogadores e nível em branco continuam em branco, e os capítulos ficam como na origem", async () => {
+        const id = await copy(request({ ...campaign("Sem grupo"), format: "one_shot", defaults: NIGHTS }))
+        expect((await open(id)).defaults).toEqual(NIGHTS)
+        expect((await CampaignModel.findById(id).lean())!.expectedParty ?? null).toBeNull()
+        const levels = async (campaignId: string) => (await CampaignPlans.findOne({ campaignId }).lean())!.nodes.flatMap((node) => (node.levels ? [node.levels.from] : []))
+        expect(await levels(id)).toEqual([3, 5])
+        // Só o nível já basta para deslocar os capítulos, sem inventar quantos jogam.
+        const target = { ...campaign("Nível 5"), defaults: { ...NIGHTS, level: 5 } }
+        expect(((await read(api("preview", "POST", request(target)))) as CopyPreviewDto).levels.map((row) => row.to.from)).toEqual([5, 7])
+        const known = await copy(request(target))
+        expect(await levels(known)).toEqual([5, 7])
+        expect((await open(known)).defaults).toEqual({ ...NIGHTS, level: 5 })
     })
 })
 
@@ -140,8 +188,15 @@ describe("limites e acesso", () => {
         expect((await edit(world.id, { defaults: { ...EMPTY_DEFAULTS, sessions: 30 } })).defaults!.sessions).toBe(30)
         for (const wrong of [{ sessions: 0 }, { sessions: 1.5 }, { minutes: 20 }, { minutes: 721 }, { players: 13 }, { players: 0 }, { level: 21 }, { experience: "expert" }]) await edit(world.id, { defaults: { ...EMPTY_DEFAULTS, ...wrong } }, { status: 400 })
         await edit(world.id, { format: "adventure" }, { status: 400 })
-        await edit(world.id, { defaults: { sessions: 1 } }, { status: 400 })
+        await edit(world.id, { defaults: { hours: 1 } }, { status: 400 })
         expect((await open(world.id)).defaults!.sessions).toBe(30)
+    })
+
+    it("duas janelas mudando campos diferentes não se desfazem", async () => {
+        await edit(world.id, { defaults: NIGHTS })
+        await edit(world.id, { defaults: { minutes: 240 } })
+        expect((await edit(world.id, { defaults: { sessions: 3 } })).defaults).toEqual({ ...NIGHTS, sessions: 3, minutes: 240 })
+        expect((await edit(world.id, { defaults: { minutes: null } })).defaults).toEqual({ ...NIGHTS, sessions: 3, minutes: null })
     })
 
     it("o jogador vê o formato, nunca o previsto, e só o mestre muda", async () => {
@@ -197,6 +252,15 @@ describe("telemetria", () => {
         const total = saves()
         await copy(request(adventure()))
         expect(saves()).toBe(total)
+    })
+
+    it("reenviar um salvamento que já valeu não conta de novo", async () => {
+        const body = { format: "one_shot", defaults: { sessions: 2, minutes: 180 } }
+        await edit(world.id, body)
+        const count = () => [outcomes("format.save").ok, saves()]
+        const before = count()
+        expect(await edit(world.id, body)).toMatchObject({ format: "one_shot", defaults: NIGHTS })
+        expect(count()).toEqual(before)
     })
 
     it("a coleta desligada não muda o salvamento", async () => {
