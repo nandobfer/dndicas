@@ -1,3 +1,4 @@
+import type { CampaignFormat } from "../format/constants"
 import type { VersionState } from "../materials/constants"
 import type { ReadyKind, ReadyLevel, ReadyState } from "../ready/constants"
 import type { ReadyItemDto } from "../ready/dto"
@@ -173,3 +174,5 @@ export function pendingTotals(rows: readonly OneShotSessionDto[]): { kind: Ready
 }
 /** Com um capítulo só, o nome dele não diz nada que a one-shot já não diga. */
 export const showsChapter = (chapters: number) => chapters > 1
+/** A central própria da one-shot. Uma aventura da biblioteca não vai para a mesa, então fica com a convencional. */
+export const isOneShot = ({ format, kind }: { format?: CampaignFormat | null; kind?: string }) => format === "one_shot" && kind !== "adventure"

@@ -23,6 +23,7 @@ import { campaignConclusionKey } from "./useConclusion"
 import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
 import { campaignReadyKey } from "./useCampaignReady"
+import { campaignOneShotKey } from "./useCampaignOneShot"
 import { campaignRewardsKey } from "./useCampaignRewards"
 import { campaignCopiesKey } from "./useAdventures"
 import { campaignImprovisationsKey } from "./useImprovisations"
@@ -169,6 +170,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             invalidate("battlemaps")(event)
             places(event)
             ready(event)
+            oneShot(event)
         }
         channel.bind(CAMPAIGN_EVENTS.battlemaps, battlemaps)
         // O escudo lê a partida, avisa quando o roteiro muda e confere o que a mesa tem para cada cena.
@@ -222,6 +224,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignReadyKey(userId, campaignId) })
         }
         readyEvents.forEach((event) => channel.bind(event, ready))
+        // A one-shot junta o andamento de todas as etapas, dos materiais à conferência.
+        const oneShotEvents = [...new Set([CAMPAIGN_EVENTS.oneShot, CAMPAIGN_EVENTS.structure, CAMPAIGN_EVENTS.chapters, ...readyEvents])]
+        const oneShot = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignOneShotKey(userId, campaignId) })
+        }
+        oneShotEvents.forEach((event) => channel.bind(event, oneShot))
         const copies = () => void client.invalidateQueries({ queryKey: campaignCopiesKey(userId) })
         channel.bind(CAMPAIGN_EVENTS.copies, copies)
         const rewardEvents = [CAMPAIGN_EVENTS.rewards, CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.characters]
@@ -299,6 +307,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             coherenceEvents.forEach((event) => channel.unbind(event, coherence))
             conclusionEvents.forEach((event) => channel.unbind(event, conclusion))
             readyEvents.forEach((event) => channel.unbind(event, ready))
+            oneShotEvents.forEach((event) => channel.unbind(event, oneShot))
             rewardEvents.forEach((event) => channel.unbind(event, rewards))
             improvisationEvents.forEach((event) => channel.unbind(event, improvisations))
             channel.unbind(CAMPAIGN_EVENTS.presentation, presentation)

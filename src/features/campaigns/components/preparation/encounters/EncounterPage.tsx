@@ -34,7 +34,7 @@ export function EncounterPage({ campaign, navigation, sessionId, blockId }: { ca
     const leave = () => navigation.go({ encounter: null })
     const back = (
         <Button size="sm" variant="ghost" onClick={leave}>
-            <ArrowLeft aria-hidden /> Voltar ao roteiro
+            <ArrowLeft aria-hidden /> {navigation.location.part ? "Voltar aos encontros" : "Voltar ao roteiro"}
         </Button>
     )
     if (query.isError && !dto)
