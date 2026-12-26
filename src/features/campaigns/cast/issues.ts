@@ -162,7 +162,7 @@ const SCORE = "\\d+(?!\\d)(?: ?\\([+−–-] ?\\d+\\))?"
 const PAIR = `${ABILITY}[\\s:]+${SCORE}`
 /** Os atributos, logo abaixo dos números: "FOR 10 (+0) DES 12 (+1)", ou os nomes numa linha e os valores na outra. Texto na mesma linha desfaz o bloco. */
 const ABILITIES = `(?:${PAIR}(?:[\\s,;|]+${PAIR}){0,5}|${[6, 5, 4, 3, 2].map((n) => `${ABILITY}(?:[ |]+${ABILITY}){${n - 1}}[\\s|]+${SCORE}(?:[\\s,|]+${SCORE}){${n - 1}}`).join("|")})(?=[ .;|]*(?:\\n|$))`
-/** Do PV em diante, o que é campo da própria ficha. */
+/** Do PV em diante, o que é campo da própria ficha, até a primeira linha em branco: outro parágrafo já pode ser a errata. */
 const DECLARED = new RegExp(`^${FIGURES}(?:[)|.;!\\s]*\\n *${ABILITIES})?`)
 const TAIL = `^${FIGURES}[)|.;!\\s]*`
 const ENDS = new RegExp(`${TAIL}$`)
@@ -198,7 +198,7 @@ export function statedLife(passages: Iterable<{ text: string; master: boolean }>
             const after = lines.slice(match.index + match[0].length)
             if (!own(match.index, after) && !(master && IMPLIED.test(before) && ENDS.test(after))) continue
             out.add(Number(match[1] ?? match[2]))
-            proof.push([LEADING.exec(before)!.index, match.index + match[0].length + (DECLARED.exec(after)?.[0].length ?? 0)])
+            proof.push([LEADING.exec(before)!.index, match.index + match[0].length + (DECLARED.exec(after.split(/\n\s*\n/)[0]!)?.[0].length ?? 0)])
         }
         if (master && !proof.length && lines.trim()) return []
         for (const match of lines.matchAll(/\d+/g)) if (!proof.some(([start, end]) => start <= match.index && match.index < end)) loose.add(Number(match[0]))

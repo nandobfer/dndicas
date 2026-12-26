@@ -182,6 +182,10 @@ describe("acertar sozinho", () => {
         // Os atributos da própria ficha têm dono, com ou sem modificador; o que vem escrito junto deles, não.
         for (const scores of ["FOR 19 (+4) DES 10 (+0)", "FOR DES CON INT SAB CAR\n19 (+4) 10 (+0) 12 (+1) 10 (+0) 10 (+0) 19 (+4)", "STR DEX CON\n10 12 19\nSkills Stealth", "Força 19\nDestreza 10"]) expect(of("", `Mira\nPV 19 (3d8 + 6)\n${scores}`), scores).toEqual([19])
         for (const scores of ["FOR 10 (+0) CAR 19 (+4) foi copiado para o PV.", "FOR DES\n10 12 19", "FOR 10 (+0)\nCA 19 (+2) copiada para o PV."]) expect(of("", `Mira\nPV 19 (3d8 + 6)\n${scores}`), scores).toEqual([])
+        // Depois da linha em branco já é outro parágrafo, mesmo com cara de campo.
+        const errata = "Errata: o valor acima foi copiado por engano para os PV de Mira."
+        for (const text of ["\nFOR 10 (+0)\n\nDestreza 19", "\nFOR 10 (+0)\n \nDestreza 19 (+4)", "\nFOR DES\n10 12\n\nCON 19", "\n\nCA 19\nFOR 10 (+0)", "\n\nFOR 19 (+4)"]) expect(of("", `Mira\nPV 19 (3d8 + 6)${text}\n${errata}`), text).toEqual([])
+        expect(of("", `Mira\nPV 19 (3d8 + 6)\n\nFOR 10 (+0)\n\nDestreza 12`)).toEqual([19])
         const printed = "Mira\nPV 60 (8d8 + 24)\nDeslocamento 60 m\nFOR 60 (+0)"
         expect(of("", printed)).toEqual([60])
         // Colada no pedido, com mais do que o PV, a ficha é texto livre dele.

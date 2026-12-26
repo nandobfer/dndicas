@@ -92,7 +92,7 @@ mestre (`needsDecision`), porque mudam o PV na mesa. Bônus e ataque fora do esp
      junto, mesmo inocente ("Cuida da ponte."), manda a decisão ao mestre;
    - a ficha impressa no livro: o nome, os números e, depois deles, o fim ou a seção seguinte da ficha (atributos, perícias, sentidos).
 
-   O mesmo número solto em qualquer fonte (menos nos campos da própria afirmação, como em "tem 19 PV e CA 19"; e nos atributos logo abaixo dela, na ficha impressa; fora dali
+   O mesmo número solto em qualquer fonte (menos nos campos da própria afirmação, como em "tem 19 PV e CA 19"; e nos atributos logo abaixo dela, na ficha impressa, até a primeira linha em branco; fora dali
    até "CA 19 (+2)", "+19" ou "19 m" pode ser uma errata, sem exceção por formato), ou um pedido do mestre que não seja a afirmação ("Mais forte."), derruba a prova. Sem essa prova (`provable`) nada é pedido nem cobrado, e a decisão vai ao mestre com os dois valores. Repetir a fórmula ou
    trazer um terceiro valor não encerra o conflito (`validFix`).
 3. **O mestre**, com os dois valores à vista: `POST life` com `written` ou `current`. Muda só o PV, guarda o dano já sofrido e não mexe na fórmula.

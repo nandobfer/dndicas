@@ -602,9 +602,9 @@ describe("a ficha com dois PV (DND-181)", () => {
         expect(await mira()).toMatchObject({ issues: [], sheets: [{ hp: { max: 19 } }] })
         expect(asked()).toBe(1)
     })
-    it.each([["sozinha, a ficha do livro prova o PV", [] as string[], 1], ["a errata em outra fonte mantém o conflito sem pedido à IA", ["Errata: a CA 19 de Mira foi copiada por engano para o campo de PV."], 0], ["a errata com modificador também", ["Errata: a CA 19 (+2) de Mira foi copiada por engano para o campo de PV."], 0]])("PV igual à CA no livro: %s", async (_, others, paid) => {
+    it.each<[string, string[], number, string?]>([["sozinha, a ficha do livro prova o PV", [], 1], ["a errata em outra fonte mantém o conflito sem pedido à IA", ["Errata: a CA 19 de Mira foi copiada por engano para o campo de PV."], 0], ["a errata com modificador também", ["Errata: a CA 19 (+2) de Mira foi copiada por engano para o campo de PV."], 0], ["a errata em outro parágrafo da mesma fonte também", [], 0, "\n\nDestreza 19\nErrata: o valor acima foi copiado por engano para os PV de Mira."]])("PV igual à CA no livro: %s", async (_, others, paid, tail = "") => {
         const { parts } = await import("@/features/campaigns/models/materials")
-        const books = ["Mira\nCA 19\nPV 19 (3d8 + 6)\nFOR 10 (+0)", ...others]
+        const books = [`Mira\nCA 19\nPV 19 (3d8 + 6)\nFOR 10 (+0)${tail}`, ...others]
         for (const [i, text] of books.entries()) await addMaterial(world.id, `Livro ${i + 1}`, text)
         await parts().updateMany({ campaignId: world.id }, [{ $set: { fold: { $toLower: "$text" } } }])
         await say("")
