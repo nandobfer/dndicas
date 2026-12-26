@@ -12,7 +12,9 @@ import { holdPrepWorker } from "@/features/campaigns/server/session-prep/wake"
 import { sweepPreps } from "@/features/campaigns/server/session-prep/worker"
 import { budgetFor } from "@/features/campaigns/server/structure/capacity"
 import type { SessionPrepDto } from "@/features/campaigns/session-prep/dto"
+import { acceptSuggestion, rewriteBlock, settledPlace } from "@/features/campaigns/session-prep/merge"
 import { joinOutline, type OutlinedScene } from "@/features/campaigns/session-prep/scenes"
+import type { BlockDraft, PrepBlock } from "@/features/campaigns/session-prep/types"
 import { add, P, plan } from "../plan/build"
 import { addMaterial } from "../structure/mocks"
 import { caller, read, setupWorld, world, type Handler } from "../world/fixture"
@@ -365,6 +367,58 @@ describe("o previsto que vai em partes", () => {
         expect(moved).toMatchObject({ sceneId: other, content: { truth: "Outra versão." } })
         expect(moved.alerts).not.toContain("scene")
         expect(waysOf(after, "O bilhete")).toEqual([["Abrir o cofre.", null], ["Ouvir o sino.", null]])
+    })
+
+    it("aceitar uma sugestão com dúvida nova sobre a cena mantém o aviso até o mestre escolher", async () => {
+        const { dto } = await homonyms(([, optional]) => [clue("O bilhete", [optional!])])
+        const [note] = cluesOf(dto)
+        const [essential, optional] = dto.scenes.map((row) => row.id)
+        expect(note).toMatchObject({ sceneId: optional, alerts: expect.not.arrayContaining(["scene"]) })
+        await command(note!.id, { type: "edit", content: { ...note!.content, reveals: "O que eu escrevi." } })
+        // Na rodada seguinte, a IA muda a pista e só diz o título, que serve às duas pontes.
+        ai.answers.outline = (prompt) => {
+            const codes = block(prompt, "ja_existe").split("\n").filter((row) => /A (ponte|torre)/.test(row)).map((row) => row.split(" | ")[0]!)
+            return { scenes: [scene("A ponte", true, 20, codes[0]), scene("A ponte", false, 25, codes[1]), scene("A torre", true, 5, codes[2])], clues: [clue("O bilhete", ["A ponte"], part("Uma verdade nova.", [], true))] }
+        }
+        await read(api("start", "POST", { sessions: [{ id: ONE, revision: (await load()).run!.revision, scopes: null }], minutes: 240, pace: "normal", freedom: "balanced", guidance: "", houseRules: "" }), 202)
+        await work()
+        const again = await load()
+        expect(again.run!.state).toBe("ready")
+        expect(again.scenes.map((row) => row.id).slice(0, 2)).toEqual([essential, optional])
+        const waiting = cluesOf(again).find((row) => row.id === note!.id)!
+        expect(waiting).toMatchObject({ sceneId: optional, alerts: expect.not.arrayContaining(["scene"]), suggestion: { alerts: expect.arrayContaining(["scene"]) } })
+        const accepted = cluesOf(await command(note!.id, { type: "suggestion", use: true })).find((row) => row.id === note!.id)!
+        expect(accepted).toMatchObject({ sceneId: optional, content: { truth: "Uma verdade nova." }, suggestion: null })
+        expect(accepted.alerts).toContain("scene")
+        const moved = cluesOf(await command(note!.id, { type: "move", sceneId: essential, index: 0 })).find((row) => row.id === note!.id)!
+        expect(moved.sceneId).toBe(essential)
+        expect(moved.alerts).not.toContain("scene")
+    })
+
+    it("a pista movida enquanto a IA a refaz não volta a ter dúvida", async () => {
+        const { dto, note, other } = await unsure()
+        ai.answers.rewrite = () => ({ name: "O bilhete", important: true, truth: part("Outra versão.", [], true), reveals: part("Alguém escreveu.", [], true), ways: [] })
+        ai.answers.ways = () => ({ clues: [] })
+        await read(api(`${ONE}/rewrite`, "POST", { mode: "redo", target: { type: "block", id: note.id }, guidance: "" }, { rev: dto.run!.revision }))
+        await sessionBlocks().updateOne({ _id: note.id } as never, { $set: { sceneId: other, edited: true, alerts: note.alerts.filter((alert) => alert !== "scene") } as never })
+        await work()
+        expect((await load()).run!.state).toBe("ready")
+        const after = cluesOf(await command(note.id, { type: "suggestion", use: true })).find((row) => row.id === note.id)!
+        expect(after).toMatchObject({ sceneId: other, content: { truth: "Outra versão." } })
+        expect(after.alerts).not.toContain("scene")
+    })
+
+    it("a pista refeita que não coube num trecho só leva o aviso nas continuações, e mover responde a todas", async () => {
+        const { note } = await unsure()
+        const row = { ...note, order: 0, home: undefined, suggestion: null } as unknown as PrepBlock
+        const draft = (truth: string): BlockDraft => ({ ...row, is: row.id, content: { ...row.content, truth } as BlockDraft["content"], alerts: [] })
+        const [waiting] = rewriteBlock([row], row.id, [draft("Começo."), draft("Resto.")], "alternative", () => "novo")
+        const doubts = (block: PrepBlock) => [block.suggestion!, ...block.suggestion!.more!].map((piece) => piece.alerts.includes("scene"))
+        expect(doubts(waiting!)).toEqual([true, true])
+        const settled = settledPlace(waiting!)
+        expect(doubts(settled)).toEqual([false, false])
+        expect(acceptSuggestion([waiting!], waiting!, waiting!.suggestion!, () => "novo").map((block) => block.alerts)).toEqual([["scene"], ["scene"]])
+        expect(acceptSuggestion([settled], settled, settled.suggestion!, () => "novo").map((block) => block.alerts)).toEqual([[], []])
     })
 
     it("a frase que duas partes sustentam com páginas diferentes aparece uma vez, com as duas origens", async () => {

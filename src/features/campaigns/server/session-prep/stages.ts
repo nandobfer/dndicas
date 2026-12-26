@@ -536,10 +536,9 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
         }
         if (shape === "clue") {
             const row = await writeStage(run, reading, book, stage, rewriteOutput.clue, request)
-            // Refazer não escolhe a cena pelo mestre: o aviso continua, e os caminhos ficam sem cena.
-            const unsure = block!.alerts.includes("scene")
-            const drafts = clueDraft({ ...(await at([])), sceneId: unsure ? null : sceneId }, row)
-            return routeClues(job, desk, setups, outline, unsure ? drafts.map((draft) => ({ ...draft, alerts: [...draft.alerts, "scene"] })) : drafts)
+            // A cena de uma pista com o aviso é provisória: os caminhos novos ficam sem cena.
+            const home = block!.alerts.includes("scene") ? null : sceneId
+            return routeClues(job, desk, setups, outline, clueDraft({ ...(await at([])), sceneId: home }, row))
         }
         if (shape === "encounter") {
             const row = await writeStage(run, reading, book, stage, rewriteOutput.encounter, request)

@@ -87,6 +87,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   importante, e o mestre a leva para a certa. Levar para outra cena, ou editar, tira o aviso.
 - Enquanto a pista tem o aviso `scene`, a forma de descobrir que a IA sugere sem um código de cena válido fica **sem cena**, em vez de herdar a
   provisória: mover a pista não muda a cena das formas dela. Refazer só a pista segue a mesma regra e mantém o aviso.
+- Usar uma sugestão traz os avisos dela, inclusive o `scene`: aceitar o texto não escolhe a cena. Levar a pista para outra cena responde ao aviso
+  dela e ao da sugestão que já esperava (`settledPlace`); uma rodada futura pode trazer uma dúvida nova.
 - Os pedidos ficam em `server/session-prep/one-shot.ts`; os da campanha convencional não mudam.
 
 ## Edição e versões
