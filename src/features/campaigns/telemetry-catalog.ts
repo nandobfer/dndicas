@@ -10,8 +10,8 @@ export const CAMPAIGN_BROWSER_OPERATIONS = [
     { name: "campaigns.table.open", feature: "campaigns", side: "browser", label: "Abrir a mesa até poder jogar" },
     { name: "campaigns.table.scene", feature: "campaigns", side: "browser", label: "Trocar de cena até poder jogar" },
     { name: "campaigns.table.reconnect", feature: "campaigns", side: "browser", label: "Reconectar a mesa" },
-    { name: "campaigns.table.command", feature: "campaigns", side: "browser", label: "Confirmar uma ação na mesa" },
-    { name: "campaigns.table.render", feature: "campaigns", side: "browser", label: "Desenhar a mesa" },
+    { name: "campaigns.table.command", feature: "campaigns", side: "browser", label: "Confirmar uma ação na mesa", outcomes: ["ok", "error"] },
+    { name: "campaigns.table.render", feature: "campaigns", side: "browser", label: "Desenhar a mesa", outcomes: ["ok"] },
     { name: "campaigns.call.join", feature: "campaigns", side: "browser", label: "Entrar na chamada" },
     { name: "campaigns.call.reconnect", feature: "campaigns", side: "browser", label: "Reconectar a chamada" },
     { name: "campaigns.pregen.claim", feature: "campaigns", side: "browser", label: "Escolher um personagem preparado", outcomes: ["ok", "error"] },
@@ -69,6 +69,10 @@ export const CAMPAIGN_SERVER_OPERATIONS = {
     "journal.save": master,
     "journal.publish": write,
     "journal.consult": ["ok", "refused", "denied", "error"],
+    /** Continuar, concluir ou virar campanha (DND-173). Encerrar uma partida não conta aqui. */
+    "story.close": write,
+    /** Publicar textos do final: um pedido conta um, com quantos textos levar. */
+    "story.publish": write,
     /** Uma vez, ao encerrar uma partida que acompanhava o ritmo (DND-172). */
     "pacing.use": ["ok"],
 } as const satisfies Record<string, readonly CampaignResult[]>
@@ -95,6 +99,9 @@ export const CAMPAIGN_UNTIMED: ReadonlySet<CampaignOperation> = new Set<Campaign
 /** O que o salvamento fez com o formato (DND-167). `kept`: mudou só o previsto para o jogo. */
 export const CAMPAIGN_FORMAT_CHANGES = ["created", "changed", "kept"] as const
 export type CampaignFormatChange = (typeof CAMPAIGN_FORMAT_CHANGES)[number]
+
+/** Do fim das sugestões da IA até a primeira publicação delas: de 1 minuto a 30 dias. */
+export const CAMPAIGN_STORY_REVIEW_BUCKETS = [60, 600, 3_600, 21_600, 86_400, 604_800, 2_592_000] as const
 
 /** Ritmo da partida (DND-172). A partida acabou antes (`early`) ou depois (`late`) do combinado, em minutos. */
 export const CAMPAIGN_PACE_DIRECTIONS = ["early", "late"] as const

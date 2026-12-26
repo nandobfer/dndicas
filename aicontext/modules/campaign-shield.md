@@ -28,6 +28,7 @@ fatos e abre cenas, combate e imagens. Nada dela chega aos jogadores.
   transação: dois pedidos simultâneos se esperam, e o segundo encontra a sessão do primeiro.
 - `closing` tem revisão própria. Mudar o que a análise lê marca a análise como desatualizada; mudar só a sessão do plano ou se
   ela terminou refaz apenas a etapa `plan`.
+- Encerrar não conclui a história. Depois de guardar, a janela pergunta "E a história?", e responder é opcional: ver [final da história](campaign-conclusion.md) (DND-173).
 - Encerrar não muda plano nem diário. Isso acontece na [revisão](campaign-session-analysis.md#uma-análise-por-partida-dnd-132), item a item.
 
 ## Cena: três ideias que não se misturam

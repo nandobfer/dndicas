@@ -4,7 +4,7 @@ import { CampaignScope, CampaignQuery } from "./call/CampaignCallProvider"
 import { isAxiosError } from "axios"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Archive, ArrowLeft, Compass, DoorOpen, Pencil, Swords, UserMinus } from "lucide-react"
+import { Archive, ArrowLeft, Compass, DoorOpen, Flag, Pencil, Swords, UserMinus } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -28,6 +28,7 @@ import {CampaignCall} from './call/CampaignCall'
 import { History } from './recordings/History'
 import { CampaignJournalButton } from "./journal/JournalWindow"
 import { CampaignBadges } from "./CampaignCard"
+import { StoryDialog } from "./conclusion/StoryChoice"
 import { defaultsSummary } from "../format/view"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CopiesPanel } from "./adventures/CopyProgress"
@@ -70,6 +71,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
     const unavailable = !!query.error && (!campaign || (isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)))
     const signals = useTableOpening(table, { error: unavailable ? query.error : undefined, absent: !!campaign && (campaign.status !== "active" || campaign.kind === "adventure") })
     const [creating, setCreating] = useState(false)
+    const [ending, setEnding] = useState(false)
     const [editing, setEditing] = useState(false),
         [confirm, setConfirm] = useState<Exclude<Action, { kind: "color" }>>()
     const back = (
@@ -163,6 +165,20 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                             </Button>
                         )}
                         <CampaignJournalButton campaignId={id} size="default" />
+                        {owner && campaign.concluded && (
+                            <Button asChild variant="outline">
+                                <Link href={campaignRoutes.conclusion(id)}>
+                                    <Flag />
+                                    Final da história
+                                </Link>
+                            </Button>
+                        )}
+                        {owner && active && !adventure && !campaign.concluded && (
+                            <Button variant="outline" onClick={() => setEnding(true)}>
+                                <Flag />
+                                Concluir ou continuar
+                            </Button>
+                        )}
                         {active && owner && (
                             <>
                                 <Button variant="outline" onClick={() => setEditing(true)}>
@@ -255,6 +271,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
             {!adventure && <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} presence={online}/>}
             {creating && <CopyWizard kind="campaign" source={{ id, name: campaign.name }} close={() => setCreating(false)} />}
+            {ending && <StoryDialog campaignId={id} onEdit={() => setEditing(true)} onClose={() => setEnding(false)} />}
             {editing && active && owner && (
                 <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />
             )}

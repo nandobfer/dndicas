@@ -1,4 +1,5 @@
 import { excerptAround, foldAccents } from "@/features/campaign-shared/journal/search"
+import { hasRecollection } from "../conclusion/recollection"
 import { Assets } from "../../models/media"
 import { CampaignModel, MemberModel } from "../../models"
 import { JournalEntries, JournalNotes, JournalStates, type JournalEntryDoc, type JournalNoteDoc, type JournalStateDoc } from "../../models/journal"
@@ -130,7 +131,7 @@ export async function visibleSources(viewer: JournalViewer): Promise<{ entries: 
 export async function summary(viewer: JournalViewer): Promise<JournalSummaryDto> {
     const filter = journalVisibilityFilter(viewer)
     const statusPath = viewer.owner ? "draft.status" : "publication.status"
-    const [campaign, me, grouped, notes, state, quests, images] = await Promise.all([
+    const [campaign, me, grouped, notes, state, quests, images, recollection] = await Promise.all([
         CampaignModel.findById(viewer.campaignId).select({ name: 1, status: 1 }).lean(),
         MemberModel.findById(viewer.memberId).select({ primaryColor: 1 }).lean(),
         JournalEntries.aggregate<{ _id: JournalEntryKind; count: number }>([{ $match: filter }, { $group: { _id: `$${kindField(viewer)}`, count: { $sum: 1 } } }]),
@@ -138,6 +139,7 @@ export async function summary(viewer: JournalViewer): Promise<JournalSummaryDto>
         JournalStates.findOne({ campaignId: viewer.campaignId }).lean<JournalStateDoc>(),
         JournalEntries.find({ ...filter, [kindField(viewer)]: "quest", [statusPath]: "active" }).sort(recentSort(viewer)).limit(12).lean<JournalEntryDoc[]>(),
         gallery(viewer),
+        hasRecollection(viewer),
     ])
     const counts = Object.fromEntries(JOURNAL_ENTRY_KINDS.map((kind) => [kind, grouped.find((row) => row._id === kind)?.count ?? 0])) as Record<JournalEntryKind, number>
     const dto: JournalSummaryDto = {
@@ -148,6 +150,7 @@ export async function summary(viewer: JournalViewer): Promise<JournalSummaryDto>
         canEdit: viewer.owner && viewer.status === "active",
         myMemberId: viewer.memberId,
         counts: { ...counts, notes, images: images.length },
+        ...(recollection ? { recollection } : {}),
         state: await stateDto(viewer, state),
         activeQuests: quests.flatMap((doc) => {
             const content = contentOf(doc, viewer)

@@ -130,6 +130,7 @@ anotação ou editada não sai.
 - Sem chave nova no [Perfix](perfix.md): `campaigns.play`, vínculo ativo e propriedade, em toda chamada. O curinga `*` não dá acesso, simulação recebe 404 e
   campanha arquivada é só consulta.
 - `campaigns.history.changed` vai só ao mestre, com o `campaignId`. Logs e auditoria (`HistoricoCampanha`) têm ação e contagens, nunca textos ou nomes.
+- As entradas publicadas pelo [final da história](campaign-conclusion.md) (DND-173) não são fonte: são texto escrito a partir do que já foi lido.
 - Consumo na origem `campaign-history`, com o agente "Estruturador de campanhas".
 
 ## API (`/api/campaigns/[id]/history/[[...path]]` → `server/history/route.ts`)

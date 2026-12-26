@@ -163,7 +163,7 @@ autor não vê.
 
 `summary`, `entries` (GET com `kind`, `status`, `cursor`; POST com `X-Operation`), `entries/:id` (GET, PATCH, DELETE),
 `entries/:id/{draft,happened,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `chronology?cursor=`, `gallery`,
-`subjects`, `entries/:id/moments` (GET), `entries/:id/moments/hide` (POST, só o mestre), `search?q=` (2–80 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
+`subjects`, `recollection` (GET), `entries/:id/moments` (GET), `entries/:id/moments/hide` (POST, só o mestre), `search?q=` (2–80 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
 `entries/:id/knowledge` (GET, POST), `…/knowledge/preview`, `…/knowledge/:id` (PATCH, DELETE) e `…/knowledge/:id/revoke` são só do mestre (DND-142).
 `entries/:id/{reveal,withdraw,present}` são dos documentos da sessão ([recompensas e documentos](campaign-rewards.md), DND-138).
 Escritas usam `If-Match` (revisão; 409 em conflito), transação e auditoria `EntradaDiarioCampanha`/`NotaDiarioCampanha`
@@ -181,7 +181,7 @@ informação recebe `news`, que só mostra "Há algo novo no seu diário.". Nenh
 - Página `/campanhas/[id]/diario` (`JournalPage.tsx`, URL compartilhável) e janela de vidro (`JournalWindow.tsx`) no lobby
   (`CampaignPage`) e no cabeçalho da mesa (`CampaignTable`). A janela navega em estado local e volta à aba padrão ao fechar.
 - Abas (`CAMPAIGN_JOURNAL_TABS`, primeira = padrão; `parseJournalTab` cai no padrão para valor desconhecido): Capítulos,
-  Cronologia ([sessão por sessão](campaign-knowledge.md)), Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, [Atlas](campaign-atlas.md), [Rede](campaign-network.md), Anotações (evento/relação/referência/pista/segredo), Minhas
+  Recordação ([final da história](campaign-conclusion.md), só para quem tem o que ler), Cronologia ([sessão por sessão](campaign-knowledge.md)), Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, [Atlas](campaign-atlas.md), [Rede](campaign-network.md), Anotações (evento/relação/referência/pista/segredo), Minhas
   notas (Notas para o mestre), Sessões (análises publicadas, feitos e ganchos, DND-103). Situação atual e missões ativas no painel lateral.
 - Mestre: `JournalEntryEditor` (`GlassModal`, `GlassSelector` de visibilidade, `Checkbox` por jogador, relações, anexos,
   fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. "Salvar" vale na hora e a
