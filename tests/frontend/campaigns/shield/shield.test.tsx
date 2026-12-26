@@ -118,7 +118,7 @@ beforeEach(() => {
             { id: P("Ritual"), title: "Ritual", chapter: { id: P("A cripta"), title: "A cripta" }, lived: false, scenes: 0, written: false },
         ],
     }
-    play = { campaignId: "c1", canEdit: true, revision: 1, play: summaryOf(), state: emptyPlay(), script: script(), versions: [{ version: 3, at }], changed: false, recordings: [], linkable: [] }
+    play = { campaignId: "c1", canEdit: true, revision: 1, now: Date.now(), suggestedPace: null, play: summaryOf(), state: emptyPlay(), script: script(), versions: [{ version: 3, at }], changed: false, recordings: [], linkable: [] }
     http.get.mockImplementation(async (url: string) => {
         if (url === path) return ok(list)
         if (url === `${path}/p1`) return ok(play)
@@ -146,7 +146,7 @@ beforeEach(() => {
         if (url.includes("/scenes/")) change({ scenes: { ...play.state.scenes, [id]: { mark: data!.mark as "done", at, revision } } })
         if (url.includes("/clues/")) change({ clues: { ...play.state.clues, [id]: { found: data!.found as boolean, sceneId: null, at, revision } } })
         if (url.endsWith("/notes")) change({ notes: [...play.state.notes, { id: data!.id as string, kind: data!.kind as "fact", text: data!.text as string, sceneId: null, at, revision: 1 }] })
-        return { revision: play.revision, play: play.play, state: play.state }
+        return { revision: play.revision, now: Date.now(), play: play.play, state: play.state }
     }
     http.request.mockImplementation(async (request) => ok(answer(request)))
     // O servidor: a partida e a mesa mudam juntas.

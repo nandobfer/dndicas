@@ -5,7 +5,7 @@ import { ok } from "@/lib/api/responses"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { closingSchema, manualPlaySchema, planLinkSchema, playEndSchema } from "../../play/closing-schema"
-import { clueSchema, currentSchema, noteAddSchema, noteEditSchema, playStartSchema, sceneMarkSchema } from "../../play/schema"
+import { clueSchema, currentSchema, noteAddSchema, noteEditSchema, operationAgeSchema, paceClockSchema, paceDismissSchema, paceSettingsSchema, playStartSchema, sceneMarkSchema } from "../../play/schema"
 import type { PlayCommand } from "../../play/types"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
@@ -15,7 +15,8 @@ import { readCurrentScript, readPlay, readPlays, readPlayState } from "./queries
 
 /**
  * `/api/campaigns/[id]/plays/[[...path]]` (DND-131). A partida é do mestre: `campaigns.play`, vínculo ativo e propriedade da campanha em
- * toda chamada (o `*` do Perfix não dá acesso). `X-Operation` identifica o comando e `If-Match` leva a revisão do item que muda.
+ * toda chamada (o `*` do Perfix não dá acesso). `X-Operation` identifica o comando, `If-Match` leva a revisão do item que muda e
+ * `X-Operation-Age`, há quantos milissegundos ele foi dado.
  */
 const reply = (data: unknown, status = 200) => ok(data, { status, headers: { "Cache-Control": "private, no-store" } })
 const uuid = z.uuid()
@@ -47,11 +48,12 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         }
         if (first === "manual" && !second && req.method === "POST") return reply(await readClosing(master, await registerPlay(master, manualPlaySchema.parse(await body()), operation)), 201)
         const id = uuid.parse(first)
+        const age = operationAgeSchema.parse(req.headers.get("X-Operation-Age") ?? 0)
         const route = [req.method, second, third && "*"].filter(Boolean).join(" ")
         if (route === "POST current") {
             const { activate, ...input } = currentSchema.parse(await body())
             const current = { type: "current" as const, ...input, revision: revision() }
-            await (activate ? playOnTable(master, id, operation, current, activate) : applyToPlay(master, id, operation, current))
+            await (activate ? playOnTable(master, id, operation, current, activate) : applyToPlay(master, id, operation, current, age))
             return reply(await readPlayState(master, id))
         }
         const command = async (): Promise<PlayCommand | null> => {
@@ -60,11 +62,14 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             if (route === "POST notes") return { type: "note-add", ...noteAddSchema.parse(await body()) }
             if (route === "PATCH notes *") return { type: "note-edit", id: uuid.parse(third), ...noteEditSchema.parse(await body()), revision: revision() }
             if (route === "DELETE notes *") return { type: "note-remove", id: uuid.parse(third), revision: revision() }
+            if (route === "POST pace *" && third === "clock") return { type: "pace-clock", ...paceClockSchema.parse(await body()), revision: revision() }
+            if (route === "POST pace *" && third === "settings") return { type: "pace-set", settings: paceSettingsSchema.parse(await body()), revision: revision() }
+            if (route === "POST pace *" && third === "dismiss") return { type: "pace-dismiss", ...paceDismissSchema.parse(await body()) }
             return null
         }
         const change = await command()
         if (change) {
-            await applyToPlay(master, id, operation, change)
+            await applyToPlay(master, id, operation, change, age)
             return reply(await readPlayState(master, id))
         }
         if (route === "POST closing") await saveClosing(master, id, closingSchema.parse(await body()), revision(), operation)

@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { objectId } from "../scenes/schema"
 import { NOTE_KINDS, PLAY_LIMITS as L, SCENE_MARKS } from "./constants"
+import { PACE_LIMITS as P } from "./pacing"
 
 /** Corpo dos comandos da partida (DND-131). A revisão do item vai em `If-Match`, a do outro item que ele muda junto, no corpo, e a operação, em `X-Operation`. */
 const revision = z.number().int().min(0).nullable()
@@ -17,3 +18,17 @@ export const sceneMarkSchema = z.strictObject({ mark: z.enum(SCENE_MARKS).nullab
 export const clueSchema = z.strictObject({ found: z.boolean(), sceneId: z.uuid().nullable() })
 export const noteAddSchema = z.strictObject({ id: z.uuid(), kind: z.enum(NOTE_KINDS), text, sceneId: z.uuid().nullable() })
 export const noteEditSchema = z.strictObject({ kind: z.enum(NOTE_KINDS), text })
+
+/** Ritmo da partida (DND-172). */
+const minutes = ({ min, max }: { min: number; max: number }) => z.number().int().min(min, `Informe de ${min} a ${max} minutos.`).max(max, `Informe de ${min} a ${max} minutos.`)
+export const paceClockSchema = z.strictObject({ paused: z.boolean() })
+export const paceSettingsSchema = z.strictObject({
+    on: z.boolean(),
+    end: z.discriminatedUnion("type", [z.strictObject({ type: z.literal("clock"), at: z.number().int().min(0) }), z.strictObject({ type: z.literal("played"), minutes: minutes(P.minutes) })]).nullable(),
+    climax: z.uuid().nullable(),
+    reserves: z.record(z.uuid(), minutes(P.reserve)),
+    epilogue: minutes(P.epilogue),
+})
+export const paceDismissSchema = z.strictObject({ key: z.string().max(40) })
+/** Há quanto tempo o comando foi dado, em ms. Sem ela, ou sem sentido, vale a hora em que chegou. */
+export const operationAgeSchema = z.coerce.number().min(0).catch(0)
