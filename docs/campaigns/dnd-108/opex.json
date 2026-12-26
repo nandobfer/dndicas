@@ -53,7 +53,8 @@
       {"value": "analysis.publish", "label": "Publicar o resumo da sessão", "feature": "Campanhas"},
       {"value": "journal.save", "label": "Gravar no Diário (Só mestre)", "feature": "Campanhas"},
       {"value": "journal.publish", "label": "Publicar no Diário", "feature": "Campanhas"},
-      {"value": "journal.consult", "label": "Consultar o Diário", "feature": "Campanhas"}
+      {"value": "journal.consult", "label": "Consultar o Diário", "feature": "Campanhas"},
+      {"value": "pacing.use", "label": "Acompanhar o ritmo da partida", "feature": "Campanhas"}
     ]
   },
   "sdkNames": [
@@ -102,6 +103,7 @@
     "journal.save": ["DND-102"],
     "journal.publish": ["DND-102"],
     "journal.consult": ["DND-102"],
+    "pacing.use": ["DND-172"],
     "campaigns.table.open": ["DND-87", "DND-107", "DND-110"],
     "campaigns.table.scene": ["DND-87", "DND-107"],
     "campaigns.table.reconnect": ["DND-87", "DND-110"],
@@ -139,6 +141,7 @@
     "DND-137": {"issue": 450, "epic": "DND-123"},
     "DND-159": {"issue": 513, "epic": "DND-123"},
     "DND-165": {"issue": 532, "epic": "DND-83"},
-    "DND-167": {"issue": 537, "epic": "DND-166"}
+    "DND-167": {"issue": 537, "epic": "DND-166"},
+    "DND-172": {"issue": 542, "epic": "DND-166"}
   }
 }

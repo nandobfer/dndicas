@@ -1,5 +1,6 @@
 import type { PrepBlock } from "../session-prep/types"
 import type { SceneMark } from "./constants"
+import { isAlertKey, tracked } from "./pacing"
 import type { PlayCommand, PlayState } from "./types"
 
 /** Regras da partida (DND-131), as mesmas no servidor e na tela: o que está na fila aparece como vai ficar. Módulo puro. */
@@ -11,6 +12,9 @@ export function revisionOf(state: PlayState, command: PlayCommand): number | nul
     if (command.type === "current") return state.current.revision
     if (command.type === "scene") return state.scenes[command.sceneId]?.revision ?? 0
     if (command.type === "clue") return state.clues[command.blockId]?.revision ?? 0
+    if (command.type === "pace-clock") return state.pace?.clockRevision ?? null
+    if (command.type === "pace-set") return state.pace?.settingsRevision ?? null
+    if (command.type === "pace-dismiss") return null
     return state.notes.find((note) => note.id === command.id)?.revision ?? null
 }
 /** Revisão da marca que pôr esta cena em jogo tira. */
@@ -23,7 +27,7 @@ export const markScene = (state: PlayState, sceneId: string, mark: SceneMark | n
 
 /** O comando foi feito sobre o que está salvo agora, incluindo o outro item que ele muda junto. */
 export function isFresh(state: PlayState, command: PlayCommand): boolean {
-    if (command.type === "note-add") return true
+    if (command.type === "note-add" || command.type === "pace-dismiss") return true
     if (revisionOf(state, command) !== command.revision) return false
     const other = command.type === "current" ? [markOf(state, command.sceneId), command.sceneRevision] : command.type === "scene" ? [endedBy(state, command.sceneId, command.mark), command.currentRevision] : [null, null]
     // `null` agora: não há nada para perder no outro item.
@@ -31,7 +35,7 @@ export function isFresh(state: PlayState, command: PlayCommand): boolean {
 }
 /** O mesmo comando, agora sobre o que está salvo; `null`: não há mais onde aplicar. */
 export function renew(state: PlayState, command: PlayCommand): PlayCommand | null {
-    if (command.type === "note-add") return command
+    if (command.type === "note-add" || command.type === "pace-dismiss") return command
     if (command.type === "current") return goTo(state, command.sceneId)
     if (command.type === "scene") return markScene(state, command.sceneId, command.mark)
     const revision = revisionOf(state, command)
@@ -42,6 +46,11 @@ const marked = (state: PlayState, sceneId: string, mark: PlayState["scenes"][str
 const inPlay = (state: PlayState, sceneId: string | null): PlayState["current"] => ({ sceneId, revision: state.current.revision + 1 })
 
 export function applyPlay(state: PlayState, command: PlayCommand, at: number): PlayState {
+    const next = applied(state, command, at)
+    // Toda troca de cena passa por aqui e entra na linha do tempo.
+    return next.pace && next.current.sceneId !== state.current.sceneId ? { ...next, pace: tracked(next.pace, { sceneId: next.current.sceneId }, at) } : next
+}
+function applied(state: PlayState, command: PlayCommand, at: number): PlayState {
     switch (command.type) {
         case "current": {
             // Pôr em jogo uma cena já marcada é retomá-la.
@@ -58,6 +67,12 @@ export function applyPlay(state: PlayState, command: PlayCommand, at: number): P
             return { ...state, notes: state.notes.map((note) => (note.id === command.id ? { ...note, kind: command.kind, text: command.text, revision: note.revision + 1 } : note)) }
         case "note-remove":
             return { ...state, notes: state.notes.filter((note) => note.id !== command.id) }
+        case "pace-clock":
+            return state.pace ? { ...state, pace: { ...tracked(state.pace, { sceneId: state.current.sceneId, paused: command.paused }, at), clockRevision: state.pace.clockRevision + 1 } } : state
+        case "pace-set":
+            return state.pace ? { ...state, pace: { ...state.pace, settings: command.settings, settingsRevision: state.pace.settingsRevision + 1, dismissed: [] } } : state
+        case "pace-dismiss":
+            return state.pace && isAlertKey(command.key, state.pace) && !state.pace.dismissed.includes(command.key) ? { ...state, pace: { ...state.pace, dismissed: [...state.pace.dismissed, command.key] } } : state
     }
 }
 

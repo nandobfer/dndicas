@@ -10,6 +10,8 @@ import {
     CAMPAIGN_AI_AREAS,
     CAMPAIGN_AI_ORIGINS,
     CAMPAIGN_FORMAT_CHANGES,
+    CAMPAIGN_PACE_BUCKETS,
+    CAMPAIGN_PACE_RECOVERIES,
     CAMPAIGN_RECOVERIES,
     CAMPAIGN_ROOM_CLOSES,
     CAMPAIGN_SERVER_OPERATIONS,
@@ -22,6 +24,7 @@ import {
     syncReason,
     type CampaignFormatChange,
     type CampaignOperation,
+    type CampaignPaceRecovery,
     type CampaignRecovery,
     type CampaignResult,
     type CampaignRoomClose,
@@ -45,6 +48,8 @@ const unsettled = telemetry.counter("dndicas_campaign_sync_unsettled_total", "Co
 const opened = telemetry.counter("dndicas_campaign_rooms_opened_total", "Salas da mesa abertas")
 const closed = telemetry.counter("dndicas_campaign_rooms_closed_total", "Salas da mesa encerradas, por motivo")
 const stages = telemetry.histogram("dndicas_campaign_stage_seconds", { help: "Espera e processamento das etapas longas da sessão", limits: CAMPAIGN_STAGE_BUCKETS })
+const paceDifference = telemetry.histogram("dndicas_campaign_pacing_difference_minutes", { help: "Diferença entre o término combinado e o real da partida, em minutos", limits: CAMPAIGN_PACE_BUCKETS })
+const paceRecoveries = telemetry.counter("dndicas_campaign_pacing_recoveries_total", "Mudanças de ritmo que esperaram a conexão voltar, por desfecho")
 const aiCost = telemetry.counter("dndicas_campaign_ai_cost_usd_total", "Custo de IA das sessões, cobrado e estimado")
 const aiTokens = telemetry.counter("dndicas_campaign_ai_tokens_total", "Tokens das gerações de IA das sessões, de entrada e de saída")
 const aiUnknown = telemetry.counter("dndicas_campaign_ai_unknown_cost_total", "Gerações de IA das sessões sem custo cobrado conhecido")
@@ -71,6 +76,7 @@ export function seedCampaignSeries() {
         unsettled({}, 0)
         opened({}, 0)
         for (const reason of CAMPAIGN_ROOM_CLOSES) closed({ reason }, 0)
+        for (const outcome of CAMPAIGN_PACE_RECOVERIES) paceRecoveries({ outcome }, 0)
         for (const area of CAMPAIGN_AI_AREAS) {
             for (const kind of ["charged", "estimated"]) aiCost({ area, kind }, 0)
             for (const kind of ["input", "output"]) aiTokens({ area, kind }, 0)
@@ -227,6 +233,12 @@ export const measureResend = <T>(req: Pick<Request, "headers">, campaignId: stri
     measureRecovery({ headers: req.headers, campaignId, operation: req.headers.get("X-Operation") ?? "" }, run)
 
 export const countFormat = (format: CampaignFormat, change: CampaignFormatChange) => safely(() => formats({ format, change }))
+/** Encerrou uma partida que acompanhava o ritmo. `left`: quanto faltava, em ms, para o término combinado; nulo, ele não foi combinado. */
+export function countPaceEnd(left: number | null) {
+    countCampaign("pacing.use", "ok")
+    if (left !== null) safely(() => paceDifference({ direction: left < 0 ? "late" : "early" }, Math.abs(left) / 60_000))
+}
+export const countPaceRecovery = (outcome: CampaignPaceRecovery) => safely(() => paceRecoveries({ outcome }))
 export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))
 export const countBytes = (direction: "in" | "out", amount: number) => safely(() => bytes({ direction }, amount))
 export const countRoomOpened = () => safely(() => opened({}))

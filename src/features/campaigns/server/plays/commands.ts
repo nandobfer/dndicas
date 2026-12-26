@@ -8,9 +8,10 @@ import { playNotes, plays, type PlayDoc, type PlayVersion } from "../../models/p
 import { emptyClosing, type PlayClosing } from "../../play/closing"
 import type { ClosingInput } from "../../play/closing-schema"
 import { NOTE_KIND_LABELS, PLAY_LIMITS as L } from "../../play/constants"
+import { commandTime, openingPace, PACE_LIMITS, tracked } from "../../play/pacing"
 import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
 import type { PlayActivation } from "../../play/schema"
-import type { PlayCommand } from "../../play/types"
+import type { PlayCommand, PlayPace } from "../../play/types"
 import { closePlayTime } from "../arcs/calendar"
 import { notifyArcs } from "../arcs/realtime"
 import { queuePlayAnalysis } from "../analysis/worker"
@@ -24,13 +25,14 @@ import { keepPlayed } from "../plan/versions"
 import { blockMissing, requireSession } from "../session-prep/access"
 import { ensurePrep, readScript, snapshotPrep } from "../session-prep/versions"
 import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScript } from "./access"
+import { checkedSettings, endDifference, initialPace, paceOf } from "./pacing"
 import { auditPlay, notifyPlay } from "./realtime"
 import { openRecording, requireRecording } from "./recordings"
 import { requirePlayable } from "../adventures/playable"
 import { Scenes } from "../../models/scenes"
 import { objectId } from "../../scenes/schema"
 import { activationMeter } from "../attempt-meter"
-import { measureCampaign } from "../telemetry"
+import { campaignFailure, countPaceEnd, countPaceRecovery, measureCampaign } from "../telemetry"
 import { holdPlan } from "../cast/distribution/hold"
 import { activationCounted, runSceneCommand } from "../scenes"
 
@@ -49,16 +51,17 @@ async function changeIn(viewer: JournalViewer, id: string, operation: string, fn
     await plays().updateOne({ _id: id, campaignId: viewer.campaignId }, { ...remember(operation), ...(Object.keys($set).length ? { $set } : {}) }, { session })
     return { viewer, changed: true, closed: ($set.status ?? play.status) === "closed" }
 }
-/** Muda a partida numa transação; `fn` devolve `false` quando não havia o que mudar. */
+/** Muda a partida numa transação; `fn` devolve `false` quando não havia o que mudar. Devolve se algo mudou. */
 export const change = async (master: Master, id: string, operation: string, audit: Record<string, unknown>, fn: Edit) =>
     announceChange(master, id, audit, await ownerTransaction(master.campaignId, master.userId, (viewer, session) => changeIn(viewer, id, operation, fn, session)))
-async function announceChange(master: Master, id: string, audit: Record<string, unknown>, { viewer, changed, closed }: Awaited<ReturnType<typeof changeIn>>) {
-    if (!changed) return
+async function announceChange(master: Master, id: string, audit: Record<string, unknown>, { viewer, changed, closed }: Awaited<ReturnType<typeof changeIn>>): Promise<boolean> {
+    if (!changed) return false
     await auditPlay(master.userId, id, audit)
     await notifyPlay(viewer.campaignId, viewer.ownerId)
     await handOver(id)
     // Durante o jogo o mestre ainda está marcando: só a partida encerrada conta para a comparação com o plano.
     if (closed) await factsChanged(viewer.campaignId, viewer.ownerId)
+    return true
 }
 /** Entrega à análise o que ficou pendente. Se falhar, a rotina de retomada repete: a pendência está gravada na partida. */
 export const handOver = (id: string) => queuePlayAnalysis(id).catch(() => logger.warn({ play: id }, "Fila da análise pendente."))
@@ -67,7 +70,8 @@ const reread = (play: Pick<PlayDoc, "status" | "analysisId">): Partial<PlayDoc> 
 
 /** Guarda o roteiro e o plano de agora como as versões que a partida usa. Sem nada escrito, não há versão do roteiro. */
 export async function keepScript(viewer: JournalViewer, sessionId: string, session: ClientSession) {
-    const content = contentOf(await planDocOf(viewer.campaignId, session))
+    const planDoc = await planDocOf(viewer.campaignId, session)
+    const content = contentOf(planDoc)
     const node = requireSession(content, sessionId)
     const script = await readScript(viewer.campaignId, sessionId, content, session)
     const written = script.scenes.length > 0 || script.blocks.some((block) => !block.removed)
@@ -75,6 +79,7 @@ export async function keepScript(viewer: JournalViewer, sessionId: string, sessi
         node,
         chapter: content.nodes.find((row) => row.id === node.parentId)?.title ?? "",
         script,
+        planDoc,
         save: async (): Promise<Pick<PlayVersion, "version" | "plan">> => {
             const plan = await keepPlayed(viewer, session)
             if (!written) return { version: null, plan }
@@ -91,14 +96,15 @@ export async function startPlay(master: Master, sessionId: string, operation: st
         const known = await plays().findOne({ campaignId, operations: operation }, { session, projection: { _id: 1 } })
         if (known) return { viewer, id: known._id, created: false }
         if (await plays().findOne({ campaignId, status: "open" }, { session, projection: { _id: 1 } })) throw playOpen()
-        const { node, chapter, save } = await keepScript(viewer, sessionId, session)
+        const { node, chapter, script, planDoc, save } = await keepScript(viewer, sessionId, session)
+        const { suggested, auto } = await initialPace(campaignId, sessionId, planDoc, script, session)
         // Começar uma gravação também escreve na campanha: as duas coisas ao mesmo tempo se esperam, e o vínculo não se perde.
         await CampaignModel.updateOne({ _id: campaignId }, { $set: { updatedAt: new Date() } }, { session })
         const id = randomUUID()
         const now = Date.now()
         const { current, scenes, clues } = emptyPlay()
         await plays().insertOne(
-            { _id: id, campaignId, sessionId, title: node.title, chapter, status: "open", versions: [{ ...(await save()), at: now, summary: node.summary }], current, scenes, clues, recordings: await openRecording(campaignId, session), operations: [operation], revision: 1, startedAt: now, endedAt: null, createdBy: viewer.userId },
+            { _id: id, campaignId, sessionId, title: node.title, chapter, status: "open", versions: [{ ...(await save()), at: now, summary: node.summary }], current, scenes, clues, pace: openingPace(now, auto ? suggested : null), recordings: await openRecording(campaignId, session), operations: [operation], revision: 1, startedAt: now, endedAt: null, createdBy: viewer.userId },
             { session },
         )
         return { viewer, id, created: true }
@@ -114,11 +120,20 @@ export async function startPlay(master: Master, sessionId: string, operation: st
 
 /** Encerra e deixa a partida pendente para a análise, que espera as transcrições. `closing`: o que o mestre preencheu ao encerrar. */
 export async function endPlay(master: Master, id: string, operation: string, closing?: ClosingInput) {
-    await change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) => {
+    let paced: { pace: PlayPace; endedAt: number } | null = null
+    const changed = await change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) => {
+        // O Mongo pode repetir a transação: vale o que a última tentativa leu.
+        paced = null
         if (play.status === "closed") return false
+        // O fim fecha o último trecho da linha do tempo, que nunca passa dele.
+        const pace = paceOf(play)!
+        const endedAt = commandTime(pace, Date.now(), 0)
+        if (pace.settings?.on) paced = { pace, endedAt }
         if (closing?.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, closing.elapsed, closing.elapsedVersion ?? null, session)
-        return { status: "closed", endedAt: Date.now(), analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) }
+        return { status: "closed", endedAt, pace, analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) }
     })
+    const ended = paced as { pace: PlayPace; endedAt: number } | null
+    if (changed && ended) countPaceEnd(endDifference(ended.pace, ended.endedAt))
     if (closing?.elapsed !== undefined) await notifyArcs(master.campaignId, master.userId)
 }
 
@@ -153,7 +168,9 @@ export async function adoptedScript(play: PlayDoc, viewer: JournalViewer, sessio
     const saved = await save()
     // Uma cena que saiu do roteiro não pode continuar em jogo.
     const gone = play.current.sceneId && !script.scenes.some((scene) => scene.id === play.current.sceneId)
-    return { versions: [...play.versions, { ...saved, at: Date.now(), summary: node.summary }], ...(gone ? { current: { sceneId: null, revision: play.current.revision + 1 } } : {}) }
+    const now = Date.now()
+    const pace = paceOf(play)!
+    return { versions: [...play.versions, { ...saved, at: now, summary: node.summary }], ...(gone ? { current: { sceneId: null, revision: play.current.revision + 1 }, pace: tracked(pace, { sceneId: null }, now) } : {}) }
 }
 /** Passa a usar o roteiro como está agora. As marcas ficam, e a versão anterior também. */
 export const adoptScript = (master: Master, id: string, operation: string) => change(master, id, operation, { action: "usar-roteiro-atual" }, adoptedScript)
@@ -178,10 +195,22 @@ async function requireTarget(play: PlayDoc, command: PlayCommand, session: Clien
     if (block && !script.blocks.some((row) => row.id === block && !row.removed && row.content.kind === "clue")) throw blockMissing()
 }
 
-const AUDIT = { current: "cena-em-jogo", scene: "marcar-cena", clue: "marcar-pista", "note-add": "registrar", "note-edit": "editar-registro", "note-remove": "excluir-registro" } as const
+const AUDIT = { current: "cena-em-jogo", scene: "marcar-cena", clue: "marcar-pista", "note-add": "registrar", "note-edit": "editar-registro", "note-remove": "excluir-registro", "pace-clock": "pausar-ritmo", "pace-set": "ajustar-ritmo", "pace-dismiss": "dispensar-aviso-do-ritmo" } as const
 
-const auditOf = (command: PlayCommand) => ({ action: AUDIT[command.type], ...("kind" in command ? { kind: NOTE_KIND_LABELS[command.kind] } : {}) })
-export const applyToPlay = (master: Master, id: string, operation: string, command: PlayCommand) => change(master, id, operation, auditOf(command), editOf(id, command))
+const auditOf = (command: PlayCommand) => ({ action: command.type === "pace-clock" && !command.paused ? "retomar-ritmo" : AUDIT[command.type], ...("kind" in command ? { kind: NOTE_KIND_LABELS[command.kind] } : {}) })
+/** `age`: há quanto tempo, em ms, o mestre deu o comando. O que esperou a conexão voltar vale na hora em que foi dado. */
+export async function applyToPlay(master: Master, id: string, operation: string, command: PlayCommand, age = 0) {
+    const waited = PACED.has(command.type) && age >= PACE_LIMITS.waited
+    try {
+        if ((await change(master, id, operation, auditOf(command), editOf(id, command, age))) && waited) countPaceRecovery("saved")
+    } catch (error) {
+        // A falha técnica volta para a fila: ainda não é um desfecho.
+        if (waited && campaignFailure(error) !== "error") countPaceRecovery("refused")
+        throw error
+    }
+}
+/** O que mexe no tempo da partida: troca de cena, pausa e ajuste. */
+const PACED: ReadonlySet<PlayCommand["type"]> = new Set<PlayCommand["type"]>(["current", "scene", "pace-clock", "pace-set"])
 
 /** A cena da mesa ligada agora a esta cena do roteiro. O vínculo é o do plano; a cópia da partida só vale para o que saiu dele. */
 async function linkedScene(play: PlayDoc, sceneId: string, session?: ClientSession): Promise<string> {
@@ -235,7 +264,7 @@ async function activateLinked(master: Master, id: string, operation: string, com
 }
 
 const editOf =
-    (id: string, command: PlayCommand): Edit =>
+    (id: string, command: PlayCommand, age = 0): Edit =>
     async (play, { campaignId }, session) => {
         const onNote = command.type === "note-add" || command.type === "note-edit" || command.type === "note-remove"
         // Depois de encerrada, o mestre ainda completa o que anotou; a condução, não.
@@ -247,8 +276,12 @@ const editOf =
         const now = Date.now()
         if (!onNote) {
             await requireTarget(play, command, session)
-            const { current, scenes, clues } = applyPlay(state, command, now)
-            return { current, scenes, clues }
+            const checked = command.type === "pace-set" ? { ...command, settings: checkedSettings(command.settings, play, await usedScript(play, session), now) } : command
+            const next = applyPlay(state, checked, commandTime(state.pace, now, age))
+            // Um aviso de um ajuste que já mudou, ou já dispensado: não há o que gravar.
+            if (next === state) return false
+            const { current, scenes, clues, pace } = next
+            return { current, scenes, clues, ...(pace ? { pace } : {}) }
         }
         if (command.type === "note-add") {
             // A cena da anotação é só um lembrete de onde o grupo estava: se saiu do roteiro, o texto não se perde.

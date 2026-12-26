@@ -66,6 +66,8 @@ export const CAMPAIGN_SERVER_OPERATIONS = {
     "journal.save": master,
     "journal.publish": write,
     "journal.consult": ["ok", "refused", "denied", "error"],
+    /** Uma vez, ao encerrar uma partida que acompanhava o ritmo (DND-172). */
+    "pacing.use": ["ok"],
 } as const satisfies Record<string, readonly CampaignResult[]>
 
 export type CampaignOperation = keyof typeof CAMPAIGN_SERVER_OPERATIONS
@@ -83,11 +85,19 @@ export const CAMPAIGN_UNTIMED: ReadonlySet<CampaignOperation> = new Set<Campaign
     "analysis.retry",
     "analysis.reprocess",
     "analysis.finish",
+    "pacing.use",
 ])
 
 /** O que o salvamento fez com o formato (DND-167). `kept`: mudou só o previsto para o jogo. */
 export const CAMPAIGN_FORMAT_CHANGES = ["created", "changed", "kept"] as const
 export type CampaignFormatChange = (typeof CAMPAIGN_FORMAT_CHANGES)[number]
+
+/** Ritmo da partida (DND-172). A partida acabou antes (`early`) ou depois (`late`) do combinado, em minutos. */
+export const CAMPAIGN_PACE_DIRECTIONS = ["early", "late"] as const
+export const CAMPAIGN_PACE_BUCKETS = [5, 15, 30, 60, 120] as const
+/** Troca de cena, pausa ou ajuste que esperou a conexão voltar. */
+export const CAMPAIGN_PACE_RECOVERIES = ["saved", "refused"] as const
+export type CampaignPaceRecovery = (typeof CAMPAIGN_PACE_RECOVERIES)[number]
 
 /** `oversize`: HTTP porque o comando não cabe na sala. `fallback`: HTTP porque a sala não respondeu. `http`: os demais. */
 export const CAMPAIGN_TRANSPORTS = ["ws", "http", "oversize", "fallback"] as const

@@ -4,6 +4,8 @@ import {
     CAMPAIGN_AI_ORIGINS,
     CAMPAIGN_BROWSER_OPERATIONS,
     CAMPAIGN_FORMAT_CHANGES,
+    CAMPAIGN_PACE_DIRECTIONS,
+    CAMPAIGN_PACE_RECOVERIES,
     CAMPAIGN_RECOVERIES,
     CAMPAIGN_RESULTS,
     CAMPAIGN_ROOM_CLOSES,
@@ -14,7 +16,7 @@ import {
     type CampaignOperation,
 } from "@/features/campaigns/telemetry-catalog"
 import { CAMPAIGN_FORMATS } from "@/features/campaigns/format/constants"
-import { countAiUsage, countBytes, countCampaign, countCommand, countFormat, countLost, countRecovery, countRoomClosed, countRoomOpened, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
+import { countAiUsage, countBytes, countCampaign, countCommand, countFormat, countLost, countPaceEnd, countPaceRecovery, countRecovery, countRoomClosed, countRoomOpened, observeStage, recoveryProof, seedCampaignSeries } from "@/features/campaigns/server/telemetry"
 import { CAMPAIGN_SERIES_QUOTA, PREPARATION_SERIES_QUOTA, TELEMETRY_SCRAPE_SAMPLES_BUDGET, TELEMETRY_SCRAPE_SAMPLES_LIMIT, TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
 import { TELEMETRY_CATALOG } from "@/features/telemetry/catalog"
 import { telemetry } from "@/features/telemetry/server/telemetry"
@@ -50,6 +52,8 @@ beforeAll(async () => {
         countAiUsage(origin, { charged: 0.1, estimated: 0.2, input: 10, output: 5 })
         countAiUsage(origin, {})
     }
+    for (const left of [60_000, -60_000, null]) countPaceEnd(left)
+    for (const outcome of CAMPAIGN_PACE_RECOVERIES) countPaceRecovery(outcome)
     publishPreparation()
 })
 
@@ -92,6 +96,7 @@ it("os nomes são estáveis e estão no formato que o Prognóstico lê", () => {
         "table.history", "table.explore", "scene.activate", "scene.expose", "dice.roll", "dice.check", "combat.command", "call.admit", "recording.command",
         "recording.finish", "transcript.queue", "transcript.start", "transcript.retry", "transcript.finish", "analysis.queue", "analysis.start",
         "analysis.retry", "analysis.reprocess", "analysis.finish", "analysis.review", "analysis.publish", "journal.save", "journal.publish", "journal.consult",
+        "pacing.use",
     ])
     const text = telemetry.render()
     expect(text).toMatch(/^app_operation_duration_seconds_count\{feature="campaigns",operation="campaigns\.table\.open",side="browser",outcome="ok",error_type="none"\} 0$/m)
@@ -106,7 +111,7 @@ it("só valores do catálogo viram rótulo", () => {
     const allowed = new Set<string>([
         ...operations, ...CAMPAIGN_RESULTS, ...TELEMETRY_CATALOG.names, ...CAMPAIGN_ROOM_CLOSES, ...CAMPAIGN_STAGES, ...CAMPAIGN_AI_AREAS,
         ...CAMPAIGN_TRANSPORTS, ...CAMPAIGN_RECOVERIES, "input", "output", "new", "repeated", "in", "out", "wait", "work", "charged", "estimated",
-        ...CAMPAIGN_FORMATS, ...CAMPAIGN_FORMAT_CHANGES, "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
+        ...CAMPAIGN_FORMATS, ...CAMPAIGN_FORMAT_CHANGES, ...CAMPAIGN_PACE_DIRECTIONS, ...CAMPAIGN_PACE_RECOVERIES, "campaigns", "browser", "none", "validation", "unauthorized", "not_found", "conflict", "rate_limited", "timeout", "network", "server", "unknown",
         "0", "1", "2", "3", "4", "5", "other",
     ])
     const values = samples(telemetry.render()).filter((line) => !isPreparation(line)).flatMap((line) => [...line.matchAll(/(\w+)="([^"]*)"/g)].filter(([, name]) => name !== "le").map(([, , value]) => value))

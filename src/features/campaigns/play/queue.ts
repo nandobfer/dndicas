@@ -26,6 +26,8 @@ function targetsOf({ playId, command }: Pending): string[] {
     if (command.type === "current") return [`${playId}:current`, ...(command.sceneRevision === null ? [] : [`${playId}:scene:${command.sceneId}`])]
     if (command.type === "scene") return [`${playId}:scene:${command.sceneId}`, ...(command.currentRevision === null ? [] : [`${playId}:current`])]
     if (command.type === "clue") return [`${playId}:clue:${command.blockId}`]
+    if (command.type === "pace-clock" || command.type === "pace-set") return [`${playId}:${command.type}`]
+    if (command.type === "pace-dismiss") return [`${playId}:${command.type}:${command.key}`]
     return [`${playId}:note:${command.id}`]
 }
 
@@ -48,8 +50,8 @@ export function refuse(queue: PlayQueue, operation: string, reason: string): Pla
 }
 /** Só o que é desta partida: a correção de uma anterior pode estar na mesma fila. */
 export const queueOf = ({ pending, refused }: PlayQueue, playId: string): PlayQueue => ({ pending: pending.filter((row) => row.playId === playId), refused: refused.filter((row) => row.playId === playId) })
-/** O estado salvo com o que ainda está na fila por cima. O que o servidor já aplicou, mas ainda não confirmou aqui, não conta duas vezes. */
-export const preview = (state: PlayState, queue: PlayQueue): PlayState => queue.pending.reduce((now, { command, at }) => (isFresh(now, command) ? applyPlay(now, command, at) : now), state)
+/** O estado salvo com o que ainda está na fila por cima. O que o servidor já aplicou, mas ainda não confirmou aqui, não conta duas vezes. `offset`: quanto o relógio do servidor está à frente do daqui. */
+export const preview = (state: PlayState, queue: PlayQueue, offset = 0): PlayState => queue.pending.reduce((now, { command, at }) => (isFresh(now, command) ? applyPlay(now, command, at + offset) : now), state)
 
 /** A fila guardada no navegador. O que não se entende é ignorado. */
 export function readQueue(raw: string | null): PlayQueue {
