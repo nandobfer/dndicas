@@ -13,7 +13,7 @@ export interface PlaceChoice {
 export function startingPlace({ place, content }: Pick<ImprovisationDto, "place" | "content">, { sessions, playing }: ImprovisationPreviewDto): PlaceChoice {
     const session = sessions.find((row) => row.id === place?.sessionId) ?? sessions.find((row) => row.id === playing) ?? (sessions.length === 1 ? sessions[0] : undefined)
     const scene = session?.scenes.find((row) => row.id === place?.sceneId)
-    const type = scene ? "scene" : content.records.length ? "world" : session?.scenes.length || sessions.some((row) => row.scenes.length) ? "scene" : "new-scene"
+    const type = scene ? "scene" : content.records.length && !content.time ? "world" : session?.scenes.length || sessions.some((row) => row.scenes.length) ? "scene" : "new-scene"
     return { type, sessionId: session?.id ?? null, sceneId: scene?.id ?? null, title: content.title }
 }
 

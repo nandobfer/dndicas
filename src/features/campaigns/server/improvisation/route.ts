@@ -7,7 +7,7 @@ import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { improvisationEditSchema, improvisationFilterSchema, incorporateSchema } from "../../improvisation/schema"
 import { missing } from "../access"
 import { loadMaster, requireWritable } from "../materials/access"
-import { discardImprovisation, editImprovisation } from "./drafts"
+import { discardImprovisation, editImprovisation, revalidateImprovisation } from "./drafts"
 import { incorporateImprovisation } from "./incorporate"
 import { previewImprovisation, readImprovisation, readImprovisations } from "./queries"
 
@@ -43,6 +43,7 @@ export const improvisationsRoute = withRoute<{ id: string }>(async ({ req, param
         if (req.method === "PATCH" && !second) await editImprovisation(master, id, revision, improvisationEditSchema.parse(await body()))
         else if (req.method === "DELETE" && !second) await discardImprovisation(master, id, revision)
         else if (req.method === "POST" && second === "incorporate") await incorporateImprovisation(master, id, revision, incorporateSchema.parse(await body()))
+        else if (req.method === "POST" && second === "revalidate") await revalidateImprovisation(master, id, revision)
         else throw missing()
         return reply(await readImprovisation(master, id))
     } catch (error) {

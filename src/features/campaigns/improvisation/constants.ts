@@ -3,7 +3,10 @@ import type { JournalEntryKind } from "../journal/constants"
 /** Improvisos do mestre durante a partida (DND-144): rascunhos privados que só entram na história quando ele incorpora. */
 
 export const IMPROVISATION_KINDS = ["npc", "place", "merchant", "rumor", "chase", "encounter", "scene", "difficulty", "clue", "consequences"] as const
-export type ImprovisationKind = (typeof IMPROVISATION_KINDS)[number]
+/** O que o menu "Criar algo" oferece. */
+export type CreatedKind = (typeof IMPROVISATION_KINDS)[number]
+/** `time`: uma opção de um pedido de tempo (DND-176); a ação está em `ImprovisationDoc.time`. */
+export type ImprovisationKind = CreatedKind | "time"
 export const IMPROVISATION_LABELS: Record<ImprovisationKind, string> = {
     npc: "NPC",
     place: "Estabelecimento",
@@ -15,9 +18,10 @@ export const IMPROVISATION_LABELS: Record<ImprovisationKind, string> = {
     difficulty: "Ajustar a dificuldade",
     clue: "Recuperar uma pista",
     consequences: "Consequências",
+    time: "Ajuste de tempo",
 }
 /** O pedido que cada opção do menu "Improvisar" envia ao Agente Opex. */
-export const IMPROVISATION_REQUESTS: Record<ImprovisationKind, string> = {
+export const IMPROVISATION_REQUESTS: Record<CreatedKind, string> = {
     npc: "Improvise um NPC para esta cena.",
     place: "Improvise um estabelecimento que o grupo pode visitar agora.",
     merchant: "Improvise um comerciante, com a loja e o estoque dele.",

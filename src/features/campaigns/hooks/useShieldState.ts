@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react"
 import type { WindowLayout } from "@/components/ui/glass-window-bounds"
 import { NOTE_KINDS, type NoteKind } from "../play/constants"
+import type { TimeAction } from "../improvisation/time"
 import type { PlayNote } from "../play/types"
 
 export const SHIELD_TABS = ["resume", "scenes", "cast", "handouts", "log"] as const
@@ -21,6 +22,8 @@ export interface ShieldState {
     draft: { kind: NoteKind; text: string }
     /** Fora da lista de registros: a correção continua aqui se outra janela excluir o registro. */
     edits: NoteEdit[]
+    /** Abre o menu de improviso já neste pedido, uma vez. Não volta ao recarregar. */
+    improvise?: TimeAction | null
     layout?: WindowLayout
 }
 const START: ShieldState = { open: false, tab: "resume", playId: null, sessionId: null, sceneId: null, draft: { kind: "fact", text: "" }, edits: [] }

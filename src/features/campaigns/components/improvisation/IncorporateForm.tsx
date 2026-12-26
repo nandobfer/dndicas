@@ -50,11 +50,11 @@ const Labelled = ({ label, children }: { label: string; children: ReactNode }) =
 )
 
 function Choices({ dto, preview, onClose }: { dto: ImprovisationDto; preview: ImprovisationPreviewDto; onClose: () => void }) {
-    const { records, blocks, difficulty } = dto.content
+    const { records, blocks, difficulty, time } = dto.content
     const [place, setPlace] = useState<PlaceChoice>(() => startingPlace(dto, preview))
     const [picked, pick] = useState<Record<string, string>>({})
     const action = useImprovisationAction(dto.campaignId, dto.id)
-    const written = records.length > 0 || blocks.length > 0
+    const written = records.length > 0 || blocks.length > 0 || Boolean(time)
     const session = preview.sessions.find((row) => row.id === place.sessionId)
     const destination = destinationFrom(place, preview, written)
     const { choices, pending } = choicesFrom(preview.matches, picked)
@@ -63,7 +63,7 @@ function Choices({ dto, preview, onClose }: { dto: ImprovisationDto; preview: Im
     const types = [
         ...(preview.sessions.some((row) => row.scenes.length) ? [{ value: "scene" as const, label: "Numa cena" }] : []),
         ...(preview.sessions.length ? [{ value: "new-scene" as const, label: "Cena nova" }] : []),
-        ...(records.length ? [{ value: "world" as const, label: "Só no mundo" }] : []),
+        ...(records.length && !time ? [{ value: "world" as const, label: "Só no mundo" }] : []),
     ]
     return (
         <form
@@ -158,6 +158,8 @@ function Choices({ dto, preview, onClose }: { dto: ImprovisationDto; preview: Im
             )}
             <p className="text-xs text-white/60">
                 {records.length > 0 && "Os registros nascem só para o mestre. "}
+                {time && `O plano vira uma nota sua na cena${time.scenes.length ? ", e a duração prevista das cenas muda" : ""}. Nenhuma cena é concluída ou pulada. `}
+                {dto.time && dto.time.siblings > 0 && `${dto.time.siblings === 1 ? "A outra opção deste pedido sai" : "As outras opções deste pedido saem"}. `}
                 {difficulty && `“${difficulty.title}” passa para ${difficulty.after}. `}
                 Não usa IA e nada é revelado aos jogadores. Fichas e retratos ficam no Elenco.
             </p>

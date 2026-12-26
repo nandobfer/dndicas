@@ -143,7 +143,7 @@ export interface PaceReading {
     /** Com as cenas opcionais; `null` quando daria na mesma. */
     withOptional: Projection | null
     /** Cenas guardadas que ainda não foram jogadas, e quanto elas e o epílogo pedem. */
-    reserved: { rows: PaceRow[]; ms: number }
+    reserved: { rows: PaceRow[]; ms: number; /** A parte do epílogo em `ms`. */ epilogue: number }
     alert: { kind: AlertKind; key: string } | null
     /** Daqui a quanto tempo o aviso muda, se nada mais acontecer. */
     alertIn: number | null
@@ -176,7 +176,7 @@ export function readPacing({ pace, marks, scenes, endedAt }: PaceInput, clock: n
     const remaining = end === null ? null : end - now
     const optional = rows.some((row) => !row.required && !row.resolved && row.left !== 0)
     const guarded = settings ? rows.filter((row) => !row.resolved && (row.id === settings.climax || row.reserve !== null)) : []
-    const reserved = { rows: guarded, ms: guarded.reduce((sum, row) => sum + (row.left ?? 0), 0) + epilogue }
+    const reserved = { rows: guarded, ms: guarded.reduce((sum, row) => sum + (row.left ?? 0), 0) + epilogue, epilogue }
     const reading = { now, paused, closed, time, rows, end, remaining, projected: closed ? null : project(rows.filter((row) => row.required), now, epilogue), withOptional: closed || !optional ? null : project(rows, now, epilogue), reserved }
     if (closed || !settings?.on || remaining === null) return { ...reading, alert: null, alertIn: null }
 

@@ -57,6 +57,7 @@ mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetr
 | `encounter.run` | As [saídas de um encontro](campaign-encounters.md#duração-e-saídas-dnd-177) | Uma chamada por pedido. Os outros sinais dela são de Campanhas | DND-177 |
 | `adventure.run` | A cópia de uma aventura ou campanha | — | DND-146 |
 | `ready.run` | **Preparar tudo para jogar** | Sem duração: passa por outras filas e pela espera do mestre. O resultado sai das etapas, porque a rodada termina mesmo com falha nelas | DND-138 |
+| `oneshot.prepare` | **Preparar one-shot** | Sem duração própria: o tempo até a mesa é `oneshot_ready_seconds`. Termina em parte quando um recurso falhou ou ficou de fora | DND-174 |
 
 ## Comandos do mestre
 
@@ -98,6 +99,10 @@ Prefixo `dndicas_preparation_`. Tempo em segundos, sem amostragem. O denominador
 | `material_extraction_total{type,result}` | Extração do conteúdo, por tipo |
 | `material_classification_total{type,result}` | Classificação pela IA, por tipo. A que falha não derruba a leitura |
 | `reconcile_cycle_seconds` | Da D3, de 1 minuto a 30 dias |
+| `oneshot_ready_seconds` | De **Preparar one-shot** até a rodada terminar, com a espera do mestre. Mesmas faixas da reconciliação |
+| `oneshot_pauses_total{step}` | Paradas à espera do mestre, por etapa. Uma por espera |
+| `oneshot_cost_usd_total{kind}` | Custo de IA por one-shot: `charged` e `estimated`. **Já está nas áreas**: não some os dois |
+| `oneshot_unknown_cost_total` | Respostas dessas one-shots sem custo cobrado |
 | `ai_cost_usd_total{area,kind}` | Custo de IA, em dólares: `charged` e `estimated` |
 | `ai_tokens_total{area,kind}` | Tokens de entrada e de saída |
 | `ai_unknown_cost_total{area}` | Respostas sem custo informado. **Nunca viram zero**: o custo cobrado é um piso |

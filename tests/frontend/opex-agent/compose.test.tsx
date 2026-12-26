@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { OpexChat } from "@/features/opex-agent/components/chat/OpexChat"
 import { OpexDraftChat } from "@/features/opex-agent/components/chat/OpexDraftChat"
+import { requestText } from "@/features/campaigns/improvisation/time"
 import type { OpexComposeRequest } from "@/features/opex-agent/compose"
 import type { OpexFocusItem } from "@/features/opex-agent/focus"
 import { useProvideOpexFocus } from "@/features/opex-agent/hooks/useOpexFocus"
@@ -235,5 +236,45 @@ describe("pedido vindo da tela numa conversa aberta", () => {
         m.campaignId = OTHER
         rerender(<OpexChat sessionId="s1" />)
         expect(screen.queryByRole("button", { name: /Tentar/ })).toBeNull()
+    })
+})
+
+describe("pedido de tempo (DND-176)", () => {
+    const time = { requestId: "00000000-0000-4000-8000-000000000009", action: "end" as const, minutes: 30, told: "", place: null }
+    const timed: OpexComposeRequest = { text: requestText(time), campaignId: C, focus: [scene], time }
+
+    it("“Tentar de novo” reenvia o mesmo pedido e o mesmo foco, não só o texto", async () => {
+        const messages = [
+            { ...stored, id: "q", role: "user", text: timed.text, status: "complete", request: { focus: [{ kind: scene.kind, id: scene.id }], time } },
+            { ...stored, id: "a", role: "assistant", text: "", status: "error", error: "caiu" },
+        ]
+        m.http.get.mockResolvedValue(ok({ session, messages }))
+        renderWithQueryClient(<OpexChat sessionId="s1" />)
+        fireEvent.click(await screen.findByRole("button", { name: /Tentar/ }))
+        await waitFor(() => expect(m.http.post).toHaveBeenCalledTimes(1))
+        expect(m.http.post.mock.calls[0]![1]).toMatchObject({ text: timed.text, time, focus: [{ kind: "scene", id: scene.id }] })
+    })
+
+    it("o pedido que esperou no campo sai inteiro", async () => {
+        m.live = { id: "a", parts: [], status: "running" }
+        const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" request={timed} />)
+        await waitFor(() => expect(field().value).toBe(timed.text))
+        m.live = null
+        rerender(<OpexChat sessionId="s1" />)
+        fireEvent.click(await screen.findByRole("button", { name: "Enviar mensagem" }))
+        await waitFor(() => expect(m.http.post).toHaveBeenCalledTimes(1))
+        expect(m.http.post.mock.calls[0]![1]).toMatchObject({ time })
+    })
+
+    it("reescrito no campo, o pedido deixa de ir junto", async () => {
+        m.live = { id: "a", parts: [], status: "running" }
+        const { rerender } = renderWithQueryClient(<OpexChat sessionId="s1" request={timed} />)
+        await waitFor(() => expect(field().value).toBe(timed.text))
+        type("Encerre em 45 minutos.")
+        m.live = null
+        rerender(<OpexChat sessionId="s1" />)
+        fireEvent.click(await screen.findByRole("button", { name: "Enviar mensagem" }))
+        await waitFor(() => expect(m.http.post).toHaveBeenCalledTimes(1))
+        expect(m.http.post.mock.calls[0]![1].time).toBeUndefined()
     })
 })

@@ -30,7 +30,7 @@ interface OpexMessageListProps {
     campaignId: string | null
     onDecide: (actionId: string, decision: "confirm" | "cancel") => void
     deciding: boolean
-    onRetry: (text: string) => void
+    onRetry: (message: OpexMessageDto) => void
     busy: boolean
 }
 
@@ -64,13 +64,13 @@ export function OpexMessageList({ items, campaignId, onDecide, deciding, onRetry
     }, [scrollToEnd])
 
     const lastAssistantIndex = items.findLastIndex((item) => item.kind === "message" && item.message.role === "assistant")
-    const retryText = (index: number): string | null => {
+    const retryOf = (index: number): OpexMessageDto | null => {
         for (let cursor = index - 1; cursor >= 0; cursor--) {
             const item = items[cursor]!
             if (item.kind !== "message" || item.message.role !== "user") continue
             const answer = items[index]!
             const origin = item.message.campaignId ?? (answer.kind === "message" ? answer.message.campaignId : null)
-            return item.message.kind === "message" && (!origin || origin === campaignId) ? item.message.text : null
+            return item.message.kind === "message" && (!origin || origin === campaignId) ? item.message : null
         }
         return null
     }
@@ -80,8 +80,8 @@ export function OpexMessageList({ items, campaignId, onDecide, deciding, onRetry
         if (item.kind === "live") return <AssistantMessage parts={item.live.parts} streaming={item.streaming} thinking={item.live.thinking} onDecide={onDecide} deciding={deciding} />
         const message = item.message
         if (message.role === "user") return <UserMessage message={message} />
-        const text = index === lastAssistantIndex && message.status !== "complete" && !busy ? retryText(index) : null
-        return <AssistantMessage parts={message.parts} message={message} onDecide={onDecide} deciding={deciding} onRetry={text ? () => onRetry(text) : undefined} />
+        const asked = index === lastAssistantIndex && message.status !== "complete" && !busy ? retryOf(index) : null
+        return <AssistantMessage parts={message.parts} message={message} onDecide={onDecide} deciding={deciding} onRetry={asked?.text ? () => onRetry(asked) : undefined} />
     }
 
     return (

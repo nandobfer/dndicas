@@ -3,13 +3,15 @@ import { AcaoAuditoria, recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { decryptSecret, encryptSecret, isEncryptedSecret, isSecretBoxConfigured } from "@/lib/crypto/secretBox"
 import { loggerFor } from "@/lib/logger"
+import { TIME_TOOL } from "@/features/campaigns/improvisation/chat"
 import { OPEX_AUDIT_ENTITY } from "../constants"
 import type { OpexConfirmationDto, OpexConfirmationStatus, OpexPart } from "../types"
 import { OpexMessage, OpexPendingAction, type IOpexPendingAction } from "@/lib/db/models/Opex"
 import { loadSession, opexDb, publishSessionUpdated } from "./sessions"
 import { campaignIdOf, reloadScopeActor, userOpexScope, withCampaignContext, type OpexServerScope } from "./scope"
 import { compactToolOutput, stringifyForDisplay } from "./tool-runtime"
-import { OpexToolError, toolErrorMessage, type OpexTool, type OpexToolContext } from "./tools/define"
+import { countTimeRequest } from "./time-outcome"
+import { OpexToolError, toolErrorMessage, type OpexTimeTurn, type OpexTool, type OpexToolContext } from "./tools/define"
 import { findOpexTool, toolNeedsCampaign, toolPermittedFor } from "./tools/registry"
 
 /** Ação pendente expira depois disso (o card some como "Expirada"). */
@@ -32,7 +34,7 @@ function carriesSecrets(tool: OpexTool, input: unknown): boolean {
  * entradas sem segredo ficam em texto puro; com segredo, a confirmação é recusada (fail-closed, como
  * o restante das integrações).
  */
-function sealInput(tool: OpexTool, input: unknown): unknown {
+function sealInput(tool: OpexTool, input: unknown): { sealed: ReturnType<typeof encryptSecret> } | { plain: string } {
     const json = JSON.stringify(input ?? null)
     if (isSecretBoxConfigured()) return { sealed: encryptSecret(json) }
     if (carriesSecrets(tool, input)) {
@@ -46,6 +48,21 @@ function openInput(stored: unknown): unknown {
     if (value && isEncryptedSecret(value.sealed)) return JSON.parse(decryptSecret(value.sealed))
     if (value && typeof value.plain === "string") return JSON.parse(value.plain)
     return null
+}
+
+/** O pedido de tempo (DND-176) e a hora do envio seguem com a ação: confirmada, ela atende ao mesmo pedido, no mesmo lugar, e troca as mesmas opções. */
+type AskedTime = Pick<OpexTimeTurn, "request" | "startedAt">
+const sealTime = ({ request, startedAt }: AskedTime) => {
+    const json = JSON.stringify({ request, startedAt })
+    return { time: isSecretBoxConfigured() ? { sealed: encryptSecret(json) } : { plain: json } }
+}
+function openTime(stored: unknown): AskedTime | null {
+    try {
+        return openInput((stored as { time?: unknown } | null)?.time) as AskedTime | null
+    } catch {
+        // A entrada foi cifrada com a mesma chave: a execução falha por ela, com a mensagem certa.
+        return null
+    }
 }
 
 export function toConfirmationDto(doc: Pick<ActionDoc, "_id" | "summary" | "status" | "error" | "expiresAt">, now = Date.now()): OpexConfirmationDto {
@@ -68,7 +85,7 @@ export async function requestConfirmation(sessionId: string, messageId: string, 
         toolName: tool.name,
         campaignId: campaign?.id ?? null,
         memberId: campaign?.memberId ?? null,
-        input: sealInput(tool, shown ? shown.input : parsed),
+        input: { ...sealInput(tool, shown ? shown.input : parsed), ...(tool.name === TIME_TOOL && context?.time ? sealTime(context.time) : {}) },
         summary,
         status: "pending",
         expiresAt: new Date(Date.now() + OPEX_ACTION_TTL_MS),
@@ -144,11 +161,16 @@ export async function decideAction(actionId: string, decision: "confirm" | "canc
     /** Campanha cuja preparação privada o resumo, o resultado e o erro podem citar. */
     const privateTo = claimed.campaignId && (campaignTool || !tool) ? claimed.campaignId : null
     const journalRefs = privateTo ? { ...emptyRefs(), campaigns: new Set([privateTo]) } : undefined
+    const time = claimed.toolName === TIME_TOOL && claimed.campaignId ? openTime(claimed.input) : null
+    const countTime = async (outcome: Parameters<typeof countTimeRequest>[2]) => {
+        if (time) await countTimeRequest(claimed.campaignId!, time.request?.requestId ?? actionId, outcome, time.startedAt)
+    }
     let followUp: string
     let output: unknown
     let final: ActionDoc = claimed
     if (decision === "cancel") {
         followUp = `O usuário CANCELOU a ação "${claimed.summary}" (actionId ${actionId}). Ela não foi executada.`
+        await countTime("cancelled")
     } else if (!tool) {
         final = (await OpexPendingAction.findByIdAndUpdate(claimed._id, { $set: { status: "failed", error: "Ferramenta não existe mais" } }, { new: true }).lean<ActionDoc>())!
         followUp = `O usuário confirmou a ação "${claimed.summary}", mas a ferramenta ${claimed.toolName} não existe mais.`
@@ -156,14 +178,15 @@ export async function decideAction(actionId: string, decision: "confirm" | "canc
         try {
             const executionScope = campaignScope ?? (await executionScopeOf(claimed, tool, scope, screenCampaignId))
             const parsedInput = tool.input.parse(openInput(claimed.input))
-            if (!toolPermittedFor(tool, executionScope, parsedInput)) throw new Error("Esta ação não está disponível para o seu perfil.")
-            output = compactToolOutput(await tool.execute(parsedInput, { sessionId, actorId, scope: executionScope, ...(journalRefs ? { journalRefs } : {}) }))
+            if (!toolPermittedFor(tool, executionScope, parsedInput)) throw new OpexToolError("Esta ação não está disponível para o seu perfil.")
+            output = compactToolOutput(await tool.execute(parsedInput, { sessionId, actorId, scope: executionScope, ...(journalRefs ? { journalRefs } : {}), ...(time ? { time: { ...time, outcome: "none" } } : {}) }))
             final = (await OpexPendingAction.findByIdAndUpdate(claimed._id, { $set: { result: JSON.stringify(output ?? null), input: null } }, { new: true }).lean<ActionDoc>())!
             followUp = `O usuário CONFIRMOU a ação "${claimed.summary}" (actionId ${actionId}) e ela foi executada. Resultado: ${JSON.stringify(output)}`
         } catch (error) {
             const message = toolErrorMessage(error)
             final = (await OpexPendingAction.findByIdAndUpdate(claimed._id, { $set: { status: "failed", error: message, input: null } }, { new: true }).lean<ActionDoc>())!
             followUp = `O usuário confirmou a ação "${claimed.summary}" (actionId ${actionId}), mas ela falhou: ${message}`
+            await countTime({ thrown: error })
             log.info({ actionId, tool: claimed.toolName, ...(privateTo ? {} : { err: message }) }, "[opex] ação confirmada falhou")
         }
     }
@@ -187,6 +210,8 @@ export async function decideAction(actionId: string, decision: "confirm" | "canc
         text: followUp,
         display,
         campaignId: claimed.campaignId,
+        // Não deu para guardar: o agente tenta de novo pelo mesmo pedido, que a tela continua esperando.
+        ...(final.status === "failed" && time?.request ? { time: time.request } : {}),
         ...(journalRefs ? { journalRefs: { campaigns: [...journalRefs.campaigns], entries: [...journalRefs.entries], notes: [...journalRefs.notes], recordings: [...journalRefs.recordings] } } : {}),
         ...(scope.kind === "user" && scope.actor.realUserId ? { realUserId: scope.actor.realUserId } : {}),
     })

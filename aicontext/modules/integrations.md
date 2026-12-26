@@ -144,6 +144,7 @@ Nenhum segredo é decifrado: as caixas são copiadas como estão.
 | `campaign-distribution-recovery` | 1 min | Retoma a distribuição do elenco nas cenas que parou |
 | `campaign-scene-prep-recovery` | 1 min | Retoma as preparações de lugar paradas e apaga os envios delas abandonados há mais de um dia |
 | `campaign-ready-recovery` | 1 min | Retoma o "Preparar tudo para jogar" das sessões que parou |
+| `campaign-oneshot-recovery` | 1 min | Retoma o "Preparar one-shot" das campanhas que parou |
 | `campaign-copies-recovery` | 1 min | Retoma as cópias de preparação paradas e apaga o que sobrou das que não concluíram |
 
 O agendador é o da biblioteca (`src/lib/integrations/scheduler.ts`, iniciado em `src/instrumentation.ts`). Os jobs do

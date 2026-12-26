@@ -1,4 +1,6 @@
 import type { AiFeatureAvailability } from "@/features/ai/types"
+import type { TimeRequest } from "@/features/campaigns/improvisation/time"
+import type { OpexFocusInput } from "./focus"
 import type { OpexAgentSettings, OpexFilesSettings } from "./schemas"
 import type { OpexToolGroup } from "./constants"
 import type { OpexOwnerKey } from "@/lib/pusher/channel-names"
@@ -105,6 +107,12 @@ export interface OpexUsageDto {
 
 export type OpexMessageStatus = "complete" | "interrupted" | "error"
 
+/** O que veio da tela com a mensagem: o foco e o pedido de tempo do Escudo (DND-176). */
+export interface OpexMessageRequest {
+    focus: OpexFocusInput
+    time: TimeRequest | null
+}
+
 export interface OpexMessageDto {
     /** Campanha a que pertencem os links do diário citados na resposta. */
     campaignId?: string | null
@@ -123,6 +131,7 @@ export interface OpexMessageDto {
     usage: OpexUsageDto | null
     durationMs: number | null
     model: string | null
+    request?: OpexMessageRequest | null
     createdAt: string
 }
 

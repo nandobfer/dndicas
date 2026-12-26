@@ -22,6 +22,7 @@ import {
     CAMPAIGN_SERVER_OPERATIONS,
     CAMPAIGN_STAGE_BUCKETS,
     CAMPAIGN_STORY_REVIEW_BUCKETS,
+    CAMPAIGN_TIME_PROPOSALS,
     CAMPAIGN_TRANSPORTS,
     CAMPAIGN_UNTIMED,
     SYNC_PROOF_HEADER,
@@ -37,6 +38,7 @@ import {
     type CampaignResult,
     type CampaignRoomClose,
     type CampaignStage,
+    type CampaignTimeProposal,
     type CampaignTransport,
 } from "../telemetry-catalog"
 
@@ -63,6 +65,7 @@ const closed = telemetry.counter("dndicas_campaign_rooms_closed_total", "Salas d
 const stages = telemetry.histogram("dndicas_campaign_stage_seconds", { help: "Espera e processamento das etapas longas da sessão", limits: CAMPAIGN_STAGE_BUCKETS })
 const paceDifference = telemetry.histogram("dndicas_campaign_pacing_difference_minutes", { help: "Diferença entre o término combinado e o real da partida, em minutos", limits: CAMPAIGN_PACE_BUCKETS })
 const paceRecoveries = telemetry.counter("dndicas_campaign_pacing_recoveries_total", "Mudanças de ritmo que esperaram a conexão voltar, por desfecho")
+const timeProposals = telemetry.counter("dndicas_campaign_pacing_proposals_total", "Opções de tempo que o mestre usou, descartou ou tentou usar vencidas")
 const encounterDifference = telemetry.histogram("dndicas_campaign_encounter_difference_minutes", { help: "Diferença entre a duração real da luta e o meio da faixa estimada no início, em minutos", limits: CAMPAIGN_ENCOUNTER_BUCKETS })
 const aiCost = telemetry.counter("dndicas_campaign_ai_cost_usd_total", "Custo de IA das sessões, cobrado e estimado")
 const aiTokens = telemetry.counter("dndicas_campaign_ai_tokens_total", "Tokens das gerações de IA das sessões, de entrada e de saída")
@@ -94,6 +97,7 @@ export function seedCampaignSeries() {
         opened({}, 0)
         for (const reason of CAMPAIGN_ROOM_CLOSES) closed({ reason }, 0)
         for (const outcome of CAMPAIGN_PACE_RECOVERIES) paceRecoveries({ outcome }, 0)
+        for (const outcome of CAMPAIGN_TIME_PROPOSALS) timeProposals({ outcome }, 0)
         for (const area of CAMPAIGN_AI_AREAS) {
             for (const kind of ["charged", "estimated"]) aiCost({ area, kind }, 0)
             for (const kind of ["input", "output"]) aiTokens({ area, kind }, 0)
@@ -160,15 +164,16 @@ export const measureCampaign = <T>(operation: CampaignOperation, run: () => Prom
 /**
  * Se este é o primeiro desfecho do pedido. A recusa e o cancelamento, ou o reenvio da mesma desistência, chegam em qualquer ordem e em
  * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha. Desligada, `false`.
+ * `unsure`: o que responder quando o banco não confirma, para o sinal que prefere perder um desfecho a repeti-lo.
  */
-export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "encounter" | "pregen-approve", campaignId: string, operation: string): Promise<boolean> {
+export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "pace-stale" | "time-refused" | "time-error" | "time-cancelled" | "encounter" | "pregen-approve", campaignId: string, operation: string, unsure = true): Promise<boolean> {
     if (!measuring()) return false
-    if (mongoose.connection.readyState !== 1) return true
+    if (mongoose.connection.readyState !== 1) return unsure
     const _id = `${scope}:${campaignId}:${operation}`.toLowerCase()
     try {
         return (await countedOutcomes().updateOne({ _id }, { $setOnInsert: { at: new Date() } }, { upsert: true, maxTimeMS: 2_000 })).upsertedCount === 1
     } catch (error) {
-        return (error as { code?: unknown } | null)?.code !== 11_000
+        return (error as { code?: unknown } | null)?.code !== 11_000 && unsure
     }
 }
 
@@ -267,6 +272,7 @@ export function countPaceEnd(left: number | null) {
 /** Uma luta estimada terminou. `difference`: minutos a mais, ou a menos, do que o meio da faixa. */
 export const countEncounterEnd = (difference: number) => safely(() => encounterDifference({ direction: difference < 0 ? "shorter" : "longer" }, Math.abs(difference)))
 export const countPaceRecovery = (outcome: CampaignPaceRecovery) => safely(() => paceRecoveries({ outcome }))
+export const countTimeProposal = (outcome: CampaignTimeProposal) => safely(() => timeProposals({ outcome }))
 export const countCommand = (transport: CampaignTransport, repeated: boolean) => safely(() => commands({ transport, kind: repeated ? "repeated" : "new" }))
 export const countBytes = (direction: "in" | "out", amount: number) => safely(() => bytes({ direction }, amount))
 export const countRoomOpened = () => safely(() => opened({}))
