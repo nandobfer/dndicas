@@ -27,8 +27,9 @@ import { loadItems } from "../structure/items"
 /** O que outra rodada pediria nesta sessão, mais os mapas à espera do mestre. Vazio: o que falta é da Conferência. */
 async function resumeOf(master: Master, sessionId: string, state: Awaited<ReturnType<typeof loadReady>>, level: ReadyLevel) {
     const { cast, documents, places, waiting } = await selectSteps(master, sessionId, state, { level, scenes: null, coordinated: true })
-    const steps = [...cast, ...documents, ...places, ...waiting].filter((step) => step.state !== "skipped")
-    return { resume: steps.map((step) => step.key), todo: steps.some((step) => step.state === "pending") }
+    const all = [...cast, ...documents, ...places, ...waiting]
+    const steps = all.filter((step) => step.state !== "skipped")
+    return { resume: steps.map((step) => step.key), todo: steps.some((step) => step.state === "pending"), left: stepResults({ steps: all, level }) }
 }
 
 /** O que uma preparação pedida pela one-shot deixou, mesmo que outra já tenha tomado o lugar dela. */
@@ -94,7 +95,7 @@ export async function loadOneShot(master: Master, level?: ReadyLevel) {
                 const ready = has && !past ? await loadReady(master, node.id) : null
                 if (ready) await rememberReady(master, node.id, ready)
                 if (ready?.run) readyOf.set(node.id, ready.run)
-                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items.filter((item) => !item.out) ?? [], ready: ready?.run ? { state: ready.run.state } : null, ...(ready ? await resumeOf(master, node.id, ready, level ?? run?.level ?? DEFAULT_LEVEL) : { resume: [], todo: false }) }
+                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items.filter((item) => !item.out) ?? [], ready: ready?.run ? { state: ready.run.state } : null, ...(ready ? await resumeOf(master, node.id, ready, level ?? run?.level ?? DEFAULT_LEVEL) : { resume: [], todo: false, left: {} }) }
             }),
         ),
     }

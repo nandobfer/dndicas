@@ -133,12 +133,15 @@ const OTHER_AFTER = /^[^.;]{0,12}(?:temporari|temporary|por (?:turno|rodada)|a m
 const HAS = "(?:tem|possui|possuem|conta com|contam com|has|have)(?: (?:um total de|exatamente))?"
 const TYPE = "(?:humanoide|besta|fera|monstruosidade|constructo|construto|dragao|elemental|feerico|fada|infernal|corruptor|demonio|diabo|abissal|celestial|gigante|gosma|limo|planta|morto[- ]vivo|aberracao|humanoid|beast|monstrosity|construct|dragon|fey|fiend|giant|ooze|plant|undead|aberration)"
 const SIZE = "(?:miud[oa]|pequen[oa]|medi[oa]|grande|enorme|imens[oa]|colossal|tiny|small|medium|large|huge|gargantuan)"
-const ASIDE = "(?: ?\\([^)\\n]*\\))?"
+/** Entre parênteses só cabe o que a ficha põe ali. Uma anotação livre ("(valores do ogro)") pode trazer outro dono. */
+const DICE = "(?: ?\\([\\dd +x*-]*\\))?"
+const RACE = "(?: ?\\((?:qualquer raca|any race|[a-z-]+(?:(?:, ?| ou | or )[a-z-]+)*)\\))?"
+const GEAR = "(?: ?\\((?:(?:[+-]?\\d+|,|e|and|ou|or|com|with|sem|de|armaduras?|natural|arcana|cota|malha|talas|aneis|couro|batido|acolchoad[oa]|peles|gibao|peitoral|brunea|meia|placas|escudos?|armou?r|mage|leather|studded|padded|hide|chain|shirt|scale|mail|breastplate|half|plate|ring|splint|shield)(?![a-z0-9]) ?)+\\))?"
 const ALIGNMENT = "(?:, ?(?:(?:neutr[oa]|leal|caotic[oa]|bo[am]|bom|mau|ma|verdadeir[oa]|sem|nao|qualquer|alinhamento|alinhad[oa]|tendencia|tipicamente|geralmente|e|ou|any|alignment|lawful|chaotic|neutral|good|evil|unaligned|typically)(?![a-z]) ?)+)?"
 /** "Humanoide Médio (humano), Neutro": a linha abaixo do nome nas fichas impressas. */
-const KIND = `(?:(?:${TYPE}${ASIDE} ${SIZE}|${SIZE} ${TYPE})(?![a-z])${ASIDE}${ALIGNMENT}[\\s,;|]*)?`
-const ARMOR = `(?:(?:classe de armadura|armor class|ca|ac)[ :]*\\d+${ASIDE}[\\s,;|]*(?:e )?)?`
-const INITIATIVE = `(?:(?:iniciativa|initiative)[ :]*[+-]?\\d+${ASIDE}[\\s,;|]*(?:e )?)?`
+const KIND = `(?:(?:${TYPE}${RACE} ${SIZE}|${SIZE} ${TYPE})(?![a-z])${RACE}${ALIGNMENT}[\\s,;|]*)?`
+const ARMOR = `(?:(?:classe de armadura|armor class|ca|ac)[ :]*\\d+${GEAR}[\\s,;|]*(?:e )?)?`
+const INITIATIVE = `(?:(?:iniciativa|initiative)[ :]*[+-]?\\d+${DICE}[\\s,;|]*(?:e )?)?`
 const STATS = `${KIND}${ARMOR}${INITIATIVE}`
 /** O nome é o sujeito: " tem ", ", a curandeira, tem ". */
 const SUBJECT = new RegExp(`^(?:,[^,.;:()\\n]{1,60},)?\\s${HAS}\\s${ARMOR}$`)
@@ -147,13 +150,19 @@ const LABEL = new RegExp(`^(?:\\s(?:com|with)\\s${ARMOR}|\\s*[:(|–—-]?\\s*${
 /** O nome abre a frase: em "O cavalo de Mira tem 60 PV", o dono é outro. Uma quebra de linha sozinha pode estar no meio da frase. */
 const OPENING = /(?:^\s*|[.;:!?]\s*|\n\s*\n\s*|\n\s*[-•–]\s*)(?:(?:a|o|as|os|the|cada) )?$/
 /** No pedido do mestre o nome pode faltar, mas só na abertura: depois de citar outra criatura, "ele" já pode ser ela. */
+const PRONOUN = new RegExp(`^\\s*(?:el[ae]s?|he|she|they|it) ${HAS} ${ARMOR}$`)
 const IMPLIED = new RegExp(`^\\s*(?:(?:el[ae]s?|cada uma?|tod[ao]s|amb[ao]s|a ficha|he|she|they|it|each) )?(?:(?:${HAS}|deve ter|devem ter|quero|use|com|deixe com) )?${ARMOR}$`)
-const DICE = "(?: ?\\([\\dd +x*-]*\\))?"
-/** Com sujeito e verbo, a frase já disse de quem é: basta o número não ter outro dono ("Mira tem 60 PV do ogro"). */
-const CLOSED = new RegExp(`^${DICE}\\s*(?:$|[.,;!]|\\n\\s*\\n|(?:e|and|maxim[oa]s?|total|no total|cada)(?![a-z]))`)
-const STAT = `(?:classe de armadura|armor class|ca|ac|iniciativa|initiative|deslocamento|velocidade|speed|nd|cr)[ :]*[+-]?\\d+(?:[.,/]\\d+)?(?: ?(?:m|metros|pes|ft|feet)(?![a-z]))?${ASIDE}`
-/** Sem verbo, o dono ainda pode vir depois ("60 PV tem o ogro", "60 PV, a vida do ogro", "60 PV. É a vida do ogro"): só cabem outros números da ficha até o fim. */
-const ALONE = new RegExp(`^${DICE}(?:\\s*(?:maxim[oa]s?|total|no total|cada)(?![a-z]))*(?:\\s*(?:,|e(?![a-z])|and(?![a-z]))\\s*(?:e )?${STAT})*\\s*(?:$|[)|]|[.;!\\n](?!\\s*(?:e|sao|era|eram|isso|isto|ess[ea]s?|est[ea]s?|d[eoa]s?|para|is|are|that|this|of)(?![a-z])))`)
+/** Os números que acompanham o PV na ficha: "máximo", ", CA 12 (escudo)", ", deslocamento 9 m". */
+const STAT = `(?:(?:classe de armadura|armor class|ca|ac)[ :]*\\d+${GEAR}|(?:iniciativa|initiative|nd|cr|(?:deslocamento|velocidade|speed)(?: de)?|voo|natacao|escalada|escavacao|fly|swim|climb|burrow)[ :]*[+-]?\\d+(?:[.,/]\\d+)?(?: ?(?:m|metros?|pes|ft|feet)(?![a-z]))?${DICE})(?![a-z0-9])`
+const FIGURES = `${DICE}(?:\\s*(?:maxim[oa]s?|total|no total|cada)(?![a-z]))*(?:[\\s,;.|]*(?:\\s(?:e|and)\\s+)?${STAT})*`
+/** O que vem depois, na ficha impressa. */
+const SECTION = "(?:(?:for|str)\\s+(?:des|dex|\\d)|(?:forca|strength|pericias|skills|sentidos|senses|idiomas|languages|salvaguardas|testes? de resistencia|saving throws|nivel de desafio|desafio|challenge(?: rating)?)(?=[\\s:]+(?!d[eoa]s?(?![a-z])|of(?![a-z]))))"
+/** Sem verbo, nada na frase diz de quem é o número, e um texto livre depois dele pode dizer que é de outro ("CA 12 (valores do ogro)"): só a própria ficha segue, até o fim. */
+const ALONE = new RegExp(`^${FIGURES}[)|.;!\\s]*(?:$|(?<=\\n *)${SECTION})`)
+/** A frase seguinte volta aos números: "Valores do ogro", "Do ogro", "É a vida do ogro". */
+const BACK = "\\s*(?:\\(|(?:d[eoa]s?|isso|isto|ess[ea]s?|est[ea]s?|sao|eram?|pertenc[a-z]+|referem|refere|correspond[a-z]+|vem|vieram|of|that|this|these|those|are|were|belongs?|refers?)(?![a-z])|[^.;!\\n]{0,80}?(?<![a-z])(?:valor(?:es)?|numeros?|dados|estatisticas?|atributos?|fichas?|vida|stats?|values?|numbers?)(?![a-z]))"
+/** Com sujeito e verbo a frase já disse de quem é. Ela precisa acabar ali, ou seguir com outra ação ("e protege o ogro"), sem voltar aos números. */
+const CLOSED = new RegExp(`^${FIGURES}\\s*(?:$|(?:[.;!]|\\n\\s*\\n|(?:e|and)(?![a-z]))(?!${BACK})(?!\\s*${STAT}))`)
 /** Do nome ao PV, numa ficha impressa, cabem só o tipo e a CA. */
 const BLOCK = 250
 
@@ -164,13 +173,14 @@ export function statedLife(passages: Iterable<{ text: string; master: boolean }>
     for (const { text, master } of passages) {
         const lines = foldText(text).replace(/[*_#]+/g, "").replace(/[^\S\n]+/g, " ")
         const named = pattern ? [...lines.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "gu"))] : []
+        // Uma quebra sozinha pode só dobrar a linha: "Mira tem 60 PV / do ogro".
+        const closed = (after: string) => CLOSED.test(after.replace(/(?<!\n)\n(?!\n)/g, " "))
         const own = (from: number, after: string) =>
             named.some((match) => {
                 const end = match.index + match[0].length
                 if (end > from || from - end > BLOCK) return false
                 const link = lines.slice(end, from)
-                // Uma quebra sozinha pode só dobrar a linha: "Mira tem 60 PV / do ogro".
-                if (!(SUBJECT.test(link) && CLOSED.test(after.replace(/(?<!\n)\n(?!\n)/g, " "))) && !(LABEL.test(link) && ALONE.test(after))) return false
+                if (!(SUBJECT.test(link) && closed(after)) && !(LABEL.test(link) && ALONE.test(after))) return false
                 const before = lines.slice(0, match.index)
                 // O nome sozinho na linha é o título da ficha.
                 return OPENING.test(before) || (/(?:^|\n) ?$/.test(before) && /^ ?\n/.test(lines.slice(end)))
@@ -178,7 +188,8 @@ export function statedLife(passages: Iterable<{ text: string; master: boolean }>
         for (const match of lines.matchAll(STATED)) {
             const after = lines.slice(match.index + match[0].length)
             if (OTHER_AFTER.test(after.replace(/\n/g, " "))) continue
-            if (own(match.index, after) || (master && IMPLIED.test(lines.slice(0, match.index)) && ALONE.test(after))) out.add(Number(match[1] ?? match[2]))
+            const before = lines.slice(0, match.index)
+            if (own(match.index, after) || (master && ((PRONOUN.test(before) && closed(after)) || (IMPLIED.test(before) && ALONE.test(after))))) out.add(Number(match[1] ?? match[2]))
         }
     }
     return [...out]

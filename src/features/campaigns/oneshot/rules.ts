@@ -1,6 +1,6 @@
 import type { CampaignFormat } from "../format/constants"
 import type { VersionState } from "../materials/constants"
-import type { ReadyLevel, ReadyState } from "../ready/constants"
+import type { ReadyLevel, ReadyState, StepResult } from "../ready/constants"
 import type { ReadyItemDto } from "../ready/dto"
 import { summaryOf, summaryText, wanted } from "../ready/rules"
 import type { StructureState } from "../structure/constants"
@@ -27,7 +27,7 @@ export interface OneShotSources {
     chapters: { id: string; title: string; sessions: number; run: WorkState | null; applied: boolean; /** O que aplicar agora mudaria. */ changes: number }[]
     chaptersInPlan: number
     /** As sessões do plano, na ordem. */
-    sessions: { id: string; title: string; chapterId: string; chapter: string; lived: boolean; blocks: number; run: WorkState | null; /** Só das que ainda vão ser jogadas. */ items: ReadyItemDto[]; ready: { state: "running" | "waiting" | "done" | "canceled" } | null; /** Recursos que uma rodada ainda pediria ou voltaria a acompanhar. */ resume: readonly string[]; /** Há algo a pedir, e não só mapas à espera do mestre. */ todo: boolean }[]
+    sessions: { id: string; title: string; chapterId: string; chapter: string; lived: boolean; blocks: number; run: WorkState | null; /** Só das que ainda vão ser jogadas. */ items: ReadyItemDto[]; ready: { state: "running" | "waiting" | "done" | "canceled" } | null; /** Recursos que uma rodada ainda pediria ou voltaria a acompanhar. */ resume: readonly string[]; /** Há algo a pedir, e não só mapas à espera do mestre. */ todo: boolean; /** O que uma rodada não repetiria, com o resultado que já tem: a busca vazia, a arte que pode ter sido cobrada. */ left: Readonly<Record<string, StepResult>> }[]
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`

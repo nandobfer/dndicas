@@ -478,6 +478,26 @@ describe("o que a rodada deixou nos recursos (DND-181)", () => {
             await until(() => expect(commands()).toContain("plan"))
         })
 
+        it.each([["antes", ["Noite 1", "Noite 2"]], ["depois", ["Noite 2", "Noite 1"]]])("as buscas vazias de uma sessão ficam no resumo quando só outra tem o que corrigir (%s dela)", async (_, nights) => {
+            await CampaignPlans.deleteMany({})
+            const rooms = Array.from({ length: 9 }, (_, i) => add(`Sala ${i + 1}`, "scene", "Noite 2", { summary: "Uma sala." }))
+            await CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter"), ...nights.map((name) => add(name, "session", "A cripta")), add("Portão", "scene", "Noite 1", { summary: "Um portão guardado." }), ...rooms), revision: 1, editedAt: new Date(), updatedBy: U.gm })
+            await linkScene()
+            await read(script(`${P("Noite 2")}/blocks`, "POST", { id: randomUUID(), sceneId: P("Sala 1"), index: null, content: { ...emptyBlock("development", "O silêncio"), text: "Nada se move." } }))
+            const left = [{ kind: "cast", result: "made", count: 1 }, { kind: "place", result: "none", count: 9 }]
+            expect((await prepare("reuse")).run!.results).toEqual(left)
+            const revisions = async () => (await scenePreps().find({}).sort({ _id: 1 }).toArray()).map(({ _id, revision }) => [_id, revision])
+            const searched = await revisions()
+
+            await old()
+            const again = await prepare("reuse")
+            expect(await revisions()).toEqual(searched)
+            expect(again).toMatchObject({ next: "check", tableReady: false, run: { results: left } })
+            // Fica guardado: a Conferência trocar a rodada daquela sessão não o apaga.
+            await readyRuns().deleteMany({})
+            expect((await load()).run!.results).toEqual(left)
+        })
+
         it("a Conferência troca a rodada antes de o coordenador ler: o resultado fica e nada é pedido de novo", async () => {
             await start("narrative")
             const mine = async () => (await oneShotRuns().findOne({}))!.resources[NIGHT]!

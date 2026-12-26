@@ -243,7 +243,9 @@ async function runResources(job: Job, loaded: OneShotLoaded) {
             } catch (error) {
                 // O que falta nesta sessão só o mestre resolve, na Conferência.
                 if (!(error instanceof DomainError) || error.code !== "NOTHING_TO_DO") throw error
-                run.resources[session.id]!.seen = true
+                // Sem passos nela, só aqui fica o que a rodada decidiu não repetir.
+                const kept = run.resources[session.id]!
+                Object.assign(kept, { seen: true, results: { ...kept.results, ...session.left } })
             }
         })
         return follow(run, "resources")
