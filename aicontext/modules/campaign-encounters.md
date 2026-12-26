@@ -91,7 +91,8 @@ e ficam todos nesse arquivo:
 - 5 min para montar a cena; ×1,25 para grupo iniciante e ×0,8 para experiente (o previsto na campanha).
 
 Sem grupo, nível ou inimigo não há número, e a tela diz o que falta. Falta de ficha vira "pelo menos". O reforço ainda não chamado
-aparece à parte. Durante a luta, o que resta é a parte das rodadas previstas que os PV dos inimigos em jogo dizem que falta. Da terceira
+aparece à parte. Durante a luta, o que resta é a parte das rodadas previstas que os PV dos inimigos em jogo dizem que falta. Só conta quem está
+**na iniciativa** (`combat.fighters`, só no DTO do mestre): quem foi para a cena mas ficou fora dela não luta. Da terceira
 rodada em diante vale o ritmo desta mesa (`clock`, tirado de `campaign_combat_facts`), sem as pausas da partida.
 
 **Cabe no horário?** (`fit.ts`). Compara com o [ritmo da partida](campaign-shield.md#ritmo-da-partida-dnd-172): o tempo que resta menos o
@@ -111,6 +112,8 @@ tela diz por quê.
   (`ALTERNATIVE_MISSING`) e serve para aquela ação (`ALTERNATIVE_MISMATCH`). O desfecho guarda tipo e título: apagar a saída não o muda.
 - Lacunas (sem ficha, tempo, condição ou reforço escolhido) aparecem na própria saída. Só a falta que já impedia o reforço impede usar.
 - A edição vai por campo (`alternative-edit`): dois campos salvos em seguida não desfazem um ao outro.
+- O texto ainda não gravado vive na tela do encontro (`useExitDrafts`, `unsaved.ts`), fora da linha e da aba. Se a IA troca a sugestão
+  no meio da digitação, a linha continua no lugar, com o campo e o foco, e o mestre a mantém como saída própria ou descarta.
 - No Escudo, primeiro as que cabem no tempo que resta; as outras continuam à vista. A linha muda de cor perto da hora, mas nada abre
   sozinho nem toma o foco. Consultar e fechar não envia nada.
 
@@ -125,7 +128,8 @@ Estruturador de campanhas, com a origem `campaign-encounters`.
 
 **Medição**: `encounter.alternative` (usar uma saída), `campaigns.encounter.consult` (abri-las, uma vez por luta e visita), `encounter.run`
 (a IA) e `dndicas_campaign_encounter_difference_minutes`. A estimativa é congelada ao iniciar (`started.estimate`; nula se incompleta), e
-a diferença sai uma vez por luta que este encontro abriu, só se ela começou e acabou na mesma partida, sem contar as pausas.
+a diferença sai uma vez por luta que só este encontro abriu e ocupou, quando o **combate termina de fato** (`measure.ts`, pelo desfecho ou
+pela janela de Combate) e na mesma partida em que começou, sem contar as pausas. Registrar o desfecho com a luta aberta não mede nada.
 
 ## Sigilo
 

@@ -7,6 +7,7 @@ import { editPlan, emptyPlan, PlanError, type EditContext } from "@/features/cam
 import { draftOutput, draftPrompt, suggestionsOf } from "@/features/campaigns/server/encounters/prompts"
 import type { AlternativeInput } from "@/features/campaigns/encounters/schema"
 import type { Alternative, Hero, Unit } from "@/features/campaigns/encounters/types"
+import { rescued, withUnsaved, type ExitDraft } from "@/features/campaigns/encounters/unsaved"
 import { fitAlert, unknownFit } from "@/features/campaigns/encounters/view"
 import { openingPace, readPacing, type PaceScene } from "@/features/campaigns/play/pacing"
 import { emptyPlay } from "@/features/campaigns/play/rules"
@@ -49,17 +50,35 @@ describe("duração estimada", () => {
 })
 
 describe("o que ainda falta da luta", () => {
+    const inside = (input: DurationInput) => [...input.units.map((row) => `npc:${row.npcId}`), ...input.heroes.map((row) => `character:${row.characterId}`)]
+    const remaining = (input: DurationInput, measured: number | null = null, fighters = inside(input)) => remainingDuration(input, { measured, fighters })
     const hurt = (n: number) => fight({ units: [1, 2, 3, 4].map((slot) => unit(slot, slot <= n ? { hp: { current: 0, max: 7 } } : {})) })
     it("encolhe com os PV dos inimigos e acaba quando ninguém está de pé", () => {
-        const left = [0, 2].map((n) => remainingDuration(hurt(n), { measured: null }).range!)
+        const left = [0, 2].map((n) => remaining(hurt(n)).range!)
         expect(left[1]!.max).toBeLessThan(left[0]!.max)
-        expect(remainingDuration(hurt(4), { measured: null })).toMatchObject({ over: true, range: null })
+        expect(remaining(hurt(4))).toMatchObject({ over: true, range: null })
+    })
+    it("quem está na cena e fora da iniciativa não conta, nem como inimigo nem como turno", () => {
+        const ogre = unit(5, { name: "Ogro", kin: "monster:ogre", cr: "2", xp: 450, hp: { current: 59, max: 59 } })
+        const input = { ...hurt(4), units: [...hurt(4).units, ogre] }
+        const order = inside(hurt(4))
+        // Os goblins caíram e o ogro, inteiro, nunca entrou na ordem.
+        expect(remaining(input, null, order)).toMatchObject({ over: true, range: null })
+        expect(remaining(input, null, order.slice(4))).toMatchObject({ over: true, range: null })
+        // Colocado na iniciativa depois, ele passa a contar.
+        expect(remaining(input).over).toBe(false)
+        expect(remaining(input).range).not.toBeNull()
+        const standing = { ...fight(), units: [...fight().units, ogre] }
+        expect(remaining(standing, null, inside(fight()))).toEqual(remaining(fight()))
+        // Com menos personagens na ordem, cada rodada é mais curta.
+        expect(remaining(fight(), null, inside(fight()).slice(0, 6)).atLeast).toBe(false)
+        expect(remaining(fight({ heroes: [hero(1), hero(2)] }))).toEqual(remaining(fight(), null, inside(fight()).slice(0, 6)))
     })
     it("só lê: nem os PV, nem quem está em jogo, nem o grupo mudam", () => {
         const input = hurt(2)
         const copy = structuredClone(input)
         estimateDuration(input)
-        remainingDuration(input, { measured: 4 })
+        remaining(input, 4)
         expect(input).toEqual(copy)
     })
     it("da terceira rodada em diante vale o ritmo desta mesa, sem as pausas", () => {
@@ -68,7 +87,7 @@ describe("o que ainda falta da luta", () => {
         expect(measuredRound(clock, 3, null)).toBe(15)
         const track = [{ at: 0, sceneId: null, paused: false }, { at: 5 * MIN, sceneId: null, paused: true }, { at: 15 * MIN, sceneId: null, paused: false }]
         expect(measuredRound(clock, 3, { track })).toBe(10)
-        expect(remainingDuration(fight(), { measured: 10 })).toMatchObject({ measured: true, range: { min: 20, max: 30 } })
+        expect(remaining(fight(), 10)).toMatchObject({ measured: true, range: { min: 20, max: 30 } })
     })
 })
 
@@ -126,11 +145,28 @@ describe("saídas", () => {
     })
 })
 
+describe("texto ainda não gravado", () => {
+    const [a, b, c] = [exit({ title: "A" }), exit({ title: "B", origin: "ai" }), exit({ title: "C" })]
+    const typed = (text: ExitDraft["text"]) => new Map([[b.id, { row: b, order: [a.id, b.id, c.id], text }]])
+    it("a saída que sumiu continua no lugar dela; as outras não mudam", () => {
+        const fresh = exit({ title: "Nova", origin: "ai" })
+        expect(withUnsaved([a, b, c], typed({ how: "x" })).map(({ row, gone }) => [row.title, gone])).toEqual([["A", false], ["B", false], ["C", false]])
+        expect(withUnsaved([a, c, fresh], typed({ how: "x" })).map(({ row, gone }) => [row.title, gone])).toEqual([["A", false], ["B", true], ["C", false], ["Nova", false]])
+        expect(withUnsaved([fresh], typed({ how: "x" })).map(({ row }) => row.title)).toContain("B")
+    })
+    it("volta como uma saída nova, com o que foi digitado e sem um reforço que já não existe", () => {
+        const id = randomUUID()
+        const draft: ExitDraft = { row: { ...b, kind: "reinforcement", waveId: WAVE }, order: [b.id], text: { how: " Tocam o sino ", minutes: "15 min" } }
+        expect(rescued(draft, id, [])).toEqual({ id, kind: "reinforcement", title: "B", condition: b.condition, how: "Tocam o sino", consequences: "", minutes: 15, waveId: null })
+        expect(rescued(draft, id, [{ id: WAVE }]).waveId).toBe(WAVE)
+    })
+})
+
 describe("editar as saídas", () => {
     const context: EditContext = { names: new Map(), heroes: new Set(), mapKey: null }
     const { origin: _origin, edited: _edited, ...input } = exit()
     it("muda um campo por vez, marca a sugestão ajustada e guarda a saída de um reforço removido", () => {
-        const base = { ...emptyPlan(), waves: [{ id: WAVE, name: "Guardas", trigger: "", round: null, entryId: null, appliedAt: null }] }
+        const base = { ...emptyPlan(null), waves: [{ id: WAVE, name: "Guardas", trigger: "", round: null, entryId: null, appliedAt: null }] }
         const added = editPlan(base, { type: "alternative", alternative: { ...input, kind: "reinforcement", waveId: WAVE } }, context)
         const suggested = { ...added, alternatives: added.alternatives!.map((row) => ({ ...row, origin: "ai" as const })) }
         const changed = editPlan(suggested, { type: "alternative-edit", id: input.id, patch: { how: "Tocam o sino" } }, context)
@@ -140,8 +176,8 @@ describe("editar as saídas", () => {
         expect(editPlan(changed, { type: "alternative-remove", id: input.id }, context).alternatives).toEqual([])
     })
     it("recusa um reforço que não existe e a saída que sumiu", () => {
-        expect(() => editPlan(emptyPlan(), { type: "alternative", alternative: { ...input, kind: "reinforcement", waveId: WAVE } }, context)).toThrow(PlanError)
-        expect(() => editPlan(emptyPlan(), { type: "alternative-edit", id: input.id, patch: { how: "" } }, context)).toThrow(PlanError)
+        expect(() => editPlan(emptyPlan(null), { type: "alternative", alternative: { ...input, kind: "reinforcement", waveId: WAVE } }, context)).toThrow(PlanError)
+        expect(() => editPlan(emptyPlan(null), { type: "alternative-edit", id: input.id, patch: { how: "" } }, context)).toThrow(PlanError)
     })
 })
 

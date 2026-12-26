@@ -5,13 +5,16 @@ import { Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { randomId } from "@/lib/random-id"
+import { cn } from "@/lib/utils"
 import { countedHeroes } from "../../../adventures/party"
 import { gapsOf } from "../../../encounters/alternatives"
 import { ALTERNATIVE_KINDS, ALTERNATIVE_LABELS, ENCOUNTER_LIMITS as L, type AlternativeKind } from "../../../encounters/constants"
 import { DURATION_EXPERIENCE, DURATION_SETUP, DURATION_TURNS, estimateDuration, type Duration } from "../../../encounters/duration"
 import type { AlternativeInput } from "../../../encounters/schema"
 import type { Alternative } from "../../../encounters/types"
+import { minutesFrom, type ExitField } from "../../../encounters/unsaved"
 import { alternativeGapText, gapText, MISSING_TEXT, rangeText } from "../../../encounters/view"
+import type { ExitDrafts } from "../../../hooks/useExitDrafts"
 import { DraftExits } from "./DraftExits"
 import { Panel, SavedText, type PanelProps } from "./encounter-ui"
 
@@ -20,7 +23,7 @@ const numbers = new Intl.NumberFormat("pt-BR")
 const spread = ({ min, max }: { min: number; max: number }) => `${numbers.format(min)} a ${numbers.format(max)}`
 
 /** Duração estimada e as saídas preparadas (DND-177). Só o mestre vê; nada aqui muda a luta. */
-export function AlternativesPanel({ dto, actions, editable }: PanelProps) {
+export function AlternativesPanel({ dto, actions, editable, drafts }: PanelProps & { drafts: ExitDrafts }) {
     const { units, heroes, expected, waves, terrain, experience, alternatives } = dto
     const duration = useMemo(() => estimateDuration({ units, heroes: countedHeroes(heroes, expected ?? null), waves, terrain, experience }), [units, heroes, expected, waves, terrain, experience])
     const adding = useRef<HTMLButtonElement>(null)
@@ -38,10 +41,10 @@ export function AlternativesPanel({ dto, actions, editable }: PanelProps) {
             >
                 <p className="text-sm text-white/60">Formas de terminar, encurtar ou mudar a luta se o tempo apertar. O Escudo mostra estas opções durante o encontro, e nada acontece sem você usar.</p>
                 <DraftExits dto={dto} actions={actions} editable={editable} />
-                {alternatives.length ? (
+                {drafts.rows.length ? (
                     <ul aria-label="Saídas" className="space-y-3">
-                        {alternatives.map((row) => (
-                            <AlternativeRow key={row.id} row={row} dto={dto} duration={duration} actions={actions} editable={editable} removed={() => adding.current?.focus()} />
+                        {drafts.rows.map(({ row, gone }) => (
+                            <AlternativeRow key={row.id} row={row} gone={gone} drafts={drafts} dto={dto} duration={duration} actions={actions} editable={editable} removed={() => adding.current?.focus()} />
                         ))}
                     </ul>
                 ) : (
@@ -90,39 +93,67 @@ function DurationPanel({ dto, duration }: { dto: PanelProps["dto"]; duration: Du
     )
 }
 
-function AlternativeRow({ row, dto, duration, actions, editable, removed }: { row: Alternative; dto: PanelProps["dto"]; duration: Duration; removed: () => void } & Pick<PanelProps, "actions" | "editable">) {
+function AlternativeRow({ row, gone, drafts, dto, duration, actions, editable, removed }: { row: Alternative; /** A IA a trocou, ou outra janela a apagou, com texto ainda por gravar. */ gone: boolean; drafts: ExitDrafts; dto: PanelProps["dto"]; duration: Duration; removed: () => void } & Pick<PanelProps, "actions" | "editable">) {
     const save = (patch: Partial<Omit<AlternativeInput, "id">>) => actions.edit({ type: "alternative-edit", id: row.id, patch })
     const gaps = gapsOf(row, { units: dto.units, waves: dto.waves, extra: duration.waves })
-    const field = { disabled: !editable, max: L.text, multiline: true } as const
+    /** O texto só deixa de estar guardado quando a gravação vale. A saída que sumiu não tem onde gravar: espera o mestre decidir. */
+    const wired = (name: ExitField, value: string, patchOf: (text: string) => Partial<Omit<AlternativeInput, "id">>) => ({
+        value,
+        unsaved: drafts.textOf(row.id, name),
+        disabled: !editable,
+        onWrite: (text: string) => drafts.write(row, name, text, value),
+        onSave: async (text: string) => {
+            if (gone) return false
+            const ok = await save(patchOf(text))
+            if (ok) drafts.saved(row.id, name, text)
+            return ok
+        },
+    })
+    const field = (name: "condition" | "how" | "consequences") => ({ ...wired(name, row[name], (text) => ({ [name]: text })), max: L.text, multiline: true })
+    const full = dto.alternatives.length >= L.alternatives
+    const keep = async () => {
+        const alternative = drafts.rescue(row.id, randomId(), dto.waves)
+        if (alternative && (await actions.edit({ type: "alternative", alternative }))) leave()
+    }
+    const leave = () => {
+        drafts.forget(row.id)
+        removed()
+    }
     return (
-        <li aria-label={row.title} className="space-y-3 rounded-xl border border-white/10 p-3">
+        <li aria-label={row.title} className={cn("space-y-3 rounded-xl border p-3", gone ? "border-amber-400/40" : "border-white/10")}>
+            <div role="status" className="empty:hidden">
+                {gone && <p className="text-sm text-amber-200">Esta sugestão foi trocada ou apagada enquanto você escrevia. Seu texto continua aqui, mas ainda não foi salvo.{full && ` O encontro já tem ${L.alternatives} saídas: remova uma para manter esta.`}</p>}
+            </div>
             <div className="flex items-end gap-2">
                 <div className="min-w-0 flex-1">
-                    <SavedText label="Nome da saída" required value={row.title} max={L.name} disabled={!editable} onSave={(title) => save({ title })} />
+                    <SavedText label="Nome da saída" required max={L.name} {...wired("title", row.title, (title) => ({ title }))} />
                 </div>
-                <Button size="icon" variant="ghost" className="pointer-coarse:size-11" aria-label={`Remover ${row.title}`} disabled={!editable} onClick={() => void actions.edit({ type: "alternative-remove", id: row.id }).then((ok) => ok && removed())}>
-                    <Trash2 aria-hidden />
-                </Button>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-                <Choice id={`tipo-${row.id}`} label="Tipo" value={row.kind} disabled={!editable} onChange={(kind) => void save({ kind: kind as AlternativeKind })} options={ALTERNATIVE_KINDS.map((kind) => [kind, ALTERNATIVE_LABELS[kind]])} />
-                <SavedText
-                    label="Minutos para conduzir (opcional)"
-                    value={row.minutes === null ? "" : String(row.minutes)}
-                    max={3}
-                    disabled={!editable}
-                    onSave={async (text) => {
-                        const digits = text.replace(/\D/g, "")
-                        return save({ minutes: digits ? Math.min(L.minutes, Math.max(1, Number(digits))) : null })
-                    }}
-                />
-                {row.kind === "reinforcement" && (
-                    <Choice id={`reforco-${row.id}`} label="Reforço" value={row.waveId ?? NONE} disabled={!editable} onChange={(id) => void save({ waveId: id === NONE ? null : id })} options={[[NONE, dto.waves.length ? "Nenhum escolhido" : "Nenhum reforço preparado"], ...dto.waves.map((wave) => [wave.id, wave.name] as const)]} />
+                {!gone && (
+                    <Button size="icon" variant="ghost" className="pointer-coarse:size-11" aria-label={`Remover ${row.title}`} disabled={!editable} onClick={() => void actions.edit({ type: "alternative-remove", id: row.id }).then((ok) => ok && leave())}>
+                        <Trash2 aria-hidden />
+                    </Button>
                 )}
             </div>
-            <SavedText {...field} label="Quando oferecer" placeholder="Ex.: quando metade dos goblins cair" value={row.condition} onSave={(condition) => save({ condition })} />
-            <SavedText {...field} label="Como conduzir" placeholder="Ex.: o líder abaixa a arma e pede para falar" value={row.how} onSave={(how) => save({ how })} />
-            <SavedText {...field} label="O que muda depois" placeholder="Ex.: o grupo fica devendo um favor" value={row.consequences} onSave={(consequences) => save({ consequences })} />
+            <div className="grid gap-3 sm:grid-cols-2">
+                <Choice id={`tipo-${row.id}`} label="Tipo" value={row.kind} disabled={!editable || gone} onChange={(kind) => void save({ kind: kind as AlternativeKind })} options={ALTERNATIVE_KINDS.map((kind) => [kind, ALTERNATIVE_LABELS[kind]])} />
+                <SavedText label="Minutos para conduzir (opcional)" max={3} {...wired("minutes", row.minutes === null ? "" : String(row.minutes), (text) => ({ minutes: minutesFrom(text) }))} />
+                {row.kind === "reinforcement" && (
+                    <Choice id={`reforco-${row.id}`} label="Reforço" value={row.waveId ?? NONE} disabled={!editable || gone} onChange={(id) => void save({ waveId: id === NONE ? null : id })} options={[[NONE, dto.waves.length ? "Nenhum escolhido" : "Nenhum reforço preparado"], ...dto.waves.map((wave) => [wave.id, wave.name] as const)]} />
+                )}
+            </div>
+            <SavedText {...field("condition")} label="Quando oferecer" placeholder="Ex.: quando metade dos goblins cair" />
+            <SavedText {...field("how")} label="Como conduzir" placeholder="Ex.: o líder abaixa a arma e pede para falar" />
+            <SavedText {...field("consequences")} label="O que muda depois" placeholder="Ex.: o grupo fica devendo um favor" />
+            {gone && (
+                <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={!editable || full || actions.busy} onClick={() => void keep()}>
+                        Manter como minha saída
+                    </Button>
+                    <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={actions.busy} onClick={leave}>
+                        Descartar texto
+                    </Button>
+                </div>
+            )}
             <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
                 {row.origin === "ai" && <span className="text-white/60">{row.edited ? "Sugestão da IA, ajustada por você" : "Sugestão da IA"}</span>}
                 {gaps.map((gap) => (

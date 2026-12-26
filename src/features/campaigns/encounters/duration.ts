@@ -1,3 +1,4 @@
+import { isExpected } from "../adventures/party"
 import type { GroupExperience } from "../format/constants"
 import { timeOf } from "../play/pacing"
 import type { PlayPace } from "../play/types"
@@ -95,19 +96,28 @@ export function measuredRound(clock: FightClock | null, round: number, pace: Pic
 export interface Remaining extends Pick<Duration, "range" | "atLeast" | "missing" | "gaps"> {
     /** O tempo por rodada é o desta mesa, e não o previsto. */
     measured: boolean
-    /** Nenhum inimigo de pé. */
+    /** Nenhum inimigo de pé na iniciativa. */
     over: boolean
 }
-/** O que ainda falta da luta em andamento: a parte das rodadas previstas que os PV dos inimigos em jogo dizem que resta. */
-export function remainingDuration(input: DurationInput, { measured }: { measured: number | null }): Remaining {
-    // Só quem está na mesa: quem ficou sem ficha não entrou nesta luta.
-    const units = input.units.filter((unit) => unit.npcId)
+/**
+ * O que ainda falta da luta em andamento: a parte das rodadas previstas que os PV dos inimigos em jogo dizem que resta. `fighters`: quem
+ * está na iniciativa. Ela manda, e não o plano: quem foi para a cena mas ficou fora dela não luta.
+ */
+export function remainingDuration(input: DurationInput, { measured, fighters }: { measured: number | null; fighters: readonly string[] }): Remaining {
+    const inside = new Set(fighters)
     const called = calledOf(input.waves)
-    const { rounds, round, ...base } = partOf({ ...input, units }, called, (unit) => !downed(unit))
-    const foes = formation(units, input.waves).filter((unit) => unit.side === "enemy" && (unit.waveId === null || called.has(unit.waveId)))
+    const units = input.units.flatMap((unit) => {
+        if (!unit.npcId) return []
+        if (inside.has(`npc:${unit.npcId}`)) return [{ ...unit, listed: true, out: false, waveId: null }]
+        // Quem caiu e saiu da ordem conta como a parte da luta que já passou.
+        return downed(unit) && (unit.waveId === null || called.has(unit.waveId)) ? [unit] : []
+    })
+    const heroes = input.heroes.flatMap((hero) => (isExpected(hero) ? [hero] : inside.has(`character:${hero.characterId}`) ? [{ ...hero, out: false }] : []))
+    const { rounds, round, ...base } = partOf({ ...input, units, heroes }, called, (unit) => !downed(unit))
+    const foes = formation(units, input.waves).filter((unit) => unit.side === "enemy")
     const total = foes.reduce((sum, unit) => sum + (unit.hp?.max ?? 0), 0)
     const left = foes.reduce((sum, unit) => sum + Math.min(unit.hp?.max ?? 0, Math.max(0, unit.hp?.current ?? 0)), 0)
-    if (foes.length > 0 && foes.every(downed)) return { ...base, range: null, measured: false, over: true }
+    if (foes.every(downed) && input.units.some((unit) => unit.npcId && unit.side === "enemy")) return { ...base, range: null, measured: false, over: true }
     if (!rounds || !round) return { ...base, range: null, measured: false, over: false }
     const share = total ? left / total : 1
     // Com alguém de pé, falta pelo menos uma rodada.

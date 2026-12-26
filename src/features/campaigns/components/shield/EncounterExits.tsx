@@ -38,8 +38,8 @@ export function EncounterExits({ dto, actions, blocked, use }: { dto: EncounterD
     const { duration, left } = useMemo(() => {
         const input = { units, heroes: countedHeroes(heroes, expected ?? null), waves, terrain, experience }
         const whole = estimateDuration(input)
-        return { duration: whole, left: running ? remainingDuration(input, { measured: measuredRound(clock, combat.round, pace) }) : { ...whole, over: false, measured: false } }
-    }, [units, heroes, expected, waves, terrain, experience, clock, combat.round, pace, running])
+        return { duration: whole, left: running ? remainingDuration(input, { measured: measuredRound(clock, combat.round, pace), fighters: combat.fighters }) : { ...whole, over: false, measured: false } }
+    }, [units, heroes, expected, waves, terrain, experience, clock, combat.round, combat.fighters, pace, running])
     const scene = dto.place?.id ?? null
     const fit = fitOf(left, pacing, pace?.settings ?? null, scene)
     const alert = left.over ? null : fitAlert(fit)
@@ -53,7 +53,7 @@ export function EncounterExits({ dto, actions, blocked, use }: { dto: EncounterD
         client.record("campaigns.encounter.consult", { outcome: "ok", durationMs: performance.now() - asked.current })
     }, [open, running, started, dto.blockId, client])
 
-    const time = left.over ? "Nenhum inimigo de pé" : left.range ? `${running ? "Restam" : "Deve durar"} ${rangeText(left.range, left.atLeast)}${running ? " de luta" : ""}` : left.missing ? MISSING_TEXT[left.missing] : null
+    const time = left.over ? "Nenhum inimigo de pé na iniciativa" : left.range ? `${running ? "Restam" : "Deve durar"} ${rangeText(left.range, left.atLeast)}${running ? " de luta" : ""}` : left.missing ? MISSING_TEXT[left.missing] : null
     return (
         <section aria-label="Duração e saídas" className="space-y-2">
             <div className={cn("flex flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5", alert ? "border-amber-400/40 bg-amber-500/10" : "border-white/10")}>

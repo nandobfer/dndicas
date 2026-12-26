@@ -9,6 +9,7 @@ import { OUTCOME_LABELS } from "../../../encounters/constants"
 import { stageOf } from "../../../encounters/lineup"
 import { startBlocker } from "../../../encounters/view"
 import { useCampaignEncounter, useEncounterActions } from "../../../hooks/useCampaignEncounters"
+import { useExitDrafts } from "../../../hooks/useExitDrafts"
 import type { Campaign } from "../../../types"
 import { StartEncounter } from "../../shield/StartEncounterDialog"
 import { WindowTabs } from "../../window"
@@ -28,6 +29,8 @@ export function EncounterPage({ campaign, navigation, sessionId, blockId }: { ca
     const actions = useEncounterActions(campaign.id, sessionId, blockId)
     const [tab, select] = useState<Tab>("dificuldade")
     const { data: dto } = query
+    // Aqui, e não na aba: trocar de aba não perde o que ficou sem gravar.
+    const drafts = useExitDrafts(dto?.alternatives ?? [])
     const leave = () => navigation.go({ encounter: null })
     const back = (
         <Button size="sm" variant="ghost" onClick={leave}>
@@ -69,7 +72,7 @@ export function EncounterPage({ campaign, navigation, sessionId, blockId }: { ca
                     { id: "dificuldade", label: "Dificuldade", Icon: Gauge, content: <DifficultyPanel {...panel} openCast={() => navigation.go({ encounter: null, cast: true })} /> },
                     { id: "mapa", label: "Mapa", Icon: MapIcon, badge: dto.issues.length, content: <EncounterMap {...panel} running={stage === "running"} /> },
                     { id: "conducao", label: "Condução", Icon: ScrollText, content: <ConductPanel {...panel} openScript={leave} /> },
-                    { id: "saidas", label: "Duração e saídas", Icon: DoorOpen, content: <AlternativesPanel {...panel} /> },
+                    { id: "saidas", label: "Duração e saídas", Icon: DoorOpen, content: <AlternativesPanel {...panel} drafts={drafts} /> },
                 ]}
             />
         </div>

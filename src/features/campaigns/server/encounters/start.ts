@@ -171,8 +171,8 @@ export async function startEncounter(master: Master, sessionId: string, blockId:
         const { started } = state.doc
         const joined = foreign || (isMine(state.doc, state.fight) && !!started?.joined)
         const tokens = await enter(state, units, session)
-        // Pela metade, a comparação com o tempo real não diria nada.
-        const { range, atLeast } = estimateDuration({ units: state.units, heroes: state.heroes, waves: state.doc.waves, terrain: state.doc.terrain, experience: planningOf(moved.campaign).defaults.experience })
+        // Só quem entrou na iniciativa. Pela metade, a comparação com o tempo real não diria nada.
+        const { range, atLeast } = estimateDuration({ units: state.units.filter((unit) => !benched.has(`npc:${unit.npcId}`)), heroes: state.heroes.filter((hero) => !benched.has(`character:${hero.characterId}`)), waves: state.doc.waves, terrain: state.doc.terrain, experience: planningOf(moved.campaign).defaults.experience })
         await saveEncounter({ ...state.doc, started: { combat: fight.encounter, joined, tokens, at: new Date(), estimate: atLeast ? null : range }, outcome: null, runs: remember(state.doc.runs, { operation: input.operation, kind: "start", result }) }, session)
         await markEntered(campaignId, tokens, state.floors.map((floor) => floor.sceneId), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }

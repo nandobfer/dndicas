@@ -6,12 +6,9 @@ import { editPlan, PlanError } from "../../encounters/lineup"
 import type { EncounterCommand, OutcomeInput } from "../../encounters/schema"
 import type { UsedAlternative } from "../../encounters/types"
 import { CampaignModel } from "../../models"
-import { CombatFacts } from "../../models/combat-facts"
 import { encounters, type EncounterDoc } from "../../models/encounters"
-import { plays } from "../../models/plays"
 import { Characters, Npcs } from "../../models/preparation"
 import { Scenes } from "../../models/scenes"
-import { timeOf } from "../../play/pacing"
 import { holdPlan } from "../cast/distribution/hold"
 import { requestDistribution } from "../cast/distribution/request"
 import { saveFight } from "../combat"
@@ -20,9 +17,9 @@ import { refreshCombat } from "../combat-refresh"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { isMine, loadEncounter, readEncounterScript, type Script } from "./load"
+import { measureFightEnd } from "./measure"
 import { auditEncounter, notifyEncounters } from "./realtime"
-import { paceOf } from "../plays/pacing"
-import { countEncounterEnd, firstOutcome, measureCampaign, measuring } from "../telemetry"
+import { measureCampaign } from "../telemetry"
 
 export const encounterConflict = () => new DomainError(409, "O encontro mudou em outra janela. Confira como ele está agora e tente de novo.", "REVISION_CONFLICT")
 
@@ -71,26 +68,10 @@ export async function editEncounter(master: Master, sessionId: string, blockId: 
 }
 
 interface Settled {
-    ended: boolean
+    /** O combate que este pedido encerrou. */
+    ended: string | null
     /** O pedido já tinha valido. */
     repeat: boolean
-    /** A luta que este desfecho encerra, com o que se estimou no começo. */
-    finished: { combat: string; at: number; middle: number } | null
-}
-/** Quanto a luta durou, comparado ao meio da faixa estimada. Uma vez por luta, e só dentro da mesma partida: fora dela, não se sabe o que foi pausa. */
-async function measureEnd(campaignId: string, blockId: string, { combat, at, middle }: NonNullable<Settled["finished"]>) {
-    if (!measuring()) return
-    try {
-        // A luta pode ter acabado antes de o mestre registrar o desfecho.
-        const over = await CombatFacts.findOne({ campaignId, encounter: combat, kind: "end" }).select("at").sort({ at: -1 }).lean()
-        const now = over?.at.getTime() ?? Date.now()
-        const play = await plays().findOne({ campaignId, status: "open", startedAt: { $lte: at } }, { projection: { pace: 1, status: 1, startedAt: 1 } })
-        const pace = play && paceOf(play)
-        if (!pace || !(await firstOutcome("encounter", campaignId, `${blockId}:${combat}`))) return
-        countEncounterEnd((timeOf(pace, now).total - timeOf(pace, at).total) / 60_000 - middle)
-    } catch {
-        // A coleta nunca interrompe o jogo.
-    }
 }
 
 /**
@@ -101,10 +82,11 @@ export async function settleEncounter(master: Master, sessionId: string, blockId
     const script = await readEncounterScript(master, sessionId, blockId, playId)
     const settle = () => ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session): Promise<Settled> => {
         const { doc, fight, ends } = await loadEncounter(master, sessionId, blockId, script, session)
-        if (operation && doc.outcome?.operation === operation) return { ended: false, repeat: true, finished: null }
+        if (operation && doc.outcome?.operation === operation) return { ended: null, repeat: true }
         if (doc.revision !== revision) throw encounterConflict()
         const alternative = outcome && alternativeId ? requireAlternative(doc, alternativeId, { type: "outcome" }) : null
         const end = endCombat && ends
+        const combat = end ? fight.encounter : null
         if (endCombat && !end) throw new DomainError(409, "O combate aberto não é só deste encontro. Encerre-o na janela de Combate.", "COMBAT_CHANGED")
         if (end) {
             const before = { status: fight.status, encounter: fight.encounter, round: fight.round, slots: [...fight.slots] }
@@ -118,17 +100,15 @@ export async function settleEncounter(master: Master, sessionId: string, blockId
             await CampaignModel.updateOne({ _id: campaignId }, { $inc: { revision: 1 } }, { session, timestamps: false })
         }
         await saveEncounter({ ...doc, outcome: outcome && { ...outcome, at: new Date(), ...(alternative ? { alternative } : {}), ...(operation ? { operation } : {}) } }, session)
-        const { started } = doc
-        const estimate = outcome && !doc.outcome && started && !started.joined ? started.estimate : null
-        return { ended: end, repeat: false, finished: estimate ? { combat: started!.combat, at: started!.at.getTime(), middle: (estimate.min + estimate.max) / 2 } : null }
+        return { ended: combat, repeat: false }
     })
     // Registrar o desfecho sem mexer na luta não é um comando de combate.
     const skip = (value: Settled) => value.repeat
     const run = () => (endCombat ? measureCampaign("combat.command", settle, { skip }) : settle())
-    const { ended, repeat, finished } = await (alternativeId ? measureCampaign("encounter.alternative", run, { skip }) : run())
+    const { ended, repeat } = await (alternativeId ? measureCampaign("encounter.alternative", run, { skip }) : run())
     if (repeat) return
-    if (finished) await measureEnd(master.campaignId, blockId, finished)
-    await auditEncounter(master.userId, blockId, { action: outcome ? "resolver" : "reabrir", desfecho: outcome?.kind ?? null, saida: !!alternativeId, combateEncerrado: ended })
+    if (ended) await measureFightEnd(master.campaignId, ended)
+    await auditEncounter(master.userId, blockId, { action: outcome ? "resolver" : "reabrir", desfecho: outcome?.kind ?? null, saida: !!alternativeId, combateEncerrado: !!ended })
     if (ended) refreshCombat(master.campaignId)
     await notifyEncounters(master.campaignId, master.userId)
 }

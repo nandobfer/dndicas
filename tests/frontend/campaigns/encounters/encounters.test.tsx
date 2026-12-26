@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { act } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import type { EncounterDto } from "@/features/campaigns/encounters/dto"
@@ -20,7 +20,9 @@ import { parsePreparation, preparationQuery } from "@/features/campaigns/world/l
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 const map = vi.hoisted(() => ({ tool: undefined as undefined | { start: (p: object, e: object) => boolean; move: (p: object, e: object) => void; finish: (p: object, e: object) => void } }))
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), info: vi.fn() }))
+const record = vi.hoisted(() => vi.fn())
 vi.mock("sonner", () => ({ toast }))
+vi.mock("@nandobfer/integracoes/telemetria/react", async (original) => ({ ...(await original<object>()), useTelemetry: () => ({ record }) }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
 vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
@@ -58,6 +60,8 @@ const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana"
 
 const goblin = (slot: number, over: Partial<Unit> = {}): Unit => ({ key: `${CAST}:${slot}`, castId: CAST, slot, name: "Goblin", npcId: `n${slot}`, listed: true, out: false, waveId: null, side: "enemy", hidden: false, position: null, size: 1, kin: "goblin", cr: "1/4", xp: 50, hp: { current: 7, max: 7 }, conditions: [], lit: false, tokenId: null, draftId: null, veiled: false, elsewhere: false, ...over })
 const hero = (n: number, over: Partial<Hero> = {}): Hero => ({ characterId: `h${n}`, name: `Herói ${n}`, owner: "Bruno", level: 1, out: false, hp: { current: 10, max: 10 }, exhaustion: 0, conditions: [], position: null, size: 1, tokenId: null, draftId: null, elsewhere: false, ...over })
+/** Todos os que entraram na iniciativa. */
+const everyone = [...[1, 2, 3, 4].map((n) => `npc:n${n}`), ...[1, 2, 3, 4].map((n) => `character:h${n}`)]
 const wave = (over = {}) => ({ id: W, name: "Reforço 1", trigger: "Quando o alarme tocar", round: 3, entryId: null, appliedAt: null, ...over })
 const area = { id: "55555555-5555-4555-8555-555555555555", kind: "party" as const, name: "", note: "", at: { x: 0, y: 0 }, width: 200, height: 200 }
 
@@ -84,7 +88,7 @@ beforeEach(() => {
         lost: false,
         scenes: [{ id: "cena1", name: "Ponte", linked: true, open: true }],
         issues: [], problems: { start: [], waves: {} }, stamps: { start: SEEN, waves: { [W]: SEEN } },
-        combat: { status: "ended", mine: false, ends: false, round: 0 },
+        combat: { status: "ended", mine: false, ends: false, round: 0, fighters: [] },
         started: null, outcome: null, estimate: null,
         alternatives: [], experience: null, clock: null, draft: { generating: false, operation: null, failure: null },
     }
@@ -255,7 +259,7 @@ describe("encontro no Escudo", () => {
         expect(second!.body.operation).toBe(first!.body.operation)
     })
     it("com outro combate aberto, só entra nele depois de confirmar", async () => {
-        dto.combat = { status: "running", mine: false, ends: false, round: 2 }
+        dto.combat = { status: "running", mine: false, ends: false, round: 2, fighters: [] }
         await openShield()
         fireEvent.click(screen.getByRole("button", { name: "Iniciar encontro" }))
         const dialog = within(await screen.findByRole("alertdialog"))
@@ -278,7 +282,7 @@ describe("encontro no Escudo", () => {
         dto.units[3] = goblin(4, { waveId: W })
         dto.waves = [wave()]
         dto.started = "2026-12-23T18:00:00Z"
-        dto.combat = { status: "running", mine: true, ends: true, round: 3 }
+        dto.combat = { status: "running", mine: true, ends: true, round: 3, fighters: everyone }
         await openShield()
         expect(screen.getByText("Está na hora")).toBeTruthy()
         expect(http.post).not.toHaveBeenCalled()
@@ -290,7 +294,7 @@ describe("encontro no Escudo", () => {
         dto.units = [goblin(1), goblin(2, { waveId: W }), goblin(3, { waveId: W, npcId: null, name: "Guarda" })]
         dto.waves = [wave()]
         dto.started = "2026-12-23T18:00:00Z"
-        dto.combat = { status: "running", mine: true, ends: true, round: 1 }
+        dto.combat = { status: "running", mine: true, ends: true, round: 1, fighters: everyone }
         await openShield()
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Chamar Reforço 1" }).disabled).toBe(true)
         expect(screen.getByText(/Sem ficha: .*Prepare no Elenco/)).toBeTruthy()
@@ -315,7 +319,7 @@ describe("encontro no Escudo", () => {
     })
     it("não oferece encerrar a luta em que o encontro só entrou", async () => {
         dto.started = "2026-12-23T18:00:00Z"
-        dto.combat = { status: "running", mine: true, ends: false, round: 2 }
+        dto.combat = { status: "running", mine: true, ends: false, round: 2, fighters: everyone }
         await openShield()
         fireEvent.click(screen.getByRole("button", { name: "Encerrar encontro" }))
         const dialog = within(await screen.findByRole("alertdialog"))
@@ -400,6 +404,56 @@ describe("duração e saídas na preparação", () => {
     })
 })
 
+describe("a IA responde enquanto o mestre escreve", () => {
+    const OLD = "77777777-7777-4777-8777-777777777777"
+    const how = () => within(screen.getByRole("listitem", { name: "Rendem-se" })).getByLabelText<HTMLTextAreaElement>("Como conduzir")
+    /** Texto por gravar, campo em foco, e a sugestão trocada por outra. */
+    async function replaced() {
+        dto.alternatives = [exit({ id: OLD, title: "Rendem-se", kind: "surrender", origin: "ai" })]
+        dto.draft = { generating: true, operation: "op", failure: null }
+        await openPage("Duração e saídas")
+        const field = how()
+        field.focus()
+        fireEvent.change(field, { target: { value: "Largam as armas e pedem trégua." } })
+        dto = { ...dto, alternatives: [exit({ title: "Negociam", kind: "negotiation", origin: "ai" })], draft: { generating: false, operation: null, failure: null } }
+        await screen.findByRole("listitem", { name: "Negociam" })
+        return field
+    }
+    it("o campo, o foco e o texto continuam, e nada é gravado sozinho", async () => {
+        const field = await replaced()
+        expect(how()).toBe(field)
+        expect(document.activeElement).toBe(field)
+        expect(field.value).toBe("Largam as armas e pedem trégua.")
+        expect(screen.getByText(/Seu texto continua aqui, mas ainda não foi salvo/)).toBeTruthy()
+        fireEvent.blur(field)
+        // Trocar de aba também não o perde.
+        fireEvent.click(screen.getByRole("tab", { name: /Dificuldade/ }))
+        fireEvent.click(screen.getByRole("tab", { name: /Duração e saídas/ }))
+        expect(how().value).toBe("Largam as armas e pedem trégua.")
+        expect(sent("edit")).toHaveLength(0)
+    })
+    it("o mestre o mantém como saída própria, ou descarta", async () => {
+        await replaced()
+        rejects = [new Error("Network Error")]
+        fireEvent.click(screen.getByRole("button", { name: "Manter como minha saída" }))
+        await waitFor(() => expect(sent("edit")).toHaveLength(1))
+        // A gravação falhou: o texto não some.
+        await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Manter como minha saída" }).disabled).toBe(false))
+        expect(how().value).toBe("Largam as armas e pedem trégua.")
+        fireEvent.click(screen.getByRole("button", { name: "Manter como minha saída" }))
+        await waitFor(() => expect(screen.queryByRole("listitem", { name: "Rendem-se" })).toBeNull())
+        const { alternative } = sent("edit")[1]!.body as { alternative: { id: string } }
+        expect(sent("edit")[1]!.body).toMatchObject({ type: "alternative", alternative: { title: "Rendem-se", kind: "surrender", how: "Largam as armas e pedem trégua." } })
+        expect(alternative.id).not.toBe(OLD)
+    })
+    it("descartar tira a linha sem gravar", async () => {
+        await replaced()
+        fireEvent.click(screen.getByRole("button", { name: "Descartar texto" }))
+        expect(screen.queryByRole("listitem", { name: "Rendem-se" })).toBeNull()
+        expect(sent("edit")).toHaveLength(0)
+    })
+})
+
 describe("duração e saídas no Escudo", () => {
     const MIN = 60_000
     /** Uma partida com `left` minutos até o término e uma hora guardada para o clímax. */
@@ -413,7 +467,7 @@ describe("duração e saídas no Escudo", () => {
     const exits = () => screen.getByRole("button", { name: /^Saídas/ })
     beforeEach(() => {
         dto.started = "2026-12-23T18:00:00Z"
-        dto.combat = { status: "running", mine: true, ends: true, round: 1 }
+        dto.combat = { status: "running", mine: true, ends: true, round: 1, fighters: everyone }
         dto.alternatives = [exit()]
     })
 
@@ -428,6 +482,41 @@ describe("duração e saídas no Escudo", () => {
         fireEvent.click(exits())
         expect(screen.queryByRole("listitem", { name: "Fogem pela fenda" })).toBeNull()
         expect(http.post).not.toHaveBeenCalled()
+    })
+    describe("com o relógio parado perto da hora reservada", () => {
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ["Date"] })
+            vi.setSystemTime(new Date("2026-12-26T21:00:00Z"))
+        })
+        afterEach(() => void vi.useRealTimers())
+        it("consulta a negociação, fecha, reabre e usa: uma consulta contada e o desfecho Acordo com a saída", async () => {
+            dto.started = "2026-12-26T20:30:00Z"
+            dto.alternatives = [exit({ kind: "negotiation", title: "Pagam o pedágio" })]
+            await openShield(pacing(80))
+            expect(screen.getByText("Pode passar da hora reservada para “Ritual”.")).toBeTruthy()
+            const consults = () => record.mock.calls.filter(([name]) => name === "campaigns.encounter.consult")
+            expect(consults()).toHaveLength(0)
+            for (const shown of [true, false, true]) {
+                fireEvent.click(exits())
+                expect(!!screen.queryByRole("listitem", { name: "Pagam o pedágio" })).toBe(shown)
+                expect(consults()).toHaveLength(1)
+            }
+            expect(consults()[0]![1]).toMatchObject({ outcome: "ok" })
+            expect(http.post).not.toHaveBeenCalled()
+            fireEvent.click(screen.getByRole("button", { name: "Usar Pagam o pedágio" }))
+            const dialog = within(await screen.findByRole("alertdialog"))
+            expect(dialog.getByRole("radio", { name: "Acordo" }).getAttribute("aria-checked")).toBe("true")
+            fireEvent.click(dialog.getByRole("button", { name: "Encerrar encontro" }))
+            await waitFor(() => expect(sent("outcome")[0]!.body).toMatchObject({ outcome: { kind: "deal" }, alternativeId: exit().id }))
+            expect(consults()).toHaveLength(1)
+        })
+    })
+    it("um inimigo na cena, mas fora da iniciativa, não mantém a luta aberta nem gera aviso", async () => {
+        dto.units = [...[1, 2, 3].map((n) => goblin(n, { hp: { current: 0, max: 7 } })), goblin(4, { name: "Ogro", kin: "ogre", hp: { current: 59, max: 59 } })]
+        dto.combat = { ...dto.combat, fighters: everyone.filter((key) => key !== "npc:n4") }
+        await openShield(pacing(62))
+        expect(screen.getByText("Nenhum inimigo de pé na iniciativa")).toBeTruthy()
+        expect(screen.queryByText(/passar da hora/)).toBeNull()
     })
     it("com tempo de sobra não avisa, e sem o ritmo diz por que não compara", async () => {
         await openShield(pacing(300))

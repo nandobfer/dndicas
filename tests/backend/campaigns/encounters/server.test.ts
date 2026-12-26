@@ -7,6 +7,7 @@ import type { CastDto } from "@/features/campaigns/cast/dto"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import type { EncounterDto, EncounterRunDto } from "@/features/campaigns/encounters/dto"
+import { estimateDuration } from "@/features/campaigns/encounters/duration"
 import type { EncounterCommand } from "@/features/campaigns/encounters/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
@@ -29,6 +30,7 @@ import { Tokens } from "@/features/campaigns/models/tokens"
 import { castRoute } from "@/features/campaigns/server/cast/route"
 import { holdCastWorker } from "@/features/campaigns/server/cast/wake"
 import { sweepCast } from "@/features/campaigns/server/cast/worker"
+import { commitCombat } from "@/features/campaigns/server/combat"
 import { snapshot } from "@/features/campaigns/server/combat-dto"
 import { expireDrafts, settleDrafts } from "@/features/campaigns/server/encounters/draft"
 import { encounterRoute } from "@/features/campaigns/server/encounters/route"
@@ -1304,9 +1306,30 @@ describe("duração e saídas (DND-177)", () => {
         await callWave(wave, { alternativeId: help.id })
         expect(await goblins()).toHaveLength(4)
     })
-    it("compara o previsto com o real sem as pausas, uma vez por luta", async () => {
+    it("só quem está na iniciativa conta: o mestre recebe os combatentes de agora, e a estimativa guardada também os segue", async () => {
+        const { keys } = await stage()
+        const { units } = await load()
+        const out = `npc:${units.find((unit) => unit.key === keys[0])!.npcId}`
+        const whole = estimateDuration({ units, heroes: (await load()).heroes, waves: (await load()).waves, terrain: "neutral", experience: null }).range!
+        await start({ benched: [out, `character:${bia}`] })
+        await running()
+        const { combat, estimate } = await load()
+        expect(combat.fighters).toHaveLength(3)
+        expect(combat.fighters).toContain(`character:${ana}`)
+        expect(combat.fighters).not.toContain(out)
+        expect(estimate).not.toEqual(whole)
+        await endFight()
+        expect((await load()).combat.fighters).toEqual([])
+    })
+    /** Encerrar pela janela de Combate, sem passar pelo encontro. */
+    async function endFight() {
+        const { table, accessVersion } = (await CampaignModel.findById(world.id).lean())!
+        await commitCombat({ id: world.id, sceneId, version: table!.version, accessVersion }, { id: U.gm, realUserId: U.gm }, { operation: randomUUID(), revision: (await fight())!.revision, cmd: { action: "end" } })
+    }
+    it.each(["pelo desfecho", "pela janela de Combate"])("compara o previsto com o real quando o combate termina de fato %s, sem as pausas e uma vez por luta", async (path) => {
         collect()
         const sum = () => published("dndicas_campaign_encounter_difference_minutes_sum")
+        const count = () => published("dndicas_campaign_encounter_difference_minutes_count")
         await stage()
         await start()
         await running()
@@ -1315,12 +1338,19 @@ describe("duração e saídas (DND-177)", () => {
         const now = Date.now(), ago = (minutes: number) => now - minutes * 60_000
         await encounters().updateOne({ _id: block }, { $set: { "started.at": new Date(ago(60)) } })
         await plays().insertOne({ _id: randomUUID(), campaignId: world.id, sessionId: ONE, title: "Noite 1", chapter: "", status: "open", versions: [], recordings: [], operations: [], revision: 1, startedAt: ago(90), endedAt: null, createdBy: U.gm, current: { sceneId: null, revision: 0 }, scenes: [], clues: [], notes: [], pace: { track: [{ at: ago(90), sceneId: null, paused: false }, { at: ago(55), sceneId: null, paused: true }, { at: ago(15), sceneId: null, paused: false }], clockRevision: 0, settings: null, settingsRevision: 0, dismissed: [] } } as never)
-        const before = sum()
+        const before = sum(), counted = count()
+        // O desfecho com a luta ainda aberta não diz quanto ela durou, e não gasta a medição.
         await settle("retreat", false)
+        expect((await load()).combat.status).toBe("running")
+        expect(count()).toBe(counted)
+        await settle(null, false)
+        if (path === "pelo desfecho") await settle("retreat", true)
+        else await endFight()
         // 60 min de relógio, 40 de pausa: 20 jogados, 10 a menos que o previsto.
+        expect(count()).toBe(counted + 1)
         expect(sum() - before).toBeCloseTo(10, 0)
         await settle(null, false)
         await settle("retreat", false)
-        expect(sum() - before).toBeCloseTo(10, 0)
+        expect(count()).toBe(counted + 1)
     })
 })
