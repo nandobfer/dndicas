@@ -133,9 +133,9 @@ export function rewriteBlock(blocks: readonly PrepBlock[], id: string, [first, .
     return blocks.map((row) => (row !== block ? row : !more.length ? next : { ...block, suggestion: { ...pieceOf(first), content: keepRows(block.content, first.content), reason: mode, more } }))
 }
 
-/** O mestre fica com a versão sugerida, inteira. */
+/** O mestre fica com a versão sugerida, inteira. A cena que ele já escolheu não volta a ser dúvida. */
 export function acceptSuggestion(blocks: readonly PrepBlock[], block: PrepBlock, { content, trace, alerts, more = [] }: PrepSuggestion, create: () => string): PrepBlock[] {
-    return withRest(blocks, { ...block, content, trace, alerts, suggestion: null }, more, create)
+    return withRest(blocks, { ...block, content, trace, alerts: alerts.filter((alert) => alert !== "scene" || block.alerts.includes("scene")), suggestion: null }, more, create)
 }
 
 /** Aprofundar acrescenta: o texto do mestre continua inteiro, e o novo vem depois. Nulo: os dois não cabem num trecho só. */

@@ -313,6 +313,60 @@ describe("o previsto que vai em partes", () => {
         expect(after.map((row) => row.alerts.includes("scene")).sort()).toEqual([false, true])
     })
 
+    /** Os caminhos de cada pista, com a cena de cada um. */
+    const waysOf = (dto: SessionPrepDto, title: string) => cluesOf(dto).find((row) => row.content.title === title)!.content.ways.map((way) => [way.text, way.sceneId])
+    const way = (value: string, scene: string | null = null) => ({ text: value, cites: [], invented: true, via: null, scene })
+    /** “O bilhete” só diz o título das duas pontes, e a IA sugere um caminho sem cena, um com código que não existe e um na torre. */
+    const unsure = async () => {
+        const { dto } = await homonyms(() => {
+            ai.answers.ways = (prompt) => {
+                const tower = block(prompt, "cenas").split("\n").find((row) => row.includes("A torre"))!.match(/S\d+/)![0]
+                return { clues: block(prompt, "pedidos").split("\n").filter(Boolean).map((row) => ({ code: row.split(" | ")[0], ways: row.includes("O bilhete") ? [way("Perguntar ao vigia."), way("Seguir o corvo.", "S99"), way("Subir a torre.", tower)] : [way("Olhar a lama.")] })) }
+            }
+            return [clue("O bilhete", ["A ponte"]), clue("O selo", ["A torre"])]
+        })
+        const note = cluesOf(dto).find((row) => row.content.title === "O bilhete")!
+        const other = dto.scenes.find((row) => row.title === "A ponte" && row.id !== note.sceneId)!.id
+        return { dto, note, other, tower: dto.scenes.find((row) => row.title === "A torre")!.id }
+    }
+    const command = async (id: string, body: object) => {
+        const revision = cluesOf(await load()).find((row) => row.id === id)!.revision
+        await read(api(`${ONE}/blocks/${id}`, "POST", body, { rev: revision }))
+        return load()
+    }
+
+    it("o caminho sem cena de uma pista que espera a escolha do mestre não fica preso à cena provisória", async () => {
+        const { dto, note, other, tower } = await unsure()
+        const expected = [["Perguntar ao vigia.", null], ["Seguir o corvo.", null], ["Subir a torre.", tower]]
+        expect(note.alerts).toContain("scene")
+        expect(waysOf(dto, "O bilhete")).toEqual(expected)
+        // Quem tem cena certa continua a dar a sua ao caminho que não diz nenhuma.
+        expect(waysOf(dto, "O selo")).toEqual([["Olhar a lama.", tower]])
+        const after = await command(note.id, { type: "move", sceneId: other, index: 0 })
+        const moved = cluesOf(after).find((row) => row.id === note.id)!
+        expect(moved.sceneId).toBe(other)
+        expect(moved.alerts).not.toContain("scene")
+        expect(waysOf(after, "O bilhete")).toEqual(expected)
+    })
+
+    it.each(["redo", "alternative"])("refazer a pista não escolhe a cena pelo mestre: %s", async (mode) => {
+        const { dto, note, other } = await unsure()
+        ai.answers.rewrite = () => ({ name: "O bilhete", important: true, truth: part("Outra versão.", [], true), reveals: part("Alguém escreveu.", [], true), ways: [{ text: "Abrir o cofre.", cites: [], invented: true, via: null }] })
+        ai.answers.ways = (prompt) => ({ clues: [{ code: block(prompt, "pedidos").split(" | ")[0], ways: [way("Ouvir o sino.")] }] })
+        await read(api(`${ONE}/rewrite`, "POST", { mode, target: { type: "block", id: note.id }, guidance: "" }, { rev: dto.run!.revision }))
+        await work()
+        expect((await load()).run!.state).toBe("ready")
+        const again = cluesOf(await load()).find((row) => row.id === note.id)!
+        expect(again).toMatchObject({ sceneId: note.sceneId })
+        expect(again.alerts).toContain("scene")
+        let after = await command(note.id, { type: "move", sceneId: other, index: 0 })
+        if (mode === "alternative") after = await command(note.id, { type: "suggestion", use: true })
+        const moved = cluesOf(after).find((row) => row.id === note.id)!
+        expect(moved).toMatchObject({ sceneId: other, content: { truth: "Outra versão." } })
+        expect(moved.alerts).not.toContain("scene")
+        expect(waysOf(after, "O bilhete")).toEqual([["Abrir o cofre.", null], ["Ouvir o sino.", null]])
+    })
+
     it("a frase que duas partes sustentam com páginas diferentes aparece uma vez, com as duas origens", async () => {
         const quotes = ["O duque abriu a cripta em segredo", "Foi o duque quem desceu à cripta"]
         const book = await addMaterial(world.id, "Livro", "Capa.")

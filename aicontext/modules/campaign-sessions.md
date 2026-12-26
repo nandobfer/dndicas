@@ -85,6 +85,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - Nessas partes, a pista diz as cenas prontas pelo código; o título vale para as da própria resposta. Se o título serve a mais de uma cena, nada é
   escolhido por prioridade nem ordem: a pista não entra no pedido de nenhuma, é gravada na primeira delas com o aviso `scene`, mesmo sem ser
   importante, e o mestre a leva para a certa. Levar para outra cena, ou editar, tira o aviso.
+- Enquanto a pista tem o aviso `scene`, a forma de descobrir que a IA sugere sem um código de cena válido fica **sem cena**, em vez de herdar a
+  provisória: mover a pista não muda a cena das formas dela. Refazer só a pista segue a mesma regra e mantém o aviso.
 - Os pedidos ficam em `server/session-prep/one-shot.ts`; os da campanha convencional não mudam.
 
 ## Edição e versões

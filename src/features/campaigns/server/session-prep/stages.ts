@@ -221,9 +221,11 @@ async function routeClues(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[
             const clue = draft && clueIn(draft)
             if (!draft || !clue) continue
             const out = blockWriter(reading, book)
+            // A pista que espera a escolha do mestre está numa cena provisória: o caminho que não diz a cena não herda essa.
+            const home = draft.alerts.includes("scene") ? null : draft.sceneId
             const sceneOf = (code: string | null) => {
                 const target = code ? book.get(codeIn(code)) : undefined
-                return target?.kind === "scene" ? target.id : draft.sceneId
+                return target?.kind === "scene" ? target.id : home
             }
             clue.ways = [...clue.ways, ...row.ways.flatMap((way) => wayOf(out, book, way, sceneOf(way.scene)))]
             draft.trace.push(...out.trace)
@@ -534,7 +536,10 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
         }
         if (shape === "clue") {
             const row = await writeStage(run, reading, book, stage, rewriteOutput.clue, request)
-            return routeClues(job, desk, setups, outline, clueDraft(await at([]), row))
+            // Refazer não escolhe a cena pelo mestre: o aviso continua, e os caminhos ficam sem cena.
+            const unsure = block!.alerts.includes("scene")
+            const drafts = clueDraft({ ...(await at([])), sceneId: unsure ? null : sceneId }, row)
+            return routeClues(job, desk, setups, outline, unsure ? drafts.map((draft) => ({ ...draft, alerts: [...draft.alerts, "scene"] })) : drafts)
         }
         if (shape === "encounter") {
             const row = await writeStage(run, reading, book, stage, rewriteOutput.encounter, request)
