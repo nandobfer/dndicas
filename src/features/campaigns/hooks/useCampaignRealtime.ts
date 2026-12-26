@@ -19,6 +19,7 @@ import { campaignArcsKey } from "./useCampaignArcs"
 import { campaignDivergencesKey } from "./useCampaignDivergences"
 import { campaignReconcileKey } from "./useReconciliation"
 import { campaignCoherenceKey } from "./useCoherence"
+import { campaignConclusionKey } from "./useConclusion"
 import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
 import { campaignReadyKey } from "./useCampaignReady"
@@ -199,6 +200,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignCoherenceKey(userId, campaignId) })
         }
         coherenceEvents.forEach((event) => channel.bind(event, coherence))
+        // O final mostra quem está na campanha, o que foi publicado no Diário e se a última sessão já foi revisada.
+        const conclusionEvents = [CAMPAIGN_EVENTS.conclusion, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.analysis, CAMPAIGN_EVENTS.play, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.characters]
+        const conclusion = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignConclusionKey(userId, campaignId) })
+        }
+        conclusionEvents.forEach((event) => channel.bind(event, conclusion))
         // A conferência junta o estado de cada recurso da sessão; os prêmios seguem o roteiro, a partida e as fichas.
         const readyEvents = [...new Set([CAMPAIGN_EVENTS.ready, ...encounterEvents, ...placeEvents, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.play])]
         const ready = ({ campaignId }: { campaignId: string }) => {
@@ -280,6 +287,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             arcEvents.forEach((event) => channel.unbind(event, arcs))
             reconcileEvents.forEach((event) => channel.unbind(event, reconcile))
             coherenceEvents.forEach((event) => channel.unbind(event, coherence))
+            conclusionEvents.forEach((event) => channel.unbind(event, conclusion))
             readyEvents.forEach((event) => channel.unbind(event, ready))
             rewardEvents.forEach((event) => channel.unbind(event, rewards))
             improvisationEvents.forEach((event) => channel.unbind(event, improvisations))

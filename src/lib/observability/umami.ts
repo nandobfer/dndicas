@@ -14,7 +14,7 @@ function analyticsPage(pathname: string, table: boolean) {
     if (id === "convite") return `/${section}/convite`
     if (table) return `/${section}/mesa`
     if (!page) return `/${section}/lobby`
-    if (page === "diario" || page === "preparacao" || page === "sessoes" || page === "entrevista") return `/${section}/${page}`
+    if (page === "diario" || page === "preparacao" || page === "final" || page === "sessoes" || page === "entrevista") return `/${section}/${page}`
     return null
 }
 

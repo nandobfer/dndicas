@@ -14,11 +14,12 @@ import { useClosing, useClosingActions } from "../../hooks/useSessionClosing"
 import type { ClosingInput } from "../../play/closing-schema"
 import type { ClosingDto } from "../../play/dto"
 import { campaignRoutes } from "../../routes"
+import { StoryAfterPlay } from "../conclusion/StoryChoice"
 import { PreparationLoading } from "../preparation/PreparationSkeletons"
 import { ClosingSources } from "./ClosingSources"
 
 /** O que veio depois de salvar: a revisão, que pode ainda estar esperando as transcrições. */
-export function ReviewStep({ campaignId, dto, newTab, onClose }: { campaignId: string; dto: ClosingDto; /** Na mesa, a revisão abre em outra aba do navegador. */ newTab?: boolean; onClose: () => void }) {
+export function ReviewStep({ campaignId, dto, newTab, ended, onClose }: { campaignId: string; dto: ClosingDto; /** Na mesa, a revisão abre em outra aba do navegador. */ newTab?: boolean; /** A partida acabou de terminar: também é a hora de decidir sobre a história. */ ended?: boolean; onClose: () => void }) {
     const { analysis } = dto
     return (
         <div className="space-y-4">
@@ -26,6 +27,7 @@ export function ReviewStep({ campaignId, dto, newTab, onClose }: { campaignId: s
                 <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-400" aria-hidden />
                 <span>{analysis.waiting ? "Tudo guardado. A análise começa quando a transcrição das gravações terminar." : "Tudo guardado. Na revisão você confere a história, o roteiro e o mundo antes de qualquer coisa valer."}</span>
             </p>
+            {ended && <StoryAfterPlay campaignId={campaignId} newTab={newTab} />}
             <DialogActions>
                 <Button variant="ghost" onClick={onClose}>
                     Agora não
@@ -134,7 +136,7 @@ function ClosingForm({ campaignId, dto, newTab, ending, onGuard, onClose }: { ca
         if (ending && dto.play.status === "open") actions.mutate({ type: "end", id, input }, { onSuccess })
         else actions.mutate({ type: "save", id, input, revision: synced ? dto.closing.revision : base.revision }, { onSuccess })
     }
-    if (saved) return <ReviewStep campaignId={campaignId} dto={dto} newTab={newTab} onClose={onClose} />
+    if (saved) return <ReviewStep campaignId={campaignId} dto={dto} newTab={newTab} ended={ending} onClose={onClose} />
     return (
         <>
             {ending && live && <p className="text-sm text-amber-200">A gravação continua até você encerrá-la no controle dela.</p>}
