@@ -276,6 +276,43 @@ describe("o previsto que vai em partes", () => {
         expect(cluesOf(dto).map((row) => [row.content.title, row.sceneId])).toEqual(expect.arrayContaining([["O selo", dto.scenes[0]!.id], ["O bilhete", dto.scenes[1]!.id]]))
     })
 
+    /** A essencial vem na primeira parte e a opcional de mesmo nome, na segunda; a terceira traz outra cena e `clues`. */
+    const homonyms = (clues: (codes: string[]) => object[]) => {
+        const base = story.scene!
+        ai.answers.scene = (prompt, instructions) => ({ ...(base(prompt, instructions) as object), clues: [] })
+        return inParts((at, ready) => {
+            if (at < 2) return { scenes: [scene("A ponte", !at, at ? 25 : 20)], clues: [] }
+            return { scenes: [scene("A torre", true, 5)], clues: at === 2 ? clues(ready.map((row) => row.split(" | ")[0]!)) : [] }
+        })
+    }
+
+    it("a pista de uma parte seguinte vai para a cena que o código diz, mesmo com outra de mesmo nome", async () => {
+        const { dto } = await homonyms(([essential, optional]) => [clue("O bilhete", [optional!]), clue("O selo", [essential!])])
+        expect(dto.scenes.map((row) => row.title)).toEqual(["A ponte", "A ponte", "A torre"])
+        const [essential, optional] = dto.scenes.map((row) => row.id)
+        expect(new Map(cluesOf(dto).map((row) => [row.content.title, row.sceneId]))).toEqual(new Map([["O bilhete", optional], ["O selo", essential]]))
+        expect(cluesOf(dto).flatMap((row) => row.alerts)).not.toContain("scene")
+        // O pedido que detalha cada cena só traz a pista dela.
+        expect(promptsOf("scene").filter((prompt) => prompt.includes("- O bilhete"))).toHaveLength(1)
+        expect(promptsOf("scene").filter((prompt) => prompt.includes("- O bilhete") && prompt.includes("- O selo"))).toEqual([])
+        const [part] = ai.generate.mock.calls.filter(([call]) => call.prompt.includes("<cenas_prontas>"))
+        expect(part![0].instructions).toContain("diga cada cena de <cenas_prontas> pelo código, nunca pelo título")
+    })
+
+    it("com duas cenas de mesmo nome, a pista que só diz o título pede a escolha do mestre, mesmo sem ser importante", async () => {
+        const { dto } = await homonyms(() => [clue("O bilhete", ["A ponte"]), { ...clue("O selo", ["A ponte"]), important: false }])
+        const clues = cluesOf(dto)
+        expect(clues.map((row) => [row.content.title, row.content.important, row.alerts.includes("scene")])).toEqual([["O bilhete", true, true], ["O selo", false, true]])
+        expect(promptsOf("scene").join("\n")).not.toMatch(/- O (bilhete|selo)/)
+        // Levar a pista para a outra cena responde ao aviso.
+        const [note] = clues
+        const other = dto.scenes.find((row) => row.title === "A ponte" && row.id !== note!.sceneId)!.id
+        await read(api(`${ONE}/blocks/${note!.id}`, "POST", { type: "move", sceneId: other, index: 0 }, { rev: note!.revision }))
+        const after = cluesOf(await load())
+        expect(after.find((row) => row.id === note!.id)).toMatchObject({ sceneId: other })
+        expect(after.map((row) => row.alerts.includes("scene")).sort()).toEqual([false, true])
+    })
+
     it("a frase que duas partes sustentam com páginas diferentes aparece uma vez, com as duas origens", async () => {
         const quotes = ["O duque abriu a cripta em segredo", "Foi o duque quem desceu à cripta"]
         const book = await addMaterial(world.id, "Livro", "Capa.")

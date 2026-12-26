@@ -385,10 +385,15 @@ export async function prepare(job: PrepJob): Promise<Generated> {
         told.scenes = joinOutline<OutlineScene>(before, rows)
         const kept = new Set(told.scenes.map((scene) => scene.id))
         born.push(...rows.filter((row) => kept.has(row.id) && !present.has(row.id)).map((row) => place(row.id, "scene", row.title)))
-        // O nome que a pista diz vale nesta parte: outra pode ter uma cena igual. Aqui, a da própria parte vence a pronta, e a essencial, a opcional.
-        const landed = rows.map((row) => ({ title: row.title, required: row.required, id: readyScene(before, row)?.id ?? row.id }))
-        const named = new Map([before, landed].flatMap((list) => [...list].sort((a, b) => Number(a.required) - Number(b.required)).map((row) => [nameKey(row.title), row.id] as const)))
-        const sceneOf = (name: string) => named.get(nameKey(plainRefs(name, now))) ?? name
+        // Pelo título, a pista fala de uma cena desta resposta; as prontas têm código. Com duas de mesmo nome, ninguém escolhe aqui: o título segue como veio.
+        const landed = rows.map((row) => ({ title: row.title, id: readyScene(before, row)?.id ?? row.id }))
+        const ready = [...before, ...context.scenes.filter((scene) => !before.some((row) => row.id === scene.id))]
+        const sceneOf = (name: string) => {
+            const same = (list: readonly { id: string; title: string }[]) => new Set(list.filter((row) => nameKey(row.title) === nameKey(plainRefs(name, now))).map((row) => row.id))
+            const own = same(landed)
+            const [id, ...tied] = own.size ? own : same(ready)
+            return id && !tied.length && kept.has(id) ? id : name
+        }
         told.clues = joinClueRows(told.clues, context.place ? value.clues.map((clue) => ({ ...clue, scenes: clue.scenes.map((name) => (sceneIn(name) ? name : sceneOf(name))) })) : value.clues)
         seen += covers.length
     }
@@ -419,15 +424,22 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     })
     // Nos pedidos seguintes os códigos são outros: o resumo vai sem links.
     const setups: SceneSetup[] = scenes.map((scene) => ({ id: scene.id, title: scene.title, summary: text(scene.summary), pace: scene.pace, cites: scene.cites }))
-    const byTitle = new Map(setups.map((scene) => [nameKey(scene.title), scene.id]))
-    const scenesFor = (clue: ClueOutline) => clue.scenes.flatMap((name) => {
-        const target = book.get(codeIn(name))
-        return settledIds.get(name) ?? (target?.kind === "scene" ? (settledIds.get(target.id) ?? target.id) : byTitle.get(nameKey(plainRefs(name, book)))) ?? []
-    })
+    /** As cenas de uma pista. `tied`: na one-shot, as que têm o mesmo título que ela diz, sem como saber qual é. */
+    const scenesFor = (clue: ClueOutline) => {
+        const [sure, tied]: [string[], string[]] = [[], []]
+        for (const name of clue.scenes) {
+            const target = book.get(codeIn(name))
+            const id = settledIds.get(name) ?? (target?.kind === "scene" ? (settledIds.get(target.id) ?? target.id) : null)
+            const same = id ? [id] : setups.filter((scene) => nameKey(scene.title) === nameKey(plainRefs(name, book))).map((scene) => scene.id)
+            if (context.place && same.length > 1) tied.push(...same)
+            else sure.push(...same.slice(-1))
+        }
+        return { sure, tied }
+    }
     /** Para ler, a frase que veio de mais de uma parte aparece uma vez. */
     const truthOf = ({ truth }: ClueOutline) => (context.place ? [...new Set(truth.map((piece) => plain(reading, book, [piece])))].filter(Boolean).join(" ") : plain(reading, book, truth))
     const titleOf = (clue: ClueOutline) => plainRefs(clue.title, book).slice(0, L.title)
-    const cluesIn = (sceneId: string) => told.clues.filter((clue) => scenesFor(clue).includes(sceneId)).map((clue) => `- ${titleOf(clue)}${clue.important ? " (importante)" : ""}: ${truthOf(clue)}`).join("\n")
+    const cluesIn = (sceneId: string) => told.clues.filter((clue) => scenesFor(clue).sure.includes(sceneId)).map((clue) => `- ${titleOf(clue)}${clue.important ? " (importante)" : ""}: ${truthOf(clue)}`).join("\n")
 
     /* cada cena */
     let done = 0
@@ -442,13 +454,17 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     const found = joinClues(answers.flatMap((answer) => joinClues(sceneDrafts(reading, names, answer))))
     const important = new Set(told.clues.filter((clue) => clue.important).map((clue) => nameKey(titleOf(clue))))
     for (const draft of found) if (draft.content.kind === "clue" && important.has(nameKey(draft.content.title))) draft.content.important = true
-    // Uma pista importante que nenhuma cena escreveu não some: fica com a verdade e sem caminho.
+    // Uma pista importante que nenhuma cena escreveu não some: fica com a verdade e sem caminho. Nem a que não se sabe de que cena é: o mestre escolhe.
     const lost: BlockDraft[] = []
     for (const clue of told.clues) {
-        const sceneId = scenesFor(clue)[0] ?? setups[0]?.id
-        if (!clue.important || !sceneId || found.some((draft) => draft.content.kind === "clue" && nameKey(draft.content.title) === nameKey(titleOf(clue)))) continue
-        const drafts = clueDraft({ reading, book, names, sceneId }, { is: null, name: clue.code ?? clue.title, important: true, truth: clue.truth, reveals: [], ways: [] })
-        lost.push(...written(drafts))
+        const { sure, tied } = scenesFor(clue)
+        const asked: BlockDraft["alerts"] = tied.length ? ["scene"] : []
+        const already = found.filter((draft) => draft.content.kind === "clue" && nameKey(draft.content.title) === nameKey(titleOf(clue)))
+        for (const draft of already) draft.alerts = [...draft.alerts, ...asked]
+        const sceneId = sure[0] ?? tied[0] ?? setups[0]?.id
+        if ((!clue.important && !tied.length) || !sceneId || already.length) continue
+        const drafts = clueDraft({ reading, book, names, sceneId }, { is: null, name: clue.code ?? clue.title, important: clue.important, truth: clue.truth, reveals: [], ways: [] })
+        lost.push(...written(drafts).map((draft) => ({ ...draft, alerts: [...draft.alerts, ...asked] })))
     }
     found.push(...joinClues(lost))
     const drafts = [...(await routeClues(job, desk, setups, outline, found)), ...more]

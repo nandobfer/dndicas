@@ -160,7 +160,7 @@ async function changed(editing: Editing, block: PrepBlock, command: BlockCommand
         case "move":
             checkPlace(editing, block.content.kind, command.sceneId, block.id)
             // Levado para outra cena, o trecho é escolha do mestre: preparar de novo não o tira de lá.
-            return placeBlock(blocks, command.sceneId === block.sceneId ? block : { ...block, edited: true }, command.sceneId, command.index)
+            return placeBlock(blocks, command.sceneId === block.sceneId ? block : { ...block, alerts: block.alerts.filter((alert) => alert !== "scene"), edited: true }, command.sceneId, command.index)
         case "remove":
             return swap({ ...block, removed: true, suggestion: null })
         case "suggestion": {

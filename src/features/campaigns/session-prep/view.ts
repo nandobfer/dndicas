@@ -10,6 +10,7 @@ export const PREP_ALERT_TEXT: Record<PrepAlert, string> = {
     reference: "A IA citou algo que não existe na campanha nem nas fontes. A citação foi tirada: confira o texto.",
     ambiguous: "Há mais de um registro com este nome. Escolha de quem se trata.",
     single: "Só um caminho leva a esta pista importante. Se o grupo não passar por ele, perde a informação.",
+    scene: "A IA ligou esta pista a uma cena pelo nome, e há mais de uma com ele. Confira se ela está na cena certa ou leve-a para a outra.",
 }
 
 export const blocksIn = (blocks: readonly PrepBlockDto[], sceneId: string | null) => blocks.filter((block) => block.sceneId === sceneId).sort((a, b) => a.order - b.order)
