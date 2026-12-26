@@ -12,19 +12,31 @@ import type { Campaign } from "../../types"
 import type { Card } from "./CampaignCharacters"
 
 import { ImageSourcePicker } from "../media/ImageSourcePicker"
+import { OptionTabs } from "@/components/ui/opex/option-tabs"
+import type { PregenBrief } from "../../pregens/types"
+import { hasBrief, PregenBriefForm, PregenBriefView, type BriefBlock } from "./pregens/PregenBrief"
 import { useExposure } from "./pregens/useExposure"
 
 type SheetKind = "characters" | "pregens"
+const READERS: { value: BriefBlock; label: string; hint: string }[] = [
+    { value: "public", label: "Todos veem", hint: "Quem vê o personagem lê isto e a ficha inteira, inclusive a história e as anotações." },
+    { value: "holder", label: "Só quem jogar", hint: "Só chega a quem escolher o personagem. Quem já o escolheu não recebe as mudanças." },
+    { value: "master", label: "Só você", hint: "Nenhum jogador recebe, nem quem escolher o personagem." },
+]
 function Editor({
     id,
     editable,
     frame,
     campaign,
     applyPortrait,
+    saveBrief,
+    keepBrief,
     kind,
     opened,
 }: {
     kind: SheetKind
+    saveBrief: ReturnType<typeof campaignSheetClient>["saveBrief"]
+    keepBrief: ReturnType<typeof campaignSheetClient>["keepBrief"]
     opened?: (error?: unknown) => void
     id: string
     editable: boolean
@@ -33,15 +45,28 @@ function Editor({
     applyPortrait: ReturnType<typeof campaignSheetClient>["applyPortrait"]
 }) {
     const query = useSheet(id),
-        { guard, dialog } = useExposure()
+        { guard, dialog } = useExposure(),
+        [reader, read] = useState<BriefBlock>("public"),
+        [typed, setTyped] = useState<Partial<PregenBrief>>({})
     const shown = !!query.data,
         { error } = query
     useEffect(() => {
         if (shown) opened?.()
         else if (error) opened?.(error)
     }, [shown, error, opened])
+    const unsaved = Object.values(typed).some(Boolean)
+    useEffect(() => keepBrief(unsaved), [keepBrief, unsaved])
     if (!query.data) return <p data-sheet-aside>{query.isError ? "Não foi possível abrir a ficha." : "Carregando ficha…"}</p>
-    const sheet = query.data as typeof query.data & { canEdit: boolean }
+    const sheet = query.data as typeof query.data & { canEdit: boolean; brief?: PregenBrief | null }
+    const brief = sheet.brief ?? null,
+        writes = editable && sheet.canEdit && campaign.me.role === "owner"
+    const save = async (patch: Parameters<typeof saveBrief>[0]) => {
+        await saveBrief(patch)
+        await query.refetch()
+    }
+    const briefForm = (block: BriefBlock) => (
+        <PregenBriefForm key={block} brief={brief} block={block} typed={typed[block]} onTyped={(update) => setTyped((now) => ({ ...now, [block]: update(now[block]) }))} save={save} />
+    )
     const form = (
         <SheetForm
             sheet={sheet}
@@ -50,7 +75,7 @@ function Editor({
             navigateOnSlugChange={false}
         />
     )
-    return (
+    const body = (
         <>
             {editable && sheet.canEdit && (
                 <div data-sheet-aside>
@@ -73,6 +98,34 @@ function Editor({
                 </div>
             )}
             {frame ? frame(form) : form}
+        </>
+    )
+    // No banco, o mestre separa o que cada um lê. Fora dele, o guia vem junto da ficha de quem joga.
+    if (kind === "pregens" && writes)
+        return (
+            <>
+                <div data-sheet-aside className="space-y-2">
+                    <OptionTabs aria-label="Quem lê" options={READERS} value={reader} onChange={read} />
+                    <p className="text-sm text-white/60">{READERS.find(({ value }) => value === reader)!.hint}</p>
+                    {briefForm(reader)}
+                </div>
+                <div hidden={reader !== "public"} className="space-y-4">
+                    {body}
+                </div>
+            </>
+        )
+    const blocks = (["public", "holder"] as const).filter((block) => hasBrief(brief, block))
+    return (
+        <>
+            {brief && blocks.length > 0 && (
+                <details data-sheet-aside open={!frame || undefined} className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
+                    <summary className="cursor-pointer text-sm font-semibold text-white">{blocks.includes("holder") ? "Guia do personagem" : "Sobre o personagem"}</summary>
+                    <div className="mt-3 space-y-4">
+                        {writes ? blocks.map(briefForm) : <PregenBriefView brief={brief} blocks={blocks} />}
+                    </div>
+                </details>
+            )}
+            {body}
         </>
     )
 }
@@ -143,7 +196,7 @@ export function CampaignSheetEditor({
         if (discard) return
         // SheetInput só emite o texto no blur. Mantenha o editor montado até o autosave concluir.
         const active = document.activeElement
-        if (active instanceof HTMLInputElement && active.dataset.sheetDraft) {
+        if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && active.dataset.sheetDraft) {
             active.blur()
             return
         }
@@ -170,7 +223,7 @@ export function CampaignSheetEditor({
             )}
             <div inert={paused}>
                 <CharacterSheetClientProvider config={hpBusy ? { ...editor.config, hpBusy } : editor.config}>
-                    <Editor id={card._id} editable={editable} frame={frame} campaign={campaign} applyPortrait={editor.applyPortrait} kind={kind} opened={opened} />
+                    <Editor id={card._id} editable={editable} frame={frame} campaign={campaign} applyPortrait={editor.applyPortrait} saveBrief={editor.saveBrief} keepBrief={editor.keepBrief} kind={kind} opened={opened} />
                 </CharacterSheetClientProvider>
             </div>
             <ConfirmDialog

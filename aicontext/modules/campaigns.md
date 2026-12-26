@@ -80,6 +80,7 @@ O mestre monta um banco de personagens e oferece os que quiser. O jogador compar
 - **Retrato:** o modelo e cada cópia têm arquivo próprio, inclusive quando a ficha original usa um endereço externo. Se ele não puder ser copiado, o preparado não é criado (502, `PORTRAIT_UNAVAILABLE`) ou a vaga não é ocupada. Imagem “Só mestre” responde `MASTER_ONLY` até o mestre confirmar (`X-Confirm-Exposure: true`, `useExposure` na tela).
 - **Tempo real:** `campaigns.pregens.changed` leva só `{campaignId}`. Mudança em rascunho avisa apenas o mestre.
 - **Tela:** `components/preparation/pregens/`. `PregenBank` (mestre) e `PregenPicker` (jogador) ficam na aba Personagens; sem personagem próprio, o jogador vê os preparados primeiro. `PregenClaimDialog` monta o pedido uma vez, ao abrir, para que **Tentar de novo** nunca escolha duas vezes. No conflito, a lista é atualizada antes do aviso e recebe o foco. Se a atualização falhar com a lista na tela, as fichas continuam para consulta, a escolha espera e aparece **Tentar de novo**. A confirmação já aberta também espera e oferece **Atualizar lista**; só o reenvio de um pedido sem resposta continua liberado.
+- **Com IA (DND-170):** o mestre também pode pedir o grupo à IA. O personagem nasce com `review: true`, que impede disponibilizar até ser aprovado, e leva um guia (`brief`) com leitores separados. Veja [Personagens preparados com IA](campaign-pregens-ai.md).
 - **Acesso:** `campaigns.play` mais vínculo e papel, sem chave nova no Perfix. Aventuras guardadas não levam o banco (`adventures/registry.ts`).
 - Testes: `tests/{backend,frontend}/campaigns/pregens.test.{ts,tsx}`. Sinais em [Telemetria](telemetry.md).
 
@@ -135,6 +136,7 @@ outra coisa, o modelo privado da biblioteca, que não tem formato (`ADVENTURE_FO
 | raiz | GET minhas campanhas, POST `{name, description?, format?, defaults?}` |
 | `[id]` | GET lobby, PATCH `name`, `description`, `format`, `defaults` e/ou `characterOptions`. Em `defaults` vão só os campos alterados: o omitido fica como está e `null` limpa. `characterOptions` leva só as opções de personagem. Sem nenhum campo, inclusive com `defaults: {}`, 400 |
 | `[id]/pregens` | [Personagens preparados](#personagens-preparados-dnd-168) |
+| `[id]/pregen-drafts` | [Personagens preparados com IA](campaign-pregens-ai.md) |
 | `[id]/presence` | GET presença da versão atual ou `null` se indisponível; exige permissão e vínculo ativo |
 | `[id]/archive` | POST arquivar |
 | `[id]/cover` | GET imagem privada sem cache, POST multipart `file` PNG/JPEG/WebP até 5 MB, DELETE remover |

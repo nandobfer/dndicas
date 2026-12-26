@@ -23,6 +23,8 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     "campaign-sessions": "Estruturador de campanhas — Preparação de sessões",
     "campaign-cast": "Estruturador de campanhas — Elenco da sessão",
     "campaign-cast-placement": "Estruturador de campanhas — Posicionamento do elenco",
+    "campaign-pregens": "Estruturador de campanhas — Personagens preparados",
+    "campaign-pregen-image": "Campanhas — Retratos dos personagens preparados",
     "campaign-divergences": "Estruturador de campanhas — Divergências do plano",
     "campaign-arcs": "Estruturador de campanhas — Tempo, relógios e arcos",
     "campaign-coherence": "Estruturador de campanhas — Coerência e simulação",

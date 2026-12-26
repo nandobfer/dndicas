@@ -32,7 +32,7 @@ import {
     type SpellLimits,
     validateFeatAttributes,
 } from "../character-build-rules"
-import { MaddoxCampaignModel, MaddoxInterviewModel, type IMaddoxCampaign, type IMaddoxBuildRef, type IMaddoxCharacterBuild, type IMaddoxExtraSpell, type IMaddoxInterview } from "../models"
+import { MaddoxCampaignModel, MaddoxInterviewModel, type IMaddoxAbilityScoresCard, type IMaddoxCampaign, type IMaddoxBuildRef, type IMaddoxCharacterBuild, type IMaddoxExtraSpell, type IMaddoxHitPointsCard, type IMaddoxInterview } from "../models"
 import { submittedAbilityCard, submittedHitPointsCard } from "./interview-cards"
 
 /**
@@ -152,6 +152,13 @@ export async function catalogNames(kind: CatalogKind, limit = 40): Promise<strin
     return all.map((doc) => doc.name).sort((a, b) => a.localeCompare(b, "pt-BR")).slice(0, limit)
 }
 
+/** Todas as entidades ativas de um tipo, inteiras: quem gera uma ficha de uma vez só recebe as opções junto com o pedido (DND-170). */
+export async function activeCatalog<T extends NamedDoc>(kind: CatalogKind): Promise<T[]> {
+    const model = await modelOf(kind)
+    const docs = await model.find({ status: "active" }).select("").lean<T[]>()
+    return docs.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+}
+
 /** Nomes ATIVOS parecidos (mesmo começo de palavra), para sugerir quando um nome não está no catálogo. */
 export async function similarCatalogNames(kind: CatalogKind, ref: string, limit = 10): Promise<string[]> {
     const stem = normalizeCatalogName(ref.trim().split(/\s+/)[0] ?? "").slice(0, 4)
@@ -163,6 +170,25 @@ export async function similarCatalogNames(kind: CatalogKind, ref: string, limit 
         .map((doc) => doc.name)
         .slice(0, limit)
 }
+
+/** As entidades pedidas que continuam ativas no catálogo. */
+export async function activeDocs<T extends NamedDoc>(kind: CatalogKind, ids: readonly (string | null | undefined)[]): Promise<Map<string, T>> {
+    const valid = [...new Set(ids.filter((id): id is string => Boolean(id && /^[a-f0-9]{24}$/i.test(id))))]
+    if (!valid.length) return new Map()
+    const model = await modelOf(kind)
+    const docs = await model.find({ _id: { $in: valid.map((id) => new Types.ObjectId(id)) }, status: "active" }).select("").lean<T[]>()
+    return new Map(docs.map((doc) => [String(doc._id), doc]))
+}
+
+/** O que a ficha usa além das escolhas: atributos e pontos de vida. */
+export interface BuildAnswers {
+    abilities: Pick<IMaddoxAbilityScoresCard, "base" | "bonus"> | null
+    hitPoints: Pick<IMaddoxHitPointsCard, "level" | "hitDie" | "choices"> | null
+}
+/** De onde vêm as escolhas e as respostas: a entrevista (pelos cards) ou quem já as tem prontas (DND-170). */
+export type BuildSource = Pick<IMaddoxInterview, "build"> & (Pick<IMaddoxInterview, "messages"> | { answers: BuildAnswers })
+export const answersOf = (source: BuildSource): BuildAnswers =>
+    "answers" in source ? source.answers : { abilities: submittedAbilityCard(source.messages), hitPoints: submittedHitPointsCard(source.messages) }
 
 export const subclassRefId = (cls: Pick<CatalogClass, "_id">, sub: CatalogSubclass) => `subclass:${String(cls._id)}:${String(sub._id || sub.name)}`
 
@@ -273,6 +299,9 @@ export function spellSource(catalog: Pick<BuildCatalog, "cls" | "subclass">): { 
     return null
 }
 
+/** Perícias que a classe oferece; o catálogo deixa a lista vazia quando vale qualquer uma (Bardo). */
+export const classSkillOptions = (cls: Pick<CatalogClass, "availableSkills">): readonly string[] => (cls.availableSkills?.length ? cls.availableSkills : MADDOX_SKILLS)
+
 const allClassTraits = (catalog: Pick<BuildCatalog, "cls">) => catalog.cls?.traits ?? []
 
 /** Regras da classe no nível (para validar e para mostrar ao modelo). */
@@ -290,25 +319,25 @@ export function classRules(catalog: BuildCatalog, level: number | null) {
 }
 
 /** Atributos finais (card + bônus da origem + talentos); `null` sem card enviado. */
-export function buildFinalScores(doc: Pick<IMaddoxInterview, "messages" | "build">): AbilityScores | null {
-    const card = submittedAbilityCard(doc.messages)
+export function buildFinalScores(doc: BuildSource): AbilityScores | null {
+    const card = answersOf(doc).abilities
     if (!card?.base) return null
     return applyFeatAttributes(finalScores(card.base, card.bonus?.parts), doc.build?.feats ?? [])
 }
 
-export const constitutionModifier = (doc: Pick<IMaddoxInterview, "messages" | "build">) => abilityModifier(buildFinalScores(doc)?.constitution ?? 10)
+export const constitutionModifier = (doc: BuildSource) => abilityModifier(buildFinalScores(doc)?.constitution ?? 10)
 
 /** O card de PV enviado vale para o nível e o dado de vida atuais. */
-export function hitPointsSettled(doc: Pick<IMaddoxInterview, "messages">, level: number, hitDie: string | null): boolean {
+export function hitPointsSettled(doc: BuildSource, level: number, hitDie: string | null): boolean {
     if (level <= 1) return true
-    const card = submittedHitPointsCard(doc.messages)
+    const card = answersOf(doc).hitPoints
     return Boolean(card && card.level === level && card.hitDie === hitDie)
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 /** O que ainda falta para a ficha (lista para o modelo, a situação do turno e o 409 da conclusão). */
-export function missingItems(doc: Pick<IMaddoxInterview, "messages" | "build">, catalog: BuildCatalog, ctx: BuildContext): string[] {
+export function missingItems(doc: BuildSource, catalog: BuildCatalog, ctx: BuildContext): string[] {
     const build = doc.build ?? emptyBuild()
     const level = effectiveLevel(build, ctx)
     const missing: string[] = []
@@ -316,11 +345,11 @@ export function missingItems(doc: Pick<IMaddoxInterview, "messages" | "build">, 
     if (!build.race) missing.push("raça")
     if (!build.class) missing.push("classe")
     if (!build.origin) missing.push("origem")
-    if (!submittedAbilityCard(doc.messages)) missing.push("atributos (card de atributos)")
+    if (!answersOf(doc).abilities) missing.push("atributos (card de atributos)")
     const rules = classRules(catalog, level)
     if (catalog.cls) {
         const left = catalog.cls.skillCount - build.classSkills.length
-        if (left > 0) missing.push(`${plural(left, "perícia da classe", "perícias da classe")} (entre: ${catalog.cls.availableSkills.join(", ")})`)
+        if (left > 0) missing.push(`${plural(left, "perícia da classe", "perícias da classe")} (entre: ${classSkillOptions(catalog.cls).join(", ")})`)
         if (level && rules.subclassLevel !== null && level >= rules.subclassLevel && !build.subclass) missing.push(`subclasse (nível ${rules.subclassLevel})`)
         if (rules.fightingStyle && !build.fightingStyle) missing.push("estilo de luta (talento da categoria Estilo de Luta)")
         if (rules.expertise > build.expertise.length) missing.push(`${plural(rules.expertise - build.expertise.length, "perícia de Especialista", "perícias de Especialista")}`)
@@ -340,7 +369,7 @@ export function missingItems(doc: Pick<IMaddoxInterview, "messages" | "build">, 
 const refText = (ref: IMaddoxBuildRef | null) => (ref ? `${ref.name}${ref.id ? "" : " (própria)"}` : null)
 
 /** Resumo das escolhas (para o modelo e a situação do turno). */
-export function buildSummary(doc: Pick<IMaddoxInterview, "messages" | "build">, catalog: BuildCatalog, ctx: BuildContext) {
+export function buildSummary(doc: BuildSource, catalog: BuildCatalog, ctx: BuildContext) {
     const build = doc.build ?? emptyBuild()
     const level = effectiveLevel(build, ctx)
     const rules = classRules(catalog, level)
@@ -366,7 +395,7 @@ export function buildSummary(doc: Pick<IMaddoxInterview, "messages" | "build">, 
         idiomas: build.languages,
         ferramentas: build.tools,
         regras: {
-            periciasDaClasse: catalog.cls ? { quantidade: catalog.cls.skillCount, opcoes: catalog.cls.availableSkills } : null,
+            periciasDaClasse: catalog.cls ? { quantidade: catalog.cls.skillCount, opcoes: classSkillOptions(catalog.cls) } : null,
             nivelDaSubclasse: rules.subclassLevel,
             niveisDeTalento: rules.featSlots.map((slot) => `${slot.level}${slot.kind === "epic" ? " (Dádiva Épica)" : ""}`),
             estiloDeLuta: rules.fightingStyle,
@@ -381,7 +410,7 @@ export function buildSummary(doc: Pick<IMaddoxInterview, "messages" | "build">, 
 }
 
 /** Situação da ficha para o prompt de cada turno. */
-export async function buildStatusText(doc: Pick<IMaddoxInterview, "messages" | "build">, ctx: BuildContext): Promise<string> {
+export async function buildStatusText(doc: BuildSource, ctx: BuildContext): Promise<string> {
     const catalog = await loadBuildCatalog(doc.build ?? emptyBuild())
     const summary = buildSummary(doc, catalog, ctx)
     const chosen = [
@@ -447,7 +476,7 @@ const sameRef = (a: IMaddoxBuildRef | null, b: IMaddoxBuildRef | null) => (a?.id
  * Aplica a entrada sobre as escolhas atuais e valida tudo contra o catálogo. Erros = nada é gravado (lista com os
  * motivos e as opções). Trocar classe ou nível apaga as escolhas que dependiam deles (avisado).
  */
-export async function applyBuildInput(doc: Pick<IMaddoxInterview, "messages" | "build">, input: UpdateBuildInput, ctx: BuildContext): Promise<{ build: IMaddoxCharacterBuild; warnings: string[]; clearHitPoints: boolean }> {
+export async function applyBuildInput(doc: BuildSource, input: UpdateBuildInput, ctx: BuildContext): Promise<{ build: IMaddoxCharacterBuild; warnings: string[]; clearHitPoints: boolean }> {
     const strict = strictCatalog(ctx)
     const current = doc.build ?? emptyBuild()
     const next: IMaddoxCharacterBuild = { ...emptyBuild(), ...current, coins: { ...emptyBuild().coins, ...current.coins } }
@@ -531,9 +560,9 @@ export async function applyBuildInput(doc: Pick<IMaddoxInterview, "messages" | "
     if (input.periciasClasse !== undefined) {
         const skills = [...new Set(input.periciasClasse)]
         if (catalog.cls) {
-            const outside = skills.filter((skill) => !catalog.cls!.availableSkills.includes(skill))
+            const outside = skills.filter((skill) => !classSkillOptions(catalog.cls!).includes(skill))
             const repeated = skills.filter((skill) => originSkills.includes(skill))
-            if (outside.length) errors.push(`${outside.join(", ")} não ${outside.length === 1 ? "está" : "estão"} entre as perícias de ${catalog.cls.name}: ${catalog.cls.availableSkills.join(", ")}.`)
+            if (outside.length) errors.push(`${outside.join(", ")} não ${outside.length === 1 ? "está" : "estão"} entre as perícias de ${catalog.cls.name}: ${classSkillOptions(catalog.cls).join(", ")}.`)
             if (repeated.length) errors.push(`${repeated.join(", ")} já vem da origem: escolha outra perícia da classe.`)
             if (skills.length > catalog.cls.skillCount) errors.push(`${catalog.cls.name} escolhe ${catalog.cls.skillCount} perícias.`)
         }
@@ -684,7 +713,7 @@ export async function applyBuildInput(doc: Pick<IMaddoxInterview, "messages" | "
     if (input.idiomas) next.languages = [...new Set(input.idiomas)]
     if (input.ferramentas) next.tools = [...new Set(input.ferramentas)]
 
-    const bonusOrigin = submittedAbilityCard(doc.messages)?.bonus?.background
+    const bonusOrigin = answersOf(doc).abilities?.bonus?.background
     if (next.origin && bonusOrigin && normalizeCatalogName(bonusOrigin) !== normalizeCatalogName(next.origin.name)) {
         warnings.push(`O bônus de atributos foi aplicado para “${bonusOrigin}”, mas a origem da ficha é “${next.origin.name}”: reaplique o bônus com \`${MADDOX_INTERVIEW_TOOL_NAMES.bonus}\`.`)
     }

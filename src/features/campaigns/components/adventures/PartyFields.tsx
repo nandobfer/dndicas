@@ -11,7 +11,7 @@ import { DIFFICULTIES, RATING_LABELS } from "../../encounters/constants"
 const DIFFICULTY_OPTIONS = DIFFICULTIES.map((value) => ({ value, label: RATING_LABELS[value] }))
 export const DEFAULT_PARTY: ExpectedParty = { size: 4, level: 1, difficulty: "moderate" }
 
-function NumberField({ label, max, value, onChange }: { label: string; max: number; value: number; onChange: (value: number) => void }) {
+export function NumberField({ label, max, value, onChange }: { label: string; max: number; value: number; onChange: (value: number) => void }) {
     const id = useId()
     const [text, setText] = useState(String(value))
     const typed = Number(text)

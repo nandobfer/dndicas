@@ -19,7 +19,7 @@ vi.mock("@/features/dice-roller/components/hp-dice-panel", () => ({ HpDicePanel:
 // O banco de personagens preparados fica vazio: tem os próprios testes em `pregens.test.tsx`.
 vi.mock("@/lib/api", async (original) => ({
     ...(await original<typeof import("@/lib/api")>()),
-    api: { get: (url: string, ...rest: unknown[]) => (url.endsWith("/pregens") ? Promise.resolve({ data: { success: true, data: [] } }) : get(url, ...rest)) },
+    api: { get: (url: string, ...rest: unknown[]) => (url.endsWith("/pregens") ? Promise.resolve({ data: { success: true, data: [] } }) : url.endsWith("/pregen-drafts") ? Promise.resolve({ data: { success: true, data: { canEdit: false, ai: { available: false, reason: null }, images: false, defaults: { count: 1, level: 1 }, batches: [], drafts: [], balance: null } } }) : get(url, ...rest)) },
 }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => new URLSearchParams(), usePathname: () => "/campanhas" }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ can: () => false }) }))

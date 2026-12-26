@@ -10,6 +10,7 @@ import type { ApiResponse } from "@/lib/types/api"
 import type { CharacterSheet } from "@/features/character-sheets/types/character-sheet.types"
 import type { TelemetryOperation } from "@/features/telemetry/catalog"
 import { characterOptionsOf, type CharacterOptions } from "../character-options"
+import type { PregenRole } from "../pregens/constants"
 import type { Campaign } from "../types"
 import { campaignJournalKey } from "./useCampaignJournal"
 import { campaignReadinessKey } from "./useCampaignReadiness"
@@ -24,6 +25,10 @@ export type Pregen = CharacterSheet & {
     characterId?: string | null
     /** Quem lê já jogou com ele: escolher de novo devolve a própria cópia. */
     resumes?: boolean
+    /** Criado pela IA e ainda não aprovado. Só chega ao mestre. */
+    review?: boolean
+    concept?: string | null
+    role?: PregenRole | null
 }
 type Failure = Error & { status?: number; code?: string }
 
