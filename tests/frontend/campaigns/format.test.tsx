@@ -29,7 +29,7 @@ beforeEach(() => {
     campaigns = []
     api.get.mockImplementation(async (path: string) => {
         if (path === "/campaigns") return ok(campaigns)
-        if (path.endsWith("/copies") || path.endsWith("/sources")) return ok([])
+        if (path.endsWith("/copies") || path.endsWith("/sources") || path.endsWith("/pregens")) return ok([])
         if (path.endsWith("/invite")) return ok({ token: "abc" })
         return ok(campaigns[0])
     })

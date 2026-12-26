@@ -16,7 +16,11 @@ vi.mock("@/features/monsters/api/monsters-queries", () => ({
     useInfiniteMonsters: () => ({ data: { pages: [{ items: [{ _id: "gob", name: "Goblin", hitPointsFormula: "2d8" }] }] } }),
 }))
 vi.mock("@/features/dice-roller/components/hp-dice-panel", () => ({ HpDicePanel: () => null }))
-vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get } }))
+// O banco de personagens preparados fica vazio: tem os próprios testes em `pregens.test.tsx`.
+vi.mock("@/lib/api", async (original) => ({
+    ...(await original<typeof import("@/lib/api")>()),
+    api: { get: (url: string, ...rest: unknown[]) => (url.endsWith("/pregens") ? Promise.resolve({ data: { success: true, data: [] } }) : get(url, ...rest)) },
+}))
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => new URLSearchParams(), usePathname: () => "/campanhas" }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ can: () => false }) }))
 vi.mock("@/features/races/api/races-queries", () => ({ useInfiniteRaces: () => ({}) }))

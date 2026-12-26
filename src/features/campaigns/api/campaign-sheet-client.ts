@@ -10,9 +10,10 @@ export function campaignSheetClient(
     report: (message: string) => void,
     refresh: () => void,
     apply?: StateWriter,
+    kind: "characters" | "pregens" = "characters",
 ) {
     const scope = ["campaigns", campaign.me.userId, campaign.id, "editor", id],
-        apiBase = `/api/campaigns/${campaign.id}/characters`
+        apiBase = `/api/campaigns/${campaign.id}/${kind}`
     const controls = new Set<string>()
     // Só a primeira escrita da fila espera aqui. As demais aguardam a mesma cadeia.
     let resume: (() => void) | undefined
@@ -67,6 +68,8 @@ export function campaignSheetClient(
             const payload = await response.json()
             if (stopped || conflict) throw new Error("Edição interrompida.")
             if (!response.ok) {
+                // A ficha não mudou: falta só o mestre confirmar que a imagem pode aparecer.
+                if (payload.code === "MASTER_ONLY") throw Object.assign(new Error(payload.error), { code: payload.code })
                 if (response.status === 409) {
                     conflict = true
                     report(payload.error || "Conflito de edição. Guarde seu rascunho e reabra a ficha.")
@@ -98,7 +101,7 @@ export function campaignSheetClient(
             .then(
                 () => undefined,
                 (err) => {
-                    if (!stopped && !conflict) report(err.message)
+                    if (!stopped && !conflict && err.code !== "MASTER_ONLY") report(err.message)
                 },
             )
             .finally(() => {
@@ -136,10 +139,10 @@ export function campaignSheetClient(
     }
     return {
         config,
-        applyPortrait: (choice: import("../media/schema").Selection) =>
+        applyPortrait: (choice: import("../media/schema").Selection, confirmed = false) =>
             transport(`${apiBase}/${id}/portrait`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}) },
                 body: JSON.stringify(choice),
             }),
         scope,

@@ -47,6 +47,7 @@ export async function updateCampaign(id: string, userId: string, input: Campaign
         const before = planningOf(c)
         if (input.name !== undefined) c.name = input.name
         if (input.description !== undefined) c.description = input.description
+        for (const [option, on] of Object.entries(input.characterOptions ?? {})) c.set(`characterOptions.${option}`, on)
         if (input.format !== undefined) c.format = input.format
         if (input.defaults !== undefined) c.defaults = { ...before.defaults, ...input.defaults }
         const { format, defaults } = planningOf(c)
@@ -58,7 +59,7 @@ export async function updateCampaign(id: string, userId: string, input: Campaign
     // Reenviar o que já está salvo não é uso.
     const { format, moved, repeated, shown } = await (planning ? measureCampaign("format.save", save, { skip: (done) => done.repeated }) : save())
     if (planning && !repeated) countFormat(format, moved ? "changed" : "kept")
-    // A sala não usa o formato nem o previsto: a mesa continua aberta quando só eles mudam.
+    // A sala não usa o formato, o previsto nem as opções de personagem: a mesa continua aberta quando só eles mudam.
     await changed(id, userId, "ATUALIZAR", input, "changed", undefined, shown)
     return getCampaignDetail(id, userId)
 }

@@ -2,6 +2,7 @@ import { type ClientSession } from "mongoose"
 import { z } from "zod"
 import { Assets, Jobs, Shares } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
+import { Pregens } from "../../models/pregens"
 import { TokenAssets, Tokens, TokenOps } from "../../models/tokens"
 import { Changes } from "../../models/table-operations"
 import { items as analysisItems, versions as analysisVersions } from "../../models/session-analysis"
@@ -54,6 +55,7 @@ export async function list(a: Actor, params: URLSearchParams, shared: boolean, k
     const used = new Set([
         ...(await Characters.distinct("portraitAsset", active)),
         ...(await Npcs.distinct("portraitAsset", active)),
+        ...(owner ? await Pregens.distinct("portraitAsset", active) : []),
         ...(await TokenAssets.distinct("mediaId", { campaignId, mediaId: { $in: keys } })),
         ...(owner ? await illustrated(campaignId, keys) : []),
     ])
@@ -124,6 +126,7 @@ export async function change(a: Actor, key: string, action: "token" | "rename" |
                 (await Shares.exists({ campaignId, assetId: key, revokedAt: null }).session(session)) ||
                 (await Characters.exists({ campaignId, portraitAsset: key }).session(session)) ||
                 (await Npcs.exists({ campaignId, portraitAsset: key }).session(session)) ||
+                (await Pregens.exists({ campaignId, portraitAsset: key }).session(session)) ||
                 (await illustrated(campaignId, [key], session)).length ||
                 !(await detachToken(campaignId, key, session))
             )
