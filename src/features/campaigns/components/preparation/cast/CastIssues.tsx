@@ -56,7 +56,7 @@ export function CastIssues({ member, editable, busy, ai, actions, onSheet, onFix
                     )}
                 </div>
             )}
-            {tried && <p className="text-xs text-white/60">A correção automática não resolveu. Tentar de novo é um novo pedido à IA, com custo.</p>}
+            {tried && <p className="text-xs text-white/60">A correção automática não resolveu: ela só escolhe um valor quando o material ou a orientação da ficha diz o PV. Tentar de novo é um novo pedido à IA, com custo.</p>}
         </Part>
     )
 }

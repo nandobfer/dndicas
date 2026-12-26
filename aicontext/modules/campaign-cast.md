@@ -86,17 +86,21 @@ mestre (`needsDecision`), porque mudam o PV na mesa. Bônus e ataque fora do esp
 
 1. **Conta** (`recalculate`), sem IA: só quando duas evidências concordam, isto é, com o bônus da Constituição a média bate com o PV escrito.
 2. **Um pedido à IA** (`server/cast/fix.ts`, etapa `fix`), com as fontes e o conflito. A resposta só traz a fórmula, e só vale se fechar em um dos
-   dois números da ficha: um terceiro valor é recusado (`validFix`).
+   dois números da ficha **e** uma fonte disser que o PV é esse (`statedLife`): o pedido do mestre, ou o livro na mesma frase do nome ou logo abaixo
+   da linha com ele. Sem essa prova (`provable`) nada é pedido nem cobrado, e a decisão vai ao mestre com os dois valores. Repetir a fórmula ou
+   trazer um terceiro valor não encerra o conflito (`validFix`).
 3. **O mestre**, com os dois valores à vista: `POST life` com `written` ou `current`. Muda só o PV, guarda o dano já sofrido e não mexe na fórmula.
    Em combate ativo responde `SHEET_IN_COMBAT`: o PV se muda na própria ficha.
 
 - PV que veio do livro, do catálogo ou do pedido do mestre não muda sozinho (`lifeProtected`). Ficha ligada, também não.
 - Ficha pronta só é corrigida se estiver intacta (`isIntact`): sem edição, sem dano e fora de cena. Senão, a decisão fica com o mestre. A
-  conferência se repete dentro da transação, depois da resposta da IA.
+  conferência se repete dentro da transação, depois da resposta da IA, em todas as fichas do grupo antes de gravar a primeira: vale para todas ou nenhuma.
 - **Abrir a tela nunca corrige nem cobra.** Nas fichas antigas, a correção entra em "Preparar" e em "Preparar tudo", com o custo na estimativa.
   Ao escrever uma ficha, a estimativa já inclui a correção possível: o valor é o máximo.
 - Cada autorização (`fix.allowed`) paga um pedido. Pedido que saiu e não voltou não se repete (`fix.asked`). Depois de uma tentativa sem sucesso
   (`fix.tried`), só **Tentar corrigir de novo** pede outra. Participante posto na fila antes da DND-181 só tem a conta.
+- **Refazer** não autoriza a correção paga, porque a confirmação dele não a mostra: o conflito fica à vista e entra na próxima estimativa.
+- `fix.done`: a fórmula certa entrou nas fichas prontas. É o que diz à "Preparar tudo" se a etapa resolveu; sem ele, ela termina "sem resultado".
 - A falha da correção não derruba a ficha: ela fica pronta, com a decisão à vista.
 - Ficha sem `issues` é de antes da DND-181: `issuesOf` lê os conflitos das frases guardadas em `warnings`, sem regravar. Mudou uma frase de
   `issueText`? Mantenha o padrão antigo em `LEGACY`.

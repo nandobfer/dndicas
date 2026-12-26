@@ -270,14 +270,14 @@ describe("o que segura a sessão (DND-181)", () => {
         expect(dto.run!.state).toBe("done")
         expect(dto.run!.steps.filter((step) => step.result === "none")).toHaveLength(9)
         expect(commands()).toEqual([])
-        // Uma ficha, um pedido; cada conflito, uma correção.
-        expect(writer.generate).toHaveBeenCalledTimes(20)
+        // Uma ficha, um pedido. Nenhuma fonte diz qual dos dois PV vale: a correção não é cobrada.
+        expect(writer.generate).toHaveBeenCalledTimes(17)
 
         // Abrir de novo não escreve em ficha nem pede nada à IA.
         const before = await Npcs.find({ campaignId: world.id }).sort({ _id: 1 }).lean()
         await load()
         expect(await Npcs.find({ campaignId: world.id }).sort({ _id: 1 }).lean()).toEqual(before)
-        expect(writer.generate).toHaveBeenCalledTimes(20)
+        expect(writer.generate).toHaveBeenCalledTimes(17)
     }, 60000)
 
     it("a sessão preparada antes recebe as regras novas só de abrir, e a correção entra na estimativa de Preparar tudo", async () => {
@@ -295,8 +295,10 @@ describe("o que segura a sessão (DND-181)", () => {
 
         const estimate = (await read(api(`${ONE}/estimate`, "POST", { level: "narrative", scenes: null }))) as ReadyEstimateDto
         expect(estimate.parts.find((part) => part.key === "sheets")).toMatchObject({ count: 3 })
+        await castMembers().updateMany({}, { $set: { "sheet.guidance": "Tem 60 pontos de vida." } })
         writer.answer = () => ({ hitPointsFormula: "8d8 + 24" })
         const after = await run("narrative")
+        expect(after.run!.steps.map((step) => step.result)).toEqual(["made", "made", "made"])
         expect(count(after, "cast", "ready")).toBe(17)
         expect(writer.generate).toHaveBeenCalledTimes(3)
     }, 60000)
@@ -683,6 +685,22 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(preparation("resumes_total", "ready.run")).toEqual({})
         // Uma ficha feita; o mapa dos dois lugares e o encontro continuam faltando, sem somar causa e efeito.
         expect(preparation("items_total", "ready")).toEqual({ resolved: 1, remaining: 2 })
+    })
+
+    it("a correção que não encontrou o PV não conta como resolvida", async () => {
+        const [entry] = [{ ...SHEET, hitPointsFormula: "105 (8d8 + 24)", attributes: { ...SHEET.attributes, constitution: 16 } }]
+        await write(GATE, guide())
+        writer.answer = (prompt) => (prompt.includes("Conflito:") ? { hitPointsFormula: "20d8 + 60" } : { sheet: entry, origins: [] })
+        await run()
+        // Uma ficha de antes da DND-181, com uma fonte que diz o PV: a correção é pedida, e a resposta não serve.
+        await castMembers().updateMany({}, { $unset: { fix: "" }, $set: { "sheet.guidance": "Ela tem 105 pontos de vida." } })
+        writer.generate.mockClear()
+        fresh()
+        const dto = await run()
+        expect(writer.generate).toHaveBeenCalledTimes(1)
+        expect(dto.run!.steps).toMatchObject([{ name: "Mira", state: "skipped", result: "none" }])
+        expect(item(dto, "Mira")).toMatchObject({ state: "decide", canPrepare: false })
+        expect(preparation("items_total", "ready")).toEqual({ skipped: 1, remaining: 3 })
     })
 
     it("a que caiu no meio é retomada e tem um só desfecho", async () => {

@@ -563,6 +563,8 @@ describe("a ficha com dois PV (DND-181)", () => {
     const attributes = { ...SHEET.attributes, constitution: 16 }
     const CROWDED = { ...SHEET, hitPointsFormula: "105 (8d8 + 24)", attributes }
     const fixing = (prompt: string) => prompt.includes("Conflito:")
+    /** O pedido do mestre é uma fonte: sem uma que diga o PV, nada é pedido à IA. */
+    const say = (guidance: string) => castMembers().updateMany({}, { $set: { "sheet.guidance": guidance } })
     const answers = (formula: string, first: object = CROWDED) => (writer.answer = (prompt) => (fixing(prompt) ? { hitPointsFormula: formula, armorClass: "30" } : { sheet: first, origins: [] }))
     const asked = () => writer.generate.mock.calls.filter(([call]) => fixing(call.prompt)).length
     const mira = async () => of(await load(), "Mira")
@@ -574,7 +576,64 @@ describe("a ficha com dois PV (DND-181)", () => {
     }
     beforeEach(async () => {
         await write("Portão", guide)
+        await load()
+        await say("Ela tem 105 pontos de vida.")
         writer.generate.mockClear()
+    })
+
+    it("sem fonte que diga o PV, não paga pela correção e guarda os dois valores", async () => {
+        await say("")
+        answers("14d8 + 42")
+        await run((await load()).members)
+        expect(await mira()).toMatchObject({ sheet: { state: "ready" }, issues: [{ kind: "life", written: 105, computed: 60 }], fix: { tried: true } })
+        expect(asked()).toBe(0)
+    })
+    it("a IA que repete a fórmula não encerra o conflito, na ficha nova nem na pronta", async () => {
+        answers("8d8 + 24")
+        await run((await load()).members)
+        expect(await mira()).toMatchObject({ issues: [{ kind: "life", written: 105, computed: 60 }] })
+        expect(await again()).toMatchObject({ issues: [{ kind: "life", written: 105, computed: 60 }], sheets: [{ hp: { max: 60 } }] })
+        expect(asked()).toBe(2)
+        // Dito pelo mestre que são 60, a mesma fórmula é a certa.
+        await say("Ela tem 60 pontos de vida.")
+        expect(await again()).toMatchObject({ issues: [], sheets: [{ hp: { max: 60 } }] })
+    })
+    it("num grupo, uma ficha mexida enquanto a IA responde deixa todas como estavam", async () => {
+        await sessionBlocks().deleteMany({})
+        await castMembers().deleteMany({})
+        await write("Portão", fight(2, "Vigia"))
+        await load()
+        await say("Cada um tem 105 pontos de vida.")
+        answers("20d8 + 60")
+        await run((await load()).members)
+        const [, second] = of(await load(), "Vigia").sheets
+        const before = await castMembers().findOne({})
+        writer.answer = () => ({ hitPointsFormula: "14d8 + 42" })
+        const generate = writer.generate.getMockImplementation()!
+        writer.generate.mockImplementation(async (call) => {
+            await editSheet(second!.npcId!, (sheet) => void (sheet.armorClass = "18"))
+            return generate(call)
+        })
+        await read(api(`${ONE}/prepare`, "POST", { ...body((await load()).members), fix: true }), 202)
+        await work()
+        writer.generate.mockImplementation(generate)
+        expect(await life()).toEqual([[60, 60], [60, 60]])
+        expect((await sheets()).map((row) => (row.statBlock as { hitPointsFormula: string }).hitPointsFormula)).toEqual(["8d8 + 24", "8d8 + 24"])
+        const after = await castMembers().findOne({})
+        expect(after!.slots).toEqual(before!.slots)
+        expect(after!.fix?.done).toBeUndefined()
+        expect(asked()).toBe(2)
+    })
+    it("Refazer não paga pela correção que a confirmação não mostrou; ela entra na próxima estimativa", async () => {
+        answers("14d8 + 42", SHEET)
+        await run((await load()).members)
+        answers("14d8 + 42")
+        writer.generate.mockClear()
+        await on(await mira(), "rewrite", { guidance: "Ela tem 105 pontos de vida." })
+        await work()
+        expect(await mira()).toMatchObject({ sheet: { state: "ready" }, fix: { tried: false } })
+        expect((await castMembers().findOne({}))!.issues).toMatchObject([{ kind: "life", written: 105, computed: 60 }])
+        expect([writer.generate.mock.calls.length, asked()]).toEqual([1, 0])
     })
 
     it("a conta que se resolve sozinha não pede nada à IA", async () => {

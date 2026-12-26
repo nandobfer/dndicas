@@ -3,25 +3,18 @@
 import { Square } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import type { ReadyActions } from "../../../hooks/useCampaignReady"
-import { READY_LEVEL_LABELS, STEP_RESULT_LABELS, STEP_RESULTS, STEP_STATE_LABELS, type RunState, type StepResult } from "../../../ready/constants"
+import { READY_LEVEL_LABELS, STEP_RESULT_LABELS, STEP_STATE_LABELS, type RunState } from "../../../ready/constants"
 import type { ReadyRunDto } from "../../../ready/dto"
+import { resultsText } from "../../../ready/rules"
 import { costText, plural, ProgressBar } from "../materials/materials-ui"
 
 const TITLES: Record<RunState, string> = { running: "Preparando a sessão", waiting: "Parte da preparação espera você", done: "A preparação terminou", canceled: "Você parou a preparação" }
-
-const COUNTS: Record<StepResult, [string, string]> = { made: ["feito", "feitos"], reused: ["reutilizado", "reutilizados"], none: ["sem resultado", "sem resultado"], skipped: ["ficou de fora", "ficaram de fora"], failed: ["falha", "falhas"] }
-/** "17 reutilizados · 9 sem resultado": o que a rodada deixou, e não só que ela acabou. */
-const outcome = (run: ReadyRunDto) =>
-    STEP_RESULTS.flatMap((result) => {
-        const count = run.steps.filter((step) => step.result === result).length
-        return count ? [plural(count, COUNTS[result])] : []
-    }).join(" · ")
 
 /** O andamento da rodada, etapa por etapa. Fechar a tela não a interrompe. */
 export function ReadyRun({ run, editable, actions }: { run: ReadyRunDto; editable: boolean; actions: ReadyActions }) {
     const settled = run.steps.filter((step) => step.state !== "pending" && step.state !== "sent").length
     const failed = run.steps.filter((step) => step.state === "failed").length
-    const results = outcome(run)
+    const results = resultsText(run.steps.flatMap((step) => step.result ?? []))
     const live = run.state === "running" || run.state === "waiting"
     return (
         <section aria-label="Andamento da preparação" className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-sm">

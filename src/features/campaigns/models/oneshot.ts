@@ -1,7 +1,7 @@
 import mongoose from "mongoose"
 import type { OneShotPause, OneShotRunState, OneShotStep } from "../oneshot/constants"
 import type { Metered } from "../preparation-telemetry-catalog"
-import type { ReadyLevel } from "../ready/constants"
+import type { ReadyLevel, StepResult } from "../ready/constants"
 import type { CampaignResult } from "../telemetry-catalog"
 import type { StructureStartInput } from "../structure/schema"
 
@@ -27,8 +27,8 @@ export interface OneShotRunDoc {
     failure: string | null
     /** Revisão que cada recurso tinha quando foi pedido, gravada antes do pedido. Igual à de agora: ele não chegou a sair. */
     asked: Record<string, number>
-    /** A preparação dos recursos de cada sessão. `seen`: a fila a recebeu; outra que venha depois é do mestre. `again`: ao parar, pede de novo o que falhou nela. `after`: a desta rodada que ela continua. */
-    resources: Record<string, { operation: string; seen: boolean; again?: true; after?: string }>
+    /** A preparação dos recursos de cada sessão. `seen`: a fila a recebeu; outra que venha depois é do mestre. `again`: ao parar, pede de novo o que falhou nela. `after`: a desta rodada que ela continua. `results`: o que as etapas dela deixaram, somando as que Continuar substituiu. */
+    resources: Record<string, { operation: string; seen: boolean; again?: true; after?: string; results?: Record<string, StepResult> }>
     /** Previsto de cada pedido feito. Nulo: sem preço conhecido. */
     estimates: { step: OneShotStep; usd: number | null; partial?: boolean }[]
     /** O gasto que a coleta já contou: continuar uma rodada não o soma de novo. */

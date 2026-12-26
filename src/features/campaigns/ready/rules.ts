@@ -9,7 +9,7 @@ import { summaryOf as placeSummary } from "../scene-prep/view"
 import type { SessionPrepDto } from "../session-prep/dto"
 import type { PrepContentOf } from "../session-prep/schema"
 import type { PrepAlert } from "../session-prep/constants"
-import { NOTHING_FOUND, READY_STATES, SCRIPT_KEY, type ReadyKind, type ReadyLevel, type ReadyState, type StepResult } from "./constants"
+import { NOTHING_FOUND, READY_STATES, SCRIPT_KEY, STEP_RESULTS, type ReadyKind, type ReadyLevel, type ReadyState, type StepResult } from "./constants"
 import type { ReadyItemDto, ReadyStepDto } from "./dto"
 
 /** Como cada recurso da sessão é lido na conferência (DND-138). Módulo puro: os estados saem das telas que já existem. */
@@ -118,8 +118,8 @@ function encounterBase(block: SessionPrepDto["blocks"][number], content: PrepCon
     const place = sources.places.places.find((row) => row.id === block.sceneId)
     const sceneId = encounterScene(plan ?? null, place?.sceneId ?? null)
     if (sceneId && sources.scenes.has(sceneId)) return { ...base, state: "ready", detail: "Participantes e mapa prontos.", optional: "Reveja a dificuldade e as posições." }
-    // O mestre disse que este lugar não usa mapa: o combate acontece sem ele.
-    if (!sceneId && place?.run?.kind && !needsMap(place.run.kind)) return { ...base, state: "ready", detail: "Participantes prontos. O lugar não usa mapa." }
+    // Iniciar o encontro exige uma cena da mesa (`requireLive`), mesmo num lugar que o mestre marcou como sem mapa: só ele diz qual.
+    if (!sceneId && place?.run?.kind && !needsMap(place.run.kind)) return { ...base, state: "decide", detail: "O lugar não usa mapa, mas o combate precisa de uma cena da mesa. Escolha uma." }
     // Sem cena por escolha dele, ou com outra que não é a do lugar: só ele resolve, e aqui mesmo.
     if (!place || plan?.sceneChosen || sceneId !== (place.sceneId ?? null)) return { ...base, state: "decide", detail: sceneId ? "A cena da mesa deste encontro, ou o mapa dela, não existe mais. Escolha outra." : "Escolha a cena da mesa em que ele acontece." }
     return { ...base, state: "blocked", causes: [`place:${place.id}`], detail: `Falta o mapa de “${place.title}”.` }
@@ -233,6 +233,21 @@ export function resultOf({ key, state, note, result }: Pick<ReadyStepDto, "key" 
     if (state === "skipped") return note === NOTHING_FOUND ? "none" : "skipped"
     return key.startsWith("place:") && level !== "full" ? "reused" : "made"
 }
+/** O resultado de cada etapa que já terminou, pela chave dela. */
+export const stepResults = ({ steps, level }: { steps: readonly (Pick<ReadyStepDto, "key" | "state" | "note"> & { result?: StepResult | null })[]; level: ReadyLevel }): Record<string, StepResult> =>
+    Object.fromEntries(
+        steps.flatMap((step) => {
+            const result = resultOf(step, level)
+            return result ? [[step.key, result] as const] : []
+        }),
+    )
+const RESULT_NOUNS: Record<StepResult, readonly [string, string]> = { made: ["feito", "feitos"], reused: ["reutilizado", "reutilizados"], none: ["sem resultado", "sem resultado"], skipped: ["ficou de fora", "ficaram de fora"], failed: ["falha", "falhas"] }
+/** "17 reutilizados · 9 sem resultado": o que uma rodada deixou, e não só que ela acabou. */
+export const resultsText = (results: readonly StepResult[]) =>
+    STEP_RESULTS.flatMap((result) => {
+        const count = results.filter((other) => other === result).length
+        return count ? [`${count} ${RESULT_NOUNS[result][count === 1 ? 0 : 1]}`] : []
+    }).join(" · ")
 export const inScenes = (item: Pick<ReadyItemDto, "sceneIds">, scenes: readonly string[] | null) => !scenes || !item.sceneIds.length || item.sceneIds.some((id) => scenes.includes(id))
 
 /** O que está fora do caminho em uso só é preparado quando o mestre pede por ele ou pela cena dele. */

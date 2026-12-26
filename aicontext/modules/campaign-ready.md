@@ -25,7 +25,8 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
   revisão opcional.
 - Documento: pronto se existe e tem texto. **Continua privado**: pronto não é revelado.
 - Ficha: pronta se existe e não tem [conflito aberto](campaign-cast.md#fichas-com-dois-pv-dnd-181).
-- Encontro de combate: pronto com as fichas e uma cena com mapa. Se o mestre marcou o lugar como sem mapa, a falta dele não segura.
+- Encontro de combate: pronto com as fichas e uma cena da mesa, a mesma exigência de `start` (`requireLive`). Se o mestre marcou o lugar como
+  sem mapa, nenhum mapa é cobrado, mas o encontro fica em "Precisa de decisão" até ele escolher uma cena.
 - **Causa e efeito não se somam.** `summaryOf` é a conta única dos contadores, de "Só o que falta", da [one-shot](campaign-oneshot.md) e do aviso
   de abrir a mesa: "9 mapas ou cenas para resolver · 9 itens esperam por eles". Tela nova usa essa função, sem contar por conta própria.
 - Um bloqueado sem causa aberta na lista vira decisão dele mesmo: nunca há bloqueio sem caminho.

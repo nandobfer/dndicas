@@ -4,6 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { oneShotRuns, type OneShotRunDoc } from "../../models/oneshot"
 import { ONE_SHOT_LIMITS as L, type OneShotPause, type OneShotStep } from "../../oneshot/constants"
+import { stepResults } from "../../ready/rules"
 import { currentStage, sessionRows, undelivered, usable } from "../../oneshot/rules"
 import { loadPlanning } from "../defaults"
 import { loadMaster, mayRead, type Master } from "../materials/access"
@@ -198,6 +199,8 @@ async function runResources(job: Job, loaded: OneShotLoaded) {
         const mine = run.resources[session.id]
         if (mine && known?.operation === mine.operation) {
             mine.seen = true
+            // Guardado aqui: Continuar e a Conferência trocam a preparação da sessão por outra.
+            mine.results = { ...mine.results, ...stepResults(known) }
             if (known.state === "running") return follow(run, "resources")
             // Depois de Continuar, o que falhou nela é pedido de novo assim que ela para. O que ela esperava do mestre vai junto.
             if (!mine.again || !retryable(session, known).length) {
@@ -214,7 +217,7 @@ async function runResources(job: Job, loaded: OneShotLoaded) {
         if (!mine || mine.again) {
             const scope = { level: run.level, scenes: null, coordinated: true }
             const { usd, partial } = await estimateReady(master, session.id, scope)
-            run.resources = { ...run.resources, [session.id]: { operation: randomUUID(), seen: false, ...(mine ? { after: mine.operation } : {}) } }
+            run.resources = { ...run.resources, [session.id]: { operation: randomUUID(), seen: false, ...(mine ? { after: mine.operation, ...(mine.results ? { results: mine.results } : {}) } : {}) } }
             run.estimates = [...run.estimates, { step: "resources", usd, partial }]
         }
         await commit(run, { state: "running", step: "resources", pause: null })

@@ -362,7 +362,8 @@ export async function rewriteCast(master: Master, sessionId: string, id: string,
     const choice = input.sheet ?? doc.sheet.choice
     if (choice?.kind !== "catalog") await requireAgent()
     doc.sheet = { ...doc.sheet, choice, guidance: input.guidance, state: "queued", failure: null, task: "rewrite" }
-    await ownerTransaction(master.campaignId, master.userId, (_viewer, session) => store({ ...doc, chosen: true, fix: { allowed: true }, round: doc.round + 1, busy: true, attempts: 0, next: Date.now() }, session))
+    // Refazer confirma um pedido só. Se a ficha nova vier com dois PV, a correção paga espera a estimativa de "Preparar" ou de "Corrigir".
+    await ownerTransaction(master.campaignId, master.userId, (_viewer, session) => store({ ...doc, chosen: true, fix: { allowed: false }, round: doc.round + 1, busy: true, attempts: 0, next: Date.now() }, session))
     countRequest("cast.run", 1)
     await announce(master, sessionId, "refazer")
     wakeCast()

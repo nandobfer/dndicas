@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { issuesOf, issueText, lifeProtected, openIssues, optionalNotes, recalculate, sheetIssues, validFix, type IssueSource } from "@/features/campaigns/cast/issues"
+import { issuesOf, issueText, lifeProtected, openIssues, optionalNotes, provable, recalculate, sheetIssues, statedLife, validFix, type IssueSource } from "@/features/campaigns/cast/issues"
 import { castFixOutput, castSheetOutput } from "@/features/campaigns/cast/schema"
 
 const sheet = (formula: string, over: object = {}) => {
@@ -63,11 +63,34 @@ describe("acertar sozinho", () => {
         expect(recalculate(sheet("muitos").block, 60)).toBeNull()
     })
     it("a resposta da IA só vale se fechar em um dos dois números, e só traz a fórmula", () => {
-        expect(validFix(LIFE, "8d8 + 24")).toBe(true)
-        expect(validFix(LIFE, "14d8 + 42")).toBe(true)
-        expect(validFix(LIFE, "20d8 + 60")).toBe(false)
-        expect(validFix(LIFE, "muitos")).toBe(false)
+        expect(validFix(LIFE, "14d8 + 42", [105])).toBe(true)
+        expect(validFix(LIFE, "20d8 + 60", [150])).toBe(false)
+        expect(validFix(LIFE, "muitos", [105])).toBe(false)
         expect(castFixOutput.parse({ hitPointsFormula: "105 (14d8 + 42)", armorClass: "30", name: "Outra" })).toEqual({ hitPointsFormula: "14d8 + 42" })
+    })
+    it("sem uma fonte que diga qual vale, nem a mesma fórmula nem outra encerram o conflito", () => {
+        for (const formula of ["8d8 + 24", "14d8 + 42"]) for (const stated of [[], [60, 105]]) expect(validFix(LIFE, formula, stated)).toBe(false)
+        expect(validFix(LIFE, "8d8 + 24", [105])).toBe(false)
+        expect(validFix(LIFE, "8d8 + 24", [60])).toBe(true)
+        expect([[], [60, 105], [80], [105]].map((stated) => provable(LIFE, stated))).toEqual([false, false, false, true])
+        // A fórmula impossível não tem dois valores, mas não pode contrariar o PV escrito.
+        expect(validFix({ ...LIFE, kind: "formula", computed: null }, "8d8 + 24", [])).toBe(false)
+        expect(validFix({ ...LIFE, kind: "formula", written: null, computed: null }, "8d8 + 24", [])).toBe(true)
+    })
+    it("a citação precisa dizer o PV, e o PV deste participante", () => {
+        const book = (text: string) => statedLife([{ text, master: false }], "Mira")
+        const master = (text: string) => statedLife([{ text, master: true }], "Mira")
+        expect(book("Mira, a curandeira, tem 105 pontos de vida.")).toEqual([105])
+        expect(book("MIRA\nHumanoide Médio, Neutro\nClasse de Armadura 15\nPontos de Vida 105 (14d8 + 42)")).toEqual([105])
+        expect(book("Mira: CA 15 PV 105 (14d8 + 42)")).toEqual([105])
+        expect(book("Mira tem 105 PV e CA 15.")).toEqual([105])
+        expect(book("Mira guarda a cripta. O ogro tem 105 PV.")).toEqual([])
+        expect(book("Mira\nPV 60\nOgro\nPV 105")).toEqual([60])
+        expect(book("Mira recupera 105 PV por turno. Mira não tem 60 PV.")).toEqual([])
+        expect(book("Mira tem PV 14d8 e mora na sala 105.")).toEqual([])
+        expect(master("Ela tem 105 PV.")).toEqual([105])
+        expect(master("Mais forte que a de 60 PV.")).toEqual([])
+        expect(master("Mais forte.")).toEqual([])
     })
     it("PV vindo do livro, do catálogo ou do pedido do mestre não muda sozinho", () => {
         for (const origin of ["material", "catalog", "master"] as const) expect(lifeProtected([{ field: "hitPointsFormula", origin }])).toBe(true)

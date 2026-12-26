@@ -102,13 +102,13 @@ function scriptsStage({ sessions }: OneShotSources): OneShotStageDto {
 }
 
 const RESOURCE: Partial<Record<ReadyState, OneShotStage>> = { failed: "failed", adjust: "adjust", decide: "review", running: "running" }
-/** O que falta e nenhuma fila sabe fazer sozinha, no nível escolhido, é decisão do mestre. */
+/** O que falta ou espera uma decisão, e nenhuma fila sabe fazer sozinha no nível escolhido, é do mestre. A ficha que ainda aceita correção vai para a fila. */
 function resourcesStage({ sessions }: OneShotSources, level: ReadyLevel): OneShotStageDto {
     const open = sessions.filter((row) => !row.lived)
     const parts = open.map((row): OneShotPart => {
         const items = row.items.filter((item) => item.kind !== "script" && item.state !== "ready")
         const asked = new Set(wanted(items, { level, scenes: null }).map((item) => item.key))
-        const stages = items.map((item) => (item.state === "missing" || item.state === "blocked" ? (asked.has(item.key) ? "todo" : "review") : RESOURCE[item.state]!))
+        const stages = items.map((item) => (asked.has(item.key) && item.state !== "failed" ? "todo" : (RESOURCE[item.state] ?? "review")))
         const stage: OneShotStage = !hasScript(row) ? "todo" : row.ready?.state === "running" ? "running" : (ORDER.find((value) => stages.includes(value)) ?? "done")
         return { id: row.id, title: row.title, stage, detail: !hasScript(row) ? "Depende do roteiro." : items.length ? `${summaryText(summaryOf(items))}.` : "Tudo pronto." }
     })

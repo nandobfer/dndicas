@@ -13,7 +13,7 @@ import { ONE_SHOT_STAGE_LABELS, ONE_SHOT_STEP_LABELS, type OneShotStage } from "
 import type { OneShotAction, OneShotDto, OneShotRunDto } from "../../../oneshot/dto"
 import { pendingSummary, showsChapter, stageIn } from "../../../oneshot/rules"
 import { READY_LEVEL_LABELS } from "../../../ready/constants"
-import { summaryOf, summaryText } from "../../../ready/rules"
+import { resultsText, summaryOf, summaryText } from "../../../ready/rules"
 import type { Campaign } from "../../../types"
 import { ReadDialog } from "../materials/MaterialDialogs"
 import { costText, plural } from "../materials/materials-ui"
@@ -98,6 +98,7 @@ function Overview({ campaign, navigation, dto, stale, refresh }: { campaign: Cam
                 onCheck={() => visit("check", session())}
             />
             {dto.run && <Run run={dto.run} editable={editable} actions={actions} />}
+            {dto.run && dto.run.results.length > 0 && <Results results={dto.run.results} />}
             <Stages dto={dto} />
             <Sessions dto={dto} visit={visit} onCharacters={() => go({ area: "personagens" })} />
             {dialog === "start" && <StartDialog campaign={campaign} needsStory={dto.needsStory} actions={actions} onClose={close} />}
@@ -205,6 +206,19 @@ function Run({ run, editable, actions }: { run: OneShotRunDto; editable: boolean
                     <Square aria-hidden /> Parar
                 </Button>
             )}
+        </section>
+    )
+}
+
+/** O que a execução deixou. O que ainda falta para jogar fica nas sessões, em outra conta. */
+function Results({ results }: { results: OneShotRunDto["results"] }) {
+    const empty = results.find((row) => row.kind === "place" && row.result === "none")?.count ?? 0
+    return (
+        <section aria-label="Resultado da preparação" className="space-y-1 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-sm">
+            <p className="text-white/85">
+                <span className="text-white/50">Nos recursos, a preparação deixou:</span> {resultsText(results.flatMap(({ result, count }) => Array.from({ length: count }, () => result)))}
+            </p>
+            {empty > 0 && <p className="text-xs text-amber-200">{empty === 1 ? "1 busca de imagem terminou" : `${empty} buscas de imagem terminaram`} sem encontrar nada que sirva. Escolha as imagens na Conferência ou prepare no nível Completo.</p>}
         </section>
     )
 }

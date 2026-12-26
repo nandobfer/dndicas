@@ -61,11 +61,12 @@ export interface SheetIssue {
     written: number | null
     computed: number | null
 }
-/** A correção automática desta ficha. `allowed`: o mestre viu a estimativa que a inclui; `asked`: rodada em que o pedido saiu; `tried`: já houve uma tentativa, e outra só com novo pedido dele. */
+/** A correção automática desta ficha. `allowed`: o mestre viu a estimativa que a inclui; `asked`: rodada em que o pedido saiu; `tried`: já houve uma tentativa, e outra só com novo pedido dele; `done`: a fórmula certa entrou nas fichas prontas. */
 export interface CastFix {
     allowed: boolean
     asked?: number
     tried?: boolean
+    done?: boolean
 }
 
 /** De onde saiu cada parte da ficha escrita. */

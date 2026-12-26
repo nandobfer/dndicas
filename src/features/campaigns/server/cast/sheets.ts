@@ -129,8 +129,9 @@ async function write(job: CastJob): Promise<Written> {
     const problem = sheetIssues(sheet, life).find(needsDecision)
     const formula = problem ? await correct(job, block, problem, { trace, passages }) : null
     if (formula) block.hitPointsFormula = formula
-    // Corrigida, a ficha já não traz dois números.
-    return { block, trace, issues: sheetIssues({ ...sheet, hitPointsFormula: block.hitPointsFormula }, formula ? null : life), review: true }
+    // Escolhido um dos dois números, a ficha já não traz o outro.
+    const chosen = formula && problem?.kind === "life"
+    return { block, trace, issues: sheetIssues({ ...sheet, hitPointsFormula: block.hitPointsFormula }, chosen ? null : life), review: true }
 }
 /** Falha que só o mestre resolve, fora das que a estruturação já conhece. */
 export class CastError extends Error {
@@ -243,6 +244,7 @@ async function redo(job: CastJob, next: Written) {
     await notifySheet(campaignId, ownerId, "npcs", result.members)
 }
 
+const readyNpc = async (campaignId: string, slot: CastSlot, session: Parameters<typeof createNpc>[1]) => (slot.state === "ready" ? Npcs.findOne({ _id: slot.npcId, campaignId, active: true }).session(session) : null)
 /** A fórmula certa entra nas fichas prontas. O PV só acompanha se ninguém mexeu nelas desde que foram escritas. */
 async function amend(job: CastJob) {
     const { doc } = job
@@ -254,18 +256,25 @@ async function amend(job: CastJob) {
     if (!formula) return
     const next = { ...before, hitPointsFormula: formula }
     const done = await ownerTransaction(campaignId, ownerId, async (_viewer, session) => {
+        const held = new Map<CastSlot, NonNullable<Awaited<ReturnType<typeof readyNpc>>>>()
+        for (const slot of doc.slots) {
+            const npc = await readyNpc(campaignId, slot, session)
+            if (!npc) continue
+            const placed = !!(await Tokens.exists({ campaignId, $or: [{ "live.npcId": slot.npcId }, { "draft.npcId": slot.npcId }, { "base.npcId": slot.npcId }] }).session(session))
+            // Alguém mexeu enquanto a IA respondia: a decisão volta para o mestre. Conferido em todas antes de gravar a primeira.
+            if (!isIntact(npc, slot.base, placed)) return null
+            held.set(slot, npc)
+        }
+        if (!held.size) return null
         await touch(campaignId, session)
         const slots: CastSlot[] = []
         const members: (string | null | undefined)[] = [], changed: { id: string; from: number; to: number }[] = []
         for (const slot of doc.slots) {
-            const npc = slot.state === "ready" ? await Npcs.findOne({ _id: slot.npcId, campaignId, active: true }).session(session) : null
+            const npc = held.get(slot)
             if (!npc) {
                 slots.push(slot)
                 continue
             }
-            const placed = !!(await Tokens.exists({ campaignId, $or: [{ "live.npcId": slot.npcId }, { "draft.npcId": slot.npcId }, { "base.npcId": slot.npcId }] }).session(session))
-            // Alguém mexeu enquanto a IA respondia: a decisão volta para o mestre.
-            if (!isIntact(npc, slot.base, placed)) return null
             const from = npc.hpMax
             npc.statBlock = mergeSheet(before, npc.toObject({ flattenMaps: true }).statBlock as Record<string, unknown>, next).block
             npc.markModified("statBlock")
@@ -283,7 +292,7 @@ async function amend(job: CastJob) {
         }
         // Sem o número antigo ao lado: a escolha entre os dois foi feita.
         const issues = sheetIssues(next as Parameters<typeof sheetIssues>[0])
-        const set = { slots, written: next, issues, warnings: texts(issues) }
+        const set = { slots, written: next, issues, warnings: texts(issues), fix: { ...doc.fix, allowed: true, done: true } }
         await commit(job, set, { session })
         return { set, members, changed }
     })

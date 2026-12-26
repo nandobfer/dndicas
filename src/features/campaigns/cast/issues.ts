@@ -2,6 +2,7 @@ import type { z } from "zod"
 import type { createMonsterSchema } from "@/features/monsters/api/validation"
 import type { MonsterChallengeRating } from "@/features/monsters/types/monsters.types"
 import { getAttributeModifier, getMonsterHitPointAverage, getMonsterProficiencyBonus } from "@/features/monsters/utils/monster-calculations"
+import { foldText, phrasePattern } from "../materials/text"
 import type { CastTrace, SheetIssue } from "./types"
 
 /** Contas que não fecham numa ficha: o que dá para acertar sozinho e o que só o mestre decide (DND-181). Módulo puro. */
@@ -19,7 +20,7 @@ export function sheetIssues(block: Block, life: number | null = null): SheetIssu
     const { hitPointsFormula: formula, attributes, challengeRating } = block
     const field = "hitPointsFormula"
     const average = getMonsterHitPointAverage(formula)
-    if (average === null) out.push({ kind: "formula", field, label: null, written: null, computed: null })
+    if (average === null) out.push({ kind: "formula", field, label: null, written: life, computed: null })
     else if (life !== null && Math.abs(life - average) > ROUNDING) out.push({ kind: "life", field, label: null, written: life, computed: average })
     const dice = /(\d+)\s*d\s*\d+(?:\s*([+-])\s*(\d+))?/i.exec(formula)
     if (dice) {
@@ -115,10 +116,62 @@ export function recalculate({ hitPointsFormula, attributes }: LifeBlock, life: n
     return average !== null && average > 0 && Math.abs(average - life) <= ROUNDING ? formula : null
 }
 
-/** A correção só vale se a conta fechar em um dos números que já estavam na ficha: um terceiro valor não é correção. */
-export function validFix(issue: SheetIssue, formula: string): boolean {
+const LIFE = "(?:pontos? de (?:vida|golpe)|pvs?|hp|hit points?)"
+/** Entre o rótulo e o número só cabem ligações: em "105 PV e CA 15", o 15 não é PV. */
+const GAP = "(?:[\\s:=(|*-]|(?:maxim[oa]s?|total|totais|sao|iguais a|igual a|de)(?![a-z])){0,8}"
+/** Dados soltos ("PV 14d8") não dizem um valor. */
+const NUMBER = "(\\d+)(?!\\d|\\s*d\\s*\\d)"
+/** "PV 105", "105 pontos de vida". Em "CA 15 PV 105", o número é o que vem depois. */
+const STATED = new RegExp(`(?<![a-z0-9])${LIFE}(?![a-z])${GAP}${NUMBER}|(?<![\\d.,])(\\d+) (?:${LIFE}|de vida)(?![a-z])(?!${GAP}${NUMBER})`, "g")
+/** Cura, dano, limite ou negação perto do número: a frase não diz o PV da ficha. */
+const OTHER_BEFORE = /(?:^|[^a-z])(?:nao|nem|mais|menos|ate|abaixo|danos?|cura[rm]?|(?:recuper|perd|caus|ganh|restaur|regener|dren|sofr)[a-z]*)(?![a-z])[^.;]{0,25}$/
+const OTHER_AFTER = /^[^.;]{0,12}(?:temporari|temporary|por (?:turno|rodada)|a menos|a mais)/
+/** Da linha com o nome até a do PV cabem só o tipo e a CA. */
+const BLOCK = 250
+
+/**
+ * O PV que as fontes dizem ser deste participante. O pedido do mestre já é sobre ele; num livro, o valor precisa estar na mesma frase do
+ * nome ou logo abaixo da linha que só tem o nome, como nas fichas impressas.
+ */
+export function statedLife(passages: Iterable<{ text: string; master: boolean }>, name: string): number[] {
+    const out = new Set<number>()
+    const pattern = phrasePattern(name)
+    for (const { text, master } of passages) {
+        const lines = foldText(text).replace(/[ \t]+/g, " ")
+        const flat = lines.replace(/\n/g, " ")
+        if (!master && !pattern) continue
+        const own = (from: number, to: number) => {
+            const named = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "u")
+            const start = Math.max(...[".", ";", "\n"].map((mark) => lines.lastIndexOf(mark, from - 1))) + 1
+            const ends = [".", ";", "\n"].map((mark) => lines.indexOf(mark, to)).filter((at) => at >= 0)
+            if (named.test(lines.slice(start, ends.length ? Math.min(...ends) : undefined))) return true
+            const titles = [...lines.slice(0, from).matchAll(new RegExp(`(?:^|\\n) ?${pattern} ?(?=\\n)`, "gu"))]
+            const title = titles.at(-1)
+            if (!title) return false
+            const between = lines.slice(title.index + title[0].length, from)
+            // Outro valor no meio é o dela; este já é de quem vem depois.
+            return between.length <= BLOCK && !between.match(STATED)
+        }
+        for (const match of lines.matchAll(STATED)) {
+            const end = match.index + match[0].length
+            if (OTHER_BEFORE.test(flat.slice(Math.max(0, match.index - 40), match.index)) || OTHER_AFTER.test(flat.slice(end, end + 30))) continue
+            if (master || own(match.index, end)) out.add(Number(match[1] ?? match[2]))
+        }
+    }
+    return [...out]
+}
+
+/**
+ * A correção só vale se a conta fechar em um dos números que já estavam na ficha, e se as fontes disserem que é esse (`stated`). Repetir a
+ * fórmula, ou escolher um dos dois sem prova, deixa a decisão com o mestre.
+ */
+export function validFix(issue: SheetIssue, formula: string, stated: readonly number[]): boolean {
     const average = getMonsterHitPointAverage(formula)
     if (average === null || average < 1) return false
-    if (issue.kind !== "life") return true
-    return [issue.written, issue.computed].some((value) => value !== null && Math.abs(value - average) <= ROUNDING)
+    const near = (value: number | null) => value !== null && Math.abs(value - average) <= ROUNDING
+    // Sem conta possível, não havia dois valores: basta não contrariar o PV escrito.
+    if (issue.kind !== "life") return issue.written === null || near(issue.written)
+    return (near(issue.written) || near(issue.computed)) && stated.length > 0 && stated.every(near)
 }
+/** Há prova para um dos dois valores? Sem ela, nenhuma resposta serviria. */
+export const provable = (issue: SheetIssue, stated: readonly number[]) => issue.kind !== "life" || (stated.length > 0 && [issue.written, issue.computed].some((value) => value !== null && stated.every((other) => Math.abs(other - value) <= ROUNDING)))

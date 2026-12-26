@@ -1,6 +1,6 @@
 import type { ClientSession } from "mongoose"
 import { isIntact } from "../../cast/match"
-import { issuesOf, lifeProtected, needsDecision, openIssues, recalculate, validFix } from "../../cast/issues"
+import { issuesOf, lifeProtected, needsDecision, openIssues, provable, recalculate, statedLife, validFix } from "../../cast/issues"
 import { castFixOutput } from "../../cast/schema"
 import type { CastTrace, SheetIssue } from "../../cast/types"
 import type { CastMemberDoc } from "../../models/cast"
@@ -52,7 +52,7 @@ export async function fixesOf(docs: readonly CastMemberDoc[], { again = false, s
 
 /**
  * A fórmula certa, ou nulo quando só o mestre pode dizer. Uma falha aqui nunca derruba a ficha, que já está escrita: ela segue com o
- * conflito à vista. Cada autorização do mestre paga no máximo um pedido.
+ * conflito à vista. Cada autorização do mestre paga no máximo um pedido, e só quando alguma fonte diz qual dos dois PV é o certo.
  */
 export async function correct(job: CastJob, block: StatBlock, issue: SheetIssue, { trace, passages }: { trace: readonly CastTrace[]; passages: ReadonlyMap<string, Passage> }): Promise<string | null> {
     if (lifeProtected(trace)) return null
@@ -60,13 +60,18 @@ export async function correct(job: CastJob, block: StatBlock, issue: SheetIssue,
     if (counted) return counted
     // Pedido de antes da DND-181: a estimativa que o mestre viu não incluía a correção.
     if (!job.doc.fix?.allowed) return null
+    const stated = statedLife(passages.values(), job.doc.name)
+    if (!provable(issue, stated)) {
+        await commit(job, { fix: { ...job.doc.fix, tried: true } })
+        return null
+    }
     let formula: string | null = null
     try {
         const answer = await asks(job)("fix", castFixOutput, {
             instructions: fixInstructions(job.settings.structurer.instructions),
             prompt: fixPrompt({ name: job.doc.name, formula: block.hitPointsFormula, constitution: block.attributes.constitution, challengeRating: String(block.challengeRating ?? ""), issue }, passages),
         })
-        if (validFix(issue, answer.hitPointsFormula)) formula = answer.hitPointsFormula
+        if (validFix(issue, answer.hitPointsFormula, stated)) formula = answer.hitPointsFormula
     } catch (error) {
         if (error instanceof LostLease || job.signal.aborted) throw error
     }

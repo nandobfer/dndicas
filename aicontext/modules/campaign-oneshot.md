@@ -61,7 +61,11 @@ continuam com a navegação de sempre.
   recusa e a janela mostra a nova.
 - Dois selos independentes. **Roteiro pronto**: toda sessão por jogar tem roteiro, sem falha, preparo em curso, ajuste ou decisão pendente. **Mesa
   pronta**: a Conferência de todas elas não tem pendência. O que falta vem de `summaryOf`, a mesma conta da
-  [Conferência](campaign-ready.md): revisão opcional não conta, e o bloqueado aparece separado da causa (DND-181). No nível Narrativo, a falta de mapas ainda impede o segundo.
+  [Conferência](campaign-ready.md): revisão opcional não conta, e o bloqueado aparece separado da causa (DND-181).
+  A decisão que "Preparar tudo" ainda sabe resolver (ficha com PV em conflito que aceita correção) é trabalho da fila, não do mestre: `next` é `start`.
+- **Resultado da preparação** (`run.results`): o que as preparações das sessões pedidas pela rodada deixaram ("14 feitos · 9 sem resultado"), à
+  parte do que falta agora. Fica guardado em `resources`, porque a Conferência pode trocar a rodada da sessão.
+- No nível Narrativo, a falta de mapas ainda impede o segundo.
 
 ## API e acesso
 

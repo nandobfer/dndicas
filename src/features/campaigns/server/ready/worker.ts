@@ -164,7 +164,9 @@ async function pass(job: Job) {
 /** O que a rodada resolveu, o que não conseguiu e o que ainda falta na sessão, uma vez por rodada (DND-181). */
 function countLeft({ run }: Job, { items }: ReadyState) {
     const results = run.steps.map((step) => resultOf(step, run.level))
-    countItems("ready", "resolved", results.filter((result) => result === "made" || result === "reused").length)
+    // Feito, mas ainda à espera de alguém, já conta no que falta.
+    const open = new Set(items.filter((item) => item.state !== "ready").map((item) => item.key))
+    countItems("ready", "resolved", run.steps.filter((step, i) => (results[i] === "made" || results[i] === "reused") && !open.has(step.key)).length)
     countItems("ready", "skipped", results.filter((result) => result === "none" || result === "skipped").length)
     countItems("ready", "remaining", summaryOf(items.filter((item) => !item.out)).solve)
 }
@@ -199,6 +201,7 @@ async function runDocuments({ run, master }: Job, { items }: ReadyState) {
     }
 }
 
+const FIX_FAILED = "A correção não encontrou qual PV vale. A escolha é sua."
 async function runCast({ run, master }: Job, { items }: ReadyState) {
     const steps = run.steps.filter((step) => step.key.startsWith("cast:") && open(step))
     if (!steps.length) return
@@ -215,11 +218,14 @@ async function runCast({ run, master }: Job, { items }: ReadyState) {
         else if (step.state === "sent") {
             if (doc.sheet.state === "failed" || doc.image.state === "failed") set(step, "failed", item?.detail ?? "Falhou.")
             else if (planOf(doc, images, fixes.get(doc._id))) set(step, "skipped", "Parou antes de terminar.")
+            else if (step.fix && !doc.fix?.done) set(step, "skipped", FIX_FAILED, "none")
             else set(step, "done", note, "made")
         } else if (!planOf(doc, images, fixes.get(doc._id))) set(step, "done", note, "reused")
         else if (uncertain(doc) && !run.only) set(step, "skipped", "A imagem pode ter sido cobrada. Tente de novo neste participante se quiser gerar outra.")
         else {
             const seen = { id: doc._id, revision: doc.revision }
+            const plan = planOf(doc, images, fixes.get(doc._id))
+            if (plan?.fix && !plan.image && !plan.record) step.fix = true
             const price = await estimateCast(master, run._id, { items: [seen], images })
             if (afford(run, step, price.images ? null : price.usd)) ask.push({ step, item: seen })
         }

@@ -26,6 +26,8 @@ export interface ReadyStep {
     note: string
     /** Ausente: ainda não terminou, ou é de antes da DND-181. */
     result?: StepResult
+    /** No elenco, a etapa só tenta acertar o PV de uma ficha pronta: quem diz se deu certo é `CastFix.done`. */
+    fix?: true
     /** Previsto ao começar. Ausente: sem custo; nulo: sem preço conhecido. */
     usd?: number | null
     /** Etapa do mapa em curso. */

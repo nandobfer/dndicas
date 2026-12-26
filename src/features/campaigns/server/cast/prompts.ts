@@ -69,7 +69,7 @@ ${JSON_ONLY} Formato:
 {"hitPointsFormula":"5d8 + 5"}
 - O bônus é o modificador de Constituição vezes a quantidade de dados.
 - A média da fórmula precisa bater com um dos valores de PV informados. Não invente um terceiro.
-- Se as fontes ou o pedido do mestre dizem o PV, eles decidem.
+- Quem decide é o PV que as fontes ou o pedido do mestre dizem. Não repita a fórmula atual se eles dizem o outro valor.
 - Não mude mais nada da ficha.`,
     )
 export const fixPrompt = ({ name, formula, constitution, challengeRating, issue }: { name: string; formula: string; constitution: number; challengeRating: string; issue: SheetIssue }, passages: ReadonlyMap<string, Passage>) =>

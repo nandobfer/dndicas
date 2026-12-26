@@ -37,7 +37,7 @@ const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", pri
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null, format: "one_shot" } as Campaign
 
 const stages = (over: Partial<Record<OneShotStep, OneShotStage>> = {}): OneShotDto["stages"] => ONE_SHOT_STEPS.map((step) => ({ step, stage: over[step] ?? "todo", detail: "", parts: step === "chapters" ? [{ id: CHAPTER, title: "O cerco", stage: over[step] ?? "todo", detail: "" }] : [] }))
-const run = (over: Partial<OneShotRunDto> = {}): OneShotRunDto => ({ id: RUN, state: "running", level: "reuse", limitUsd: null, step: "story", pause: null, failure: null, estimated: { usd: 0.4, partial: false }, spent: { usd: 0.1, unknown: 0 }, startedAt: "2026-12-26T12:00:00Z", ...over })
+const run = (over: Partial<OneShotRunDto> = {}): OneShotRunDto => ({ id: RUN, state: "running", level: "reuse", limitUsd: null, step: "story", pause: null, failure: null, estimated: { usd: 0.4, partial: false }, spent: { usd: 0.1, unknown: 0 }, results: [], startedAt: "2026-12-26T12:00:00Z", ...over })
 const session = (id: string, title: string, over: Partial<OneShotSessionDto> = {}): OneShotSessionDto => ({ id, title, chapterId: CHAPTER, chapter: "O cerco", lived: false, scriptReady: false, tableReady: false, pending: [], ...over })
 const item = (id: string, kind: StructureItemDto["kind"], title: string, over: Partial<StructureItemDto> = {}): StructureItemDto => ({ id, kind, section: null, content: emptyContent(title), original: null, update: null, news: false, alerts: [], status: "pending", locked: false, target: "new", options: [], entryId: null, ...over })
 
@@ -171,6 +171,15 @@ describe("andamento", () => {
         expect(screen.queryByText("O cerco")).toBeNull()
         click(next, "Abrir a Conferência")
         await waitFor(() => expect(location).toMatchObject({ area: "sessoes", script: S1, ready: true }))
+    })
+    it("diz o que as buscas de imagem deixaram, sem anunciar a mesa pronta nem misturar com o que falta (DND-181)", async () => {
+        dto = { ...dto, next: "check", scriptReady: true, sessions: [session(S1, "A chegada", { scriptReady: true, pending: [{ kind: "place", state: "missing", count: 9 }] })], run: run({ state: "done", results: [{ kind: "cast", result: "made", count: 14 }, { kind: "place", result: "none", count: 9 }] }) }
+        const next = await overview()
+        const results = within(screen.getByRole("region", { name: "Resultado da preparação" }))
+        expect(results.getByText(/14 feitos · 9 sem resultado/)).toBeTruthy()
+        expect(results.getByText(/^9 buscas de imagem terminaram sem encontrar/)).toBeTruthy()
+        expect(screen.getByText("9 mapas ou cenas para resolver.")).toBeTruthy()
+        expect(next.getByText("Mesa pronta").textContent).toContain(": ainda não")
     })
     it("com dois capítulos, o nome volta a aparecer", async () => {
         dto = { ...dto, chapters: 2, sessions: [session(S1, "A chegada")] }
