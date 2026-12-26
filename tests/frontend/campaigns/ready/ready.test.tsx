@@ -162,6 +162,16 @@ describe("conferência da sessão", () => {
         renderWithQueryClient(<ReadyPage campaign={campaign} navigation={{ go, windowed: false } as unknown as PreparationNavigation} sessionId="s2" />)
         expect(await screen.findByText("Sessão não encontrada")).toBeTruthy()
     })
+    it("o que é só de cenas fora do caminho fica à parte, sem contar como pendência (DND-175)", async () => {
+        dto.route = "essential"
+        dto.scenes[1]!.out = true
+        dto.items = [item("script", "script", "Roteiro", "ready"), item("place:2", "place", "Altar", "failed", { sceneIds: ["c-2"], target: "c-2", out: true })]
+        await show()
+        const outside = screen.getByTestId("ready-outside")
+        expect(outside.textContent).toContain("Fora do caminho Essencial (1)")
+        expect(within(outside).getByText("Altar")).toBeTruthy()
+        expect(screen.getAllByText("Altar")).toHaveLength(1)
+    })
     it("tem endereço próprio na preparação", () => {
         const location = parsePreparation(new URLSearchParams("area=sessoes&roteiro=11111111-1111-4111-8111-111111111111"))
         expect(parsePreparation(new URLSearchParams(preparationQuery({ ...location, ready: true })))).toMatchObject({ ready: true, script: location.script })

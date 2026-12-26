@@ -7,7 +7,9 @@ import { toast } from "sonner"
 import { renderWithQueryClient } from "../../test-utils"
 import { flowItems, flowState, setViewport } from "../../../helpers/xyflow"
 import { add, connect, move, node, nameOf, P, plan, update } from "../../../backend/campaigns/plan/build"
-import { routesDto } from "../routes/build"
+import { row as change } from "../../../backend/campaigns/session-routes/build"
+import { emptyRoute } from "@/features/campaigns/session-routes/types"
+import { noRoutes, routesDto } from "../routes/build"
 import { noDivergences } from "./divergences"
 import type { Campaign } from "@/features/campaigns/types"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
@@ -16,6 +18,7 @@ import { applyPlan } from "@/features/campaigns/plan/commands"
 import { planIssues } from "@/features/campaigns/plan/reachability"
 import { planLayout } from "@/features/campaigns/plan/layout"
 import { parsePreparation, type PreparationLocation } from "@/features/campaigns/world/links"
+import { PreparationNavigationProvider } from "@/features/campaigns/components/preparation/preparation-navigation"
 import { TimelineView } from "@/features/campaigns/components/preparation/timeline/TimelineView"
 import { PreparationCloseGuard } from "@/features/campaigns/components/table/PreparationWindow"
 
@@ -104,7 +107,9 @@ function Screen({ start, as }: { start: string; as: Campaign }) {
     const navigation = useMemo(() => ({ location: now, go: (next: Partial<PreparationLocation>) => setNow((before) => ({ ...before, ...next })), windowed: false }), [now])
     return (
         <PreparationCloseGuard.Provider value={guard}>
-            <TimelineView campaign={as} navigation={navigation} active />
+            <PreparationNavigationProvider value={navigation}>
+                <TimelineView campaign={as} navigation={navigation} active />
+            </PreparationNavigationProvider>
         </PreparationCloseGuard.Provider>
     )
 }
@@ -621,5 +626,48 @@ describe("Linha do tempo — história e níveis (DND-128)", () => {
         expect(screen.getByText("Uma ilha some.")).toBeTruthy()
         expect(screen.getByText("A ilha volta")).toBeTruthy()
         expect(screen.queryByText("Premissa")).toBeNull()
+    })
+})
+
+describe("Linha do tempo — caminhos de duração (DND-175)", () => {
+    const essential = { ...emptyRoute(120), scenes: [change("Briga", "skip", { transition: "Alguém conta." })] }
+    beforeEach(() => {
+        const answer = http.get.getMockImplementation()!
+        const script = { scenes: [{ id: P("Briga"), title: "Briga", summary: "", involved: [] }], blocks: [] }
+        http.get.mockImplementation(async (url: string) =>
+            url === `/campaigns/c1/session-routes/${P("Encontro")}` ? ok(routesDto({ script }, { ...noRoutes(), routes: { essential, extended: emptyRoute(300) }, applied: { key: "essential", plan: essential } }, { session: { id: P("Encontro"), title: "Encontro" } })) : answer(url),
+        )
+    })
+    const routes = () => within(screen.getByRole("group", { name: "Caminho de duração" }))
+
+    it.each(["lista", "mapa"])("marca a cena do caminho em uso na visão %s, sem mexer no plano", async (mode) => {
+        await open(`visao=${mode}&item=${P("Encontro")}`)
+        await screen.findByRole("group", { name: "Caminho de duração" })
+        const place = () => (mode === "lista" ? row("Briga") : card("Briga"))
+        const marked = () => /pulada/i.test(place()?.outerHTML ?? "")
+        const moves = setViewport.calls.length
+        await waitFor(() => expect(marked()).toBe(true))
+        fireEvent.click(routes().getByRole("button", { name: /Planejado/ }))
+        await waitFor(() => expect(marked()).toBe(false))
+        expect(setViewport.calls).toHaveLength(moves)
+        expect(http.post).not.toHaveBeenCalled()
+    })
+    it("leva à comparação da sessão no caminho à vista, e fora dela não aparece", async () => {
+        await open(`item=${P("Briga")}`)
+        await screen.findByRole("group", { name: "Caminho de duração" })
+        fireEvent.click(routes().getByRole("button", { name: /Estendido/ }))
+        expect(screen.getByText("O Estendido ainda não foi montado.")).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Comparar caminhos" }))
+        expect(location).toMatchObject({ area: "sessoes", script: P("Encontro"), routes: "extended" })
+        cleanup()
+        await open(`item=${P("Porto")}`)
+        await screen.findByTestId("plan-item-panel")
+        expect(screen.queryByRole("group", { name: "Caminho de duração" })).toBeNull()
+    })
+    it("ao comparar com a história, as marcas saem", async () => {
+        await open(`item=${P("Briga")}&comparar=sim`)
+        await screen.findByTestId("plan-item-panel")
+        expect(screen.queryByRole("group", { name: "Caminho de duração" })).toBeNull()
+        expect(row("Briga").textContent).not.toContain("Pulada")
     })
 })

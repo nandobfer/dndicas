@@ -5,7 +5,9 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import { flowState, setViewport } from "../../../helpers/xyflow"
 import { add, connect, nameOf, P, plan } from "../../../backend/campaigns/plan/build"
-import { routesDto } from "../routes/build"
+import { row as change } from "../../../backend/campaigns/session-routes/build"
+import { emptyRoute } from "@/features/campaigns/session-routes/types"
+import { noRoutes, routesDto } from "../routes/build"
 import { noDivergences } from "./divergences"
 import type { Campaign } from "@/features/campaigns/types"
 import type { CampaignPlanDto, PlanContent } from "@/features/campaigns/plan/types"
@@ -213,6 +215,21 @@ describe("Linha — desenho", () => {
         await open()
         expect(points()).not.toContain("r5")
         expect(point("início").textContent).toContain("10 rotas")
+    })
+
+    it("marca as cenas do caminho de duração à vista, sem mover a câmera (DND-175)", async () => {
+        const answer = http.get.getMockImplementation()!
+        const essential = { ...emptyRoute(120), scenes: [change("Cena 2", "skip", { transition: "x" })] }
+        const scenes = [1, 2, 3, 4, 5].map((n) => ({ id: P(`Cena ${n}`), title: `Cena ${n}`, summary: "", involved: [] }))
+        http.get.mockImplementation(async (url: string) => (url === `/campaigns/c1/session-routes/${P("Encontro")}` ? ok(routesDto({ script: { scenes, blocks: [] } }, { ...noRoutes(), routes: { essential, extended: emptyRoute(300) }, applied: { key: "essential", plan: essential } })) : answer(url)))
+        await open(`visao=linha&item=${P("Cena 2")}`)
+        await waitFor(() => expect(point("Cena 2").getAttribute("aria-label")).toContain(", pulada neste caminho"))
+        expect(point("Cena 2").querySelector("[data-route-mode=skip]")).toBeTruthy()
+        expect(point("Cena 1").querySelector("[data-route-mode]")).toBeNull()
+        const before = camera()
+        fireEvent.click(within(screen.getByRole("group", { name: "Caminho de duração" })).getByRole("button", { name: /Planejado/ }))
+        await waitFor(() => expect(point("Cena 2").getAttribute("aria-label")).not.toContain("neste caminho"))
+        expect(camera()).toEqual(before)
     })
 
     it("o filtro apaga sem tirar da linha", async () => {

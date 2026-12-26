@@ -30,6 +30,8 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
 - O encontro de combate só fica pronto se a cena dele **e o mapa dela** ainda existem (`usableScenes`, a mesma regra que deixa iniciar).
 - "Ajustar" só avisa. **Nada é refeito sozinho**: o mestre abre e muda, ou marca **Continua valendo**.
 - Conferir devolve o `stamp` visto: se algo mudou no meio, a conferência é recusada.
+- O que só aparece em cenas fora do [caminho de duração](campaign-routes.md) escolhido (`out`) fica à parte: não é pendência, e a rodada só o prepara se o
+  mestre pedir por ele ou pela cena (DND-175).
 - O que só aparece em cenas já jogadas sai da conta. Sessão jogada ou em andamento é só consulta.
 
 ## O coordenador (`server/ready/worker.ts`)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { alertKey, alertText, clockText, commandTime, legacyPace, nextClock, nextTick, openingPace, paceScenes, playedText, projectionText, readPacing, rowText, suggestedPace, timeOf, tracked, unpredictable, type PaceScene } from "@/features/campaigns/play/pacing"
 import { preview, refuse, enqueue, shownSetting, EMPTY_QUEUE, type Pending } from "@/features/campaigns/play/queue"
-import { applyPlay, emptyPlay, isFresh, renew } from "@/features/campaigns/play/rules"
+import { applyPlay, emptyPlay, isFresh, nextScene, renew } from "@/features/campaigns/play/rules"
 import type { PaceSettings, PlayCommand, PlayState } from "@/features/campaigns/play/types"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 
@@ -267,5 +267,15 @@ describe("textos", () => {
     it("mostra só os minutos completos", () => {
         expect(playedText(80 * MIN + 59_000)).toBe("1 h 20 min")
         expect(alertKey("end", { settingsRevision: 3 })).toBe("end:3")
+    })
+})
+
+describe("num caminho de duração (DND-175)", () => {
+    it("conta o tempo dele e deixa as cenas de fora fora da conta", () => {
+        const blocks = [{ sceneId: "a", content: { ...emptyBlock("pace"), minutes: 60, required: true } }, { sceneId: "b", content: { ...emptyBlock("pace"), minutes: 45, required: false } }] as Parameters<typeof paceScenes>[1]
+        const scenes = [{ id: "a", title: "Chegada" }, { id: "b", title: "Mercado" }, { id: "c", title: "Cripta" }]
+        const route = [{ id: "a", out: false, minutes: 25 }, { id: "b", out: true, minutes: null }, { id: "c", out: false, minutes: null }]
+        expect(paceScenes(scenes, blocks, route)).toEqual([{ id: "a", title: "Chegada", minutes: 25, required: true }, { id: "c", title: "Cripta", minutes: null, required: true }])
+        expect(nextScene(emptyPlay(), ["b", "a", "c"], new Set(["b"]))).toBe("a")
     })
 })

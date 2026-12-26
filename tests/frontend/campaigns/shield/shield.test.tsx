@@ -15,6 +15,7 @@ import type { PlayState } from "@/features/campaigns/play/types"
 import type { PrepBlockDto } from "@/features/campaigns/session-prep/dto"
 import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
+import type { RouteSceneView } from "@/features/campaigns/session-routes/types"
 import type { Campaign } from "@/features/campaigns/types"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import type { Library, Scene } from "@/features/campaigns/scenes/schema"
@@ -213,6 +214,31 @@ const openScene = async (name: string) => {
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(name) }))
     return screen.findByRole("region", { name })
 }
+
+describe("caminho de duração (DND-175)", () => {
+    const view = (name: string, over: Partial<RouteSceneView> = {}): RouteSceneView => ({ id: P(name), title: name, summary: "", mode: "keep", out: false, before: 60, minutes: 60, required: true, how: "", transition: "", locked: false, fixed: null, changed: false, moved: [], lost: [], extra: null, ...over })
+    it("mostra o caminho só para leitura, com as cenas fora dele recolhidas", async () => {
+        play = { ...play, script: { ...script(), route: { key: "essential", target: 120, scenes: [view("Portão", { mode: "condense", minutes: 25, how: "Vá direto ao portão." }), view("Altar", { mode: "skip", out: true, minutes: null, transition: "O zelador conta." }), view("Fuga")] } } }
+        await openShield()
+        expect((await screen.findByTestId("shield-route")).textContent).toContain("Caminho Essencial · 2 h")
+        expect(screen.queryByRole("group", { name: "Caminho de duração" })).toBeNull()
+        tab("Cenas")
+        const names = (list: string) => within(screen.getByRole("list", { name: list })).getAllByRole("button").map((button) => button.textContent)
+        expect(names("Cenas do roteiro")).toHaveLength(2)
+        fireEvent.click(screen.getByText("Fora deste caminho (1)"))
+        expect(names("Cenas fora deste caminho")[0]).toContain("Altar")
+        const portao = await openScene("Portão")
+        expect(within(portao).getByText("Vá direto ao portão.")).toBeTruthy()
+        expect(within(portao).getByText("1 h → 25 min", { exact: false })).toBeTruthy()
+    })
+    it("no Planejado não fala de caminho", async () => {
+        await openShield()
+        tab("Cenas")
+        await screen.findByRole("list", { name: "Cenas do roteiro" })
+        expect(screen.queryByTestId("shield-route")).toBeNull()
+        expect(screen.queryByText(/Fora deste caminho/)).toBeNull()
+    })
+})
 
 describe("consultar", () => {
     it("sem partida, percorre o roteiro inteiro sem gravar nada", async () => {
