@@ -87,12 +87,14 @@ const sweep = async () => {
     await Promise.all([pregenBatches(), pregenDrafts()].map((rows) => rows.updateMany({}, { $set: { next: 0 } })))
     await sweepPregens({ schedule: false })
 }
+/** Um grupo inteiro passa dos 10 s padrão com a máquina ocupada: quem limita é o prazo do teste. */
+const WORK = { timeout: 55_000 }
 /** Roda a fila até ninguém ter nada pendente (a geração de imagem corre em paralelo). */
 const work = () =>
     vi.waitFor(async () => {
         await sweep()
         expect((await pregenBatches().countDocuments({ busy: true })) + (await pregenDrafts().countDocuments({ busy: true }))).toBe(0)
-    })
+    }, WORK)
 const generate = async (over: object = {}) => {
     await read(api("generate", "POST", request(over)), 202)
     await work()
@@ -678,6 +680,36 @@ describe("custo e métricas", () => {
         await sent()
         expect(results("pregen.approve")).toEqual({ ok: 2 })
         expect(preparation("suggestions_total", "pregens")).toEqual({ accepted: 2 })
+    })
+    it.each(["o marcador do pedido", "a marca no personagem"])("banco parado ao gravar %s: a aprovação é confirmada e avisada, e a medição é descartada", async (stuck) => {
+        const draft = await one()
+        const operation = randomUUID()
+        const release = Promise.withResolvers<void>()
+        const rows = pregenDrafts()
+        const updateMany = rows.updateMany.bind(rows)
+        const held = vi.fn(() => release.promise)
+        const spy = vi.spyOn(rows, "updateMany").mockImplementation(async (filter, ...rest) => {
+            if (stuck === "a marca no personagem" && "approval.operation" in filter) await held()
+            return updateMany(filter, ...rest)
+        })
+        if (stuck === "o marcador do pedido") outcome.hold = held
+        publish.mockClear()
+        try {
+            // A escrita continua parada: só o prazo devolve a resposta.
+            expect((await approveAs(operation, item(draft))).approved).toEqual([draft.id])
+            expect(held).toHaveBeenCalledTimes(1)
+            expect(publish.mock.calls.some(([, name]) => name === CAMPAIGN_EVENTS.pregens)).toBe(true)
+            expect(await stored(draft)).toMatchObject({ available: true })
+            expect(results("pregen.approve")).toEqual({})
+            release.resolve()
+            await vi.waitFor(async () => expect(await rows.findOne({ _id: draft.id })).toMatchObject({ approval: { operation, counted: true } }))
+        } finally {
+            release.resolve()
+            spy.mockRestore()
+        }
+        // A escrita que chegou tarde não conta, nem o reenvio.
+        expect((await approveAs(operation, item(draft))).approved).toEqual([draft.id])
+        expect(results("pregen.approve")).toEqual({})
     })
     it("reenvio que conta antes do primeiro pedido registra a aprovação dele, e não uma recusa", async () => {
         const [brann, lia] = (await generate({ count: 2 })).drafts as [PregenDraftDto, PregenDraftDto]

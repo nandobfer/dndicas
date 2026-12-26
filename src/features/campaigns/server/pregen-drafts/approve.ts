@@ -1,3 +1,4 @@
+import { withTimeout } from "@/features/ai/server/image-runtime"
 import { CampaignModel } from "../../models"
 import { pregenDrafts } from "../../models/pregen-drafts"
 import { Pregens } from "../../models/pregens"
@@ -45,17 +46,21 @@ const approveOne = (master: Master, operation: string, item: Item) =>
         return { own: true, id: item.id, pregenId, edited: editedParts(draft, doc).length > 0, repeated: false }
     })
 
-/** Se o resultado deste pedido ainda não foi contado. O marcador decide entre envios simultâneos; o personagem guarda a resposta quando ele expira. */
+/** Quanto a resposta e o aviso aos jogadores podem esperar pela telemetria. */
+const COUNT_MS = 2_000
+/**
+ * Se o resultado deste pedido ainda não foi contado. O marcador decide entre envios simultâneos; o personagem guarda a resposta quando ele
+ * expira. Os personagens já foram aprovados: sem confirmação no prazo, ou com falha, a medição é descartada e o pedido segue.
+ */
 async function firstApproval(campaignId: string, operation: string) {
-    if (!(await firstOutcome("pregen-approve", campaignId, operation))) return false
     const mine = { campaignId, "approval.operation": operation }
-    try {
-        if (await pregenDrafts().findOne({ ...mine, "approval.counted": true }, { projection: { _id: 1 } })) return false
-        await pregenDrafts().updateMany(mine, { $set: { "approval.counted": true } })
-    } catch {
-        // Os personagens já foram aprovados: a contagem não pode derrubar o pedido.
+    const confirm = async () => {
+        if (!(await firstOutcome("pregen-approve", campaignId, operation))) return false
+        if (await pregenDrafts().findOne({ ...mine, "approval.counted": true }, { projection: { _id: 1 }, maxTimeMS: COUNT_MS })) return false
+        await pregenDrafts().updateMany(mine, { $set: { "approval.counted": true } }, { maxTimeMS: COUNT_MS })
+        return true
     }
-    return true
+    return withTimeout(confirm, COUNT_MS).catch(() => false)
 }
 
 export async function approveDrafts(master: Master, { operation, items }: PregenApproval): Promise<PregenApprovalDto> {
