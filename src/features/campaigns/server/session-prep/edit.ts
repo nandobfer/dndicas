@@ -144,8 +144,7 @@ export async function commandBlock(master: Master, sessionId: string, blockId: s
 /** Um trecho com outro conteúdo, conferido como em qualquer edição do mestre. */
 export async function rewritten(editing: Editing, block: PrepBlock, content: PrepContent): Promise<PrepBlock> {
     await checkContent(editing, content, block.content)
-    // A edição responde à dúvida que o trecho tinha, também na sugestão que a herdou. Uma dúvida só da sugestão é nova e continua.
-    return { ...(block.alerts.includes("scene") ? settledPlace(block) : block), content, alerts: alertsOf(content), edited: true }
+    return { ...block, content, alerts: alertsOf(content), edited: true }
 }
 
 async function changed(editing: Editing, block: PrepBlock, command: BlockCommand): Promise<PrepBlock[]> {
@@ -155,7 +154,8 @@ async function changed(editing: Editing, block: PrepBlock, command: BlockCommand
         case "edit":
             if (command.content.kind !== block.content.kind) throw wrong("O tipo de um trecho não muda. Crie outro.")
             if (sameContent(command.content, block.content)) return [...blocks]
-            return swap(await rewritten(editing, block, command.content))
+            // O mestre responde à dúvida que o trecho tinha, também na sugestão que a herdou. Uma dúvida só da sugestão é nova e continua.
+            return swap(await rewritten(editing, block.alerts.includes("scene") ? settledPlace(block) : block, command.content))
         case "lock":
             return swap({ ...block, locked: command.locked })
         case "move":
