@@ -30,6 +30,9 @@ ver, e quem um encontro reserva continua guardado. Quem vai para que cena, sozin
   - A mesma pessoa em várias cenas é um participante só. Cada linha de encontro sem registro é um grupo à parte: os goblins da cena 1 não
     são os da cena 4.
   - Quem já tem ficha usa a ficha **como está**, com PV, condições, retrato e permissões. Nada é copiado.
+  - Criatura do catálogo só é ligada sozinha sem dúvida (DND-181): um único nome igual, também no singular ou no plural ("Goblins" → "Goblin").
+    A base de uma variante, só se o nome citado contém o da criatura inteiro e ela é a única ("Goblin batedor" → Goblin). O resto espera a
+    escolha, com as candidatas à vista. Vínculo manual e ficha já criada não são reavaliados.
   - Empate de pessoa ou de criatura é decisão do mestre. O participante fica fora do lote e não trava os outros.
   - Com homônimos no roteiro, a linha de encontro que só diz o nome também espera a escolha (`among`).
     Guardar a escolha no roteiro muda só os lugares daquele participante (`places`): os outros encontros com o mesmo nome continuam esperando a deles.
@@ -44,7 +47,7 @@ ver, e quem um encontro reserva continua guardado. Quem vai para que cena, sozin
   intacto e fora de qualquer cena (`isIntact`).
 - `merge.ts`: refazer troca só o que continua como foi escrito. O que o mestre mudou fica, com a versão nova como sugestão. PV, condições,
   nome e retrato não mudam.
-- `checks.ts`: contas que não fecham viram aviso, nunca erro. `trace.ts`: a origem de cada parte é decidida no servidor.
+- `issues.ts`: contas que não fecham, em dados e não em frases (`SheetIssue`), e [o que fazer com elas](#fichas-com-dois-pv-dnd-181). `trace.ts`: a origem de cada parte é decidida no servidor.
 - `token-size.ts`: lado do token pelo tamanho da criatura, de 0,5 a 5 casas. O mestre pode mudar.
 
 ## Servidor (`server/cast/`)
@@ -76,10 +79,33 @@ ver, e quem um encontro reserva continua guardado. Quem vai para que cena, sozin
   registro só existe quando o provedor respondeu: por isso `asked` conta cada pedido de texto na hora do envio, e a imagem usa o
   `dispatched` da geração. O que saiu sem registro ou sem preço aparece como "sem custo registrado", nunca como zero.
 
+## Fichas com dois PV (DND-181)
+
+`sheetIssues` compara a ficha com ela mesma. Só `life` (o PV escrito não bate com a média da fórmula) e `formula` (não dá para calcular) pedem o
+mestre (`needsDecision`), porque mudam o PV na mesa. Bônus e ataque fora do esperado são observação: a ficha está pronta.
+
+1. **Conta** (`recalculate`), sem IA: só quando duas evidências concordam, isto é, com o bônus da Constituição a média bate com o PV escrito.
+2. **Um pedido à IA** (`server/cast/fix.ts`, etapa `fix`), com as fontes e o conflito. A resposta só traz a fórmula, e só vale se fechar em um dos
+   dois números da ficha: um terceiro valor é recusado (`validFix`).
+3. **O mestre**, com os dois valores à vista: `POST life` com `written` ou `current`. Muda só o PV, guarda o dano já sofrido e não mexe na fórmula.
+   Em combate ativo responde `SHEET_IN_COMBAT`: o PV se muda na própria ficha.
+
+- PV que veio do livro, do catálogo ou do pedido do mestre não muda sozinho (`lifeProtected`). Ficha ligada, também não.
+- Ficha pronta só é corrigida se estiver intacta (`isIntact`): sem edição, sem dano e fora de cena. Senão, a decisão fica com o mestre. A
+  conferência se repete dentro da transação, depois da resposta da IA.
+- **Abrir a tela nunca corrige nem cobra.** Nas fichas antigas, a correção entra em "Preparar" e em "Preparar tudo", com o custo na estimativa.
+  Ao escrever uma ficha, a estimativa já inclui a correção possível: o valor é o máximo.
+- Cada autorização (`fix.allowed`) paga um pedido. Pedido que saiu e não voltou não se repete (`fix.asked`). Depois de uma tentativa sem sucesso
+  (`fix.tried`), só **Tentar corrigir de novo** pede outra. Participante posto na fila antes da DND-181 só tem a conta.
+- A falha da correção não derruba a ficha: ela fica pronta, com a decisão à vista.
+- Ficha sem `issues` é de antes da DND-181: `issuesOf` lê os conflitos das frases guardadas em `warnings`, sem regravar. Mudou uma frase de
+  `issueText`? Mantenha o padrão antigo em `LEGACY`.
+- `openIssues` confere com a ficha de agora: se alguém mudou o PV ou a fórmula, a decisão já foi tomada e o conflito some.
+
 ## API (`/api/campaigns/[id]/cast/[[...path]]` → `server/cast/route.ts`)
 
-`GET :sessao`, `POST :sessao/estimate`, `prepare`, `place` e `:sessao/:participante/` + `update`, `cancel`, `rewrite`, `renew`, `suggestion`
-ou `review`. `If-Match` leva a revisão do participante; `prepare` leva a de cada um no corpo. `cancel` não exige revisão.
+`GET :sessao`, `POST :sessao/estimate`, `prepare`, `place` e `:sessao/:participante/` + `update`, `cancel`, `rewrite`, `renew`, `suggestion`,
+`life` ou `review`. `If-Match` leva a revisão do participante; `prepare` leva a de cada um no corpo. `cancel` não exige revisão.
 
 ## Acesso e sigilo
 
@@ -93,7 +119,7 @@ ou `review`. `If-Match` leva a revisão do participante; `prepare` leva a de cad
 
 - Duas abas: **Participantes** (esta página) e **[Nas cenas](campaign-cast-distribution.md)** (`elenco=cenas`).
 - Endereço: `area=sessoes&roteiro=<id>&elenco=mesa`. Entrada em "Recursos da mesa", no roteiro.
-- Grupos: precisa de escolha, falta preparar, com falha, prontos e fora do roteiro. "Preparar" e "Levar à cena" valem para os escolhidos ou,
+- Grupos: precisa de escolha, precisa de decisão, falta preparar, com falha, prontos e fora do roteiro. "Preparar" e "Levar à cena" valem para os escolhidos ou,
   sem escolha, para todos os que podem.
 
 ## Testes

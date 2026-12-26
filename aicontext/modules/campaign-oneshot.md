@@ -59,8 +59,9 @@ continuam com a navegação de sempre.
 - **Um próximo passo** (`next`), escolhido no servidor. A história e as sessões são aprovadas em janela, sem sair da tela: ela mostra os
   números e só o que exige resposta (nome repetido, ficha ambígua, tempo estourado). A lista confirmada é conferida no servidor: se mudou, ele
   recusa e a janela mostra a nova.
-- Dois selos independentes. **Roteiro pronto**: toda sessão por jogar tem roteiro, sem falha, preparo em curso ou revisão pendente. **Mesa
-  pronta**: a Conferência de todas elas não tem pendência. No nível Narrativo, a falta de mapas ainda impede o segundo.
+- Dois selos independentes. **Roteiro pronto**: toda sessão por jogar tem roteiro, sem falha, preparo em curso, ajuste ou decisão pendente. **Mesa
+  pronta**: a Conferência de todas elas não tem pendência. O que falta vem de `summaryOf`, a mesma conta da
+  [Conferência](campaign-ready.md): revisão opcional não conta, e o bloqueado aparece separado da causa (DND-181). No nível Narrativo, a falta de mapas ainda impede o segundo.
 
 ## API e acesso
 

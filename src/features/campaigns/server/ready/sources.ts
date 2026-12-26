@@ -4,8 +4,8 @@ import type { Draft } from "../../battlemaps/schema"
 import { Versions } from "../../models/battlemaps"
 import { encounters } from "../../models/encounters"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
-import { readyMarks, readyRuns, type HeldDraft, type ReadyRunDoc } from "../../models/ready"
-import { readyItems, type DocumentState, type DraftState, type Mark, type ReadySources } from "../../ready/rules"
+import { markIdOf, markOf, readyMarks, readyRuns, type HeldDraft, type ReadyRunDoc } from "../../models/ready"
+import { readyItems, unmarked, type DocumentState, type DraftState, type Mark, type ReadySources } from "../../ready/rules"
 import type { SessionPrepDto } from "../../session-prep/dto"
 import { readCast } from "../cast/queries"
 import { usableScenes } from "../encounters/load"
@@ -76,3 +76,10 @@ export async function loadReady(master: Master, sessionId: string) {
     return { sources, run, linked, marks: known, items: readyItems(sources, known) }
 }
 export type ReadyState = Awaited<ReturnType<typeof loadReady>>
+
+/** Guarda de que roteiro cada recurso pronto saiu, para reconhecer uma mudança depois. Não é um aceite do mestre. */
+export async function rememberReady({ campaignId }: Master, sessionId: string, { sources, items, marks, linked }: ReadyState) {
+    const fresh = sources.prep.canEdit ? unmarked(items, marks) : []
+    if (fresh.length)
+        await readyMarks().bulkWrite(fresh.map(({ key, stamp }) => ({ updateOne: { filter: { _id: markIdOf(sessionId, key, linked.get(key)) }, update: { $setOnInsert: { ...markOf(campaignId, sessionId, key, linked.get(key)), stamp, auto: true } }, upsert: true } })), { ordered: false })
+}

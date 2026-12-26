@@ -1,13 +1,13 @@
 import { castMembers } from "../../models/cast"
-import { markIdOf, markOf, readyMarks, type ReadyRunDoc } from "../../models/ready"
+import type { ReadyRunDoc } from "../../models/ready"
 import type { ReadyDto, ReadyEstimateDto, ReadyRunDto } from "../../ready/dto"
-import { resultOf, unmarked } from "../../ready/rules"
+import { resultOf } from "../../ready/rules"
 import type { ReadyScope } from "../../ready/schema"
 import { estimateCast } from "../cast/queries"
 import type { Master } from "../materials/access"
 import { estimatePreps } from "../session-prep/queries"
 import { prepInput, selectSteps, type Scope } from "./plan"
-import { loadReady } from "./sources"
+import { loadReady, rememberReady } from "./sources"
 
 /** Leituras da conferência (DND-138), só para o mestre. */
 
@@ -23,12 +23,9 @@ const runDto = (run: ReadyRunDoc): ReadyRunDto => ({
 })
 
 export async function readReady(master: Master, sessionId: string): Promise<ReadyDto> {
-    const { sources, items, marks, linked, run } = await loadReady(master, sessionId)
-    const { prep } = sources
-    const fresh = prep.canEdit ? unmarked(items, marks) : []
-    // Guarda de que roteiro cada recurso pronto saiu, para reconhecer uma mudança depois. Não é um aceite do mestre.
-    if (fresh.length)
-        await readyMarks().bulkWrite(fresh.map(({ key, stamp }) => ({ updateOne: { filter: { _id: markIdOf(sessionId, key, linked.get(key)) }, update: { $setOnInsert: { ...markOf(master.campaignId, sessionId, key, linked.get(key)), stamp, auto: true } }, upsert: true } })), { ordered: false })
+    const state = await loadReady(master, sessionId)
+    const { sources: { prep }, items, run } = state
+    await rememberReady(master, sessionId, state)
     return {
         campaignId: master.campaignId,
         sessionId,

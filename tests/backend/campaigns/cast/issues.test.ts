@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest"
+import { issuesOf, issueText, lifeProtected, openIssues, optionalNotes, recalculate, sheetIssues, validFix, type IssueSource } from "@/features/campaigns/cast/issues"
+import { castFixOutput, castSheetOutput } from "@/features/campaigns/cast/schema"
+
+const sheet = (formula: string, over: object = {}) => {
+    const { sheet: block, life } = castSheetOutput.parse({
+        sheet: { description: "Um guarda.", type: "humanoid", size: "M", alignment: "N", armorClass: "15", hitPointsFormula: formula, speed: "9 m", challengeRating: "1/8", attributes: { strength: 13, dexterity: 12, constitution: 16, intelligence: 10, wisdom: 11, charisma: 10 }, ...over },
+    })
+    return { block, life }
+}
+const found = (formula: string, over?: object) => {
+    const { block, life } = sheet(formula, over)
+    return sheetIssues(block, life)
+}
+const LIFE = { kind: "life", field: "hitPointsFormula", label: null, written: 105, computed: 60 } as const
+const source = (over: Partial<IssueSource> = {}): IssueSource => ({ issues: [LIFE], warnings: [], written: { hitPointsFormula: "8d8 + 24" }, hp: "average", ...over })
+const table = { hpMax: 60, formula: "8d8 + 24" }
+
+describe("contas da ficha", () => {
+    it("diz o valor informado e o calculado, e aceita a que fecha", () => {
+        expect(found("60 (8d8 + 24)")).toEqual([])
+        expect(found("105 (8d8 + 24)")).toEqual([LIFE])
+        expect(found("muitos")).toMatchObject([{ kind: "formula" }])
+        expect(found("36 (8d8)")).toMatchObject([{ kind: "bonus", written: 0, computed: 24 }])
+    })
+    it("ataque e bônus são observação, e nunca pedem decisão", () => {
+        const { block, life } = sheet("36 (8d8)", { actions: [{ label: "Lança", description: "Corpo a corpo.", attackRoll: 11, hitRoll: "1d6" }] })
+        const issues = sheetIssues(block, life)
+        expect(issues.map((issue) => issue.kind)).toEqual(["bonus", "attack"])
+        expect(openIssues(source({ issues }), [{ hpMax: 36, formula: "8d8" }])).toEqual([])
+        expect(optionalNotes(source({ issues }))).toHaveLength(2)
+    })
+})
+
+describe("o que espera o mestre", () => {
+    it("o conflito some quando ele decide, muda o PV ou reescreve a fórmula", () => {
+        expect(openIssues(source(), [table])).toEqual([LIFE])
+        expect(openIssues(source({ resolved: ["life:105:60"] }), [table])).toEqual([])
+        expect(openIssues(source(), [{ ...table, hpMax: 105 }])).toEqual([])
+        expect(openIssues(source(), [{ ...table, hpMax: 80 }])).toEqual([])
+        expect(openIssues(source(), [{ ...table, formula: "18d8 + 24" }])).toEqual([])
+        // Num grupo, basta uma ficha com o conflito.
+        expect(openIssues(source(), [{ ...table, hpMax: 80 }, table])).toEqual([LIFE])
+        expect(openIssues(source(), [])).toEqual([])
+    })
+    it("o PV rolado é diferente da média sem que o conflito suma", () => {
+        expect(openIssues(source({ hp: "roll" }), [{ ...table, hpMax: 71 }])).toEqual([LIFE])
+    })
+    it("lê os avisos de antes sem repetir, e o que não reconhece continua como observação", () => {
+        const warnings = [issueText(LIFE), "A fórmula de PV não dá para calcular. Confira a vida.", "O PV não pôde ser calculado e começou em 1. Ajuste na ficha.", "O bônus de PV (3) não é o da Constituição (24).", "Um aviso qualquer."]
+        const old = source({ issues: undefined, warnings })
+        expect(issuesOf(old).map((issue) => issue.kind)).toEqual(["life", "formula", "bonus"])
+        expect(openIssues(old, [table])).toEqual([LIFE])
+        expect(optionalNotes(old)).toEqual(["O bônus de PV (3) não é o da Constituição (24).", "Um aviso qualquer."])
+    })
+})
+
+describe("acertar sozinho", () => {
+    it("só com duas evidências: o bônus da Constituição faz a média bater com o PV escrito", () => {
+        expect(recalculate(sheet("60 (8d8 + 3)").block, 60)).toBe("8d8 + 24")
+        expect(recalculate(sheet("105 (8d8 + 24)").block, 105)).toBeNull()
+        expect(recalculate(sheet("8d8 + 3").block, null)).toBeNull()
+        expect(recalculate(sheet("muitos").block, 60)).toBeNull()
+    })
+    it("a resposta da IA só vale se fechar em um dos dois números, e só traz a fórmula", () => {
+        expect(validFix(LIFE, "8d8 + 24")).toBe(true)
+        expect(validFix(LIFE, "14d8 + 42")).toBe(true)
+        expect(validFix(LIFE, "20d8 + 60")).toBe(false)
+        expect(validFix(LIFE, "muitos")).toBe(false)
+        expect(castFixOutput.parse({ hitPointsFormula: "105 (14d8 + 42)", armorClass: "30", name: "Outra" })).toEqual({ hitPointsFormula: "14d8 + 42" })
+    })
+    it("PV vindo do livro, do catálogo ou do pedido do mestre não muda sozinho", () => {
+        for (const origin of ["material", "catalog", "master"] as const) expect(lifeProtected([{ field: "hitPointsFormula", origin }])).toBe(true)
+        expect(lifeProtected([{ field: "hitPointsFormula", origin: "ai" }, { field: "armorClass", origin: "material" }])).toBe(false)
+    })
+})

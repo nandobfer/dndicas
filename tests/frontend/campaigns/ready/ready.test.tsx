@@ -23,7 +23,7 @@ const refused = (status: number, error: string, code: string) => Object.assign(n
 const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
 const path = "/campaigns/c1/ready/s1"
-const item = (key: string, kind: ReadyItemDto["kind"], name: string, state: ReadyItemDto["state"], over: Partial<ReadyItemDto> = {}): ReadyItemDto => ({ key, kind, name, sceneIds: [], state, detail: "", stamp: `v-${key}`, canCheck: false, canPrepare: false, target: null, draft: null, out: false, ...over })
+const item = (key: string, kind: ReadyItemDto["kind"], name: string, state: ReadyItemDto["state"], over: Partial<ReadyItemDto> = {}): ReadyItemDto => ({ key, kind, name, sceneIds: [], state, detail: "", causes: [], optional: null, stamp: `v-${key}`, canCheck: false, canPrepare: false, target: null, draft: null, out: false, ...over })
 
 let dto: ReadyDto
 let estimate: ReadyEstimateDto
@@ -50,7 +50,7 @@ beforeEach(() => {
             item("script", "script", "Roteiro", "ready"),
             item("cast:1", "cast", "Mira", "failed", { canPrepare: true, detail: "A imagem falhou.", target: "1" }),
             item("cast:2", "cast", "Tobias", "adjust", { canCheck: true, target: "2" }),
-            item("place:1", "place", "Portão", "review", { sceneIds: ["c-1"], target: "c-1", draft: "d1" }),
+            item("place:1", "place", "Portão", "decide", { sceneIds: ["c-1"], target: "c-1", draft: "d1" }),
         ],
         run: null,
     }
@@ -65,9 +65,66 @@ describe("conferência da sessão", () => {
         expect(counts.getByText("Falhou: 1")).toBeTruthy()
         expect(counts.getByText("Pronto: 1")).toBeTruthy()
         expect(within(screen.getByRole("region", { name: "Mapa e cena" })).getByText("Cena 1")).toBeTruthy()
+        expect(within(screen.getByTestId("ready-done")).getByText("Roteiro")).toBeTruthy()
         fireEvent.click(screen.getByRole("radio", { name: "Só o que falta (3)" }))
-        expect(screen.queryByRole("region", { name: "Roteiro" })).toBeNull()
+        expect(screen.queryByTestId("ready-done")).toBeNull()
         expect(screen.getAllByTestId("ready-item")).toHaveLength(3)
+    })
+    it("a revisão opcional fica com os prontos e não conta como pendência (DND-181)", async () => {
+        dto.items = [item("script", "script", "Roteiro", "ready"), ...["Mira", "Goblin"].map((name) => item(`cast:${name}`, "cast", name, "ready", { optional: "A IA escreveu a ficha." }))]
+        await show()
+        const summary = within(screen.getByTestId("ready-summary"))
+        expect(summary.getByText("Tudo pronto para jogar.")).toBeTruthy()
+        expect(summary.getByText(/2 revisões opcionais/)).toBeTruthy()
+        expect(screen.queryByRole("radio", { name: /Só o que falta/ })).toBeNull()
+        expect(screen.queryByRole("button", { name: /Conferir todos|Continua valendo/ })).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Abrir a mesa" }))
+        const dialog = within(await screen.findByRole("alertdialog"))
+        expect(dialog.getByText("Abrir a mesa?")).toBeTruthy()
+        expect(dialog.queryByText(/Ainda falta/)).toBeNull()
+    })
+    it("os encontros que esperam um mapa ficam sob a causa, e o aviso de abrir a mesa faz a mesma conta (DND-181)", async () => {
+        dto.items = [
+            item("place:1", "place", "Portão", "missing", { target: "c-1", canPrepare: true }),
+            item("encounter:1", "encounter", "Emboscada", "blocked", { causes: ["place:1"], detail: "Falta o mapa de “Portão”." }),
+            item("encounter:2", "encounter", "Cerco", "blocked", { causes: ["place:1"] }),
+        ]
+        await show()
+        const text = "1 mapa ou cena para resolver · 2 itens esperam por isso"
+        expect(within(screen.getByTestId("ready-summary")).getByText(text)).toBeTruthy()
+        expect(within(screen.getByRole("region", { name: "Mapa e cena" })).getByText("Segura: Emboscada, Cerco.")).toBeTruthy()
+        expect(screen.queryByRole("region", { name: "Encontro" })).toBeNull()
+        const waiting = within(screen.getByRole("region", { name: "Esperam por outros itens" }))
+        expect(waiting.getAllByTestId("ready-item")).toHaveLength(2)
+        expect(waiting.getAllByRole("button", { name: "Portão" })).toHaveLength(2)
+        fireEvent.click(screen.getByRole("button", { name: "Abrir a mesa" }))
+        const dialog = within(await screen.findByRole("alertdialog"))
+        expect(dialog.getByText(new RegExp(`Ainda falta: ${text}`))).toBeTruthy()
+        expect(dialog.getByText("Portão: ausente")).toBeTruthy()
+        expect(dialog.queryByText(/Emboscada: bloqueado/)).toBeNull()
+    })
+    it("a rodada que não achou imagens diz o que deixou, e só gera o que falta depois da confirmação (DND-181)", async () => {
+        dto.items = [
+            item("place:1", "place", "Portão", "missing", { target: "c-1", canPrepare: true }),
+            item("place:2", "place", "Altar", "missing", { target: "c-2", canPrepare: true }),
+            // Com rascunho aberto, a arte pode já ter sido cobrada.
+            item("place:3", "place", "Cripta", "missing", { target: "c-3", canPrepare: true, draft: "d1" }),
+        ]
+        dto.run = { id: "r1", level: "reuse", state: "done", limitUsd: null, usd: 0, startedAt: "", steps: [{ key: "cast:1", name: "Mira", state: "done", note: "", result: "reused" }, ...["Portão", "Altar"].map((name, i) => ({ key: `place:${i + 1}`, name, state: "skipped" as const, note: "Nada serve.", result: "none" as const }))] }
+        await show()
+        const run = screen.getByRole("region", { name: "Andamento da preparação" })
+        expect(run.textContent).toContain("A preparação terminou")
+        expect(run.textContent).toContain("1 reutilizado · 2 sem resultado")
+        expect(run.textContent).not.toMatch(/concluída/i)
+        expect(within(run).queryByRole("progressbar")).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Gerar só o que falta (2)" }))
+        const dialog = within(await screen.findByTestId("ready-prepare"))
+        expect(dialog.getByRole("radio", { name: "Completo" }).getAttribute("aria-checked")).toBe("true")
+        expect(posts("start")).toHaveLength(0)
+        await dialog.findByText("sem estimativa")
+        await waitFor(() => expect(dialog.getByRole("button", { name: "Preparar" })).toHaveProperty("disabled", false))
+        fireEvent.click(dialog.getByRole("button", { name: "Preparar" }))
+        await waitFor(() => expect(posts("start")[0]?.body).toMatchObject({ level: "full", only: ["place:1", "place:2"] }))
     })
     it("aceita um recurso que continua valendo com a versão que está na tela", async () => {
         await show()
@@ -123,7 +180,7 @@ describe("conferência da sessão", () => {
         await waitFor(() => expect(posts("start")[0]?.body).toEqual({ level: "reuse", scenes: null, only: ["cast:1"], limitUsd: null }))
     })
     it("mostra o andamento por etapa, para a rodada e abre o mapa que espera aprovação", async () => {
-        dto.run = { id: "r1", level: "full", state: "waiting", limitUsd: 2, usd: 0.4, startedAt: "", steps: [{ key: "cast:1", name: "Mira", state: "done", note: "" }, { key: "place:1", name: "Portão", state: "waiting", note: "A planta espera a sua aprovação." }] }
+        dto.run = { id: "r1", level: "full", state: "waiting", limitUsd: 2, usd: 0.4, startedAt: "", steps: [{ key: "cast:1", name: "Mira", state: "done", note: "", result: "made" }, { key: "place:1", name: "Portão", state: "waiting", note: "A planta espera a sua aprovação.", result: null }] }
         await show()
         const run = within(screen.getByRole("region", { name: "Andamento da preparação" }))
         expect(run.getByText("A planta espera a sua aprovação.")).toBeTruthy()

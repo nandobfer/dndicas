@@ -17,7 +17,7 @@ import { estimateCast } from "../cast/queries"
 import { loadMaster, mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { actor } from "../media/access"
-import { claimed, countItems, countResume, measuring, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countItems, countResume, runEnded, runStarted } from "../preparation-telemetry"
 import { choosePlace, retryPlace, startPlaces } from "../scene-prep/commands"
 import { groundOf } from "../scene-prep/ground"
 import { generateDescription, readDescription } from "../scene-prep/describe"
@@ -27,7 +27,7 @@ import { createRecords } from "../session-prep/records"
 import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
 import { CHARGED_ART, LEVEL_IMAGES, prepInput, selectSteps, uncertain } from "./plan"
 import { notifyReady } from "./realtime"
-import { draftState, loadReady, readDraft, type ReadyState } from "./sources"
+import { draftState, loadReady, readDraft, rememberReady, type ReadyState } from "./sources"
 import { wakeReady } from "./wake"
 
 /**
@@ -156,22 +156,17 @@ async function pass(job: Job) {
     }
     const going = run.steps.some((step) => step.state === "pending" || step.state === "sent")
     const waiting = run.steps.some((step) => step.state === "waiting")
-    const over = !going && !waiting
+    const left = going || waiting ? null : await loadReady(master, run._id)
+    if (left) await rememberReady(master, run._id, left)
     await commit(run, { state: going ? "running" : waiting ? "waiting" : "done", attempts: 0, next: Date.now() + (going ? LOOK : REST) })
-    if (over) await countLeft(job)
+    if (left) countLeft(job, left)
 }
-/** O que a rodada resolveu, o que não conseguiu e o que ainda falta na sessão, uma vez por rodada (DND-181). A coleta não a derruba. */
-async function countLeft({ run, master }: Job) {
-    if (!measuring()) return
-    try {
-        const { items } = await loadReady(master, run._id)
-        const results = run.steps.map((step) => resultOf(step, run.level))
-        countItems("ready", "resolved", results.filter((result) => result === "made" || result === "reused").length)
-        countItems("ready", "skipped", results.filter((result) => result === "none" || result === "skipped").length)
-        countItems("ready", "remaining", summaryOf(items.filter((item) => !item.out)).solve)
-    } catch (error) {
-        logger.warn({ module: "campaign-ready", reason: (error as Error)?.name }, "Não foi possível medir o que ficou pendente.")
-    }
+/** O que a rodada resolveu, o que não conseguiu e o que ainda falta na sessão, uma vez por rodada (DND-181). */
+function countLeft({ run }: Job, { items }: ReadyState) {
+    const results = run.steps.map((step) => resultOf(step, run.level))
+    countItems("ready", "resolved", results.filter((result) => result === "made" || result === "reused").length)
+    countItems("ready", "skipped", results.filter((result) => result === "none" || result === "skipped").length)
+    countItems("ready", "remaining", summaryOf(items.filter((item) => !item.out)).solve)
 }
 
 async function runScript({ run, master }: Job, step: ReadyStep, { sources: { prep } }: ReadyState) {

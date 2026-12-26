@@ -249,7 +249,8 @@ async function amend(job: CastJob) {
     const { campaignId, ownerId } = doc
     const problem = problemOf(doc)
     const before = doc.written as StatBlock | null
-    const formula = problem && before && (await correct(job, before, problem, { trace: doc.trace, passages: await passagesOf(job, [doc.name]) }))
+    if (!problem || !before) return
+    const formula = await correct(job, before, problem, { trace: doc.trace, passages: await passagesOf(job, [doc.name]) })
     if (!formula) return
     const next = { ...before, hitPointsFormula: formula }
     const done = await ownerTransaction(campaignId, ownerId, async (_viewer, session) => {

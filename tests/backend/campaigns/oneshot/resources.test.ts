@@ -294,7 +294,7 @@ describe("um mapa à espera do mestre e outro com falha", () => {
         const failed = await stopped("failed")
         expect(failed).toMatchObject({ next: "continue", run: { step: "resources" } })
         expect(failed.run!.failure).toBe("Torre: O provedor recusou.")
-        expect(await place(GATE)).toMatchObject({ state: "review", draft: gate })
+        expect(await place(GATE)).toMatchObject({ state: "decide", draft: gate })
 
         maps.command.mockClear()
         await onRun("continue")
@@ -348,7 +348,7 @@ describe("um mapa à espera do mestre e outro com falha", () => {
         expect(commands().filter((cmd) => cmd === "image")).toHaveLength(1)
         await planned(tower)
         expect(await stopped("waiting")).toMatchObject({ next: "maps" })
-        expect(await place(GATE)).toMatchObject({ state: "review", draft: gate })
+        expect(await place(GATE)).toMatchObject({ state: "decide", draft: gate })
     })
 
     it("no Reuso, repetir a busca que falhou não perde a escolha de imagem que espera em outro lugar", async () => {
@@ -384,7 +384,7 @@ describe("one-shot depois de Preparar tudo pela Conferência", () => {
         expect(run.steps.map(({ name, state }) => ({ name, state }))).toEqual([{ name: "Carta do duque", state: "done" }])
         expect(preparation("oneshot_pauses_total")).toEqual({})
         // O rascunho continua na Conferência, à espera do mestre.
-        expect((await conference()).items.find((item) => item.key === `place:${GATE}`)).toMatchObject({ state: "review", draft: id })
+        expect((await conference()).items.find((item) => item.key === `place:${GATE}`)).toMatchObject({ state: "decide", draft: id })
         expect(commands()).toEqual(["create", "plan"])
     })
 })
@@ -460,8 +460,6 @@ describe("a coleta do tempo até a mesa", () => {
         await until(() => expect(commands()).toEqual(["create", "plan"]))
         await broke("plan")
         await stopped("failed")
-        const script = (await conference()).items.find((item) => item.key === "script")!
-        if (script.state !== "ready") await read(ready(`${NIGHT}/check`, "POST", { key: "script", stamp: script.stamp }))
         await conference()
         expect(preparation("oneshot_ready_seconds_count")).toEqual({})
 
@@ -493,8 +491,6 @@ describe("a coleta do tempo até a mesa", () => {
         await conference()
         expect(preparation("oneshot_ready_seconds_count")).toEqual({})
 
-        const { stamp } = (await conference()).items.find((item) => item.key === "script")!
-        await read(ready(`${NIGHT}/check`, "POST", { key: "script", stamp }))
         await linkScene()
         expect((await conference()).items.map((item) => item.state)).toEqual(["ready", "ready"])
         expect(Object.values(preparation("oneshot_ready_seconds_count"))).toEqual([1])

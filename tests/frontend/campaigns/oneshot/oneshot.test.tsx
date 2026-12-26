@@ -166,7 +166,7 @@ describe("andamento", () => {
         const cost = screen.getByRole("region", { name: "Custo da preparação" })
         expect(cost.textContent).toContain("Previsto")
         expect(cost.textContent).toContain("1 resposta sem preço informado")
-        expect(screen.getByText("Mapa e cena: ausente (2)")).toBeTruthy()
+        expect(screen.getByText("2 mapas ou cenas para resolver.")).toBeTruthy()
         // Um capítulo só: o nome dele não aparece.
         expect(screen.queryByText("O cerco")).toBeNull()
         click(next, "Abrir a Conferência")
@@ -289,7 +289,7 @@ describe("sessões por partes", () => {
         expect(await screen.findByText(`Roteiro de ${S1} sem capítulo`)).toBeTruthy()
     })
     it("lugares e encontros mostram só o que é de cada um", async () => {
-        const row = (key: string, kind: ReadyItemDto["kind"], name: string): ReadyItemDto => ({ key, kind, name, sceneIds: [], state: "missing", detail: "", stamp: "v", canCheck: false, canPrepare: false, target: null, draft: null, out: false })
+        const row = (key: string, kind: ReadyItemDto["kind"], name: string): ReadyItemDto => ({ key, kind, name, sceneIds: [], state: "missing", detail: "", causes: [], optional: null, stamp: "v", canCheck: false, canPrepare: false, target: null, draft: null, out: false })
         ready = { ...ready, items: [row("script", "script", "Roteiro"), row("place:1", "place", "Portão")] }
         const view = renderWithQueryClient(<Sessions start="area=sessoes&parte=lugares" />)
         expect(await screen.findByText("Lugares: A chegada")).toBeTruthy()

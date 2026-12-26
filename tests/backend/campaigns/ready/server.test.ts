@@ -21,6 +21,7 @@ import { Scenes } from "@/features/campaigns/models/scenes"
 import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session-prep"
 import { structureStages } from "@/features/campaigns/models/structure"
 import type { ReadyDto, ReadyEstimateDto } from "@/features/campaigns/ready/dto"
+import { summaryOf } from "@/features/campaigns/ready/rules"
 import type { BattlemapCommand } from "@/features/campaigns/server/battlemaps/command"
 import { castRoute } from "@/features/campaigns/server/cast/route"
 import { holdCastWorker } from "@/features/campaigns/server/cast/wake"
@@ -45,7 +46,7 @@ import { MonsterModel } from "@/features/monsters/models/monster"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { fresh, preparation, results } from "../../telemetry/signals"
-import { image, resetCast, writer } from "../cast/mocks"
+import { image, resetCast, SHEET, writer } from "../cast/mocks"
 import { add, P, plan } from "../plan/build"
 import { ai, resetPreps } from "../session-prep/mocks"
 import { caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
@@ -87,6 +88,7 @@ const write = async (scene: string, content: PrepContent) => {
     return id
 }
 const fight = (name = "Goblin") => ({ ...emptyBlock("encounter", "Emboscada"), type: "combat", participants: [{ id: randomUUID(), name, ref: null, count: 3, role: "Cercam o grupo." }] }) as PrepContent
+const catalogGoblin = () => MonsterModel.collection.insertOne({ name: "Goblin", originalName: "Goblin", status: "active", source: "Manual", description: "Pequeno e verde.", type: "humanoid", size: "S", alignment: "NE", armorClass: "15", hitPointsFormula: "2d6", speed: "9 m", challengeRating: "1/4", attributes: { strength: 8, dexterity: 14, constitution: 10, intelligence: 10, wisdom: 8, charisma: 8 } } as never)
 const guide = () => ({ ...emptyBlock("npc", "Mira"), objective: "Levar o grupo à cripta." }) as PrepContent
 const letter = () => ({ ...emptyBlock("reward", "O baú"), items: [{ id: randomUUID(), name: "Carta do duque", ref: null, count: 1, type: "document" }] }) as PrepContent
 const body = (level = "narrative", over: object = {}) => ({ level, scenes: null, limitUsd: null, ...over })
@@ -192,8 +194,8 @@ describe("conferência", () => {
         expect(item(dto, "Goblin").state).not.toBe("ready")
     })
 
-    it("o documento escrito espera a conferência, e o aceite vale só para o que o mestre viu", async () => {
-        await write(GATE, letter())
+    it("o documento escrito fica pronto e privado, e só uma mudança no roteiro pede ajuste", async () => {
+        const id = await write(GATE, letter())
         const done = await run()
         const entry = await JournalEntries.findOne({ campaignId: world.id, kind: "document" }).lean<JournalEntryDoc>()
         expect(entry!.visibility.mode).toBe("master")
@@ -201,27 +203,27 @@ describe("conferência", () => {
 
         const body = async (text: string) => void (await JournalEntries.updateOne({ _id: entry!._id }, { $set: { "draft.body": text } }))
         await body("Venha à cripta.")
-        const seen = item(await load(), "Carta do duque")
-        expect(seen).toMatchObject({ state: "review", canCheck: true })
-        await body("Venha à cripta sozinho.")
-        expect((await read(api(`${ONE}/check`, "POST", { key: seen.key, stamp: seen.stamp }), 409)).code).toBe("REVISION_CONFLICT")
-        const now = item(await load(), "Carta do duque")
-        const checked = (await read(api(`${ONE}/check`, "POST", { key: now.key, stamp: now.stamp }))) as ReadyDto
-        expect(item(checked, "Carta do duque").state).toBe("ready")
+        expect(item(await load(), "Carta do duque")).toMatchObject({ state: "ready", canCheck: false, optional: expect.any(String) })
+        // Reescrever o documento é trabalho dele, e não uma mudança do roteiro.
         await body("Não venha.")
-        expect(item(await load(), "Carta do duque")).toMatchObject({ state: "adjust", canCheck: true })
+        expect(item(await load(), "Carta do duque").state).toBe("ready")
+        expect((await JournalEntries.findById(entry!._id).lean<JournalEntryDoc>())!).toMatchObject({ visibility: { mode: "master" }, publication: null })
+
+        await sessionBlocks().updateOne({ _id: id }, { $set: { "content.text": "Agora a carta é do rei." } })
+        const seen = item(await load(), "Carta do duque")
+        expect(seen).toMatchObject({ state: "adjust", canCheck: true })
+        expect((await read(api(`${ONE}/check`, "POST", { key: seen.key, stamp: "outra" }), 409)).code).toBe("REVISION_CONFLICT")
+        const checked = (await read(api(`${ONE}/check`, "POST", { key: seen.key, stamp: seen.stamp }))) as ReadyDto
+        expect(item(checked, "Carta do duque")).toMatchObject({ state: "ready", optional: null })
     })
 
     it("mudar o roteiro marca só o que nasceu do trecho mudado, sem refazer nada", async () => {
         await write(GATE, fight())
         const guideId = await write(GATE, guide())
         const ready = await run()
-        // O mestre confere as fichas que a IA escreveu.
-        for (const name of ["Goblin", "Mira"]) {
-            const { key, stamp } = item(await load(), name)
-            await read(api(`${ONE}/check`, "POST", { key, stamp }))
-        }
-        expect(states(await load())).toMatchObject({ Goblin: "ready", Mira: "ready" })
+        // Escritas pela IA e sem problema: prontas, sem ninguém clicar em nada.
+        expect(states(ready)).toMatchObject({ Goblin: "ready", Mira: "ready" })
+        expect(item(ready, "Mira")).toMatchObject({ canCheck: false, optional: "A IA escreveu a ficha." })
         const written = writer.generate.mock.calls.length
         const { blocks } = (await read(script(ONE))) as SessionPrepDto
         const block = blocks.find((row) => row.id === guideId)!
@@ -236,17 +238,92 @@ describe("conferência", () => {
     })
 })
 
+describe("o que segura a sessão (DND-181)", () => {
+    const NAMES = ["Mira", "Tobias", "Velkan", "Odrun", "Sesshen", "Bartolomeu", "Quirina", "Zephyr", "Hakon", "Lucinda", "Ygritte", "Fausto", "Perenelle", "Drogan", "Wilhelmina", "Nyx", "Caspian"]
+    const ODD = new Set(["Mira", "Tobias", "Velkan"])
+    const CROWDED = { ...SHEET, hitPointsFormula: "105 (8d8 + 24)", attributes: { ...SHEET.attributes, constitution: 16 } }
+    const PLACES = Array.from({ length: 9 }, (_, i) => `Sala ${i + 1}`)
+    const count = (dto: ReadyDto, kind: string, state: string) => dto.items.filter((row) => row.kind === kind && row.state === state).length
+    const session = async () => {
+        await CampaignPlans.deleteMany({})
+        await CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter"), add("Noite 1", "session", "A cripta"), ...PLACES.map((name) => add(name, "scene", "Noite 1", { summary: "Uma sala." }))), revision: 1, editedAt: new Date(), updatedBy: U.gm })
+        for (const [i, name] of NAMES.entries()) {
+            const scene = P(PLACES[i % 9]!)
+            await write(scene, { ...emptyBlock("npc", name), objective: "Guardar a sala." } as PrepContent)
+            if (i < 9) await write(scene, { ...(fight(name) as object), title: `Luta ${i + 1}`, participants: [{ id: randomUUID(), name, ref: null, count: 1, role: "Guarda." }] } as PrepContent)
+        }
+        // A correção insiste no número que não fecha.
+        writer.answer = (prompt) => (prompt.includes("Conflito:") ? { hitPointsFormula: "20d8 + 60" } : { sheet: [...ODD].some((name) => prompt.includes(`Participante: ${name}`)) ? CROWDED : SHEET, origins: [] })
+    }
+
+    it("fichas válidas ficam prontas, as três com PV em conflito e os nove mapas pedem ação, e os encontros só esperam", async () => {
+        await session()
+        const dto = await run("reuse")
+        expect(await Npcs.countDocuments({ campaignId: world.id })).toBe(17)
+        expect([count(dto, "cast", "ready"), count(dto, "cast", "decide")]).toEqual([14, 3])
+        expect(item(dto, "Mira")).toMatchObject({ detail: "O PV escrito (105) não bate com a média da fórmula (60).", canPrepare: false })
+        expect([count(dto, "place", "missing"), count(dto, "encounter", "blocked")]).toEqual([9, 9])
+        expect(item(dto, "Luta 1").causes).toEqual([`place:${P("Sala 1")}`])
+        const summary = summaryOf(dto.items)
+        expect(summary).toMatchObject({ solve: 12, blocked: 9, ready: false })
+        // A rodada acabou; a sessão, não.
+        expect(dto.run!.state).toBe("done")
+        expect(dto.run!.steps.filter((step) => step.result === "none")).toHaveLength(9)
+        expect(commands()).toEqual([])
+        // Uma ficha, um pedido; cada conflito, uma correção.
+        expect(writer.generate).toHaveBeenCalledTimes(20)
+
+        // Abrir de novo não escreve em ficha nem pede nada à IA.
+        const before = await Npcs.find({ campaignId: world.id }).sort({ _id: 1 }).lean()
+        await load()
+        expect(await Npcs.find({ campaignId: world.id }).sort({ _id: 1 }).lean()).toEqual(before)
+        expect(writer.generate).toHaveBeenCalledTimes(20)
+    }, 60000)
+
+    it("a sessão preparada antes recebe as regras novas só de abrir, e a correção entra na estimativa de Preparar tudo", async () => {
+        await session()
+        await run("narrative")
+        await castMembers().updateMany({}, { $unset: { issues: "", fix: "", resolved: "" } })
+        await readyMarks().deleteMany({})
+        writer.generate.mockClear()
+        const before = await Npcs.find({ campaignId: world.id }).sort({ _id: 1 }).lean()
+        const dto = await load()
+        expect([count(dto, "cast", "ready"), count(dto, "cast", "decide")]).toEqual([14, 3])
+        expect(item(dto, "Mira").canPrepare).toBe(true)
+        expect(writer.generate).not.toHaveBeenCalled()
+        expect(await Npcs.find({ campaignId: world.id }).sort({ _id: 1 }).lean()).toEqual(before)
+
+        const estimate = (await read(api(`${ONE}/estimate`, "POST", { level: "narrative", scenes: null }))) as ReadyEstimateDto
+        expect(estimate.parts.find((part) => part.key === "sheets")).toMatchObject({ count: 3 })
+        writer.answer = () => ({ hitPointsFormula: "8d8 + 24" })
+        const after = await run("narrative")
+        expect(count(after, "cast", "ready")).toBe(17)
+        expect(writer.generate).toHaveBeenCalledTimes(3)
+    }, 60000)
+
+    it("ligar o mapa libera o encontro, mesmo com o plano salvo antes dele", async () => {
+        await catalogGoblin()
+        const block = await write(GATE, fight())
+        const ready = await run()
+        expect(item(ready, "Emboscada")).toMatchObject({ state: "blocked", causes: [`place:${GATE}`] })
+        await encounters().insertOne({ _id: block, campaignId: world.id, sessionId: ONE, revision: 1, target: "hard", terrain: "neutral", initiative: "group", sceneId: null, mapKey: null, units: [], party: [], areas: [], waves: [], started: null, outcome: null, runs: [], updatedAt: 1 } as never)
+        await link(GATE, await makeScene())
+        expect(states(await load())).toMatchObject({ Portão: "ready", Emboscada: "ready" })
+        // "Nenhuma cena" por escolha dele não volta sozinha.
+        await encounters().updateOne({ _id: block }, { $set: { sceneChosen: true } })
+        expect(item(await load(), "Emboscada")).toMatchObject({ state: "decide", causes: [] })
+    })
+})
+
 describe("o que muda por baixo da conferência", () => {
-    it("excluir a cena de um encontro conferido o devolve para Bloqueado", async () => {
+    it("excluir a cena escolhida de um encontro devolve a decisão ao mestre", async () => {
         const block = await write(GATE, { ...(fight() as object), type: "combat" } as PrepContent)
         await run()
         const sceneId = await makeScene()
         await encounters().insertOne({ _id: block, campaignId: world.id, sessionId: ONE, revision: 1, target: "moderate", terrain: "neutral", initiative: "group", sceneId, mapKey: null, units: [], party: [], areas: [], waves: [], started: null, outcome: null, runs: [], updatedAt: 1 } as never)
-        const { key, stamp } = item(await load(), "Emboscada")
-        await read(api(`${ONE}/check`, "POST", { key, stamp }))
         expect(item(await load(), "Emboscada").state).toBe("ready")
         await Scenes.deleteOne({ _id: sceneId })
-        expect(item(await load(), "Emboscada")).toMatchObject({ state: "blocked", detail: expect.stringContaining("não existe mais") })
+        expect(item(await load(), "Emboscada")).toMatchObject({ state: "decide", causes: [], detail: expect.stringContaining("não existe mais") })
     })
 
     it("mudar só o terreno do encontro marca o lugar para ajustar, sem pedir outra arte", async () => {
@@ -481,7 +558,7 @@ describe("mapa que falta", () => {
         await settle()
         let dto = await load()
         expect(dto.run).toMatchObject({ state: "waiting", steps: [{ state: "waiting" }] })
-        expect(item(dto, "Portão")).toMatchObject({ state: "review", draft: (await latest()).id })
+        expect(item(dto, "Portão")).toMatchObject({ state: "decide", draft: (await latest()).id })
         await turn()
         expect(commands()).toEqual(["create", "plan"])
 
@@ -533,7 +610,7 @@ describe("mapa que falta", () => {
         expect(steps(dto)).toEqual({ Mira: "done" })
         expect(commands()).toEqual(["create", "plan"])
         // O rascunho continua conhecido, à espera de uma rodada que possa gerar.
-        expect(item(dto, "Portão")).toMatchObject({ state: "blocked", draft: id, canPrepare: true })
+        expect(item(dto, "Portão")).toMatchObject({ state: "missing", draft: id, canPrepare: true })
         // Nem o Reuso, mesmo com a cena dentro do pedido.
         await run("reuse", { only })
         expect(commands()).toEqual(["create", "plan"])
@@ -604,6 +681,8 @@ describe("a coleta para o Prognóstico (DND-147)", () => {
         expect(preparation("wait_seconds_count", "ready.run")).toEqual({ "": 1 })
         expect(preparation("operation_duration_seconds_count", "ready.run")).toEqual({})
         expect(preparation("resumes_total", "ready.run")).toEqual({})
+        // Uma ficha feita; o mapa dos dois lugares e o encontro continuam faltando, sem somar causa e efeito.
+        expect(preparation("items_total", "ready")).toEqual({ resolved: 1, remaining: 2 })
     })
 
     it("a que caiu no meio é retomada e tem um só desfecho", async () => {

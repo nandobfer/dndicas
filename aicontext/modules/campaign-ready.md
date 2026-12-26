@@ -10,15 +10,31 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
 
 | Estado | Quando |
 | --- | --- |
-| Pronto | dá para jogar |
+| Pronto | dá para jogar, tenha sido escrito por quem for |
+| Precisa de decisão (`decide`) | só o mestre resolve: homônimo, PV em conflito, trecho que cita algo não reconhecido, planta a aprovar, imagem a escolher |
 | Ausente | ainda não existe |
-| Bloqueado | falta uma escolha do mestre ou outro recurso |
-| Aguardando conferência | foi escrito pela IA ou vai aos jogadores, e o mestre ainda não aceitou |
+| Bloqueado | só espera outros itens da lista, que vão em `causes`. Não há o que fazer nele |
 | Ajustar | o trecho do roteiro mudou depois que o recurso ficou pronto |
 | Preparando, Falhou | o que a fila do recurso diz |
 
+### Pronto não depende de conferência (DND-181)
+
+- **Origem em IA nunca é pendência.** O que está inteiro e tem o que a sessão pede fica pronto sem clique do mestre. Rever é um convite:
+  `optional` traz o motivo ("Revisão opcional"), aparece junto dos prontos e não entra em nenhuma conta. Não crie um botão "Conferir todos".
+- Roteiro: pronto se foi escrito e nenhum trecho tem alerta `reference`, `ambiguous` ou `scene`. Pista com um caminho só e sugestões são
+  revisão opcional.
+- Documento: pronto se existe e tem texto. **Continua privado**: pronto não é revelado.
+- Ficha: pronta se existe e não tem [conflito aberto](campaign-cast.md#fichas-com-dois-pv-dnd-181).
+- Encontro de combate: pronto com as fichas e uma cena com mapa. Se o mestre marcou o lugar como sem mapa, a falta dele não segura.
+- **Causa e efeito não se somam.** `summaryOf` é a conta única dos contadores, de "Só o que falta", da [one-shot](campaign-oneshot.md) e do aviso
+  de abrir a mesa: "9 mapas ou cenas para resolver · 9 itens esperam por eles". Tela nova usa essa função, sem contar por conta própria.
+- Um bloqueado sem causa aberta na lista vira decisão dele mesmo: nunca há bloqueio sem caminho.
+- As sessões já preparadas ganham as regras novas na leitura. Nada é regravado, gerado nem cobrado por abrir a tela.
+
 - `stamp` é a impressão do **trecho que originou** o recurso, não do recurso. `campaign_ready_marks` guarda a impressão aceita: a do
-  clique do mestre ou a da primeira vez em que ele apareceu pronto (`auto`, que não vale como aceite).
+  clique do mestre ou a da primeira vez em que ele apareceu pronto (`auto`, que não vale como aceite). Quem a guarda é `rememberReady`, ao abrir
+  a Conferência ou a Visão geral da one-shot e ao fim da rodada.
+- A impressão de um documento é o trecho do roteiro, e não o texto dele: escrever no documento não o põe em Ajustar.
 - A impressão de um lugar é o texto de que sai a descrição do mapa (`placeSource`, a mesma função nos dois): título, resumo, terreno dos
   encontros, leitura e desenvolvimento.
 - **A marca do lugar é gravada ao escolher e ao ligar o mapa** (`server/scene-prep/ground.ts`), e não na primeira leitura: se o roteiro mudou
@@ -27,9 +43,10 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
   uma versão restaurada, traz a marca certa. O mapa e a ilustração têm marcas separadas: ligar uma ilustração
   nunca tira o mapa de Ajustar. Quem ligar mapa ou imagem à cena por outro caminho precisa chamar `markLinked`.
 - A primeira leitura só guarda a marca do que ainda não tem uma, como os mapas ligados antes da DND-138.
-- O encontro de combate só fica pronto se a cena dele **e o mapa dela** ainda existem (`usableScenes`, a mesma regra que deixa iniciar).
+- O encontro de combate só fica pronto se a cena dele **e o mapa dela** ainda existem (`usableScenes`, a mesma regra que deixa iniciar). A cena é
+  a de [`encounterScene`](campaign-encounters.md#quem-guarda-o-quê).
 - "Ajustar" só avisa. **Nada é refeito sozinho**: o mestre abre e muda, ou marca **Continua valendo**.
-- Conferir devolve o `stamp` visto: se algo mudou no meio, a conferência é recusada.
+- **Continua valendo** só existe em Ajustar e devolve o `stamp` visto: se algo mudou no meio, é recusado.
 - O que só aparece em cenas fora do [caminho de duração](campaign-routes.md) escolhido (`out`) fica à parte: não é pendência, e a rodada só o prepara se o
   mestre pedir por ele ou pela cena (DND-175).
 - O que só aparece em cenas já jogadas sai da conta. Sessão jogada ou em andamento é só consulta.
@@ -38,12 +55,17 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
 
 - **Não gera nada**: chama roteiro, elenco, lugares, Battlemaps e registros do diário pelos mesmos comandos das telas. Não crie um caminho
   de geração aqui.
-- Ordem: roteiro; depois elenco, lugares e documentos. Encontros não são preparados sozinhos: ficam para o mestre conferir.
+- Ordem: roteiro; depois elenco, lugares e documentos. Encontros não são preparados: ficam prontos quando as fichas e o mapa ficam.
 - Níveis: **Narrativo** (roteiro, fichas e registros, sem imagem), **Reuso** (mais os mapas e imagens que já existem) e **Completo** (mais a
   geração do que faltar).
 - **Para onde há decisão humana** (`waiting`): a planta de cada mapa espera a aprovação antes da arte, e a arte espera a conferência.
 - No nível Completo, `repair` autoriza até uma [correção automática](campaign-battlemaps.md#problemas-e-correção-automática) por planta.
-- O que está pronto, em revisão ou aprovado nunca é pedido de novo (`wanted`).
+- O que está pronto ou aprovado nunca é pedido de novo (`wanted`). A ficha com dois PV que ainda pode ser corrigida entra, com o custo na estimativa.
+- **Terminar não é estar pronto.** Cada etapa guarda o que deixou (`result`: `made`, `reused`, `none`, `skipped`, `failed`), e a tela diz "A preparação
+  terminou · 17 reutilizados · 9 sem resultado", com o que ainda falta à parte. Rodada antiga, sem `result`, é lida pelo estado e pela nota
+  (`resultOf`).
+- **Gerar só o que falta (N)** abre o nível Completo só com os lugares sem nada (`drawable`), com estimativa e confirmação. O lugar com rascunho aberto
+  fica de fora: a arte dele pode já ter sido cobrada.
 - Rascunhos de mapa de rodadas anteriores ficam em `drafts`, por cena, separados dos passos: continuam conhecidos, mas **só andam** quando a
   rodada nova inclui a cena e é Completa. Ligar à cena um mapa já salvo não gera nada e vale também no Reuso.
 - A estimativa traz `pending`, quantos recursos a rodada pediria **com ou sem custo**: é ele que libera "Preparar".
@@ -58,7 +80,7 @@ preparação entra ali, sem copiar o estado dele para outro lugar.
 
 ## Abrir a mesa
 
-Sempre um clique, com confirmação e a lista do que falta. Leva à mesa com o Escudo nesta sessão (`rememberShield`; dentro da mesa,
+Sempre um clique, com confirmação, a mesma conta do resumo e a lista do que pede ação. Leva à mesa com o Escudo nesta sessão (`rememberShield`; dentro da mesa,
 `requestOpenShield`). **Não publica cena, não revela documento e não começa partida**, e "Preparar tudo" também não faz nada disso.
 
 ## API e acesso

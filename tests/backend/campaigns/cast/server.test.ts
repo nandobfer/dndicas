@@ -8,6 +8,7 @@ import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { castMembers } from "@/features/campaigns/models/cast"
+import { Combats } from "@/features/campaigns/models/combats"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { MapAssets, Maps, MapVersions } from "@/features/campaigns/models/maps"
 import { Assets, Jobs } from "@/features/campaigns/models/media"
@@ -555,6 +556,117 @@ describe("a ficha escrita", () => {
         await prepare([of(dto, "Mira")], "none", 409)
         await run([of(dto, "Goblin")])
         expect(await sheets()).toHaveLength(1)
+    })
+})
+
+describe("a ficha com dois PV (DND-181)", () => {
+    const attributes = { ...SHEET.attributes, constitution: 16 }
+    const CROWDED = { ...SHEET, hitPointsFormula: "105 (8d8 + 24)", attributes }
+    const fixing = (prompt: string) => prompt.includes("Conflito:")
+    const answers = (formula: string, first: object = CROWDED) => (writer.answer = (prompt) => (fixing(prompt) ? { hitPointsFormula: formula, armorClass: "30" } : { sheet: first, origins: [] }))
+    const asked = () => writer.generate.mock.calls.filter(([call]) => fixing(call.prompt)).length
+    const mira = async () => of(await load(), "Mira")
+    const life = async () => (await sheets()).map((row) => [row.hpCurrent, row.hpMax])
+    const again = async () => {
+        await read(api(`${ONE}/prepare`, "POST", { ...body([await mira()]), fix: true }), 202)
+        await work()
+        return mira()
+    }
+    beforeEach(async () => {
+        await write("Portão", guide)
+        writer.generate.mockClear()
+    })
+
+    it("a conta que se resolve sozinha não pede nada à IA", async () => {
+        answers("nunca", { ...CROWDED, hitPointsFormula: "60 (8d8 + 3)" })
+        await run((await load()).members)
+        expect(await mira()).toMatchObject({ issues: [], warnings: [] })
+        expect((await sheets())[0]).toMatchObject({ hpMax: 60, statBlock: { hitPointsFormula: "8d8 + 24" } })
+        expect(asked()).toBe(0)
+    })
+    it("corrige com um pedido só, que muda só a fórmula", async () => {
+        answers("14d8 + 42")
+        expect(await read(api(`${ONE}/estimate`, "POST", body((await load()).members)))).toMatchObject({ writes: 1, fixes: 0 })
+        await run((await load()).members)
+        expect(await mira()).toMatchObject({ issues: [], sheets: [{ hp: { current: 105, max: 105 } }] })
+        expect((await sheets())[0]).toMatchObject({ statBlock: { hitPointsFormula: "14d8 + 42", armorClass: SHEET.armorClass } })
+        expect(asked()).toBe(1)
+    })
+    it("recusa um terceiro valor e deixa a decisão com o mestre; outra tentativa só quando ele pede", async () => {
+        answers("20d8 + 60")
+        await run((await load()).members)
+        expect(await mira()).toMatchObject({ sheet: { state: "ready" }, issues: [{ kind: "life", written: 105, computed: 60 }], fix: { available: false, tried: true } })
+        expect(await life()).toEqual([[60, 60]])
+        await prepare([await mira()], "none", 400)
+        expect(asked()).toBe(1)
+        answers("14d8 + 42")
+        expect(await again()).toMatchObject({ issues: [], sheets: [{ hp: { max: 105 } }] })
+        expect(asked()).toBe(2)
+        expect(await Npcs.countDocuments({ campaignId: world.id })).toBe(1)
+    })
+    it("a correção cuja resposta se perdeu não é cobrada de novo, e a ficha sai mesmo assim", async () => {
+        answers("14d8 + 42")
+        const generate = writer.generate.getMockImplementation()!
+        writer.generate.mockImplementation(async (call) => {
+            if (!fixing(call.prompt)) return generate(call)
+            await call.dispatch?.()
+            throw new Error("rede")
+        })
+        await run((await load()).members)
+        writer.generate.mockImplementation(generate)
+        expect(await mira()).toMatchObject({ sheet: { state: "ready" }, issues: [{ kind: "life" }], fix: { tried: true } })
+        expect(asked()).toBe(1)
+        await sweep()
+        expect(asked()).toBe(1)
+    })
+    it("a que o mestre já feriu não é corrigida sozinha, e “Usar 105 PV” guarda o dano e a fórmula", async () => {
+        answers("20d8 + 60")
+        await run((await load()).members)
+        await Npcs.updateOne({ campaignId: world.id }, { hpCurrent: 50 })
+        const seen = await mira()
+        expect(seen.fix).toEqual({ available: false, tried: false })
+        await read(api(`${ONE}/prepare`, "POST", { ...body([seen]), fix: true }), 400)
+        expect(asked()).toBe(1)
+
+        await on({ ...seen, revision: seen.revision + 1 }, "life", { use: "written" }, 409)
+        audit.mockClear()
+        const after = of(await on(seen, "life", { use: "written" }), "Mira")
+        expect(after).toMatchObject({ issues: [], sheets: [{ hp: { current: 95, max: 105 } }] })
+        expect((await sheets())[0]).toMatchObject({ statBlock: { hitPointsFormula: "8d8 + 24" } })
+        expect(audit).toHaveBeenCalledWith(expect.objectContaining({ entidade: "NpcCampanha", antes: { hpMax: 60 } }))
+        // Decidido, o pedido repetido não acha o que decidir.
+        await on(after, "life", { use: "written" }, 409)
+    })
+    it("“Usar 60 PV” só encerra a dúvida: a ficha não muda", async () => {
+        answers("20d8 + 60")
+        await run((await load()).members)
+        const before = await sheets()
+        expect(of(await on(await mira(), "life", { use: "current" }), "Mira").issues).toEqual([])
+        expect(await sheets()).toEqual(before)
+    })
+    it("em combate, o PV só muda na própria ficha", async () => {
+        answers("20d8 + 60")
+        await run((await load()).members)
+        const npcId = String((await sheets())[0]!._id)
+        await Combats.collection.insertOne({ campaignId: world.id, fight: { status: "running", slots: [{ key: `npc:${npcId}` }] } } as never)
+        expect((await on(await mira(), "life", { use: "written" }, 409)).code).toBe("SHEET_IN_COMBAT")
+        expect(await life()).toEqual([[60, 60]])
+        await Combats.deleteMany({})
+    })
+    it("só o mestre decide", async () => {
+        answers("20d8 + 60")
+        await run((await load()).members)
+        const seen = await mira()
+        await read(api(`${ONE}/${seen.id}/life`, "POST", { use: "written" }, { as: U.A, rev: seen.revision }), 403)
+        expect(await life()).toEqual([[60, 60]])
+    })
+    it("um pedido de antes da correção existir não paga por ela", async () => {
+        answers("14d8 + 42")
+        await prepare((await load()).members)
+        await castMembers().updateMany({}, { $unset: { fix: "" } })
+        await work()
+        expect(await mira()).toMatchObject({ sheet: { state: "ready" }, issues: [{ kind: "life" }], fix: { available: true, tried: false } })
+        expect(asked()).toBe(0)
     })
 })
 
