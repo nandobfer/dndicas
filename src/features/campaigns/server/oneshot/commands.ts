@@ -80,6 +80,8 @@ const kept = ({ resources }: OneShotRunDoc, { sources, ready }: OneShotLoaded): 
         }),
     )
 const RELEASE = { claim: 1, until: 1 } as const
+/** A vez que foi lida: a operação é a mesma antes e depois de Continuar. */
+const turnOf = ({ turn }: OneShotRunDoc) => ({ turn: turn ?? { $exists: false } })
 /** Volta a andar de onde parou: o que já está pronto fica, e cada etapa que falhou reaproveita as respostas pagas. */
 export async function continueOneShot(master: Master, operation: string) {
     await requireOneShot(master)
@@ -102,7 +104,7 @@ export async function continueOneShot(master: Master, operation: string) {
         if (current && current.step !== "resources") await requireAgent()
         Object.assign(set, { story, asked: {}, resources: kept(run, loaded) })
     }
-    const saved = await oneShotRuns().updateOne({ _id: campaignId, operation, state: run.state, step: run.step }, { $set: set, $unset: RELEASE })
+    const saved = await oneShotRuns().updateOne({ _id: campaignId, operation, state: run.state, step: run.step, ...turnOf(run) }, { $set: set, $inc: { turn: 1 }, $unset: RELEASE })
     if (!saved.matchedCount) throw changed()
     if (run.state !== "waiting") countResume("oneshot.prepare", "master")
     wakeOneShots()
@@ -126,7 +128,7 @@ export async function cancelOneShot(master: Master, operation: string) {
     if (!run) return
     const { billed, count } = await unbilled(run)
     const ending = oneShotEnding(run, "cancelled")
-    const saved = await oneShotRuns().findOneAndUpdate({ _id: master.campaignId, operation, state: { $in: ["running", "waiting"] } }, { $set: { state: "canceled", pause: null, billed, updatedAt: Date.now(), ...ending.set }, $unset: RELEASE }, { returnDocument: "after" })
+    const saved = await oneShotRuns().findOneAndUpdate({ _id: master.campaignId, operation, state: { $in: ["running", "waiting"] }, ...turnOf(run) }, { $set: { state: "canceled", pause: null, billed, updatedAt: Date.now(), ...ending.set }, $unset: RELEASE }, { returnDocument: "after" })
     if (!saved) return
     count()
     ending.count()

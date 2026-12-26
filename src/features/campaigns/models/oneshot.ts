@@ -27,8 +27,8 @@ export interface OneShotRunDoc {
     failure: string | null
     /** Revisão que cada recurso tinha quando foi pedido, gravada antes do pedido. Igual à de agora: ele não chegou a sair. */
     asked: Record<string, number>
-    /** A preparação dos recursos de cada sessão. `seen`: a fila a recebeu; outra que venha depois é do mestre. `again`: ao parar, pede de novo o que falhou nela. */
-    resources: Record<string, { operation: string; seen: boolean; again?: true }>
+    /** A preparação dos recursos de cada sessão. `seen`: a fila a recebeu; outra que venha depois é do mestre. `again`: ao parar, pede de novo o que falhou nela. `after`: a desta rodada que ela continua. */
+    resources: Record<string, { operation: string; seen: boolean; again?: true; after?: string }>
     /** Previsto de cada pedido feito. Nulo: sem preço conhecido. */
     estimates: { step: OneShotStep; usd: number | null; partial?: boolean }[]
     /** O gasto que a coleta já contou: continuar uma rodada não o soma de novo. */
@@ -39,6 +39,8 @@ export interface OneShotRunDoc {
     until?: number
     startedAt: number
     updatedAt: number
+    /** Quantas vezes Continuar retomou esta operação. O pedido feito sobre uma vez anterior não vale para a de agora. */
+    turn?: number
     /** Os resultados que a coleta já contou: continuar é a mesma operação, e repetir um deles não conta de novo. */
     counted?: CampaignResult[]
     /** Quando a Conferência ficou sem pendência depois da rodada: a coleta conta uma vez. */

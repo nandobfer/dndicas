@@ -214,15 +214,15 @@ async function runResources(job: Job, loaded: OneShotLoaded) {
         if (!mine || mine.again) {
             const scope = { level: run.level, scenes: null, coordinated: true }
             const { usd, partial } = await estimateReady(master, session.id, scope)
-            run.resources = { ...run.resources, [session.id]: { operation: randomUUID(), seen: false } }
+            run.resources = { ...run.resources, [session.id]: { operation: randomUUID(), seen: false, ...(mine ? { after: mine.operation } : {}) } }
             run.estimates = [...run.estimates, { step: "resources", usd, partial }]
         }
         await commit(run, { state: "running", step: "resources", pause: null })
         const limitUsd = await roomLeft(run)
-        const { operation } = run.resources[session.id]!
+        const { operation, after } = run.resources[session.id]!
         await ask(job, async () => {
             try {
-                await startReady(master, session.id, operation, { level: run.level, scenes: null, limitUsd }, { coordinated: true })
+                await startReady(master, session.id, operation, { level: run.level, scenes: null, limitUsd }, { coordinated: true, after })
             } catch (error) {
                 // O que falta nesta sessão só o mestre resolve, na Conferência.
                 if (!(error instanceof DomainError) || error.code !== "NOTHING_TO_DO") throw error

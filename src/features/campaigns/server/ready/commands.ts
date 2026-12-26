@@ -32,9 +32,9 @@ export async function checkItem(master: Master, sessionId: string, { key, stamp 
 
 /**
  * Começa uma rodada. Repetir a mesma operação não começa outra. `coordinated`: quem pede é "Preparar one-shot" (DND-174), que também volta a
- * acompanhar os mapas à espera do mestre depois de uma parada.
+ * acompanhar os mapas à espera do mestre depois de uma parada. `after`: a rodada dela que esta continua, com o mesmo nível.
  */
-export async function startReady(master: Master, sessionId: string, operation: string, { level, scenes, only, limitUsd, repair }: ReadyStartInput, { coordinated = false } = {}) {
+export async function startReady(master: Master, sessionId: string, operation: string, { level, scenes, only, limitUsd, repair }: ReadyStartInput, { coordinated = false, after }: { coordinated?: boolean; after?: string } = {}) {
     const { campaignId, userId } = master
     const state = await loadReady(master, sessionId)
     if (state.run?.operation === operation) return
@@ -50,7 +50,8 @@ export async function startReady(master: Master, sessionId: string, operation: s
     if (!follows && !steps.some((step) => step.state === "pending")) throw new DomainError(409, steps[0]?.note ?? "Nada aqui precisa ser preparado. O que falta depende de você.", "NOTHING_TO_DO")
     // Uma escolha de imagem ainda sem rascunho também continua esperando. O gasto dela já foi contado por quem a pediu.
     const known = new Set([...steps, ...found.waiting].map((step) => step.key))
-    const carried = held.filter((step) => !known.has(step.key))
+    // Só de quem esta continua: a espera de outro pedido, talvez de outro nível, fica com o mestre na Conferência.
+    const carried = state.run?.operation === after ? held.filter((step) => !known.has(step.key)) : []
     for (const step of carried) delete step.usd
     // Todo rascunho de mapa continua conhecido, para a cena não ganhar um segundo. Só os passos desta rodada pedem algo.
     const drafts = Object.fromEntries([...draftsOf(state.run)].filter(([sceneId]) => state.sources.drafts.has(sceneId)))

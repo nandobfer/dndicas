@@ -53,6 +53,24 @@ vi.mock("@/features/campaigns/server/scene-prep/candidates", async (original) =>
         },
     }
 })
+/** Segura a próxima leitura do gasto: é o que Parar espera antes de gravar. */
+const spending = vi.hoisted(() => ({ gate: null as Promise<void> | null, reached: vi.fn() }))
+vi.mock("@/features/campaigns/server/oneshot/spending", async (original) => {
+    const real = await original<typeof import("@/features/campaigns/server/oneshot/spending")>()
+    return {
+        ...real,
+        spentSince: async (...args: Parameters<typeof real.spentSince>) => {
+            const { gate } = spending
+            spending.gate = null
+            const spent = await real.spentSince(...args)
+            if (gate) {
+                spending.reached()
+                await gate
+            }
+            return spent
+        },
+    }
+})
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
 vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
@@ -169,6 +187,8 @@ beforeEach(async () => {
     for (const hold of [holdOneShotWorker, holdReadyWorker, holdPlaceWorker, holdPrepWorker]) hold(true)
     maps.command.mockReset()
     search.broken = null
+    spending.gate = null
+    spending.reached.mockClear()
     maps.command.mockImplementation(async (_actor: unknown, { id, cmd, operation, input }: BattlemapCommand) => {
         const old = await Versions.findOne({ operation }).lean()
         if (old) return old.data
@@ -346,6 +366,29 @@ describe("um mapa à espera do mestre e outro com falha", () => {
     })
 })
 
+describe("one-shot depois de Preparar tudo pela Conferência", () => {
+    it("no Narrativo, prepara o que falta sem herdar a planta que esperava no Completo", async () => {
+        await writeScript()
+        await read(ready(`${NIGHT}/start`, "POST", { level: "full", scenes: null, limitUsd: null }), 202)
+        await until(() => expect(commands()).toEqual(["create", "plan"]))
+        await planned()
+        await until(async () => expect((await readyRuns().findOne({ _id: NIGHT }))!.state).toBe("waiting"))
+        const { id } = await latest()
+        const letter = { id: randomUUID(), name: "Carta do duque", ref: null, count: 1, type: "document" }
+        await read(script(`${NIGHT}/blocks`, "POST", { id: randomUUID(), sceneId: GATE, index: null, content: { ...emptyBlock("reward", "O baú"), items: [letter] } }))
+
+        await start("narrative")
+        expect(await stopped("done")).toMatchObject({ next: "check", tableReady: false })
+        const run = (await readyRuns().findOne({ _id: NIGHT }))!
+        expect(run).toMatchObject({ level: "narrative", state: "done" })
+        expect(run.steps.map(({ name, state }) => ({ name, state }))).toEqual([{ name: "Carta do duque", state: "done" }])
+        expect(preparation("oneshot_pauses_total")).toEqual({})
+        // O rascunho continua na Conferência, à espera do mestre.
+        expect((await conference()).items.find((item) => item.key === `place:${GATE}`)).toMatchObject({ state: "review", draft: id })
+        expect(commands()).toEqual(["create", "plan"])
+    })
+})
+
 describe("a mesma operação com mais de um desfecho", () => {
     beforeEach(writeScript)
     it("duas falhas seguidas contam um resultado só, e cada uma delas entra nas falhas", async () => {
@@ -382,6 +425,30 @@ describe("a mesma operação com mais de um desfecho", () => {
         await onRun("continue")
         await stopped("waiting")
         await onRun("cancel")
+        expect(results("oneshot.prepare")).toEqual({ cancelled: 1 })
+    })
+
+    it("um Parar atrasado, de antes de Continuar, não para a rodada retomada nem conta outra parada", async () => {
+        await start("full")
+        await until(() => expect(commands()).toEqual(["create", "plan"]))
+        await planned()
+        await stopped("waiting")
+        const { promise, resolve } = Promise.withResolvers<void>()
+        spending.gate = promise
+        const late = onRun("cancel")
+        await vi.waitFor(() => expect(spending.reached).toHaveBeenCalled())
+        await onRun("cancel")
+        expect(results("oneshot.prepare")).toEqual({ cancelled: 1 })
+        await onRun("continue")
+        resolve()
+        await late
+        expect((await oneShotRuns().findOne({}))!.state).toBe("running")
+        expect(results("oneshot.prepare")).toEqual({ cancelled: 1 })
+
+        // O que vem depois de Continuar para a rodada, sem contar de novo.
+        expect(await stopped("waiting")).toMatchObject({ next: "maps" })
+        await onRun("cancel")
+        expect((await load()).run!.state).toBe("canceled")
         expect(results("oneshot.prepare")).toEqual({ cancelled: 1 })
     })
 })
