@@ -64,7 +64,7 @@ export async function correct(job: CastJob, block: StatBlock, issue: SheetIssue,
     try {
         const answer = await asks(job)("fix", castFixOutput, {
             instructions: fixInstructions(job.settings.structurer.instructions),
-            prompt: fixPrompt({ name: job.doc.name, formula: block.hitPointsFormula, constitution: block.attributes.constitution, challengeRating: block.challengeRating, issue }, passages),
+            prompt: fixPrompt({ name: job.doc.name, formula: block.hitPointsFormula, constitution: block.attributes.constitution, challengeRating: String(block.challengeRating ?? ""), issue }, passages),
         })
         if (validFix(issue, answer.hitPointsFormula)) formula = answer.hitPointsFormula
     } catch (error) {
