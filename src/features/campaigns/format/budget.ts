@@ -92,12 +92,18 @@ export function timeOptions(time: PlayTime, required: number): { sessions: numbe
     return options
 }
 
-/** O que cabe a um capítulo: o total menos o que os outros já usam, dividido entre os que ainda não foram preparados, contando ele. */
+/**
+ * O que cabe a um capítulo: as sessões que os outros não ocupam, dividido entre os que ainda não foram preparados, contando ele. O
+ * essencial dos outros (`used.minutes`) só reduz isso quando passa das sessões deles ou quando a noite é a mesma: o que sobra numa sessão
+ * de outro capítulo não estica as deste.
+ */
 export function chapterTime(time: PlayTime, used: { minutes: number; sessions: number }, waiting: number): PlayBudget {
     const { total, session, sessions, minutes, slack } = budgetOf(time)
     const share = Math.max(1, waiting)
     if (total === null || session === null) return { sessions: sessions === null ? null : Math.max(1, Math.round((sessions - used.sessions) / share)), minutes, slack, session, total: null }
-    const left = Math.max(0, Math.floor((total - used.minutes) / share / 5) * 5)
+    const nights = sessions! - used.sessions
+    const free = nights >= 1 ? Math.min(total - used.minutes, nights * session) : total - used.minutes
+    const left = Math.max(0, Math.floor(free / share / 5) * 5)
     return { sessions: Math.max(1, Math.round(left / session)), minutes, slack, session, total: left }
 }
 

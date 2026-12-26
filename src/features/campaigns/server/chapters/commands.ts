@@ -8,8 +8,9 @@ import { suggestOptions, withSuggestions } from "../../chapters/options"
 import type { ChapterCommand, ChapterStartInput, PartEdit } from "../../chapters/schema"
 import { mergeSessions, moveSession, splitSession } from "../../chapters/sessions"
 import { isEssentialPart, partNeeding, raisedParts, shotOf, timedIn } from "../../chapters/timing"
-import { effectivePart, independentWays, type ChapterPacing, type PartContent, type SessionDraft, type SessionOption } from "../../chapters/types"
+import { effectivePart, independentWays, type ChapterPacing, type PartContent, type PlanPacing, type SessionDraft, type SessionOption } from "../../chapters/types"
 import type { PlayTime } from "../../format/budget"
+import { effectivePacing } from "../../format/view"
 import { chapterPreps, type ChapterPrepDoc } from "../../models/chapters"
 import { JournalEntries } from "../../models/journal"
 import { CampaignPlans } from "../../models/plan"
@@ -60,7 +61,7 @@ async function requireOpenChapters(campaignId: string, content: PlanContent, ids
     return lived
 }
 const planNow = async (campaignId: string, session?: ClientSession) => contentOf(await planDocOf(campaignId, session))
-const preferred = (campaignId: string, { minutes, pace }: ChapterStartInput | ChapterPrepDoc["config"], session: ClientSession) => CampaignPlans.updateOne({ campaignId }, { $set: { pacing: { minutes, pace } } }, { session })
+const preferred = (campaignId: string, { minutes, pace }: PlanPacing, session: ClientSession) => CampaignPlans.updateOne({ campaignId }, { $set: { pacing: { minutes, pace } } }, { session })
 
 /** Um capítulo ou um lote: cada um com a sua preparação, e todos começam ou nenhum começa. */
 export async function startChapters(master: Master, input: ChapterStartInput) {
@@ -284,8 +285,9 @@ function changedSessions(command: ChapterCommand, now: ChapterState, doc: Chapte
             return { options, chosen: command.option }
         case "pacing": {
             const { oneShot } = doc.config
+            const minutes = command.minutes === undefined ? doc.config.minutes : command.minutes
             if (command.sessions !== undefined && !oneShot) throw state("Esta preparação não é de uma one-shot.")
-            const pacing: ChapterPacing = { minutes: command.minutes, pace: command.pace, ...(oneShot ? { oneShot: shotOf(content, doc._id, { ...oneShot.defaults, minutes: command.minutes, ...(command.sessions === undefined ? {} : { sessions: command.sessions }) }) } : {}) }
+            const pacing: ChapterPacing = { minutes, pace: command.pace, ...(oneShot ? { oneShot: shotOf(content, doc._id, { ...oneShot.defaults, minutes, ...(command.sessions === undefined ? {} : { sessions: command.sessions }) }) } : {}) }
             const suggested = suggestOptions(units, pacing, sessionsIn(content, doc._id, now.lived), options.flatMap((option) => option.sessions), randomUUID)
             return { config: { ...doc.config, ...pacing }, ...withSuggestions(options, chosen, suggested, units, pacing) }
         }
@@ -331,12 +333,20 @@ export async function commandChapter(master: Master, chapterId: string, revision
         try {
             const saved = changedSessions(command, now, doc, content)
             await chapterPreps().updateOne({ _id: chapterId, campaignId }, { $set: saved }, { session })
-            const time = command.type === "pacing" && saved.config?.oneShot?.defaults
-            if (time && (await savePlayTime(campaignId, time, session))) retimed = { sessions: time.sessions, minutes: time.minutes }
+            if (command.type === "pacing") {
+                const { defaults } = await loadPlanning(campaignId, session)
+                const { oneShot } = doc.config
+                const { sessions, minutes = doc.config.minutes } = command
+                // Na one-shot, só o que o mestre mudou vira o previsto: o tempo desta preparação pode ser anterior ao das Configurações.
+                const longer = command.minutes !== undefined && (sessions !== undefined || minutes !== doc.config.minutes)
+                const kept = !oneShot || longer ? minutes : (effectivePacing((await planDocOf(campaignId, session))?.pacing, defaults.minutes)?.minutes ?? null)
+                await preferred(campaignId, { minutes: kept, pace: command.pace }, session)
+                const time: PlayTime = { sessions: sessions === undefined ? defaults.sessions : sessions, minutes: longer ? minutes : defaults.minutes }
+                if (oneShot && (longer || sessions !== undefined) && (await savePlayTime(campaignId, time, session))) retimed = time
+            }
         } catch (error) {
             throw error instanceof PlanError ? new DomainError(400, error.message, error.code) : error
         }
-        if (command.type === "pacing") await preferred(campaignId, { ...doc.config, minutes: command.minutes, pace: command.pace }, session)
     })
     if (retimed) await announceTime(master, retimed)
     // Só o que estava pendente pode ser recusado.

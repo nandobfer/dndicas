@@ -138,7 +138,8 @@ servidor e na tela.
   (`ONE_SHOT_SHAPES`). **Uma campanha convencional envia os mesmos pedidos de antes, letra por letra**: `conventional.test.ts` compara o hash.
 - Marco: `time` (`minutes`, `required`, `beat`). Abertura, clímax e conclusão são sempre essenciais, e aquilo de que o essencial depende também
   (`promoted`). Desfecho: `outcome` (vitória, sucesso parcial, derrota). Campos ausentes na convencional e nas propostas antigas.
-- `cuts`: o que a fonte tem e não entrou inteiro. `condensed` e `reserved` vêm da IA, com motivo, e só valem se apontarem um fato lido. `unused` é
+- `cuts`: o que a fonte tem e não entrou inteiro. `condensed` e `reserved` vêm da IA, com motivo, e só valem se apontarem um fato lido. Dois cortes com
+  o mesmo nome só se juntam quando citam um fato em comum; senão, cada um guarda a sua fonte. `unused` é
   do servidor: acontecimentos e missões que a proposta não cita nem explica.
 - Modo Fiel: traz todo o indispensável, mesmo que passe do tempo, e não inventa clímax nem desfecho. A tela diz "A fonte não traz".
 - Nova rodada: mudar só minutos ou prioridade não vira "atualização sugerida".

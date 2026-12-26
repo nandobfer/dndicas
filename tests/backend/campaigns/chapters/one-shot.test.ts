@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
+import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import type { ChapterDto, ChaptersDto } from "@/features/campaigns/chapters/dto"
 import { lackingParts, timedParts } from "@/features/campaigns/chapters/timing"
 import { budgetOf, fitOf } from "@/features/campaigns/format/budget"
@@ -12,6 +13,7 @@ import { structureStages } from "@/features/campaigns/models/structure"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
 import { chaptersRoute } from "@/features/campaigns/server/chapters/route"
 import { holdChapterWorker } from "@/features/campaigns/server/chapters/wake"
+import { buildContext } from "@/features/campaigns/server/session-prep/context"
 import { sweepChapters } from "@/features/campaigns/server/chapters/worker"
 import { fresh, preparation } from "../../telemetry/signals"
 import { add, P, plan } from "../plan/build"
@@ -154,6 +156,51 @@ describe("o capítulo no tempo da one-shot", () => {
         expect(dto.oneShot).toMatchObject({ sessions: 1, session: 160, total: 160 })
         expect(dto.ends).toEqual({ first: true, last: false })
         expect(block(promptsOf("situations")[0]!, "mesa")).toContain("a aventura começa aqui e termina em outro")
+    })
+
+    it("trocar só o ritmo não devolve o tempo antigo ao previsto; mudar uma parte do tempo confirma só ela", async () => {
+        await seed()
+        await format({ sessions: 1, minutes: 240 })
+        await run({ minutes: 240, sessions: 1 })
+        const pacing = async () => (await CampaignPlans.findOne({ campaignId: world.id }).lean<CampaignPlanDoc>())!.pacing
+        const settings = async () => {
+            await format({ sessions: 2, minutes: 120 })
+            await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { pacing: { minutes: 120, pace: "normal" } } })
+        }
+        await settings()
+        for (const minutes of [{}, { minutes: 240 }]) {
+            const calm = await command({ type: "pacing", pace: "calm", ...minutes })
+            // A preparação segue com o tempo dela, no ritmo novo.
+            expect(calm.config).toMatchObject({ minutes: 240, pace: "calm" })
+            expect(calm.oneShot).toMatchObject({ sessions: 1, session: 215 })
+            expect(await defaults()).toMatchObject({ sessions: 2, minutes: 120 })
+            expect(await pacing()).toEqual({ minutes: 120, pace: "calm" })
+        }
+        await command({ type: "pacing", pace: "calm", sessions: 3 })
+        expect(await defaults()).toMatchObject({ sessions: 3, minutes: 120 })
+        await settings()
+        await command({ type: "pacing", pace: "calm", minutes: 180 })
+        expect(await defaults()).toMatchObject({ sessions: 2, minutes: 180 })
+        expect(await pacing()).toEqual({ minutes: 180, pace: "calm" })
+    })
+
+    it("aplicar leva minutos e prioridade revisados ao roteiro, e o opcional não tira tempo do capítulo seguinte", async () => {
+        await seed(add("A vila", "chapter", null, { summary: "O grupo volta para casa." }))
+        await format({ sessions: 2, minutes: 240 })
+        const first = await run({ minutes: 240, sessions: 2 })
+        const dto = await command({ type: "edit", id: item(first, "O guardião").id, changes: { minutes: 55, required: true } })
+        await read(api(`${CRYPT}/apply`, "POST", { planRevision: dto.planRevision, expected: dto.preview.changes }, { rev: dto.run.revision }))
+        const night = dto.options.find((row) => row.id === dto.chosen)!.sessions[0]!.id
+        const { settings } = await loadCampaignStructurer()
+        const { covers } = await buildContext({ _id: night, campaignId: world.id, config: { minutes: 240, pace: "normal", freedom: "balanced", guidance: "", scopes: [] }, waits: [], alone: [], wrote: [] }, settings)
+        expect(covers.find((row) => row.title === "O guardião")).toMatchObject({ minutes: 55, required: true })
+        expect(covers.find((row) => row.title === "O tesouro")).toMatchObject({ minutes: 45, required: false })
+
+        ai.generate.mockClear()
+        await read(api("start", "POST", { ...(await input({ minutes: 240, sessions: 2 })), chapters: [{ id: P("A vila"), revision: 0, scopes: null }] }), 202)
+        await work()
+        // Essencial (195) e opcional (45) do primeiro passam de uma noite, mas a segunda noite continua inteira.
+        expect(block(promptsOf("situations")[0]!, "mesa")).toContain("Restam 215 minutos de conteúdo por sessão e 215 no capítulo inteiro")
     })
 
     it("sem a duração, nada de horas; e continuar depois de uma falha usa o tempo do início", async () => {

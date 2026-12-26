@@ -28,7 +28,7 @@ import { blockLine } from "./context"
 import { aloudBook, blockWriter, clueDraft, codeIn, encounterDraft, joinClues, loadNames, namesIn, npcDraft, rewardDraft, splitClue, wayOf, type Names, type Place } from "./drafts"
 import { asks, progress, type PrepJob } from "./job"
 import type { z } from "zod"
-import { oneShotFrame, oneShotOutline, sessionTable } from "./one-shot"
+import { coverTime, oneShotFrame, oneShotOutline, sessionTable } from "./one-shot"
 import { clueWaysInstructions, clueWaysPrompt, frameInstructions, framePrompt, outlineInstructions, outlinePrompt, recapInstructions, recapPrompt, rewriteInstructions, rewritePrompt, sceneInstructions, scenePrompt, type RewriteShape } from "./prompts"
 
 /** Etapas da preparação de uma sessão (DND-130): do trecho das fontes às cenas escritas. Nada é gravado aqui. */
@@ -275,7 +275,8 @@ async function frame(job: PrepJob, desk: Desk, scenes: readonly SceneSetup[], dr
 
 /* ------------------------------------------------------------------ a sessão inteira */
 
-const timeOf = ({ minutes, pace }: SessionPrepDoc["config"]) => `${minutes ? timeText(minutes) : "duração não informada; pense em uma noite comum de 3 a 4 h"}, ritmo ${CHAPTER_PACE_LABELS[pace].toLowerCase()}.`
+/** Na one-shot, a duração que o mestre não disse continua desconhecida: nenhuma noite comum entra no lugar. */
+const timeOf = ({ minutes, pace }: SessionPrepDoc["config"], oneShot: boolean) => `${minutes ? timeText(minutes) : oneShot ? "duração não informada, não presuma nenhuma" : "duração não informada; pense em uma noite comum de 3 a 4 h"}, ritmo ${CHAPTER_PACE_LABELS[pace].toLowerCase()}.`
 
 /** O lugar desta sessão na one-shot, na frente do pedido. Na convencional, ele sai igual ao que era (DND-169). */
 const placed = ({ doc: { context, config } }: PrepJob, prompt: string) => (context?.place ? join(sessionTable(context.place, config.minutes), prompt) : prompt)
@@ -292,7 +293,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     const book = refBook([...recordTargets(context), ...context.covers.map((row) => place(row.id, "situation", row.title)), ...context.scenes.map((scene) => place(scene.id, "scene", scene.title))])
     const present = new Set(context.scenes.map((scene) => scene.id))
     const rules = (context.place ? oneShotOutline : outlineInstructions)(settings.structurer.instructions, config.freedom)
-    const planned = await outlineFor(job, desk, "outline", context.covers.map((row) => `${book.codeOf(row.id)} | ${row.label} | ${row.title} | ${row.text}`).join("\n"))
+    const planned = await outlineFor(job, desk, "outline", context.covers.map((row) => `${book.codeOf(row.id)} | ${row.label} | ${row.title} | ${coverTime(row)}${row.text}`).join("\n"))
     const existing = await outlineFor(job, desk, "outline", context.scenes.map((scene) => `${book.codeOf(scene.id)} | ${scene.title}${scene.mine ? " | do mestre" : ""}${scene.summary ? ` | ${scene.summary}` : ""}`).join("\n"))
     const input = {
         list: desk.names(book, planned, existing, config.guidance, ...reading.facts.map((fact) => fact.text)),
@@ -300,7 +301,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
         existing,
         // A cena que a IA escreveu e não está mais na sessão foi tirada pelo mestre.
         out: doc.wrote.filter((row) => !present.has(row.id)).map((row) => row.title),
-        time: timeOf(config),
+        time: timeOf(config, !!context.place),
         guidance: config.guidance,
     }
     const whole = await factsFor(reading, rules, (facts) => placed(job, outlinePrompt(context, facts, input)), (room) => overview(reading, condenser(asks(job), "outline"), room))

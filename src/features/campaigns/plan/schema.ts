@@ -48,7 +48,8 @@ const minutes = z.number().int().min(1).max(L.minutes)
 export const planSessionSchema = z.strictObject({
     minutes: minutes.nullable(),
     size: z.enum(SESSION_SIZES).nullable(),
-    covers: z.array(z.strictObject({ id: planId, minutes: minutes.nullable() })).max(L.covers),
+    /** `required`: só na one-shot (DND-169). Falso é "se der tempo". */
+    covers: z.array(z.strictObject({ id: planId, minutes: minutes.nullable(), required: z.boolean().optional() })).max(L.covers),
 })
 
 const fields = {

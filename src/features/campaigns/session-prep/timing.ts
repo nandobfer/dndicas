@@ -1,5 +1,5 @@
 import type { PlanPacing } from "../chapters/types"
-import { budgetOf, fitOf } from "../format/budget"
+import { budgetOf, fitOf, unknownText } from "../format/budget"
 import { planTree } from "../plan/tree"
 import type { PlanContent } from "../plan/types"
 import type { PrepBlock } from "./types"
@@ -14,8 +14,8 @@ export interface PrepTiming {
     target: number | null
     /** Cenas ainda sem duração: a soma está incompleta. */
     missing: number
-    /** `over`: as obrigatórias já passam da duração; `short`: nem com as opcionais ela é preenchida. */
-    fit: "ok" | "over" | "short" | null
+    /** `over`: as obrigatórias já passam da duração; `short`: nem com as opcionais ela é preenchida; `unknown`: one-shot sem duração, não há com o que comparar. */
+    fit: "ok" | "over" | "short" | "unknown" | null
     /** Só na one-shot (DND-169): a parte da duração que fica livre. */
     slack?: number
 }
@@ -56,6 +56,7 @@ export function timingOf(sceneIds: readonly string[], blocks: readonly PrepBlock
         const { fit } = fitOf(parts, session)
         return { ...timing, slack: slack!, fit: !sceneIds.length ? null : fit === "over" ? "over" : fit === "spare" && !missing ? "short" : "ok" }
     }
+    if (oneShot) return { ...timing, fit: sceneIds.length ? "unknown" : null }
     if (target && sceneIds.length) timing.fit = required > target * (1 + SLACK) ? "over" : !missing && required + optional < target * (1 - SLACK * 2) ? "short" : "ok"
     return timing
 }
@@ -67,6 +68,7 @@ export function timeText(minutes: number): string {
 
 /** O que dizer ao mestre quando a soma não cabe na noite. */
 export function timingWarning({ fit, required, optional, target, slack }: PrepTiming): string | null {
+    if (fit === "unknown") return unknownText({ sessions: 1, minutes: null })
     if (slack !== undefined && fit === "over") return `As cenas obrigatórias somam ${timeText(required)}, ${timeText(required - (target! - slack))} a mais do que cabe com a folga. Torne alguma opcional ou encurte.`
     if (fit === "over") return `As cenas obrigatórias somam ${timeText(required)}, e o grupo joga ${timeText(target!)}. Torne alguma opcional ou encurte.`
     if (fit === "short") return `As cenas somam ${timeText(required + optional)}, e o grupo joga ${timeText(target!)}. Talvez falte assunto.`

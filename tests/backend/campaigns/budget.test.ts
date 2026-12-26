@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { suggest, type SessionUnit } from "@/features/campaigns/chapters/sessions"
+import { estimateOf, plannedSplit, suggest, type SessionUnit } from "@/features/campaigns/chapters/sessions"
 import { lackingParts, shotOf, timedParts } from "@/features/campaigns/chapters/timing"
 import { emptyPart, type ChapterPacing } from "@/features/campaigns/chapters/types"
 import { budgetOf, chapterTime, fitOf, partTime, slackOf, timeOptions, timeText, unknownText, type TimedPart } from "@/features/campaigns/format/budget"
@@ -58,7 +58,12 @@ describe("o tempo da one-shot", () => {
         expect(chapterTime({ sessions: 2, minutes: 180 }, { minutes: 0, sessions: 0 }, 2)).toMatchObject({ sessions: 1, total: 160 })
         expect(chapterTime({ sessions: 1, minutes: 180 }, { minutes: 900, sessions: 5 }, 1)).toMatchObject({ sessions: 1, total: 0 })
         const content = plan(add("Um", "chapter"), add("Dois", "chapter"), add("Noite 1", "session", "Um", { session: { minutes: 100, size: null, covers: [] } }))
-        expect(shotOf(content, P("Dois"), { ...EMPTY_DEFAULTS, sessions: 2, minutes: 180 })).toMatchObject({ sessions: 1, session: 160, total: 220 })
+        expect(shotOf(content, P("Dois"), { ...EMPTY_DEFAULTS, sessions: 2, minutes: 180 })).toMatchObject({ sessions: 1, session: 160, total: 160 })
+        // O "se der tempo" do outro capítulo não tira minutos deste; o essencial que passa da sessão dele, sim.
+        const beside = (minutes: number, optional: number) => shotOf(plan(add("Um", "chapter"), add("Dois", "chapter"), add("Noite 1", "session", "Um", { session: { minutes: minutes + optional, size: null, covers: [{ id: P("a"), minutes, required: true }, { id: P("b"), minutes: optional, required: false }] } })), P("Dois"), { ...EMPTY_DEFAULTS, sessions: 2, minutes: 240 })
+        expect(beside(200, 45)).toMatchObject({ sessions: 1, session: 215, total: 215 })
+        expect(beside(200, 0)).toEqual(beside(200, 45))
+        expect(beside(245, 0).total).toBe(185)
         expect(shotOf(content, P("Dois"), { ...EMPTY_DEFAULTS, sessions: 2 })).toMatchObject({ session: null, total: null })
     })
 })
@@ -124,6 +129,21 @@ describe("a divisão em sessões", () => {
         expect(suggest([unit("a", 100), unit("b", 400, { required: false }), unit("fim", 50, { beat: "conclusion" })], shot(1, 180))).toHaveLength(1)
     })
 
+    it("com o clímax cedo demais para a quantidade prevista, saem menos sessões em vez de separá-lo do fim", () => {
+        const early = [unit("a", 60), unit("climax", 60, { beat: "climax" }), unit("eco", 60), unit("fim", 60, { beat: "conclusion" })]
+        for (const minutes of [120, null]) for (const division of suggest(early, shot(3, minutes))) expect(division.at(-1)).toEqual(expect.arrayContaining(["climax", "eco", "fim"]))
+        expect(suggest(early, shot(3, 120))[0]).toHaveLength(2)
+        expect(suggest(early.slice(1), shot(2, 120))).toEqual([[["climax", "eco", "fim"]]])
+        expect(plannedSplit(early, 3)).toEqual({ count: 2, short: "ending" })
+        expect(plannedSplit(early, 2)).toEqual({ count: 2, short: null })
+        expect(plannedSplit(story.slice(0, 2), 5)).toEqual({ count: 2, short: "parts" })
+    })
+
+    it("a sessão guarda a prioridade de cada parte, e o que ninguém estimou não ganha minutos", () => {
+        const units = new Map([unit("a", 60, { required: true }), unit("b", 45, { required: false }), unit("c", 30, { required: true, guess: true })].map((row) => [row.id, row]))
+        expect(estimateOf(["a", "b", "c"], units, { minutes: 180, pace: "normal" })).toMatchObject({ minutes: 105, covers: [{ id: "a", minutes: 60, required: true }, { id: "b", minutes: 45, required: false }, { id: "c", minutes: null, required: true }] })
+    })
+
     it("sem partes para todas as sessões, saem menos; sem a duração, divide por igual", () => {
         expect(suggest(story.slice(0, 2), shot(5, 180))[0]).toHaveLength(2)
         expect(suggest(story, shot(2, null))).toHaveLength(1)
@@ -146,7 +166,10 @@ describe("o roteiro", () => {
         expect(shot).toMatchObject({ slack: 25, fit: "over", required: 220 })
         expect(timingWarning(shot)).toContain("5 min a mais do que cabe com a folga")
         expect(timingOf(["a", "b"], blocks, { minutes: 240 })).toEqual({ required: 220, optional: 0, target: 240, missing: 0, fit: "ok" })
-        expect(timingOf(["a", "b"], blocks, { minutes: null }, true)).toEqual({ required: 220, optional: 0, target: null, missing: 0, fit: null })
+        const open = timingOf(["a", "b"], blocks, { minutes: null }, true)
+        expect(open).toEqual({ required: 220, optional: 0, target: null, missing: 0, fit: "unknown" })
+        expect(timingWarning(open)).toBe("Não dá para saber se cabe: diga quanto dura cada sessão.")
+        expect(timingOf(["a", "b"], blocks, { minutes: null }).fit).toBeNull()
     })
 
     it("sabe qual é a última sessão da aventura", () => {

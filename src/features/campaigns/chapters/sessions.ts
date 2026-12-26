@@ -25,6 +25,8 @@ export interface SessionUnit {
     /** Só na one-shot (DND-169). */
     required?: boolean
     beat?: MilestoneBeat | null
+    /** Só na one-shot: ninguém estimou, e `minutes` é um valor comum que serve apenas para dividir. */
+    guess?: true
 }
 
 const PACE_FACTOR: Record<ChapterPace, number> = { calm: 1.25, normal: 1, intense: 0.8 }
@@ -40,7 +42,15 @@ export const minutesOf = (covers: readonly string[], units: ReadonlyMap<string, 
 /** O que o plano guarda: sem a duração do grupo, só o tamanho, sem nenhum número. */
 export function estimateOf(covers: readonly string[], units: ReadonlyMap<string, SessionUnit>, { minutes, pace }: PlanPacing): PlanSession {
     const total = minutesOf(covers, units, pace)
-    return { minutes: minutes && total ? Math.min(PLAN_LIMITS.minutes, total) : null, size: total ? sizeOf(total) : null, covers: covers.slice(0, PLAN_LIMITS.covers).map((id) => ({ id, minutes: minutes && units.has(id) ? paced(units.get(id)!.minutes, pace) : null })) }
+    const known = minutesOf(covers.filter((id) => !units.get(id)?.guess), units, pace)
+    return {
+        minutes: minutes && known ? Math.min(PLAN_LIMITS.minutes, known) : null,
+        size: total ? sizeOf(total) : null,
+        covers: covers.slice(0, PLAN_LIMITS.covers).map((id) => {
+            const unit = units.get(id)
+            return { id, minutes: minutes && unit && !unit.guess ? paced(unit.minutes, pace) : null, ...(unit?.required === undefined ? {} : { required: unit.required }) }
+        }),
+    }
 }
 
 /** A ordem da IA, adiando o que depende de algo que ainda não veio. */
@@ -109,25 +119,36 @@ export function suggest(ordered: readonly SessionUnit[], { minutes, pace, oneSho
     return [first, ...(second ? [second] : [])].sort((a, b) => a - b).map(groups)
 }
 
+/** Onde o fim da aventura começa: no clímax ou, sem ele, na conclusão. */
+function endOf(ordered: readonly SessionUnit[]): number {
+    const climax = ordered.findIndex((unit) => unit.beat === "climax")
+    return climax < 0 ? ordered.findIndex((unit) => unit.beat === "conclusion") : climax
+}
+
+/**
+ * Em quantas das sessões previstas dá para dividir, com o fim da aventura inteiro na última. `short`: o que impede chegar ao previsto
+ * (o limite de sessões, poucas partes ou poucas partes antes do fim).
+ */
+export function plannedSplit(ordered: readonly SessionUnit[], sessions: number): { count: number; short: "limit" | "parts" | "ending" | null } {
+    const end = endOf(ordered)
+    const room = end < 0 ? ordered.length : end + 1
+    const count = Math.min(sessions, room, CHAPTER_LIMITS.sessions)
+    return { count, short: count === sessions ? null : count === CHAPTER_LIMITS.sessions ? "limit" : count === ordered.length ? "parts" : "ending" }
+}
+
 /**
  * One-shot (DND-169): primeiro a divisão na quantidade de sessões prevista, depois a que o tempo do essencial pede, se for outra. O
- * clímax e o que vem depois dele ficam juntos, na última sessão. Sem partes para todas as sessões, saem menos: nada é repartido à força.
+ * clímax e o que vem depois dele ficam juntos, na última sessão, sempre. Quando não dá para chegar ao previsto (`plannedSplit`), saem
+ * menos sessões e a tela diz por quê.
  */
 function suggestShot(ordered: readonly SessionUnit[], pace: ChapterPace, { sessions, session }: NonNullable<ChapterPacing["oneShot"]>): string[][][] {
     const sums = [0]
     for (const unit of ordered) sums.push(sums.at(-1)! + (unit.required === false ? 0 : paced(unit.minutes, pace)))
-    const end = ordered.findIndex((unit) => unit.beat === "climax")
-    const at = end < 0 ? ordered.findIndex((unit) => unit.beat === "conclusion") : end
-    const divide = (target: number) => {
-        const whole = divider(ordered, sums, target)
-        const closed = at < 0 ? whole : divider(ordered, sums, target, at)
-        // Clímax cedo demais para tantas sessões: vale a divisão comum.
-        return { count: () => bestCount(closed), groups: (count: number) => (closed.cost(count) === Infinity ? whole : closed).groups(count) }
-    }
-    const planned = sessions && Math.min(sessions, ordered.length, CHAPTER_LIMITS.sessions)
+    const end = endOf(ordered)
+    const planned = sessions && plannedSplit(ordered, sessions).count
     // Sem a duração, a quantidade prevista divide o conteúdo por igual.
-    const division = divide(session ?? (planned ? Math.max(1, sums.at(-1)! / planned) : USUAL))
-    const free = planned && session === null ? planned : division.count()
+    const division = divider(ordered, sums, session ?? (planned ? Math.max(1, sums.at(-1)! / planned) : USUAL), end < 0 ? undefined : end)
+    const free = planned && session === null ? planned : bestCount(division)
     return [...new Set([planned || free, free])].map(division.groups)
 }
 

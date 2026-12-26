@@ -168,18 +168,25 @@ const UNUSED = { id: "unused", kind: "unused", title: "Trechos não usados", rea
 function cutsOf(rows: readonly AiCut[], facts: readonly Fact[], listed: (code: string) => Fact[], stand: (fact: Fact) => boolean, used: ReadonlySet<string>): Cut[] {
     const segment = ({ text, origin, sources }: Fact): Segment => ({ text, origin, sources })
     const held = new Set<Fact>()
-    const cuts = new Map<string, Cut>()
-    for (const { kind, title, reason, minutes, facts: codes } of rows) {
-        const own = [...new Set(codes.flatMap(listed))].filter(stand)
+    let groups: { row: AiCut; facts: Set<Fact> }[] = []
+    for (const row of rows) {
+        const own = [...new Set(row.facts.flatMap(listed))].filter(stand)
         if (!own.length) continue
         for (const fact of own) held.add(fact)
-        const id = sha256(kind, "\0", nameKey(title)).slice(0, 24)
-        if (!cuts.has(id)) cuts.set(id, { id, kind, title, reason, minutes: kind === "reserved" ? minutes : null, segments: own.map(segment) })
+        // O mesmo corte dito de novo junta os fatos; outro trecho com o mesmo nome continua sendo outro.
+        const same = groups.filter((group) => group.row.kind === row.kind && nameKey(group.row.title) === nameKey(row.title) && own.some((fact) => group.facts.has(fact)))
+        const [first = { row, facts: new Set<Fact>() }, ...others] = same
+        for (const fact of [...others.flatMap((group) => [...group.facts]), ...own]) first.facts.add(fact)
+        groups = same.length ? groups.filter((group) => !others.includes(group)) : [...groups, first]
     }
+    const cuts = groups.map(({ row: { kind, title, reason, minutes }, facts: own }): Cut => {
+        const segments = [...own].map(segment)
+        return { id: sha256(kind, "\0", nameKey(title), ...[...own].map((fact) => `\0${fact.code}`)).slice(0, 24), kind, title, reason, minutes: kind === "reserved" ? minutes : null, segments }
+    })
     // O mesmo acontecimento contado por dois materiais basta aparecer uma vez.
     const told = new Set(facts.filter((fact) => held.has(fact) || used.has(fact.code)).map((fact) => nameKey(fact.text)))
     const unused = facts.filter((fact) => UNUSED_KINDS.has(fact.kind) && !told.has(nameKey(fact.text)))
-    return [...cuts.values(), ...(unused.length ? [{ ...UNUSED, segments: unused.map(segment) }] : [])]
+    return [...cuts, ...(unused.length ? [{ ...UNUSED, segments: unused.map(segment) }] : [])]
 }
 
 const entityId = (name: string) => sha256(entityKey(name)).slice(0, 24)

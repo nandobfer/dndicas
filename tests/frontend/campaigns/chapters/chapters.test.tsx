@@ -528,6 +528,20 @@ describe("Capítulo da one-shot — duração", () => {
         expect(await screen.findByText(/O previsto são 4 sessões, e só há 3 partes para dividir/)).toBeTruthy()
     })
 
+    it("com o clímax cedo demais, diz por que não chega à quantidade prevista e até onde dá", async () => {
+        shot(3)
+        detail = { ...detail, units: detail.units.map((unit, i) => ({ ...unit, beat: i === 1 ? "climax" : null })) }
+        await review("sessoes")
+        expect(await screen.findByText(/O previsto são 3 sessões, mas o fim da aventura começa cedo demais.* em até 2\./)).toBeTruthy()
+    })
+
+    it("trocar o ritmo manda só o ritmo", async () => {
+        shot()
+        await review("sessoes")
+        fireEvent.click(await screen.findByRole("radio", { name: "Calmo" }))
+        await waitFor(() => expect(commands()).toEqual([{ type: "pacing", pace: "calm" }]))
+    })
+
     it("a convencional não tem painel de duração nem número de sessões previsto", async () => {
         await review("sessoes")
         expect(screen.queryByTestId("budget-panel")).toBeNull()

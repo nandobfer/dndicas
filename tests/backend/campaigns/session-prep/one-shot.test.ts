@@ -82,8 +82,28 @@ describe("o roteiro da one-shot", () => {
         const dto = await run(ONE, null, "faithful")
         expect(asked(FRAME).instructions).toContain("não invente um desfecho que a fonte não traz")
         expect(block(asked(OUTLINE).prompt, "mesa")).toContain("Não cite horas nem minutos")
-        expect(dto.timing).toMatchObject({ target: null, fit: null })
+        // Nenhum pedido traz uma noite comum no lugar do que o mestre não disse.
+        for (const [call] of ai.generate.mock.calls) expect(call.instructions + call.prompt).not.toMatch(/noite comum|3 a 4 h/)
+        expect(asked(OUTLINE).prompt).toContain("duração não informada, não presuma nenhuma")
+        expect(dto.timing).toMatchObject({ target: null, fit: "unknown" })
         expect(dto.place).toEqual({ at: 1, of: 1, last: true })
+    })
+
+    it("os minutos e a prioridade que o mestre revisou no capítulo chegam ao roteiro", async () => {
+        const [feira, torre] = [P("A feira"), P("A torre")]
+        const brief = [["A feira", feira], ["A torre", torre]].map(([title, id]) => ({ id: id!, section: "situation" as const, title: title!, text: `${title}.`, status: "suggested" as const, refs: [], sources: [], entryId: null, ways: [], requires: [] }))
+        await seed(["Noite 1"], { type: "update", id: P("A cripta"), changes: { brief } }, { type: "update", id: ONE, changes: { session: { minutes: 105, size: "short", covers: [{ id: torre, minutes: 60, required: true }, { id: feira, minutes: 45, required: false }] } } })
+        await format({ sessions: 1, minutes: 120 })
+        await run(ONE)
+        const { prompt, instructions } = asked(OUTLINE)
+        expect(prompt).toContain("A torre | 60 min | essencial | ")
+        expect(prompt).toContain("A feira | 45 min | se der tempo | ")
+        expect(instructions).toContain("sem reclassificar")
+        await format({ sessions: 1, minutes: 120 }, "campaign")
+        await read(api("start", "POST", { sessions: [{ id: ONE, revision: (await load()).run!.revision, scopes: null }], minutes: 120, pace: "normal", freedom: "balanced", guidance: "", houseRules: "" }), 202)
+        ai.generate.mockClear()
+        await work()
+        expect(asked(OUTLINE).prompt).not.toMatch(/\| essencial \||se der tempo/)
     })
 
     it("obrigatórias que comem a folga avisam", async () => {

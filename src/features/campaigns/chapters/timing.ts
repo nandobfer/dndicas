@@ -1,6 +1,7 @@
 import { budgetOf, chapterTime, type TimedPart } from "../format/budget"
 import type { CampaignDefaults } from "../format/schema"
 import type { EndingOutcome } from "../plan/constants"
+import type { PlanSession } from "../plan/schema"
 import { planTree } from "../plan/tree"
 import type { PlanContent } from "../plan/types"
 import { isEssentialBeat, MILESTONE_BEATS, type MilestoneBeat } from "../structure/constants"
@@ -11,14 +12,15 @@ import { effectivePart, type ChapterPart, type ChapterShot, type PartContent } f
 
 /** O tempo da one-shot dentro de um capítulo (DND-169). A conta é a de `format/budget.ts`; aqui se escolhe o que entra nela. Módulo puro. */
 
-/** O que cabe a este capítulo, tirando o que os outros já ocupam no plano. */
+/** O que cabe a este capítulo, tirando as sessões e o essencial que os outros já têm no plano. O "se der tempo" deles não tira tempo daqui. */
 export function shotOf(content: Pick<PlanContent, "nodes">, chapterId: string, defaults: CampaignDefaults): ChapterShot {
     const tree = planTree(content)
     const { session } = budgetOf(defaults)
     const others = tree.childrenOf(null).filter((node) => node.kind === "chapter" && node.id !== chapterId)
     const planned = others.map((node) => tree.childrenOf(node.id).filter((child) => child.kind === "session" && child.session))
     const taken = planned.flat()
-    const used = { sessions: taken.length, minutes: taken.reduce((sum, node) => sum + (node.session!.minutes ?? session ?? 0), 0) }
+    const essential = ({ minutes, covers }: PlanSession) => Math.max(0, (minutes ?? session ?? 0) - covers.reduce((sum, cover) => sum + (cover.required === false ? (cover.minutes ?? 0) : 0), 0))
+    const used = { sessions: taken.length, minutes: taken.reduce((sum, node) => sum + essential(node.session!), 0) }
     const share = chapterTime(defaults, used, planned.filter((rows) => !rows.length).length + 1)
     return { defaults, sessions: share.sessions, session: share.session, total: share.total }
 }

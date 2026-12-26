@@ -163,6 +163,26 @@ describe("critério 2: fonte extensa e tempo desconhecido", () => {
         expect(fit(dto)).toMatchObject({ fit: "over", over: 200 - 110 })
     })
 
+    it("duas reservas com o mesmo nome guardam cada uma a sua fonte; a mesma dita de novo junta os trechos", async () => {
+        await format({ sessions: 1, minutes: 120 })
+        const outline = ai.answers.outline!
+        const cut = (title: string, facts: string[]) => ({ kind: "reserved", title, reason: "Não cabe.", facts, minutes: 30 })
+        const plain = (prompt: string) => outline(prompt) as object
+        ai.answers = { ...ai.answers, outline: (prompt) => ({ ...plain(prompt), cuts: [cut("A emboscada", [code(prompt, "piratas atacaram")]), cut("A emboscada", [code(prompt, "sinos tocam")])] }) }
+        const two = (await run({ materials: [await book()] })).run!.cuts
+        expect(two.map(({ kind, title }) => [kind, title])).toEqual([["reserved", "A emboscada"], ["reserved", "A emboscada"]])
+        expect(two.map(({ segments }) => segments.map((row) => row.sources[0]!.quote))).toEqual([["Os piratas atacaram o porto ao amanhecer"], ["Os sinos tocam sozinhos à meia-noite"]])
+        expect(new Set(two.map(({ id }) => id)).size).toBe(2)
+        // Cada uma volta sozinha, e a outra fica.
+        const after = await command({ type: "restore", id: two[1]!.id })
+        expect(after.run!.cuts.map(({ id }) => id)).toEqual([two[0]!.id])
+
+        ai.answers = { ...ai.answers, outline: (prompt) => ({ ...plain(prompt), cuts: [cut("A emboscada", [code(prompt, "piratas atacaram")]), cut("A emboscada", [code(prompt, "piratas atacaram"), code(prompt, "sinos tocam")])] }) }
+        const [one, ...rest] = (await run({ materials: [await book(`${LONG} Fim.`)] })).run!.cuts
+        expect(rest).toEqual([])
+        expect(one!.segments).toHaveLength(2)
+    })
+
     it("no modo Fiel, o indispensável fica, as saídas aparecem e só o mestre escolhe", async () => {
         await format({ sessions: 1, minutes: 120 })
         const dto = await run({ materials: [await book()], freedom: "faithful", idea: "" })

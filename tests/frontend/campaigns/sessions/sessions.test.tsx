@@ -440,6 +440,13 @@ describe("Sessões — o roteiro", () => {
 })
 
 describe("Sessões — one-shot", () => {
+    it("sem a duração, a soma aparece e a lateral diz que não dá para comparar", async () => {
+        detail = { ...detail, place: { at: 1, of: 1, last: true }, timing: { required: 220, optional: 0, target: null, missing: 0, fit: "unknown" } }
+        await openScript()
+        fireEvent.click(screen.getByRole("button", { name: "Apoio" }))
+        expect(await screen.findByText("Não dá para saber se cabe: diga quanto dura cada sessão.")).toBeTruthy()
+    })
+
     const shot = (at: number) => (detail = { ...detail, place: { at, of: 2, last: at === 2 }, timing: { ...timing, required: 175, slack: 20, fit: "over" } })
 
     it("na última, a duração mostra a folga e o fim fala dos três desfechos", async () => {

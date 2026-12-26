@@ -21,7 +21,8 @@ export type PrepConfig = PlanPacing & { freedom: StructureFreedom; scopes: Chapt
 export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "arcs" | "party" | "sheets" | "records" | "sources"> & {
     session: { title: string; summary: string; chapter: string; chapterSummary: string; levels: string }
     /** Situações, descobertas e marcos que esta sessão prevê, com código próprio. */
-    covers: { id: string; label: string; title: string; text: string }[]
+    /** Minutos, no ritmo do grupo, e prioridade: só na one-shot, como o mestre os deixou no capítulo (DND-169). */
+    covers: { id: string; label: string; title: string; text: string; minutes?: number | null; required?: boolean }[]
     /** O resto do capítulo, que é só plano. */
     chapterBrief: string
     /** Publicado para o grupo todo: o único que a recapitulação lê. */

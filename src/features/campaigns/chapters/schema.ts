@@ -62,7 +62,8 @@ export const chapterCommandSchema = z.discriminatedUnion("type", [
     /** Levar, ou não, a versão nova de algo já aplicado. */
     z.strictObject({ type: z.literal("take"), id: partId, take: z.boolean() }),
     z.strictObject({ type: z.literal("choose"), option: uuid }),
-    z.strictObject({ type: z.literal("pacing"), ...pacing, sessions }),
+    /** Trocar só o ritmo vai sem `minutes` e `sessions`: o que não vem fica como está na preparação e não confirma tempo nenhum. */
+    z.strictObject({ type: z.literal("pacing"), ...pacing, minutes: pacing.minutes.optional(), sessions }),
     z.strictObject({ type: z.literal("session-merge"), id: uuid }),
     z.strictObject({ type: z.literal("session-split"), id: uuid, at: z.number().int().min(1).max(PLAN_LIMITS.covers) }),
     z.strictObject({ type: z.literal("session-move"), id: uuid, index: z.number().int().min(0).max(PLAN_LIMITS.covers) }),

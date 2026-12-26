@@ -1,4 +1,5 @@
 import { slackOf } from "../../format/budget"
+import type { PrepContext } from "../../models/session-prep"
 import { timeText, type SessionPlace } from "../../session-prep/timing"
 import type { StructureFreedom } from "../../structure/constants"
 import { fenced, join } from "../structure/prompts"
@@ -17,10 +18,15 @@ export const sessionTable = ({ at, of, last }: SessionPlace, minutes: number | n
         ].join("\n"),
     )
 
+/** O tempo e a prioridade de um item de `<previsto>`, como o mestre os deixou no capítulo. Vazio na convencional. */
+export const coverTime = ({ minutes, required }: PrepContext["covers"][number]) => [minutes ? `${minutes} min` : "", required === undefined ? "" : required ? "essencial" : "se der tempo"].filter(Boolean).map((text) => `${text} | `).join("")
+
 const SHAPE = "Esta sessão é de uma ONE-SHOT: uma aventura completa, jogada no tempo dito em <mesa>. As regras abaixo valem sobre as anteriores."
 const FAITHFUL = "No modo Fiel, não invente um desfecho que a fonte não traz: deixe-o de fora."
 
-const OUTLINE = `- As cenas obrigatórias, somadas, precisam caber no que resta para as cenas em <mesa>, já sem a folga.
+const OUTLINE = `- Os minutos e a prioridade em <previsto> já foram revisados pelo mestre: parta deles, sem reclassificar. O que é essencial vai para uma cena obrigatória. O que é “se der tempo” vai para uma cena opcional (required false), à parte do essencial.
+- minutes de uma cena: a soma dos itens de <previsto> que ela resolve.
+- As cenas obrigatórias, somadas, precisam caber no que resta para as cenas em <mesa>, já sem a folga. Sem a duração, não mire em nenhum total: minutes é só quanto cada cena costuma levar.
 - Na primeira sessão, a primeira cena já põe o grupo em ação. Traga ao menos uma escolha que mude o que vem depois.
 - Na última sessão, o clímax e a conclusão são cenas obrigatórias, com tempo reservado para elas.`
 export const oneShotOutline = (own: string, freedom: StructureFreedom) => join(outlineInstructions(own, freedom), SHAPE, OUTLINE)

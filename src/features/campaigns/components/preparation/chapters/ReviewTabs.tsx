@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils"
 import { CAST_KINDS, CHAPTER_LIMITS, CHAPTER_PART_LABELS, isCast, type CastKind } from "../../../chapters/constants"
 import type { ChapterPartDto, ChaptersDto } from "../../../chapters/dto"
 import { lackingParts, partNeeding, timedParts } from "../../../chapters/timing"
+import { orderUnits, plannedSplit } from "../../../chapters/sessions"
 import type { SessionOption } from "../../../chapters/types"
 import { partKindLabel, partTitle } from "../../../chapters/view"
 import { nameKey } from "../../../journal/aliases"
@@ -301,12 +302,20 @@ export function SessionsTab({ recent, planned, onPrepare }: Pick<ChaptersDto, "r
     const edited = sessions.find((session) => session.id === editing)
     /** Na one-shot, a quantidade prevista vem primeiro, e a que o tempo pede, ao lado. */
     const originOf = (row: SessionOption) => (oneShot?.sessions && row.origin === "suggested" ? (row.sessions.length === oneShot.sessions ? "o previsto" : "pelo tempo estimado") : ORIGINS[row.origin])
-    const few = oneShot?.sessions ? (oneShot.sessions > CHAPTER_LIMITS.sessions ? `Cada capítulo tem até ${CHAPTER_LIMITS.sessions} sessões, e o previsto são ${oneShot.sessions}.` : dto.units.length > 0 && dto.units.length < oneShot.sessions ? `O previsto são ${plural(oneShot.sessions, ["sessão", "sessões"])}, e só há ${plural(dto.units.length, ["parte", "partes"])} para dividir. Nada foi repartido à força.` : null) : null
+    const split = oneShot?.sessions && dto.units.length ? { wanted: plural(oneShot.sessions, ["sessão", "sessões"]), ...plannedSplit(orderUnits(dto.units), oneShot.sessions) } : null
+    const few =
+        split?.short === "limit"
+            ? `Cada capítulo tem até ${CHAPTER_LIMITS.sessions} sessões, e o previsto são ${split.wanted}.`
+            : split?.short === "parts"
+              ? `O previsto são ${split.wanted}, e só há ${plural(dto.units.length, ["parte", "partes"])} para dividir. Nada foi repartido à força.`
+              : split?.short === "ending"
+                ? `O previsto são ${split.wanted}, mas o fim da aventura começa cedo demais para isso: com o clímax e a conclusão juntos na última, dá para dividir em até ${split.count}. Escolha essa divisão, reparta as sessões do seu jeito ou mude o tempo de jogo.`
+                : null
     return (
         <div className="space-y-4">
             {oneShot ? <ChapterBudget onPrepare={onPrepare} /> : dto.planning.format === "one_shot" && <NoTime busy={!free || busy} onUpdate={onPrepare} />}
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                <PacingFields value={{ minutes, pace }} recent={recent} planned={planned} sessions={oneShot ? { value: oneShot.defaults.sessions, onChange: (sessions) => void command({ type: "pacing", minutes, pace, sessions }) } : undefined} disabled={!free || busy} onChange={(pacing) => void command({ type: "pacing", ...pacing })} />
+                <PacingFields value={{ minutes, pace }} recent={recent} planned={planned} sessions={oneShot ? { value: oneShot.defaults.sessions, onChange: (sessions) => void command({ type: "pacing", pace, sessions }) } : undefined} disabled={!free || busy} onChange={(next) => void command({ type: "pacing", pace: next.pace, ...(oneShot && next.minutes === minutes ? {} : { minutes: next.minutes }) })} />
             </div>
             {few && <p className="text-xs text-amber-200">{few}</p>}
             {dto.options.length > 1 && (
