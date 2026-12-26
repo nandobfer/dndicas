@@ -518,6 +518,22 @@ describe("o tempo da one-shot", () => {
         expect(within(box.getByRole("list", { name: "Condensado" })).queryByRole("button", { name: /Trazer de volta/ })).toBeNull()
     })
 
+    it("reservas com o mesmo nome têm botões que dizem qual é qual, e cada um traz a sua de volta", async () => {
+        const cut = (id: string, text: string, page?: number) => ({ id, kind: "reserved" as const, title: "A emboscada", reason: "", minutes: null, segments: [page ? { ...fromBook(text, text), sources: [{ ...fromBook(text, text).sources[0]!, part: page }] } : said(text)] })
+        const cuts = [cut("porto", "Bandidos no [porto](#diario:location:abc).", 47), cut("sinos", "Os sinos avisam.", 48), cut("eco1", "Igual."), cut("eco2", "Igual.")]
+        const spoken = { porto: "Livro das Brumas, Página 47: “Bandidos no porto.”", sinos: "Livro das Brumas, Parte 48: “Os sinos avisam.”", eco1: "“Igual.”, 3 de 4", eco2: "“Igual.”, 4 de 4" }
+        for (const [id, detail] of Object.entries(spoken)) {
+            http.post.mockClear()
+            adventure({ cuts })
+            show(route)
+            const box = await budget()
+            click(box, "Reservado (4)")
+            click(box, `Trazer de volta “A emboscada”, ${detail}`)
+            await waitFor(() => expect(sent("commands").map((call) => call.body)).toEqual([{ type: "restore", id }]))
+            cleanup()
+        }
+    })
+
     it("sem a duração, mostra só o tamanho, sem horas nem saídas", async () => {
         adventure({ oneShot: { ...planned, minutes: null }, time: { sessions: 1, minutes: null } }, { ...planned, minutes: null })
         show(route)

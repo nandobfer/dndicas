@@ -12,6 +12,18 @@ import { effectivePart, type ChapterPart, type ChapterShot, type PartContent } f
 
 /** O tempo da one-shot dentro de um capítulo (DND-169). A conta é a de `format/budget.ts`; aqui se escolhe o que entra nela. Módulo puro. */
 
+/**
+ * O essencial já comprometido numa sessão do plano. Se falta a estimativa de uma parte essencial, ou da sessão toda, ela conta ao menos
+ * uma noite: o que ninguém estimou não vira tempo livre para outro capítulo.
+ */
+function essentialIn({ minutes, covers }: PlanSession, night: number | null): number {
+    const sum = (list: PlanSession["covers"]) => list.reduce((total, cover) => total + (cover.minutes ?? 0), 0)
+    const essential = covers.filter((cover) => cover.required !== false)
+    const known = minutes === null ? sum(essential) : Math.max(0, minutes - sum(covers.filter((cover) => cover.required === false)))
+    const open = essential.some((cover) => cover.minutes === null) || (minutes === null && !covers.length)
+    return open ? Math.max(known, night ?? 0) : known
+}
+
 /** O que cabe a este capítulo, tirando as sessões e o essencial que os outros já têm no plano. O "se der tempo" deles não tira tempo daqui. */
 export function shotOf(content: Pick<PlanContent, "nodes">, chapterId: string, defaults: CampaignDefaults): ChapterShot {
     const tree = planTree(content)
@@ -19,8 +31,7 @@ export function shotOf(content: Pick<PlanContent, "nodes">, chapterId: string, d
     const others = tree.childrenOf(null).filter((node) => node.kind === "chapter" && node.id !== chapterId)
     const planned = others.map((node) => tree.childrenOf(node.id).filter((child) => child.kind === "session" && child.session))
     const taken = planned.flat()
-    const essential = ({ minutes, covers }: PlanSession) => Math.max(0, (minutes ?? session ?? 0) - covers.reduce((sum, cover) => sum + (cover.required === false ? (cover.minutes ?? 0) : 0), 0))
-    const used = { sessions: taken.length, minutes: taken.reduce((sum, node) => sum + essential(node.session!), 0) }
+    const used = { sessions: taken.length, minutes: taken.reduce((sum, node) => sum + essentialIn(node.session!, session), 0) }
     const share = chapterTime(defaults, used, planned.filter((rows) => !rows.length).length + 1)
     return { defaults, sessions: share.sessions, session: share.session, total: share.total }
 }

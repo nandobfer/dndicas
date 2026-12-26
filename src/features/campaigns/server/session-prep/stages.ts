@@ -103,6 +103,18 @@ async function settleDesk(job: PrepJob, stage: WriteStage): Promise<Desk & { gap
 }
 const outlineFor = (job: PrepJob, { reading }: Desk, stage: WriteStage, rows: string) => shorten(reading, condenser(asks(job), stage), rows, outlineRoom(reading.budget))
 
+/** `<previsto>`. Na one-shot só o texto é resumido: o tempo e a prioridade que o mestre revisou vão sempre como estão (DND-169). */
+async function plannedFor(job: PrepJob, desk: Desk, book: RefBook): Promise<string> {
+    const { covers, place } = desk.context
+    const room = outlineRoom(desk.reading.budget)
+    const heads = covers.map((row) => `${book.codeOf(row.id)} | ${row.label} | ${row.title} | ${coverTime(row)}`)
+    const whole = covers.map((row, i) => `${heads[i]}${row.text}`).join("\n")
+    if (!place || whole.length <= room) return outlineFor(job, desk, "outline", whole)
+    const fixed = heads.map((head) => head.replace(/ \| $/, "")).join("\n")
+    const texts = covers.map((row) => `${book.codeOf(row.id)} ${row.title}: ${row.text}`).join("\n")
+    return `${fixed}\n\nResumo dos textos:\n${await shorten(desk.reading, condenser(asks(job), "outline"), texts, Math.max(room / 2, room - fixed.length))}`
+}
+
 /* ------------------------------------------------------------------ uma cena */
 
 interface SceneSetup {
@@ -293,7 +305,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
     const book = refBook([...recordTargets(context), ...context.covers.map((row) => place(row.id, "situation", row.title)), ...context.scenes.map((scene) => place(scene.id, "scene", scene.title))])
     const present = new Set(context.scenes.map((scene) => scene.id))
     const rules = (context.place ? oneShotOutline : outlineInstructions)(settings.structurer.instructions, config.freedom)
-    const planned = await outlineFor(job, desk, "outline", context.covers.map((row) => `${book.codeOf(row.id)} | ${row.label} | ${row.title} | ${coverTime(row)}${row.text}`).join("\n"))
+    const planned = await plannedFor(job, desk, book)
     const existing = await outlineFor(job, desk, "outline", context.scenes.map((scene) => `${book.codeOf(scene.id)} | ${scene.title}${scene.mine ? " | do mestre" : ""}${scene.summary ? ` | ${scene.summary}` : ""}`).join("\n"))
     const input = {
         list: desk.names(book, planned, existing, config.guidance, ...reading.facts.map((fact) => fact.text)),

@@ -13,7 +13,7 @@ import type { SessionPrepDto } from "@/features/campaigns/session-prep/dto"
 import { add, P, plan } from "../plan/build"
 import { caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { U } from "../world/mocks"
-import { ai, block, calls, part, resetPreps, story } from "./mocks"
+import { ai, block, calls, part, promptsOf, resetPreps, story } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -104,6 +104,21 @@ describe("o roteiro da one-shot", () => {
         ai.generate.mockClear()
         await work()
         expect(asked(OUTLINE).prompt).not.toMatch(/\| essencial \||se der tempo/)
+    })
+
+    it("quando o previsto não cabe no pedido, só o texto é resumido: tempo e prioridade vão inteiros", async () => {
+        const names = Array.from({ length: 12 }, (_, i) => `Situação ${i + 1}`)
+        const brief = names.map((title) => ({ id: P(title), section: "situation" as const, title, text: `Começo de ${title}. ${"Descrição da sala. ".repeat(190)}`, status: "suggested" as const, refs: [], sources: [], entryId: null, ways: [], requires: [] }))
+        const covers = names.map((name, i) => ({ id: P(name), minutes: 10 + i, required: i % 2 === 0 }))
+        await seed(["Noite 1"], { type: "update", id: P("A cripta"), changes: { brief } }, { type: "update", id: ONE, changes: { session: { minutes: 186, size: "long", covers } } })
+        await format({ sessions: 1, minutes: 240 })
+        await run(ONE, 240)
+        const planned = block(asked(OUTLINE).prompt, "previsto")
+        // A IA simulada devolve um resumo que não fala de minutos nem de prioridade.
+        expect(planned).toMatch(/Resumo de \d+ casos/)
+        expect(planned).not.toContain("Descrição da sala")
+        covers.forEach(({ minutes, required }, i) => expect(planned).toMatch(new RegExp(`^\\S+ \\| Situações \\| Situação ${i + 1} \\| ${minutes} min \\| ${required ? "essencial" : "se der tempo"}$`, "m")))
+        expect(promptsOf("condense").join("\n")).toContain("Começo de Situação 12")
     })
 
     it("obrigatórias que comem a folga avisam", async () => {

@@ -78,6 +78,7 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 - `timing.slack` guarda a [folga](campaign-structure.md#one-shot-dnd-169): as cenas obrigatórias precisam caber sem ela.
 - Sem a duração, `timing.fit` é `unknown`: a soma aparece, a tela diz que não dá para comparar e nenhum pedido presume uma noite comum.
 - Cada item de `<previsto>` vai com os minutos e a prioridade que o mestre deixou no capítulo (`covers`): o que é "se der tempo" vira cena opcional.
+  Se a lista não couber no pedido, só os textos são resumidos: código, nome, minutos e prioridade vão sempre inteiros (`plannedFor`).
 - Os pedidos ficam em `server/session-prep/one-shot.ts`; os da campanha convencional não mudam.
 
 ## Edição e versões

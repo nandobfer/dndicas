@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { estimateOf, plannedSplit, suggest, type SessionUnit } from "@/features/campaigns/chapters/sessions"
+import { estimateOf, plannedSplit, splitCommands, suggest, type SessionUnit } from "@/features/campaigns/chapters/sessions"
 import { lackingParts, shotOf, timedParts } from "@/features/campaigns/chapters/timing"
 import { emptyPart, type ChapterPacing } from "@/features/campaigns/chapters/types"
 import { budgetOf, chapterTime, fitOf, partTime, slackOf, timeOptions, timeText, unknownText, type TimedPart } from "@/features/campaigns/format/budget"
 import { EMPTY_DEFAULTS } from "@/features/campaigns/format/schema"
+import { applyPlan } from "@/features/campaigns/plan/commands"
 import { planStorySchema } from "@/features/campaigns/plan/schema"
 import { placeOf, timingOf, timingWarning } from "@/features/campaigns/session-prep/timing"
 import { emptyBlock, type PrepBlock } from "@/features/campaigns/session-prep/types"
@@ -65,6 +66,26 @@ describe("o tempo da one-shot", () => {
         expect(beside(200, 0)).toEqual(beside(200, 45))
         expect(beside(245, 0).total).toBe(185)
         expect(shotOf(content, P("Dois"), { ...EMPTY_DEFAULTS, sessions: 2 })).toMatchObject({ session: null, total: null })
+    })
+
+    it("dividir uma sessão com uma parte sem estimativa não libera o tempo que as outras já ocupam", () => {
+        const defaults = { ...EMPTY_DEFAULTS, sessions: 2, minutes: 240 }
+        const part = (name: string, minutes: number | null, required = true) => ({ id: P(name), minutes, required })
+        const split = (...covers: ReturnType<typeof part>[]) => {
+            const brief = covers.map(({ id }) => ({ id, section: "situation" as const, title: id, text: "", status: "suggested" as const, refs: [], sources: [], entryId: null, ways: [], requires: [] }))
+            const before = plan(add("Um", "chapter", null, { brief }), add("Dois", "chapter"), add("Noite 1", "session", "Um", { session: { minutes: 475, size: null, covers } }))
+            const after = applyPlan(before, splitCommands(before, P("Noite 1"), covers.length - 1, { id: P("Noite 1b"), title: "Noite 1b" }, new Map()))
+            return { sessions: after.nodes.filter((node) => node.kind === "session").map((node) => node.session!.minutes), total: shotOf(after, P("Dois"), defaults).total }
+        }
+        // 250 + 180 essenciais ocupam as duas noites de 215.
+        expect(split(part("cerco", 250), part("feira", 45, false), part("fuga", null), part("torre", 180))).toEqual({ sessions: [null, 180], total: 0 })
+        // Só o opcional ficou sem estimativa: o essencial é conhecido, e é ele que conta.
+        expect(split(part("cerco", 100), part("feira", null, false), part("torre", 180))).toEqual({ sessions: [null, 180], total: 150 })
+        // Pouco tempo conhecido e uma parte essencial sem estimativa: a noite inteira fica reservada.
+        expect(split(part("cerco", 100), part("fuga", null), part("torre", 180))).toEqual({ sessions: [null, 180], total: 35 })
+        // O mesmo quando a soma da sessão existe, mas deixou uma parte de fora.
+        const partial = plan(add("Um", "chapter"), add("Dois", "chapter"), add("Noite 1", "session", "Um", { session: { minutes: 100, size: null, covers: [part("cerco", 100), part("fuga", null)] } }))
+        expect(shotOf(partial, P("Dois"), { ...defaults, sessions: 1 }).total).toBe(0)
     })
 })
 

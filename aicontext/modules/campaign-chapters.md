@@ -74,7 +74,8 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 ## One-shot (DND-169)
 
 - O capítulo recebe as sessões que os outros não ocupam, divididas entre os que ainda não foram preparados (`shotOf`, em `chapters/timing.ts`).
-  O **essencial** dos outros só reduz isso quando passa das sessões deles; o "Se der tempo" deles, nunca. Fica fixo em `config.oneShot` no início. Regras da conta e da folga: [estruturação](campaign-structure.md#one-shot-dnd-169).
+  O **essencial** dos outros só reduz isso quando passa das sessões deles; o "Se der tempo" deles, nunca. Sessão com uma parte essencial
+  sem estimativa conta o que se sabe e, no mínimo, uma noite: o desconhecido não vira tempo livre. Fica fixo em `config.oneShot` no início. Regras da conta e da folga: [estruturação](campaign-structure.md#one-shot-dnd-169).
 - Seções a mais no plano: `together` (por que agir juntos), `spotlight` (chance para cada personagem) e `partial` (sucesso parcial). Sem fichas,
   o grupo previsto (`players`, `level`, `experience`) entra no contexto, sem inventar personagem.
 - **Voltar o app para uma versão anterior à DND-169:** um plano que já recebeu essas seções, um desfecho com `outcome` ou uma sessão com `required` em `covers`, pode ser recusado por ela.

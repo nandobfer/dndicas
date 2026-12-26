@@ -4,10 +4,12 @@ import { Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/lib/utils"
 import { partTime } from "../../../format/budget"
+import { nameKey } from "../../../journal/aliases"
 import { CUT_KIND_LABELS, CUT_KINDS, type CutKind } from "../../../structure/constants"
-import type { CutDto } from "../../../structure/dto"
-import { OriginBadge, ProposalText } from "../structure/ProposalText"
+import type { CutDto, StructureDto } from "../../../structure/dto"
+import { OriginBadge, ProposalText, sourceNames } from "../structure/ProposalText"
 import { ShowMore, useShown } from "../structure/ShowMore"
+import { useProposalText } from "../structure/structure-context"
 
 const HINTS: Record<CutKind, string> = {
     condensed: "Está na aventura, mais curto do que na fonte.",
@@ -15,6 +17,28 @@ const HINTS: Record<CutKind, string> = {
     unused: "A fonte traz e a proposta não usou, sem a IA dizer por quê.",
 }
 const PAGE = 20
+const EXCERPT = 80
+
+/** De onde o corte veio e como ele começa, sem links nem marcas. */
+function detailOf({ segments }: CutRow, sources: StructureDto["sources"]): string {
+    const source = segments.flatMap((segment) => segment.sources)[0]
+    const { title, label } = source ? sourceNames(sources, source) : { title: undefined, label: "" }
+    const text = (segments[0]?.text ?? "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_#>`]/g, "").replace(/\s+/g, " ").trim()
+    return [source && `${title ?? "Material excluído"}, ${label}`, text && `“${text.length > EXCERPT ? `${text.slice(0, EXCERPT).trimEnd()}…` : text}”`].filter(Boolean).join(": ")
+}
+
+/** Como o leitor de tela chama cada corte: só o nome ou, entre homônimos, também a origem e o trecho. */
+function spokenNames(cuts: readonly CutRow[], sources: StructureDto["sources"]): Map<string, string> {
+    return new Map(
+        cuts.map((cut) => {
+            const group = cuts.filter((other) => nameKey(other.title) === nameKey(cut.title))
+            if (group.length === 1) return [cut.id, `“${cut.title}”`]
+            const detail = detailOf(cut, sources)
+            const repeated = !detail || group.some((other) => other !== cut && detailOf(other, sources) === detail)
+            return [cut.id, [`“${cut.title}”`, detail, repeated && `${group.indexOf(cut) + 1} de ${group.length}`].filter(Boolean).join(", ")]
+        }),
+    )
+}
 
 export type CutRow = CutDto & { /** Dá para trazer de volta à aventura. */ restorable: boolean }
 
@@ -38,6 +62,8 @@ export function CutsSection({ cuts, timed, editable, busy, open, onOpen, onResto
 
 function CutList({ kind, cuts, timed, editable, busy, onRestore }: { kind: CutKind; cuts: readonly CutRow[]; timed: boolean; editable: boolean; busy: boolean; onRestore: (id: string) => void }) {
     const { shown, left, more } = useShown(cuts, PAGE)
+    const { sources } = useProposalText()
+    const names = spokenNames(cuts, sources)
     return (
         <div className="space-y-2">
             <p className="text-xs text-white/60">{HINTS[kind]}</p>
@@ -56,7 +82,7 @@ function CutList({ kind, cuts, timed, editable, busy, onRestore }: { kind: CutKi
                             </div>
                         ))}
                         {cut.restorable && editable && (
-                            <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Trazer de volta “${cut.title}”`} onClick={() => onRestore(cut.id)}>
+                            <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Trazer de volta ${names.get(cut.id)}`} onClick={() => onRestore(cut.id)}>
                                 <Undo2 aria-hidden /> Trazer de volta
                             </Button>
                         )}
