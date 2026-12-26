@@ -7,9 +7,9 @@ import type { OpexFocusItem } from "@/features/opex-agent/focus"
 import { useProvideOpexFocus } from "@/features/opex-agent/hooks/useOpexFocus"
 import type { PlayScriptDto } from "../../play/dto"
 import { hasEncounter } from "../../play/view"
-import { useSceneImprovisations } from "../../hooks/useImprovisations"
+import { useRequestedDrafts, useSceneImprovisations } from "../../hooks/useImprovisations"
 import { clearTimeRequest, useTimeRequests } from "../../improvisation/requests"
-import { byRequest } from "../../improvisation/time"
+import { byRequest, incomplete } from "../../improvisation/time"
 import { ImprovisationPanel } from "../improvisation/ImprovisationCard"
 import { OptionsGroup } from "../improvisation/ImprovisationOptions"
 import { ImproviseMenu, type MenuStart } from "./ImproviseMenu"
@@ -33,8 +33,13 @@ export function SceneImprovisations({ scene }: { scene: PlayScriptDto["scenes"][
         edit(null)
         if (improvise) set({ improvise: null })
     }, [improvise, set])
-    const items = byRequest(query.data?.items ?? [])
     const active = campaign.status === "active"
+    const listed = query.data?.items ?? []
+    // A lista só traz os rascunhos mais recentes: as opções de um pedido que ficaram de fora voltam para junto das irmãs.
+    const found = active ? pending.flatMap((row) => (row.found ? [{ requestId: row.request.requestId, moment: row.found }] : [])) : []
+    const partial = incomplete(listed).filter((id) => !found.some((row) => row.requestId === id))
+    const recovered = useRequestedDrafts(campaign.id, [...found, ...partial.map((requestId) => ({ requestId, moment: "" }))])
+    const items = byRequest([...recovered.filter((row) => !listed.some(({ id }) => id === row.id)), ...listed])
     return (
         <section aria-label="Improvisos" className="space-y-2">
             {active && <ImproviseMenu campaignId={campaign.id} sceneId={sceneId} sessionId={session.id} focus={focus} encounter={sceneId !== null && hasEncounter(script.blocks, sceneId)} reading={state.pace?.settings?.on ? pacing : null} start={start} onStarted={started} />}

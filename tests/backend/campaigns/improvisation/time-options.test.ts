@@ -197,7 +197,7 @@ describe("depois de um desvio, um final em 30 minutos", () => {
     it("com fichas cheias, o que o modelo recebe diz o que falta, e o último recurso é lido em páginas", async () => {
         await start()
         const last = `Último ${"x".repeat(80)}`.slice(0, 80)
-        const charges = (used: number) => Array.from({ length: 80 }, (_, at) => (at === 79 ? { name: last, total: 2, used } : { name: `Recurso ${at + 1} ${"x".repeat(80)}`.slice(0, 80), total: 2, used: 0 }))
+        const charges = (used: number) => Array.from({ length: 80 }, (_, at) => (at === 79 ? { id: "ultimo", name: last, total: 2, used } : { id: `r${at}`, name: `Recurso ${at + 1} ${"x".repeat(80)}`.slice(0, 80), total: 2, used: 0 }))
         for (const name of ["Lia", "Bram", "Nara", "Teo"]) await Characters.collection.insertOne({ campaignId: world.id, createdBy: U.gm, operation: name, sourceSheetId: name, memberId: world.a, name, active: true, conditions: [], sheet: { name, resourceCharges: charges(name === "Teo" ? 2 : 0) } } as never)
         // Pela saída que o runtime entrega: o que ele cortasse não chegaria ao modelo.
         const seen = async (input: object = {}) => compactToolOutput(await run("get_campaign_play_context", input)) as Record<string, unknown>
@@ -208,11 +208,30 @@ describe("depois de um desvio, um final em 30 minutos", () => {
         const lastOf = async (at: number) => {
             const { paginas } = (await seen({ personagem: grupo[at]!.id })) as { paginas: number }
             const page = await seen({ personagem: grupo[at]!.id, pagina: paginas })
-            expect(page).toMatchObject({ personagem: grupo[at]!.personagem, pagina: 2, paginas: 2, total: 80 })
+            expect(page).toMatchObject({ personagem: grupo[at]!.personagem, pagina: paginas, total: 80 })
             return (page.recursos as unknown[]).at(-1)
         }
-        expect([await lastOf(0), await lastOf(3)]).toEqual([{ nome: last, restam: "2 de 2" }, { nome: last, restam: "0 de 2" }])
+        expect([await lastOf(0), await lastOf(3)]).toEqual([{ id: "ultimo", nome: last, restam: "2 de 2" }, { id: "ultimo", nome: last, restam: "0 de 2" }])
         await expect(run("get_campaign_play_context", { personagem: "f".repeat(24) })).rejects.toThrow("não está no grupo")
+    })
+
+    it("nomes longos que só diferem no fim: a leitura do grupo avisa, e as páginas dizem qual foi gasto sem perder nenhum", async () => {
+        await start()
+        // Aspas dobram de tamanho na saída: a página se mede pelo que é enviado.
+        const names = Array.from({ length: 30 }, (_, at) => `${'"'.repeat(1_980)} forma ${at + 1}`)
+        const resourceCharges = names.map((name, at) => ({ id: `r${at + 1}`, name, total: 1, used: at === 1 ? 1 : 0 }))
+        await Characters.collection.insertOne({ campaignId: world.id, createdBy: U.gm, operation: "Lia", memberId: world.a, name: "Lia", active: true, conditions: [], sheet: { name: "Lia", resourceCharges } } as never)
+        const seen = async (input: object = {}) => compactToolOutput(await run("get_campaign_play_context", input)) as Record<string, unknown>
+        const [lia] = (await seen()).grupo as { id: string; recursos: { nome: string }[]; maisRecursos: string }[]
+        expect([new Set(lia!.recursos.map((row) => row.nome)).size, lia!.maisRecursos.split(":")[0]]).toEqual([1, "nomes cortados"])
+        const all: unknown[] = []
+        for (let pagina = 1, paginas = 1; pagina <= paginas; pagina++) {
+            const page = await seen({ personagem: lia!.id, pagina })
+            expect(page.truncated).toBeUndefined()
+            paginas = page.paginas as number
+            all.push(...(page.recursos as unknown[]))
+        }
+        expect(all).toEqual(names.map((nome, at) => ({ id: `r${at + 1}`, nome, restam: at === 1 ? "0 de 1" : "1 de 1" })))
     })
 
     it("num final apressado, a cena guardada sai da conta quando o plano a deixa de fora", async () => {

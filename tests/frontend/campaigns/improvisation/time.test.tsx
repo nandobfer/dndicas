@@ -276,9 +276,9 @@ describe("as opções ficam prontas sem o aviso chegar", () => {
     })
 
     /** A lista da cena responde sem as opções: há 50 rascunhos dela mexidos depois. */
-    const crowded = () => {
+    const crowded = (kept: number | null = null) => {
         const answer = http.get.getMockImplementation()!
-        http.get.mockImplementation(async (path: string, config) => (config?.params?.scene ? ok({ campaignId: C, canEdit: true, items: [] }) : answer(path, config)))
+        http.get.mockImplementation(async (path: string, config) => (config?.params?.scene ? ok({ campaignId: C, canEdit: true, items: items.filter((item) => item.time?.option === kept) }) : answer(path, config)))
         return () => http.get.mockImplementation(answer)
     }
 
@@ -310,12 +310,40 @@ describe("as opções ficam prontas sem o aviso chegar", () => {
         expect(screen.getByRole("list", { name: "Rascunhos desta cena" })).toBeTruthy()
     })
 
+    const together = async () => {
+        await waitFor(() => expect(screen.getAllByText(/^Opção \d/)).toHaveLength(3))
+        const group = within(screen.getByRole("region", { name: "Opções: Encerrar a sessão" }))
+        expect(group.getAllByText(/^Opção \d/).map((row) => row.textContent)).toEqual(["Opção 1 · Rascunho", "Opção 2 · Rascunho", "Opção 3 · Rascunho"])
+        for (const title of ["O acordo", "A despedida", "A cerimônia"]) expect(group.getAllByText(title)).toHaveLength(1)
+    }
+    const threeOf = (requestId: string) => [option(0, "O acordo", 25, { requestId }), option(1, "A despedida", 30, { requestId }), option(2, "A cerimônia", 45, { requestId })]
+
+    it("se a lista vier só com a opção 2, as três ficam num grupo só, em ordem", async () => {
+        crowded(1)
+        const check = await finished()
+        items = threeOf(items[0]!.time!.requestId)
+        check()
+        await together()
+        expect(readTimeRequests(C)).toHaveLength(1)
+        cleanup()
+        show()
+        await together()
+    })
+
+    it("a opção que sai da lista depois de o pedido terminar também continua com as outras", async () => {
+        items = threeOf(REQUEST)
+        crowded(1)
+        show()
+        await together()
+        expect(readTimeRequests(C)).toEqual([])
+    })
+
     it("pedir outra coisa na cena não tira da tela o que só aparece pelo pedido; descartar tira", async () => {
         crowded()
         const check = await finished()
         check()
         await options()
-        await waitFor(() => expect(readTimeRequests(C)[0]!.found).toBe(true))
+        await waitFor(() => expect(readTimeRequests(C)[0]!.found).toBeTruthy())
         click("Improvisar")
         click("Ir para o clímax")
         click("Pedir ao Agente Opex")

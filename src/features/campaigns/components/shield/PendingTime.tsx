@@ -12,7 +12,6 @@ import { askTime } from "../../improvisation/ask"
 import { clearTimeRequest, markTimeRequestFound, type PendingTimeRequest } from "../../improvisation/requests"
 import { TIME_ACTION_LABELS } from "../../improvisation/time"
 import { timeText } from "../../session-prep/timing"
-import { OptionsGroup } from "../improvisation/ImprovisationOptions"
 
 /** Quanto esperar o chat receber o pedido antes de dizer que ele não saiu. */
 const SENDING = 4_000
@@ -55,7 +54,8 @@ function Pending({ campaignId, row, onEdit }: Props) {
     // Lido de novo a cada resposta que termina: o rascunho pode ter ficado pronto sem o aviso chegar.
     const moment = `${chat ?? "-"}:${session?.status ?? "-"}:${session?.lastMessageAt ?? "-"}`
     const [answered, setAnswered] = useState<string | null>(null)
-    const found = useRequestImprovisations(campaignId, requestId, answered ?? moment)
+    const reading = row.found ?? answered ?? moment
+    const found = useRequestImprovisations(campaignId, requestId, reading)
     const ready = Boolean(found.data?.items.length)
     // Com as opções na tela, a conversa seguir não as tira daqui.
     if (ready && answered === null) setAnswered(moment)
@@ -74,8 +74,8 @@ function Pending({ campaignId, row, onEdit }: Props) {
     }, [shown, campaignId, requestId])
     const apart = ready && reread && missing.length > 0
     useEffect(() => {
-        if (apart) markTimeRequestFound(campaignId, requestId)
-    }, [apart, campaignId, requestId])
+        if (apart && !row.found) markTimeRequestFound(campaignId, requestId, reading)
+    }, [apart, campaignId, requestId, row.found, reading])
 
     const off = view && !view.availability.available ? (view.availability.reason ?? "O Agente Opex não está disponível agora.") : null
     const waiting = chat ? working || (found.isFetching && !lost) : !late && !off
@@ -92,7 +92,8 @@ function Pending({ campaignId, row, onEdit }: Props) {
         </p>
     )
     if (ready) {
-        if (apart) return <OptionsGroup items={missing} />
+        // A lista da cena já as mostra, junto das que ela mesma trouxe.
+        if (row.found) return null
         return (
             <div role="group" aria-label={`Pedido: ${name}`} className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-3">
                 {title}

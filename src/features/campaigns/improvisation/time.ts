@@ -284,5 +284,11 @@ export function byRequest<T extends { time: { requestId: string; option: number 
         return [items.filter((row) => row.time?.requestId === time.requestId).sort((a, b) => a.time!.option - b.time!.option)]
     })
 }
+/** Pedidos de que só parte das opções em rascunho veio na lista. */
+export function incomplete(items: readonly { time: { requestId: string; siblings: number } | null }[]): string[] {
+    const count = new Map<string, number>()
+    for (const { time } of items) if (time) count.set(time.requestId, (count.get(time.requestId) ?? 0) + 1)
+    return [...new Set(items.flatMap(({ time }) => (time && time.siblings + 1 > count.get(time.requestId)! ? [time.requestId] : [])))]
+}
 export const requestText = ({ action, minutes, told, replaces }: TimeRequest) =>
     [TIME_REQUESTS[action], minutes === null ? "Use o tempo que resta." : `Tenho ${timeText(minutes)}.`, replaces ? "Refaça com o que mudou na partida." : "", told && `O que aconteceu: ${told}`].filter(Boolean).join(" ")

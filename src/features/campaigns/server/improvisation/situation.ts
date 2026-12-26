@@ -23,8 +23,8 @@ import { readScript } from "../session-prep/versions"
 
 const FIGHTS = 10
 const KNOWN = 40
-/** Recursos na leitura do grupo inteiro, divididos entre as fichas para ela caber na saída da ferramenta, e por página de um personagem. */
-const CHARGES = { party: 80, page: 50 }
+/** Recursos na leitura do grupo inteiro, divididos entre as fichas e com o nome cortado, e caracteres por página de um personagem: as duas cabem na saída da ferramenta. */
+const CHARGES = { party: 80, name: 80, page: 20_000 }
 const clip = (text: string, max: number = TIME_LIMITS.factText) => {
     const line = text.replace(/\s+/g, " ").trim()
     return line.length > max ? `${line.slice(0, max - 1)}…` : line
@@ -119,7 +119,8 @@ export async function preparedExits(campaignId: string, sessionId: string, title
     })
 }
 
-const chargesOf = ({ sheet }: Party[number]) => ((sheet.resourceCharges ?? []) as { name: string; total: number; used: number }[]).flatMap(({ name, total, used }) => (total > 0 && plainText(name) ? [{ nome: clip(plainText(name), 80), restam: `${Math.max(0, total - used)} de ${total}` }] : []))
+const chargesOf = ({ sheet }: Party[number]) =>
+    ((sheet.resourceCharges ?? []) as { id: string; name: string; total: number; used: number }[]).flatMap(({ id, name, total, used }) => (total > 0 && plainText(name) ? [{ id, nome: plainText(name), restam: `${Math.max(0, total - used)} de ${total}` }] : []))
 
 /** Como o grupo está: vida, condições e o que resta de magias e recursos. O que não cabe aqui é dito, e sai por `chargesView`. */
 export function partyView(members: Party) {
@@ -127,6 +128,9 @@ export function partyView(members: Party) {
     return members.map((member) => {
         const { _id, conditions, sheet } = member
         const charges = chargesOf(member)
+        const shown = charges.slice(0, each).map(({ nome, restam }) => ({ nome: clip(nome, CHARGES.name), restam }))
+        // Dois nomes cortados podem parecer o mesmo recurso: isso também manda ler a ficha dele.
+        const left = [charges.length > each && `${charges.length - each} fora desta lista`, shown.some(({ nome }, at) => nome !== charges[at]!.nome) && "nomes cortados"].filter(Boolean)
         return {
             id: String(_id),
             personagem: sheet.name,
@@ -135,17 +139,28 @@ export function partyView(members: Party) {
             ...(conditions?.length ? { condicoes: conditions.map((name) => CONDITION_LABELS[name as keyof typeof CONDITION_LABELS] ?? name) } : {}),
             ...(sheet.exhaustion ? { exaustao: sheet.exhaustion } : {}),
             espacosDeMagia: Object.entries((sheet.spellSlots ?? {}) as Record<string, { total: number; used: number }>).flatMap(([level, { total, used }]) => (total ? [`nível ${level}: ${Math.max(0, total - used)} de ${total}`] : [])),
-            recursos: charges.slice(0, each),
-            ...(charges.length > each ? { maisRecursos: `${charges.length - each} fora desta lista: leia todos com \`personagem\` e \`pagina\`` } : {}),
+            recursos: shown,
+            ...(left.length ? { maisRecursos: `${left.join(" e ")}: leia todos com \`personagem\` e \`pagina\`` } : {}),
         }
     })
 }
-/** Os recursos de uma ficha, em páginas. Nulo: o personagem não está no grupo. */
+/** Os recursos de uma ficha, com o nome inteiro e o id de cada um, em páginas pelo tamanho. Nulo: o personagem não está no grupo. */
 export function chargesView(members: Party, id: string, page: number) {
     const member = members.find((row) => String(row._id) === id)
     if (!member) return null
     const charges = chargesOf(member)
-    return { id, personagem: member.sheet.name, pagina: page, paginas: Math.max(1, Math.ceil(charges.length / CHARGES.page)), total: charges.length, recursos: charges.slice((page - 1) * CHARGES.page, page * CHARGES.page) }
+    const pages: (typeof charges)[] = [[]]
+    let size = 0
+    for (const row of charges) {
+        const length = JSON.stringify(row).length + 1
+        if (size && size + length > CHARGES.page) {
+            pages.push([])
+            size = 0
+        }
+        pages.at(-1)!.push(row)
+        size += length
+    }
+    return { id, personagem: member.sheet.name, pagina: page, paginas: pages.length, total: charges.length, recursos: pages[page - 1] ?? [] }
 }
 
 /** O que cada jogador sabe, pelo mesmo caminho que ele lê o diário. As mais recentes primeiro; o que vários sabem vem uma vez só. */

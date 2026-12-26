@@ -72,8 +72,8 @@ escolhe a duração, ou usa a que resta no [ritmo da partida](campaign-shield.md
 - **Parte do que aconteceu.** `get_campaign_play_context` devolve ao mestre `fatos` com chave (anotação, pista descoberta, cena, luta e saída de
   encontro), vida, espaços de magia, recursos com carga de cada ficha e o que cada personagem sabe. A opção cita chaves, e o servidor recusa a que não é desta partida.
   A chave leva a versão do texto (`factKey`): corrigir uma anotação troca a chave, mesmo com o mesmo registro.
-  Os recursos do grupo dividem 80 linhas entre as fichas, para a saída não ser cortada. A ficha com mais que isso vem com `maisRecursos`, e
-  `personagem` com `pagina` traz todos os dela, 50 por vez.
+  Os recursos do grupo dividem 80 linhas entre as fichas, com o nome até 80 caracteres, para a saída não ser cortada. A ficha com mais que
+  isso, ou com nome cortado, vem com `maisRecursos`, e `personagem` com `pagina` traz todos os dela, com `id` e nome inteiro, em páginas pelo tamanho.
   `relato` é o que o mestre contou no pedido, guardado inteiro em `time.told`.
 - **Rascunho vencido não entra** (409 `IMPROVISATION_STALE`): outra cena em jogo, cena citada concluída ou pulada, fato desfeito ou corrigido, estimativa mudada,
   tempo guardado para uma cena ou para o epílogo aumentado (nos três pedidos que vão até o fim) ou mais de 5 minutos a menos do que ele pede. A conferência é feita na transação que grava. Anotação nova, vida do grupo e combate só avisam.
@@ -86,8 +86,8 @@ escolhe a duração, ou usa a que resta no [ritmo da partida](campaign-shield.md
 - **Se o agente não responde**, a cena segue igual e o pedido continua nela (`improvisation/requests.ts`, no navegador), com o motivo, **Pedir de
   novo**, **Editar pedido** e **Desistir**. Enquanto ele trabalha, o cartão confere a conversa no servidor a cada 5 s, sem depender do aviso em
   tempo real, e **Abrir conversa** e **Desistir** ficam à mão. Prontas as opções, a lista da cena é
-  lida de novo. O pedido só sai quando ela as traz; se falhar ou vier sem elas (só tem os 50 rascunhos mais recentes), elas aparecem pelo
-  próprio pedido, e outro pedido na mesma cena não as tira. Se não der para conferir, ele diz isso e oferece pedir de novo. Editar, conferir, incorporar e descartar não usam IA.
+  lida de novo. O pedido só sai quando ela as traz; se falhar ou vier sem alguma (só tem os 50 rascunhos mais recentes), a cena as lê
+  pelo pedido e junta por id, num grupo só, e outro pedido na mesma cena não as tira. Vale também para a opção que sai da lista depois (`siblings` maior que as presentes). Se não der para conferir, ele diz isso e oferece pedir de novo. Editar, conferir, incorporar e descartar não usam IA.
 - Limitações: os minutos de cada passo são estimativa do modelo, e o mestre os corrige no cartão. Que a opção não decida pelos personagens depende da
   instrução e da revisão do mestre.
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAuth } from "@/core/hooks/useAuth"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
@@ -24,11 +24,20 @@ export function useSceneImprovisations(campaignId: string, sceneId: string | nul
 /** As opções de um pedido de tempo (DND-176), também as já usadas ou descartadas. `moment`: muda quando vale ler de novo. */
 export function useRequestImprovisations(campaignId: string, requestId: string, moment = "") {
     const { userId } = useAuth()
-    return useQuery({
+    return useQuery(requestOptions(userId, campaignId, requestId, moment))
+}
+const requestOptions = (userId: string | null | undefined, campaignId: string, requestId: string, moment: string) =>
+    queryOptions({
         queryKey: [...campaignImprovisationsKey(userId, campaignId), "request", requestId, moment],
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<ImprovisationsDto>>(`/campaigns/${campaignId}/improvisations`, { signal, params: { request: requestId, status: "all" } })).data),
         retry: false,
     })
+
+/** Os rascunhos de vários pedidos, para completar a lista da cena, que só traz os mais recentes. */
+export function useRequestedDrafts(campaignId: string, requests: readonly { requestId: string; moment: string }[]): ImprovisationDto[] {
+    const { userId } = useAuth()
+    const results = useQueries({ queries: requests.map(({ requestId, moment }) => requestOptions(userId, campaignId, requestId, moment)) })
+    return results.flatMap(({ data }) => data?.items.filter((item) => item.status === "draft") ?? [])
 }
 
 export function useImprovisation(campaignId: string, id: string) {

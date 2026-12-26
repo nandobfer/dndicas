@@ -16,8 +16,8 @@ const pendingSchema = z.object({
     focus: z.array(z.object({ kind: z.enum(["session", "scene", "entry", "token"]), id: z.string(), label: z.string() })),
     /** Conversa que recebeu o pedido; `null` = ainda não foi enviado. */
     chat: z.string().nullable(),
-    /** As opções existem, mas a lista da cena não as traz: é por aqui que elas aparecem. */
-    found: z.boolean().optional(),
+    /** As opções existem, mas a lista da cena não traz todas: a leitura em que apareceram, de onde a cena as completa. */
+    found: z.string().optional(),
 })
 export type PendingTimeRequest = z.infer<typeof pendingSchema>
 
@@ -70,7 +70,7 @@ function change(campaignId: string, requestId: string, over: Partial<PendingTime
     if (rows.some((row) => row.request.requestId === requestId)) write(campaignId, rows.map((row) => (row.request.requestId === requestId ? { ...row, ...over } : row)))
 }
 export const markTimeRequestSent = (campaignId: string, requestId: string, chat: string) => change(campaignId, requestId, { chat })
-export const markTimeRequestFound = (campaignId: string, requestId: string) => change(campaignId, requestId, { found: true })
+export const markTimeRequestFound = (campaignId: string, requestId: string, moment: string) => change(campaignId, requestId, { found: moment })
 
 export function clearTimeRequest(campaignId: string, requestId: string) {
     const rows = readTimeRequests(campaignId)
