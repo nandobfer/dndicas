@@ -77,7 +77,7 @@ export async function readConclusion(master: Master): Promise<ConclusionDto> {
         runDto(campaignId, doc),
         unreviewedPlay(campaignId),
         userLabels(members.map((member) => member.userId)),
-        JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: [...new Set(cited)] } }).select({ visibility: 1, "draft.title": 1, "draft.body": 1 }).lean<Pick<JournalEntryDoc, "_id" | "visibility" | "draft">[]>(),
+        JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: [...new Set(cited)] } }).select({ kind: 1, visibility: 1, "draft.title": 1, "draft.body": 1 }).lean<Pick<JournalEntryDoc, "_id" | "kind" | "visibility" | "draft">[]>(),
     ])
     const entries = new Map(docs.map((entry) => [String(entry._id), entry]))
     const characters = new Map(people.characters.map((row) => [row.id, row]))
@@ -100,7 +100,7 @@ export async function readConclusion(master: Master): Promise<ConclusionDto> {
                 return { ...source, readers: source.kind !== "entry" ? null : { mode: readers?.mode ?? "master", memberIds: readers?.memberIds ?? [] } }
             }),
             revision: row.revision,
-            entry: entry ? { id: String(entry._id), visibility: { mode: entry.visibility.mode, memberIds: entry.visibility.memberIds } } : null,
+            entry: entry ? { id: String(entry._id), kind: entry.kind, visibility: { mode: entry.visibility.mode, memberIds: entry.visibility.memberIds } } : null,
         }
     }
     return {

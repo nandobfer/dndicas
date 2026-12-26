@@ -12,6 +12,7 @@ import { ConclusionPage } from "@/features/campaigns/components/conclusion/Concl
 import { CampaignJournalButton } from "@/features/campaigns/components/journal/JournalWindow"
 import type { ConclusionDto, ConclusionItemDto, RecollectionDto, StoryDto } from "@/features/campaigns/conclusion/types"
 import { EMPTY_DEFAULTS } from "@/features/campaigns/format/schema"
+import { journalHref } from "@/features/campaigns/journal/links"
 import type { JournalSummaryDto } from "@/features/campaigns/journal/types"
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 
@@ -253,7 +254,7 @@ describe("a página do final", () => {
         })
 
         it("se a sugestão nova já foi publicada, o texto fica para copiar e a correção é no Diário", async () => {
-            await edit("Lia volta ao mar", [{ ...next, status: "published", entry: { id: "e9", visibility: { mode: "members", memberIds: [BIA] } } }, wave])
+            await edit("Lia volta ao mar", [{ ...next, status: "published", entry: { id: "e9", kind: "event", visibility: { mode: "members", memberIds: [BIA] } } }, wave])
             expect(dialog().queryByRole("button", { name: /Manter o meu|Usar o que está lá/ })).toBeNull()
             const link = dialog().getByRole("link", { name: /Abrir no Diário/ })
             expect([link.getAttribute("href"), link.getAttribute("target")]).toEqual([expect.stringContaining("#entrada-e9"), "_blank"])
@@ -270,13 +271,17 @@ describe("a página do final", () => {
         })
     })
 
-    it("o texto aberto foi publicado em outra janela: a correção é no Diário", async () => {
+    it("o texto aberto foi publicado em outra janela e já mudou de tipo: a correção é na aba do Diário em que ele está", async () => {
         await page()
         fireEvent.click(await screen.findByRole("button", { name: "Corrigir O fim" }))
         fireEvent.change(dialog().getByLabelText("Texto"), { target: { value: "O meu." } })
-        dto = dtoOf({ items: [itemOf({ status: "published", revision: 2, entry: { id: "e8", visibility: { mode: "party", memberIds: [] } } }), lia] })
+        dto = dtoOf({ items: [itemOf({ status: "published", revision: 2, entry: { id: "e8", kind: "event", visibility: { mode: "party", memberIds: [] } } }), lia] })
         await refresh()
-        expect((await dialog().findByRole("link", { name: /Abrir no Diário/ })).getAttribute("href")).toContain("#entrada-e8")
+        // O resumo nasce capítulo; o mestre o passou para acontecimento.
+        const moved = journalHref("c1", { entryId: "e8", kind: "event" })
+        expect(moved).not.toBe(journalHref("c1", { entryId: "e8", kind: "chapter" }))
+        expect((await dialog().findByRole("link", { name: /Abrir no Diário/ })).getAttribute("href")).toBe(moved)
+        expect(screen.getByText(/Corrigir ou mudar quem vê no Diário/).closest("a")!.getAttribute("href")).toBe(moved)
         expect(dialog().queryByRole("button", { name: "Manter o meu" })).toBeNull()
         expect(dialog().getByRole<HTMLButtonElement>("button", { name: "Salvar" }).disabled).toBe(true)
         expect(dialog().getByLabelText<HTMLTextAreaElement>("Texto").value).toBe("O meu.")
@@ -408,7 +413,7 @@ describe("publicar, com a lista mudando", () => {
     })
 
     describe("a resposta se perdeu", () => {
-        const published = (item: ConclusionItemDto): ConclusionItemDto => ({ ...item, status: "published", revision: 2, entry: { id: `e-${item.id}`, visibility: { mode: "party", memberIds: [] } } })
+        const published = (item: ConclusionItemDto): ConclusionItemDto => ({ ...item, status: "published", revision: 2, entry: { id: `e-${item.id}`, kind: "event", visibility: { mode: "party", memberIds: [] } } })
         const dropped = async (over: Partial<ConclusionDto>) => {
             const modal = await open()
             dto = dtoOf(over)

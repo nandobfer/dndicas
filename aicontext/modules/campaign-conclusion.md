@@ -28,7 +28,8 @@ O mestre decide se a história continua, terminou ou vira campanha, e publica os
 
 - Publicar cria a entrada com `createEntryIn`, na transação que liga as duas: `chapter` para o resumo, `event` para o resto, sempre
   `happened: true`. **Depois disso, a entrada é a única cópia**: corrigir, mudar quem vê e excluir é no Diário. Excluída a entrada, o texto volta a ser
-  rascunho do mestre (`withdrawn`, calculado na leitura).
+  rascunho do mestre (`withdrawn`, calculado na leitura). O tipo também pode mudar lá: os links para a entrada usam `entry.kind`, o de agora, e nunca o
+  tipo com que ela nasceu.
 - Um lote vale inteiro ou não vale: texto mudado em outra janela ou destinatário que saiu recusa todos.
 - A janela mostra a mudança com ela aberta e **não tira ninguém sozinha**: o texto mudado pede para conferir a versão atual, e quem saiu da campanha
   segura o lote até o mestre desmarcá-lo. As outras escolhas ficam.

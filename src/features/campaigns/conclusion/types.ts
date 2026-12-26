@@ -1,4 +1,5 @@
 import type { CampaignFormat } from "../format/constants"
+import type { JournalEntryKind } from "../journal/constants"
 import type { JournalEntryDto } from "../journal/types"
 import type { CostDto } from "../structure/dto"
 import type { StructureFailure } from "../structure/constants"
@@ -43,7 +44,7 @@ export interface ConclusionItemDto {
     sources: ConclusionSourceDto[]
     revision: number
     /** A entrada do Diário, a única cópia do que foi publicado. */
-    entry: { id: string; visibility: { mode: "master" | "party" | "members"; memberIds: string[] } } | null
+    entry: { id: string; /** O tipo de agora, que decide a aba: o mestre pode tê-lo mudado no Diário. */ kind: JournalEntryKind; visibility: { mode: "master" | "party" | "members"; memberIds: string[] } } | null
 }
 export interface ConclusionRunDto {
     state: ConclusionRunState

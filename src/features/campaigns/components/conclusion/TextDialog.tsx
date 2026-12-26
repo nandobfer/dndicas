@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/opex/input"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { apiErrorMessage } from "@/lib/api"
-import { CONCLUSION_ENTRY_KIND, CONCLUSION_LIMITS as L, CONCLUSION_SECTION_LABELS, type ConclusionSection } from "../../conclusion/constants"
+import { CONCLUSION_LIMITS as L, CONCLUSION_SECTION_LABELS, type ConclusionSection } from "../../conclusion/constants"
 import { slotOf } from "../../conclusion/rules"
 import type { ConclusionSubject } from "../../conclusion/schema"
 import type { ConclusionItemDto } from "../../conclusion/types"
@@ -104,7 +104,7 @@ export function TextDialog({ campaignId, start, items, npcs, actions, onClose }:
                             <p>“{published.title}” já foi publicado, e agora a correção é na entrada do Diário. O que você escreveu continua aqui, para copiar.</p>
                             {published.entry && (
                                 <Button asChild size="sm" variant="outline">
-                                    <Link href={journalHref(campaignId, { entryId: published.entry.id, kind: CONCLUSION_ENTRY_KIND[published.section] })} target="_blank" rel="noopener">
+                                    <Link href={journalHref(campaignId, { entryId: published.entry.id, kind: published.entry.kind })} target="_blank" rel="noopener">
                                         <SquareArrowOutUpRight aria-hidden /> Abrir no Diário
                                     </Link>
                                 </Button>

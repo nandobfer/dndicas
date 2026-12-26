@@ -278,6 +278,16 @@ describe("publicar", () => {
         expect(titles(await memory(U.A))).toEqual(["Lia volta ao mar"])
     })
 
+    it("a entrada que mudou de tipo no Diário continua na Recordação, e o mestre recebe o tipo de agora", async () => {
+        await release([["O fim", party]])
+        const { entry } = find(await load(), "O fim")
+        expect(entry).toMatchObject({ kind: "chapter" })
+        const { revision } = (await read(journal(`entries/${entry!.id}`))) as { revision: number }
+        await read(journal(`entries/${entry!.id}`, "PATCH", { kind: "event", title: "O fim", body: "A ponte caiu.", happened: true, visibility: party }, { rev: revision }))
+        expect(find(await load(), "O fim").entry).toMatchObject({ id: entry!.id, kind: "event" })
+        expect(titles(await memory(U.A))).toEqual(["O fim"])
+    })
+
     it("quem sai da campanha perde a Recordação; o mestre continua lendo", async () => {
         await release([["Lia volta ao mar", only(world.a)], ["O fim", party]])
         await MemberModel.updateOne({ _id: world.a }, { $set: { status: "left" } })

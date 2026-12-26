@@ -4,7 +4,6 @@ import Link from "next/link"
 import { EyeOff, Pencil, Send, Sparkles, SquareArrowOutUpRight, Trash2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { JournalText } from "@/features/campaign-shared/journal/JournalLists"
-import { CONCLUSION_ENTRY_KIND } from "../../conclusion/constants"
 import type { ConclusionDto, ConclusionItemDto } from "../../conclusion/types"
 import { journalHref } from "../../journal/links"
 
@@ -74,7 +73,7 @@ export function ConclusionItem({ campaignId, item, players, editable, busy, onEd
             )}
             {entry && (
                 <Button asChild size="sm" variant="outline">
-                    <Link href={journalHref(campaignId, { entryId: entry.id, kind: CONCLUSION_ENTRY_KIND[item.section] })}>
+                    <Link href={journalHref(campaignId, { entryId: entry.id, kind: entry.kind })}>
                         <SquareArrowOutUpRight aria-hidden /> Corrigir ou mudar quem vê no Diário
                     </Link>
                 </Button>
