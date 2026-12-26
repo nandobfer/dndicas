@@ -154,6 +154,23 @@ export function runEnded(operation: PreparationRun, doc: { metered?: Metered }, 
     countPreparation(operation, result, seconds)
     return result
 }
+/**
+ * Um desfecho de "Preparar one-shot" (DND-174). Continuar mantém a operação: cada resultado dela conta uma vez, e o motivo da falha (`code`), a
+ * cada tentativa. `set` é gravado junto com o estado, e `count` vem depois da gravação.
+ */
+export function oneShotEnding({ counted = [] }: { counted?: CampaignResult[] }, result: CampaignResult, code?: string): { set: { counted?: CampaignResult[] }; count: () => void } {
+    if (!measuring()) return { set: {}, count: () => undefined }
+    const { category, refused } = preparationFailure(code)
+    const final = result === "error" && refused ? "refused" : result
+    const known = counted.includes(final)
+    return {
+        set: known ? {} : { counted: [...counted, final] },
+        count: () => {
+            if (result === "error" || (result === "partial" && code)) safely(() => failures({ operation: "oneshot.prepare", code: category }))
+            if (!known) countPreparation("oneshot.prepare", final)
+        },
+    }
+}
 /** A leitura de um material terminou. O desfecho dela é o da extração: a revisão com IA que falha não derruba o que foi lido. */
 export function materialEnded(type: MaterialKind, doc: { metered?: Metered }, result: "ok" | "partial" | "error", code?: string | null) {
     const counted = runEnded("material.import", doc, result, code)

@@ -8,7 +8,7 @@ import { currentStage, sessionRows, undelivered, usable } from "../../oneshot/ru
 import { loadPlanning } from "../defaults"
 import { loadMaster, mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
-import { claimed, countOneShotCost, countOneShotPause, countResume, runEnded, runStarted } from "../preparation-telemetry"
+import { claimed, countOneShotCost, countOneShotPause, countResume, oneShotEnding, runStarted } from "../preparation-telemetry"
 import { startReady } from "../ready/commands"
 import { estimateReady } from "../ready/queries"
 import { resumeReady } from "../ready/recovery"
@@ -16,7 +16,7 @@ import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
 import { markUsable } from "./milestone"
 import { notifyOneShot } from "./realtime"
 import { requestOf, stopAsked } from "./requests"
-import { loadOneShot, stagesOf, type OneShotLoaded } from "./sources"
+import { loadOneShot, retryable, stagesOf, type OneShotLoaded } from "./sources"
 import { spentSince } from "./spending"
 import { wakeOneShots } from "./wake"
 
@@ -112,9 +112,10 @@ const PASSING = new Set(["REVISION_CONFLICT", "STRUCTURE_RUNNING", "CHAPTER_RUNN
 
 async function fail(run: OneShotRunDoc, failure: string, code?: string, result: "error" | "partial" = "error") {
     const { billed, count } = await unbilled(run)
-    await commit(run, { state: "failed", failure, pause: null, billed })
+    const ending = oneShotEnding(run, result, code)
+    await commit(run, { state: "failed", failure, pause: null, billed, ...ending.set })
     count()
-    runEnded("oneshot.prepare", {}, result, code)
+    ending.count()
 }
 async function pause(run: OneShotRunDoc, step: OneShotStep, kind: OneShotPause, usd: number | null = null) {
     const first = run.state !== "waiting" || run.step !== step || run.pause?.kind !== kind
@@ -198,16 +199,19 @@ async function runResources(job: Job, loaded: OneShotLoaded) {
         if (mine && known?.operation === mine.operation) {
             mine.seen = true
             if (known.state === "running") return follow(run, "resources")
-            if (known.state === "waiting") {
-                // Ele pode ter acabado de aprovar um mapa: a preparação da sessão olha de novo.
-                await resumeReady(session.id)
-                waiting = true
+            // Depois de Continuar, o que falhou nela é pedido de novo assim que ela para. O que ela esperava do mestre vai junto.
+            if (!mine.again || !retryable(session, known).length) {
+                delete mine.again
+                if (known.state === "waiting") {
+                    // Ele pode ter acabado de aprovar um mapa: a preparação da sessão olha de novo.
+                    await resumeReady(session.id)
+                    waiting = true
+                }
+                continue
             }
-            continue
-        }
-        if (mine?.seen) continue
+        } else if (mine?.seen) continue
         if (known?.state === "running") return follow(run, "resources")
-        if (!mine) {
+        if (!mine || mine.again) {
             const scope = { level: run.level, scenes: null, coordinated: true }
             const { usd, partial } = await estimateReady(master, session.id, scope)
             run.resources = { ...run.resources, [session.id]: { operation: randomUUID(), seen: false } }
@@ -227,24 +231,22 @@ async function runResources(job: Job, loaded: OneShotLoaded) {
         })
         return follow(run, "resources")
     }
+    // Uma falha que Continuar sabe repetir vem antes da espera: um mapa por aprovar não a esconde. A que pode ter sido cobrada fica para o
+    // mestre, na Conferência.
+    const broken = sources.sessions.flatMap((session) => (ready.get(session.id)?.operation === run.resources[session.id]?.operation ? retryable(session, ready.get(session.id)) : []))
+    if (broken.length) return fail(run, broken.map((step) => `${step.name}: ${step.note}`).join(" ").slice(0, 600), "resources", "partial")
     if (waiting) return pause(run, "resources", "review")
     return finish(run, loaded)
 }
 
 async function finish(run: OneShotRunDoc, { sources, ready }: Pick<OneShotLoaded, "sources" | "ready">) {
-    const resumable = new Map(sources.sessions.map((row) => [row.id, row.resume]))
-    const steps = Object.entries(run.resources).flatMap(([id, { operation }]) => {
-        const doc = ready.get(id)
-        return doc?.operation === operation ? doc.steps.map((step) => ({ ...step, again: step.state === "failed" && (resumable.get(id)?.includes(step.key) ?? false) })) : []
-    })
-    // Uma falha que Continuar sabe repetir não encerra a rodada como pronta. A que pode ter sido cobrada fica para o mestre, na Conferência.
-    const broken = steps.filter((step) => step.again)
-    if (broken.length) return fail(run, broken.map((step) => `${step.name}: ${step.note}`).join(" ").slice(0, 600), undefined, "partial")
+    const steps = Object.entries(run.resources).flatMap(([id, { operation }]) => (ready.get(id)?.operation === operation ? ready.get(id)!.steps : []))
     const rows = sessionRows(sources)
     const { billed, count } = await unbilled(run)
-    await commit(run, { state: "done", step: null, pause: null, failure: null, attempts: 0, billed })
-    count()
     // Quem diz se tudo foi entregue é a Conferência: o que o nível não cobre nem chega a virar passo.
-    runEnded("oneshot.prepare", {}, undelivered(rows) || steps.some((step) => step.state === "failed" || step.state === "skipped") ? "partial" : "ok")
+    const ending = oneShotEnding(run, undelivered(rows) || steps.some((step) => step.state === "failed" || step.state === "skipped") ? "partial" : "ok")
+    await commit(run, { state: "done", step: null, pause: null, failure: null, attempts: 0, billed, ...ending.set })
+    count()
+    ending.count()
     if (usable(rows)) await markUsable(run).catch(() => undefined)
 }

@@ -20,6 +20,8 @@ continuam com a navegação de sempre.
 - **Continuar** usa o `retry*` da etapa e reaproveita as respostas pagas. Imagem que pode ter sido cobrada só se repete com um clique do mestre.
 - Nos recursos, uma falha que **Continuar** sabe repetir encerra a rodada como `failed`, com o motivo. Retrato ou arte de mapa que pode ter sido
   cobrado não entra: a rodada termina e ele fica na Conferência, para o mestre pedir (`coordinated` em `campaign_ready_runs`).
+- A falha vem antes da espera: um mapa por aprovar não a esconde. **Continuar** pede só o que falhou e leva junto o que ainda espera o mestre.
+  Se a preparação da sessão ainda anda, o pedido sai quando ela para (`again`).
 - Parar com um mapa à espera do mestre não o perde: **Continuar** volta a acompanhar o mesmo rascunho.
 - **Parar** cancela, pelo comando de cada recurso, só o que esta rodada pediu. Cada execução guarda quem a pediu em `by` (nulo: o mestre), e todo
   início a regrava: a que o mestre recomeçou em outra aba continua.
@@ -64,7 +66,8 @@ continuam com a navegação de sempre.
 `/api/campaigns/[id]/oneshot/[[...action]]`: `GET`, `POST estimate`, `start`, `continue`, `budget` e `cancel`. `X-Operation` identifica a
 rodada. Sem chave nova no [Perfix](perfix.md): `campaigns.play`, vínculo ativo e propriedade da campanha. O evento vai só ao mestre.
 Auditoria e logs levam etapa, nível e contagens, nunca textos. Telemetria: `oneshot.prepare`, em [Telemetria da Preparação](preparation-telemetry.md). O tempo até a mesa conta uma vez
-(`readyAt`), quando uma leitura da Conferência ou da Visão geral mostra todas as sessões sem pendência, e não quando a rodada termina.
+(`readyAt`), quando uma leitura da Conferência ou da Visão geral mostra todas as sessões sem pendência, e não quando a rodada termina. Vale também
+depois de uma falha: o mestre pode resolver o resto à mão. Continuar é a mesma operação, e cada resultado dela conta uma vez (`counted`).
 
 ## Testes
 

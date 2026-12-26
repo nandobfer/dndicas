@@ -15,6 +15,8 @@ import { Scenes } from "@/features/campaigns/models/scenes"
 import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session-prep"
 import type { OneShotDto } from "@/features/campaigns/oneshot/dto"
 import type { ReadyDto } from "@/features/campaigns/ready/dto"
+import type { PlacesDto } from "@/features/campaigns/scene-prep/dto"
+import { NO_EDIT } from "@/features/campaigns/scene-prep/schema"
 import type { BattlemapCommand } from "@/features/campaigns/server/battlemaps/command"
 import { oneShotRoute } from "@/features/campaigns/server/oneshot/route"
 import { holdOneShotWorker } from "@/features/campaigns/server/oneshot/wake"
@@ -23,6 +25,7 @@ import { readyRoute } from "@/features/campaigns/server/ready/route"
 import { holdReadyWorker } from "@/features/campaigns/server/ready/wake"
 import { sweepReady } from "@/features/campaigns/server/ready/worker"
 import { settleDescriptions } from "@/features/campaigns/server/scene-prep/describe"
+import { scenePrepRoute } from "@/features/campaigns/server/scene-prep/route"
 import { holdPlaceWorker } from "@/features/campaigns/server/scene-prep/wake"
 import { sweepPlaces } from "@/features/campaigns/server/scene-prep/worker"
 import { sessionPrepRoute } from "@/features/campaigns/server/session-prep/route"
@@ -38,6 +41,18 @@ import { U } from "../world/mocks"
 
 /** Os recursos da mesa na one-shot: o mapa à espera do mestre, a falha e quando a Conferência fica mesmo utilizável. */
 const maps = vi.hoisted(() => ({ command: vi.fn() }))
+/** A cena cuja busca de imagens está fora do ar. */
+const search = vi.hoisted(() => ({ broken: null as string | null }))
+vi.mock("@/features/campaigns/server/scene-prep/candidates", async (original) => {
+    const real = await original<typeof import("@/features/campaigns/server/scene-prep/candidates")>()
+    return {
+        ...real,
+        findCandidates: async (...[campaignId, place]: Parameters<typeof real.findCandidates>) => {
+            if (place.node.title === search.broken) throw new Error("fora do ar")
+            return real.findCandidates(campaignId, place)
+        },
+    }
+})
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
 vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
@@ -57,10 +72,11 @@ vi.mock("@/features/campaigns/server/battlemaps/command", () => ({ command: maps
 vi.mock("@/features/campaigns/server/battlemaps/jobs", async (original) => ({ ...(await original<object>()), recover: vi.fn() }))
 vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U), notifyScenes: vi.fn() }))
 
-const [NIGHT, GATE] = [P("Noite 1"), P("Portão")]
+const [NIGHT, GATE, TOWER] = [P("Noite 1"), P("Portão"), P("Torre")]
 const call = caller("oneshot", (req, { params }) => (oneShotRoute as unknown as Handler)(req, { params: params.then((found) => ({ ...found, action: (found as { path?: string[] }).path })) }))
 const ready = caller("ready", readyRoute as unknown as Handler)
 const script = caller("session-prep", sessionPrepRoute as unknown as Handler)
+const places = caller("scene-prep", scenePrepRoute as unknown as Handler)
 const load = () => read(call("")) as Promise<OneShotDto>
 const conference = () => read(ready(NIGHT)) as Promise<ReadyDto>
 const start = (level: string) => read(call("start", "POST", { level, story: null, limitUsd: null }), 202)
@@ -88,28 +104,30 @@ const stopped = async (state: string) => {
 }
 
 /** O Battlemaps simulado: cada geração fica em andamento até o teste terminar. */
-const latest = async () => (await Versions.findOne({}).sort({ revision: -1 }).lean())!.data as Draft
-const revise = async (change: (draft: Draft) => void, operation: string = op()) => {
-    const draft = await latest()
+const latest = async (id?: string) => (await Versions.findOne(id ? { id } : {}).sort({ revision: -1 }).lean())!.data as Draft
+const revise = async (change: (draft: Draft) => void, operation: string = op(), id?: string) => {
+    const draft = await latest(id)
     change(draft)
     draft.revision++
     await Versions.create({ campaignId: world.id, owner: U.gm, id: draft.id, revision: draft.revision, operation, signature: "", data: draft })
     return draft
 }
 const commands = () => maps.command.mock.calls.map(([, sent]) => (sent as BattlemapCommand).cmd)
-const planned = () =>
+const planned = (id?: string) =>
     revise((draft) => {
         delete draft.job
         delete draft.running
         draft.current = { ...draft.current, plan: { rooms: [] } as never }
-    })
-const approve = () => revise((draft) => void (draft.accepted = structuredClone(draft.current)))
-const broke = (stage: "plan" | "image") =>
+    }, op(), id)
+const approve = (id?: string) => revise((draft) => void (draft.accepted = structuredClone(draft.current)), op(), id)
+const broke = (stage: "plan" | "image", id?: string) =>
     revise((draft) => {
         delete draft.job
         delete draft.running
         Object.assign(draft, { error: "O provedor recusou.", failure: { stage, code: "provider" } })
-    })
+    }, op(), id)
+/** O rascunho que "Preparar tudo" abriu para uma cena. */
+const draftOf = async (sceneId: string) => (await readyRuns().findOne({ _id: NIGHT }))!.steps.find((step) => step.key === `place:${sceneId}`)?.draft
 /** O mestre liga, à mão, uma cena da mesa com mapa ao lugar do roteiro. */
 const linkScene = async () => {
     const entry = { campaignId: world.id, operation: op(), createdBy: U.gm }
@@ -121,6 +139,27 @@ const linkScene = async () => {
     await read(script(`${NIGHT}/scenes/${GATE}/resource`, "POST", { kind: "scene", id: String(scene._id) }, { rev: revision }))
 }
 
+const mapNamed = async (name: string) => {
+    const entry = { campaignId: world.id, operation: op(), createdBy: U.gm }
+    const asset = await MapAssets.create({ ...entry, width: 64, height: 64, size: 1, state: "ready", storageKey: `maps/${op()}`, mimeType: "image/png" })
+    const map = await Maps.create({ ...entry, status: "active", name })
+    const version = await MapVersions.create({ ...entry, command: "upload", mapId: String(map._id), version: 1, assetId: String(asset._id), grid: initialGrid, calibrated: true })
+    await Maps.updateOne({ _id: map._id }, { $set: { currentVersionId: String(version._id) } })
+    return { source: "map" as const, id: String(map._id), versionId: String(version._id) }
+}
+/** Na janela do lugar, aberta pela Conferência: o mestre escolhe um mapa que já existe, confere e liga ao roteiro. */
+const chooseMap = async (source: Awaited<ReturnType<typeof mapNamed>>) => {
+    const send = async (action: string, data: object) => {
+        const { places: rows, planRevision } = (await read(places(`sessions/${NIGHT}`))) as PlacesDto
+        const { run, sceneId } = rows.find((row) => row.id === GATE)!
+        await read(places(`${GATE}/${action}`, "POST", action === "link" ? { ...data, seen: { sceneId, planRevision } } : data, { rev: run!.revision }), 202)
+        await sweepPlaces({ schedule: false })
+    }
+    await send("choose", { kind: "map", source, edit: NO_EDIT, name: "Portão" })
+    await send("review", { exposure: "players", findings: [] })
+    await send("link", { name: "Portão" })
+}
+
 /** O roteiro escrito à mão: só o mapa do lugar falta. */
 const writeScript = () => read(script(`${NIGHT}/blocks`, "POST", { id: randomUUID(), sceneId: GATE, index: null, content: { ...emptyBlock("development", "O portão"), text: "Dois guardas vigiam a muralha." } }))
 
@@ -129,10 +168,11 @@ beforeEach(async () => {
     resetPreps()
     for (const hold of [holdOneShotWorker, holdReadyWorker, holdPlaceWorker, holdPrepWorker]) hold(true)
     maps.command.mockReset()
-    maps.command.mockImplementation(async (_actor: unknown, { cmd, operation, input }: BattlemapCommand) => {
+    search.broken = null
+    maps.command.mockImplementation(async (_actor: unknown, { id, cmd, operation, input }: BattlemapCommand) => {
         const old = await Versions.findOne({ operation }).lean()
         if (old) return old.data
-        if (cmd !== "create") return revise((draft) => Object.assign(draft, { job: op(), running: cmd, error: undefined, failure: undefined }), operation)
+        if (cmd !== "create") return revise((draft) => Object.assign(draft, { job: op(), running: cmd, error: undefined, failure: undefined }), operation, id)
         const draft = { id: op(), revision: 1, settings: input, grid: initialGrid, upload: false, current: { issues: [], resolved: [] } } as unknown as Draft
         await Versions.create({ campaignId: world.id, owner: U.gm, id: draft.id, revision: 1, operation, signature: "", data: draft })
         return draft
@@ -216,7 +256,160 @@ describe("falha nos recursos", () => {
     })
 })
 
+describe("um mapa à espera do mestre e outro com falha", () => {
+    const place = async (sceneId: string) => (await conference()).items.find((item) => item.key === `place:${sceneId}`)!
+    beforeEach(async () => {
+        const nodes = [add("A cripta", "chapter"), add("Noite 1", "session", "A cripta"), add("Portão", "scene", "Noite 1", { summary: "Um portão guardado." }), add("Torre", "scene", "Noite 1", { summary: "Uma torre em ruínas." })]
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: plan(...nodes) })
+        await writeScript()
+        await read(script(`${NIGHT}/blocks`, "POST", { id: randomUUID(), sceneId: TOWER, index: null, content: { ...emptyBlock("development", "A torre"), text: "Corvos vigiam a torre." } }))
+    })
+
+    it("a falha aparece com Continuar, que repete só ela e mantém a planta à espera", async () => {
+        await start("full")
+        await until(() => expect(commands().filter((cmd) => cmd === "plan")).toHaveLength(2))
+        const [gate, tower] = [(await draftOf(GATE))!, (await draftOf(TOWER))!]
+        await planned(gate)
+        await broke("plan", tower)
+        const failed = await stopped("failed")
+        expect(failed).toMatchObject({ next: "continue", run: { step: "resources" } })
+        expect(failed.run!.failure).toBe("Torre: O provedor recusou.")
+        expect(await place(GATE)).toMatchObject({ state: "review", draft: gate })
+
+        maps.command.mockClear()
+        await onRun("continue")
+        await until(() => expect(commands()).toEqual(["plan"]))
+        expect((maps.command.mock.calls[0]![1] as BattlemapCommand).id).toBe(tower)
+        await planned(tower)
+        expect(await stopped("waiting")).toMatchObject({ next: "maps" })
+        expect([await draftOf(GATE), await draftOf(TOWER)]).toEqual([gate, tower])
+        await approve(gate)
+        await until(() => expect(commands()).toEqual(["plan", "image"]))
+        expect((maps.command.mock.calls[1]![1] as BattlemapCommand).id).toBe(gate)
+        expect((await Versions.distinct("id")).sort()).toEqual([gate, tower].sort())
+    })
+
+    it("a arte que pode ter sido cobrada não interrompe a espera do outro mapa", async () => {
+        await start("full")
+        await until(() => expect(commands().filter((cmd) => cmd === "plan")).toHaveLength(2))
+        const [gate, tower] = [(await draftOf(GATE))!, (await draftOf(TOWER))!]
+        await planned(gate)
+        await planned(tower)
+        await stopped("waiting")
+        await approve(tower)
+        await until(() => expect(commands()).toContain("image"))
+        await broke("image", tower)
+        await until(async () => expect((await place(TOWER)).state).toBe("failed"))
+        await turn()
+        expect(await stopped("waiting")).toMatchObject({ next: "maps" })
+    })
+
+    it("Continuar com a preparação da sessão ainda andando espera ela parar e então repete a falha", async () => {
+        await start("full")
+        await until(() => expect(commands().filter((cmd) => cmd === "plan")).toHaveLength(2))
+        const [gate, tower] = [(await draftOf(GATE))!, (await draftOf(TOWER))!]
+        await planned(gate)
+        await broke("plan", tower)
+        await stopped("failed")
+        // Aprovar a planta põe a mesma preparação para andar de novo.
+        await approve(gate)
+        await until(() => expect(commands().filter((cmd) => cmd === "image")).toHaveLength(1))
+        await onRun("continue")
+        await turn()
+        await turn()
+        expect((await oneShotRuns().findOne({}))!.state).toBe("running")
+        expect(commands().filter((cmd) => cmd === "plan")).toHaveLength(2)
+        await revise((draft) => {
+            delete draft.job
+            delete draft.running
+            draft.current = { ...draft.current, asset: { id: op() } as never }
+        }, op(), gate)
+        await until(() => expect(commands().filter((cmd) => cmd === "plan")).toHaveLength(3))
+        expect(commands().filter((cmd) => cmd === "image")).toHaveLength(1)
+        await planned(tower)
+        expect(await stopped("waiting")).toMatchObject({ next: "maps" })
+        expect(await place(GATE)).toMatchObject({ state: "review", draft: gate })
+    })
+
+    it("no Reuso, repetir a busca que falhou não perde a escolha de imagem que espera em outro lugar", async () => {
+        const { id } = await mapNamed("Portão")
+        search.broken = "Torre"
+        await start("reuse")
+        const failed = await stopped("failed")
+        expect(failed.next).toBe("continue")
+        expect(failed.run!.failure).toMatch(/^Torre: /)
+        search.broken = null
+        await onRun("continue")
+        expect(await stopped("waiting")).toMatchObject({ next: "maps" })
+        expect((await readyRuns().findOne({ _id: NIGHT }))!.steps.find((step) => step.key === `place:${GATE}`)).toMatchObject({ state: "waiting" })
+        await Maps.deleteMany({ _id: id })
+    })
+})
+
+describe("a mesma operação com mais de um desfecho", () => {
+    beforeEach(writeScript)
+    it("duas falhas seguidas contam um resultado só, e cada uma delas entra nas falhas", async () => {
+        await start("full")
+        await until(() => expect(commands()).toEqual(["create", "plan"]))
+        await broke("plan")
+        const { run } = await stopped("failed")
+        expect(results("oneshot.prepare")).toEqual({ partial: 1 })
+        expect(preparation("failures_total", "oneshot.prepare")).toEqual({ internal: 1 })
+
+        await onRun("continue")
+        await until(() => expect(commands()).toEqual(["create", "plan", "plan"]))
+        await broke("plan")
+        expect((await stopped("failed")).run!.id).toBe(run!.id)
+        expect(results("oneshot.prepare")).toEqual({ partial: 1 })
+        expect(preparation("failures_total", "oneshot.prepare")).toEqual({ internal: 2 })
+        expect(preparation("requests_total", "oneshot.prepare")).toEqual({ one: 1 })
+        expect(preparation("resumes_total", "oneshot.prepare")).toEqual({ master: 1 })
+
+        // Outro pedido é outra operação, e conta de novo.
+        await read(call("start", "POST", { level: "full", story: null, limitUsd: null }), 202)
+        await until(() => expect(commands()).toHaveLength(4))
+        await broke("plan")
+        await stopped("failed")
+        expect(results("oneshot.prepare")).toEqual({ partial: 2 })
+    })
+
+    it("parar, continuar e parar conta uma parada", async () => {
+        await start("full")
+        await until(() => expect(commands()).toEqual(["create", "plan"]))
+        await planned()
+        await stopped("waiting")
+        await onRun("cancel")
+        await onRun("continue")
+        await stopped("waiting")
+        await onRun("cancel")
+        expect(results("oneshot.prepare")).toEqual({ cancelled: 1 })
+    })
+})
+
 describe("a coleta do tempo até a mesa", () => {
+    it("depois de uma falha, o mapa que o mestre liga à mão conclui o tempo, uma vez só", async () => {
+        await writeScript()
+        await start("full")
+        await until(() => expect(commands()).toEqual(["create", "plan"]))
+        await broke("plan")
+        await stopped("failed")
+        const script = (await conference()).items.find((item) => item.key === "script")!
+        if (script.state !== "ready") await read(ready(`${NIGHT}/check`, "POST", { key: "script", stamp: script.stamp }))
+        await conference()
+        expect(preparation("oneshot_ready_seconds_count")).toEqual({})
+
+        const source = await mapNamed("Muralha")
+        await chooseMap(source)
+        expect((await conference()).items.map((item) => item.state)).toEqual(["ready", "ready"])
+        expect(Object.values(preparation("oneshot_ready_seconds_count"))).toEqual([1])
+        await conference()
+        expect(await load()).toMatchObject({ tableReady: true, next: "check", run: { state: "failed" } })
+        expect(Object.values(preparation("oneshot_ready_seconds_count"))).toEqual([1])
+        // O desfecho da rodada continua um só.
+        expect(results("oneshot.prepare")).toEqual({ partial: 1 })
+        await Maps.deleteMany({ _id: source.id })
+    })
+
     it("com mapa ausente no Narrativo, termina em parte, e o tempo só conta quando a Conferência fica sem pendência", async () => {
         const text = (value: string) => [part(value, [], true)]
         scriptAi.answers = {

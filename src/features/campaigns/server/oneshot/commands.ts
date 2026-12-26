@@ -1,17 +1,16 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { DomainError } from "@/lib/api/route"
 import { oneShotRuns, type OneShotRunDoc } from "../../models/oneshot"
-import type { ReadyRunDoc } from "../../models/ready"
 import type { OneShotBudgetInput, OneShotStartInput } from "../../oneshot/schema"
 import { currentStage, oneShotStages } from "../../oneshot/rules"
 import { STRUCTURE_FAILURES } from "../../structure/constants"
 import { loadPlanning } from "../defaults"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
-import { countRequest, countResume, runsCancelled } from "../preparation-telemetry"
+import { countRequest, countResume, oneShotEnding } from "../preparation-telemetry"
 import { auditOneShot, notifyOneShot } from "./realtime"
 import { stopAsked } from "./requests"
-import { loadOneShot, needsStory, readingOf } from "./sources"
+import { loadOneShot, needsStory, readingOf, retryable, type OneShotLoaded } from "./sources"
 import { wakeOneShots } from "./wake"
 import { unbilled } from "./worker"
 
@@ -69,15 +68,24 @@ export async function startOneShot(master: Master, operation: string, { level, s
     await announce(master, "preparar", { level, limitUsd, step: current.step, materials: kept?.materials.length ?? 0, idea: Boolean(kept?.idea) })
 }
 
-/** A preparação da sessão que esta rodada pediu ainda anda, espera o mestre ou terminou sem falha. As outras são pedidas de novo. */
-const settled = (doc: ReadyRunDoc | undefined, operation: string) => doc?.operation === operation && doc.state !== "canceled" && !(doc.state === "done" && doc.steps.some((step) => step.state === "failed"))
+/** Fica a preparação de cada sessão que ainda anda, espera o mestre ou terminou sem falha. As outras são pedidas de novo. */
+const kept = ({ resources }: OneShotRunDoc, { sources, ready }: OneShotLoaded): OneShotRunDoc["resources"] =>
+    Object.fromEntries(
+        Object.entries(resources).flatMap(([id, row]) => {
+            const doc = ready.get(id)
+            if (doc?.operation !== row.operation || doc.state === "canceled" || (doc.state === "done" && doc.steps.some((step) => step.state === "failed"))) return []
+            const session = sources.sessions.find((other) => other.id === id)
+            // Continua desta rodada até o novo pedido sair: Parar ainda a alcança, e o mapa que ela espera não fica sem ninguém.
+            return [[id, session && retryable(session, doc).length ? { ...row, again: true as const } : row]]
+        }),
+    )
 const RELEASE = { claim: 1, until: 1 } as const
 /** Volta a andar de onde parou: o que já está pronto fica, e cada etapa que falhou reaproveita as respostas pagas. */
 export async function continueOneShot(master: Master, operation: string) {
     await requireOneShot(master)
     const { campaignId } = master
     const loaded = await loadOneShot(master)
-    const { run, sources, ready } = loaded
+    const { run, sources } = loaded
     if (!run || run.operation !== operation) throw changed()
     if (run.state === "running") return
     const now = Date.now()
@@ -92,7 +100,7 @@ export async function continueOneShot(master: Master, operation: string) {
         if (story && needsStory(loaded) && !story.idea && !story.materials.length) throw new DomainError(409, "Nenhum dos materiais escolhidos foi lido. Tente a leitura de novo ou comece com uma ideia.", "INVALID_STATE")
         const current = currentStage(oneShotStages(sources, { level: run.level, ...readingOf({ ...run, story }, loaded.structure) }))
         if (current && current.step !== "resources") await requireAgent()
-        Object.assign(set, { story, asked: {}, resources: Object.fromEntries(Object.entries(run.resources).filter(([id, row]) => settled(ready.get(id), row.operation))) })
+        Object.assign(set, { story, asked: {}, resources: kept(run, loaded) })
     }
     const saved = await oneShotRuns().updateOne({ _id: campaignId, operation, state: run.state, step: run.step }, { $set: set, $unset: RELEASE })
     if (!saved.matchedCount) throw changed()
@@ -117,10 +125,11 @@ export async function cancelOneShot(master: Master, operation: string) {
     const run = await oneShotRuns().findOne({ _id: master.campaignId, operation, state: { $in: ["running", "waiting"] } })
     if (!run) return
     const { billed, count } = await unbilled(run)
-    const saved = await oneShotRuns().findOneAndUpdate({ _id: master.campaignId, operation, state: { $in: ["running", "waiting"] } }, { $set: { state: "canceled", pause: null, billed, updatedAt: Date.now() }, $unset: RELEASE }, { returnDocument: "after" })
+    const ending = oneShotEnding(run, "cancelled")
+    const saved = await oneShotRuns().findOneAndUpdate({ _id: master.campaignId, operation, state: { $in: ["running", "waiting"] } }, { $set: { state: "canceled", pause: null, billed, updatedAt: Date.now(), ...ending.set }, $unset: RELEASE }, { returnDocument: "after" })
     if (!saved) return
     count()
-    runsCancelled("oneshot.prepare")
+    ending.count()
     await stopAsked(master, saved, await loadOneShot(master))
     await announce(master, "parar", { step: saved.step })
 }

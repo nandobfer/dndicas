@@ -28,6 +28,9 @@ async function resumeOf(master: Master, sessionId: string, state: Awaited<Return
     return [...cast, ...documents, ...places, ...waiting].filter((step) => step.state !== "skipped").map((step) => step.key)
 }
 
+/** O que falhou na preparação de uma sessão e outra rodada ainda pediria. O que pode ter sido cobrado fica de fora: é do mestre. */
+export const retryable = ({ resume }: Pick<OneShotSources["sessions"][number], "resume">, doc: Pick<ReadyRunDoc, "steps"> | undefined) => (doc?.steps ?? []).filter((step) => step.state === "failed" && resume.includes(step.key))
+
 /** Lê, sem gravar nada, tudo o que diz em que ponto a one-shot está (DND-174). */
 
 const work = <F extends string>(doc: { state: WorkState["state"]; revision: number; failure?: F; by?: string | null } | null | undefined, reasons: Record<F, string>): WorkState | null =>

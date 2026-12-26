@@ -41,17 +41,23 @@ export async function startReady(master: Master, sessionId: string, operation: s
     if (state.sources.prep.session.lived) throw livedSession()
     if (state.run?.state === "running") throw running()
     const found = await selectSteps(master, sessionId, state, { level, scenes, only, coordinated })
-    // A que ainda espera o mestre continua sozinha: não precisa de outra.
-    const follows = coordinated && state.run?.state !== "waiting" && found.waiting.length > 0
+    /** O que a rodada que esta substitui ainda esperava do mestre. */
+    const held = coordinated && state.run?.state === "waiting" ? state.run.steps.filter((step) => step.state === "waiting") : []
+    // O que ela já espera continua sozinho: só um mapa que ninguém acompanha pede outra rodada.
+    const follows = coordinated && found.waiting.some((step) => !held.some((row) => row.key === step.key))
     // Sem roteiro, ainda não se sabe de quem nem de que lugares a sessão precisa.
     const steps = found.script ? [found.script] : [...found.cast, ...found.documents, ...found.places]
     if (!follows && !steps.some((step) => step.state === "pending")) throw new DomainError(409, steps[0]?.note ?? "Nada aqui precisa ser preparado. O que falta depende de você.", "NOTHING_TO_DO")
+    // Uma escolha de imagem ainda sem rascunho também continua esperando. O gasto dela já foi contado por quem a pediu.
+    const known = new Set([...steps, ...found.waiting].map((step) => step.key))
+    const carried = held.filter((step) => !known.has(step.key))
+    for (const step of carried) delete step.usd
     // Todo rascunho de mapa continua conhecido, para a cena não ganhar um segundo. Só os passos desta rodada pedem algo.
     const drafts = Object.fromEntries([...draftsOf(state.run)].filter(([sceneId]) => state.sources.drafts.has(sceneId)))
     const now = Date.now()
     const run: ReadyRunDoc = {
         _id: sessionId, campaignId, ownerId: userId, instance: instance(), operation, level, scenes, only: only ?? null, limitUsd, ...(level === "full" && repair ? { repair } : {}), ...(coordinated ? { coordinated } : {}), state: "running",
-        expanded: !found.script, steps: found.script ? steps : [...steps, ...found.waiting], drafts, attempts: 0, next: now, startedAt: now, updatedAt: now,
+        expanded: !found.script, steps: found.script ? steps : [...steps, ...found.waiting, ...carried], drafts, attempts: 0, next: now, startedAt: now, updatedAt: now,
     }
     /** Como estava a rodada que esta substitui. */
     let replaced: ReadyRunDoc | null = null
