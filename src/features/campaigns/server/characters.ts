@@ -40,7 +40,10 @@ async function createCharacter(ctx: Context): Promise<Result> {
     const existing = await Characters.findOne({ ...filter, $or: [{ operation: input.operation }, { reopenedBy: input.operation }] }).session(ctx.session)
     if (existing) {
         if (existing.sourceSheetId !== sourceSheetId || existing.pregenId !== pregenId) throw conflict()
-        if (!existing.active) throw pregenId ? new DomainError(409, "A sua escolha valeu, mas a vaga foi liberada depois. Confira a lista e escolha de novo.", "PREGEN_CHANGED") : conflict()
+        if (!existing.active) {
+            ctx.repeating()
+            throw pregenId ? new DomainError(409, "A sua escolha valeu, mas a vaga foi liberada depois. Confira a lista e escolha de novo.", "PREGEN_CHANGED") : conflict()
+        }
         return { data: dto(existing, ctx), revision: existing.revision }
     }
     requireOption(ctx, pregenId ? "pregens" : sourceSheetId ? "link" : "create")

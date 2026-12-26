@@ -197,6 +197,7 @@ export function PregenPicker({
                     pregen={choice}
                     current={held}
                     blocked={blocked}
+                    refresh={stale ? { retry: () => void query.refetch(), retrying: query.isFetching } : undefined}
                     pending={claiming}
                     claim={claim}
                     claimed={(sheet) => {

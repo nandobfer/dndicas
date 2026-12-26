@@ -1,6 +1,7 @@
 "use client"
 import { useRef, useState } from "react"
 import { randomId } from "@/lib/random-id"
+import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import type { CharacterSheet } from "@/features/character-sheets/types/character-sheet.types"
 import { isClaimRefused, type Claim, type Pregen } from "../../../hooks/usePregens"
@@ -15,6 +16,7 @@ export function PregenClaimDialog({
     pregen,
     current,
     blocked,
+    refresh,
     pending,
     claim,
     claimed,
@@ -26,6 +28,8 @@ export function PregenClaimDialog({
     current?: CharacterSheet
     /** Por que a escolha deixou de valer com a janela aberta. */
     blocked?: string
+    /** Presente enquanto a lista não atualiza: sem ela em dia, não dá para saber se a vaga ainda está livre. */
+    refresh?: { retry: () => void; retrying: boolean }
     pending: boolean
     claim: (claim: Claim) => Promise<CharacterSheet>
     claimed: (sheet: CharacterSheet) => void
@@ -52,7 +56,9 @@ export function PregenClaimDialog({
     }
     const { name } = pregen
     // Depois de uma falha, a vaga pode já ser desta pessoa: tentar de novo só busca a resposta que se perdeu.
-    const unavailable = !pending && !failure ? blocked : undefined
+    const settled = !pending && !failure,
+        stale = settled ? refresh : undefined,
+        unavailable = settled ? (blocked ?? (refresh && "Não foi possível atualizar a disponibilidade. A escolha espera a lista ficar em dia.")) : undefined
     return (
         <ConfirmDialog
             open
@@ -79,9 +85,14 @@ export function PregenClaimDialog({
                 </p>
             )}
             {(failure || unavailable) && (
-                <p role="alert" className="rounded-lg border border-red-500/30 bg-red-950 p-3 text-sm text-white">
-                    {failure || unavailable}
-                </p>
+                <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 bg-red-950 p-3 text-sm text-white">
+                    <span className="min-w-0 flex-1">{failure || unavailable}</span>
+                    {stale && (
+                        <Button size="sm" variant="outline" disabled={stale.retrying} onClick={stale.retry}>
+                            Atualizar lista
+                        </Button>
+                    )}
+                </div>
             )}
         </ConfirmDialog>
     )

@@ -59,6 +59,8 @@ export interface Context {
     options: CharacterOptions
     /** O pedido devolve um personagem preparado: conta também quando é recusado. */
     releasing: () => void
+    /** O pedido já foi atendido e contado: a recusa da repetição não é outra tentativa. */
+    repeating: () => void
     session: ClientSession
     req: Request
     body: unknown
@@ -115,7 +117,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         const write = req.method !== "GET",
             portrait = action === "portrait"
         const body = write && !portrait && req.method !== "DELETE" ? await req.json().catch(() => null) : null
-        let portraitKey: string | undefined, originalKey: string | undefined, releasing = false
+        let portraitKey: string | undefined, originalKey: string | undefined, releasing = false, repeating = false
         const choice =
             portrait && req.method === "POST" && req.headers.get("content-type")?.includes("application/json")
                 ? (await import("../media/schema")).selection.safeParse(await req.json().catch(() => null))
@@ -150,6 +152,9 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 options: characterOptionsOf(campaign.characterOptions),
                 releasing: () => {
                     releasing = true
+                },
+                repeating: () => {
+                    repeating = true
                 },
                 session,
                 req,
@@ -201,7 +206,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         })
         const signal = !write || kind === "pregens" || (action && action !== "control") ? null : kind === "npcs" ? "npc.save" : resource ? null : "sheet.link"
         // Sem `effect`, nada foi gravado: prévia de PV ou repetição do mesmo pedido.
-        const result = await (signal ? measureCampaign(signal, attempt, { skip: (value) => !value.effect }) : attempt()).catch((error: unknown) => {
+        const result = await (signal ? measureCampaign(signal, attempt, { skip: (value) => !value.effect, ignore: async () => repeating }) : attempt()).catch((error: unknown) => {
             if (releasing) countCampaign("pregen.release", campaignFailure(error))
             throw error
         })

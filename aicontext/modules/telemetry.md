@@ -70,7 +70,7 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `invite.accept` | Aceitar convite | Entrada nova. Voltar pelo convite estando dentro não conta | `invites.ts` | DND-84 |
 | `member.leave` | Sair da campanha | Saída voluntária | `members.ts` | DND-84 |
 | `member.remove` | Remover participante | Remoção pelo mestre. É revogação esperada, não falta de acesso | `members.ts` | DND-84 |
-| `sheet.link` | Vincular ficha | Criar ou vincular ficha de jogador, inclusive a escolha de um personagem preparado | `preparation.ts` | DND-85 |
+| `sheet.link` | Vincular ficha | Criar ou vincular ficha de jogador, inclusive a escolha de um personagem preparado. Repetir um pedido já atendido não conta, nem quando a ficha saiu depois e a resposta é 409 | `preparation.ts` | DND-85 |
 | `npc.save` | Salvar NPC ou pet | Criar, editar, excluir e delegar o controle | `preparation.ts` | DND-85 |
 | `pregen.release` | Liberar personagem preparado | Vaga solta por devolução, troca, liberação do mestre, saída ou remoção. Sem tempo | `preparation.ts`, `members.ts` | DND-168 |
 | `table.join` | Entrar na mesa | Sala entregue à pessoa. Reconectar conta de novo | `realtime/room.ts` | DND-87, DND-107, DND-110 |

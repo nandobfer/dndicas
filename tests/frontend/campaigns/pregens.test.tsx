@@ -290,6 +290,65 @@ describe("jogador", () => {
         expect(within(list).queryByRole("alert")).toBeNull()
         expect(within(list).getByRole("button", { name: "Escolher Lia" })).toBeInTheDocument()
     })
+    it("com a confirmação aberta, a lista desatualizada segura a escolha até atualizar, mas não o reenvio", async () => {
+        const client = new QueryClient()
+        renderWithQueryClient(
+            <QueryClientProvider client={client}>
+                <CampaignCharacters campaign={campaign(ana)} active />
+            </QueryClientProvider>,
+        )
+        press("Escolher Kael", await offer())
+        const window = await dialog("Escolher Kael?")
+        const confirm = within(window).getByRole("button", { name: "Escolher" })
+        server.failing = true
+        void client.refetchQueries({ queryKey: ["campaigns", "ua", "c", "pregens"] })
+        const update = await within(window).findByRole("button", { name: "Atualizar lista" })
+        expect(within(window).getByRole("alert")).toHaveTextContent("Não foi possível atualizar a disponibilidade.")
+        expect(confirm).toBeDisabled()
+        fireEvent.click(confirm)
+        expect(writes).toEqual([])
+        server.failing = false
+        await waitFor(() => expect(update).toBeEnabled())
+        fireEvent.click(update)
+        await waitFor(() => expect(confirm).toBeEnabled())
+        expect(within(window).queryByRole("alert")).toBeNull()
+        // A escolha vale, a resposta se perde e a lista também não atualiza: o mesmo pedido ainda pode ser repetido.
+        reply = (write) => {
+            claims(write)
+            server.failing = true
+            return new TypeError("rede")
+        }
+        fireEvent.click(confirm)
+        const again = await within(window).findByRole("button", { name: "Tentar de novo" })
+        await waitFor(() => expect(again).toBeEnabled())
+        expect(within(window).queryByRole("button", { name: "Atualizar lista" })).toBeNull()
+        server.failing = false
+        reply = () => ({ body: { data: copy("Kael") } })
+        fireEvent.click(again)
+        expect(await screen.findByText("Ficha de Kael (edição)")).toBeInTheDocument()
+        expect(writes).toHaveLength(2)
+        expect(writes[1].body).toEqual(writes[0].body)
+    })
+    it("com a confirmação aberta, atualizar a lista mostra que outra pessoa ficou com ele", async () => {
+        const client = new QueryClient()
+        renderWithQueryClient(
+            <QueryClientProvider client={client}>
+                <CampaignCharacters campaign={campaign(ana)} active />
+            </QueryClientProvider>,
+        )
+        press("Escolher Kael", await offer())
+        const window = await dialog("Escolher Kael?")
+        server.pregens[0].claimedBy = "b"
+        server.failing = true
+        void client.refetchQueries({ queryKey: ["campaigns", "ua", "c", "pregens"] })
+        const update = await within(window).findByRole("button", { name: "Atualizar lista" })
+        server.failing = false
+        await waitFor(() => expect(update).toBeEnabled())
+        fireEvent.click(update)
+        await waitFor(() => expect(within(window).getByRole("alert")).toHaveTextContent("Kael acabou de ser escolhido."))
+        expect(within(window).getByRole("button", { name: "Escolher" })).toBeDisabled()
+        expect(writes).toEqual([])
+    })
     it("campanha arquivada só deixa consultar", async () => {
         renderWithQueryClient(<CampaignCharacters campaign={campaign(ana, {}, { status: "archived" })} active />)
         const list = await offer()

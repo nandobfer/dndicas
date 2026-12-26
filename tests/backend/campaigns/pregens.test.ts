@@ -370,7 +370,14 @@ describe("trocar, devolver e sair", () => {
         const { revision } = (await Characters.findById(_id).lean())!
         expect((await ok(chars, "POST", "", { as: "ana", body: resume })).revision).toBe(revision)
         await free()
+        const counted = outcomes("sheet.link")
         for (const body of [first, resume]) expect(await request(chars, "POST", "", { as: "ana", body })).toMatchObject({ status: 409, code: "PREGEN_CHANGED" })
+        // As duas já contaram quando valeram; a disputa de verdade continua contando.
+        expect(outcomes("sheet.link")).toEqual(counted)
+        await claim("bia", kael._id)
+        expect((await claim("ana", kael._id)).code).toBe("PREGEN_TAKEN")
+        expect(outcomes("sheet.link")).toEqual({ ...counted, ok: counted.ok! + 1, conflict: (counted.conflict ?? 0) + 1 })
+        await free()
         expect((await listed("bia"))[0]).toMatchObject({ claimedBy: null })
         expect((await claim("ana", kael._id)).data).toMatchObject({ _id })
     })
