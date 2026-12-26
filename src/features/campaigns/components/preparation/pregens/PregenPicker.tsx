@@ -92,7 +92,7 @@ export function PregenPicker({
             </GlassButton>
         )
     return (
-        <section ref={list} tabIndex={-1} aria-label="Personagens preparados pelo mestre" className="space-y-3 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary/60">
+        <section ref={list} data-pregens tabIndex={-1} aria-label="Personagens preparados pelo mestre" className="scroll-mt-24 space-y-3 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary/60">
             <PreparationToolbar
                 icon={UserRoundCheck}
                 title="Personagens preparados pelo mestre"

@@ -32,6 +32,7 @@
       {"value": "scene.prepare", "label": "Preparar o lugar de uma cena", "feature": "Preparação"},
       {"value": "battlemap.run", "label": "Gerar battlemap", "feature": "Preparação"},
       {"value": "atlas.build", "label": "Montar o atlas com IA", "feature": "Preparação"},
+      {"value": "presentation.suggest", "label": "Sugerir a apresentação da aventura", "feature": "Preparação"},
       {"value": "arcs.run", "label": "Analisar arcos e relógios", "feature": "Preparação"},
       {"value": "coherence.run", "label": "Verificar a coerência", "feature": "Preparação"},
       {"value": "simulation.run", "label": "Simular consequências", "feature": "Preparação"},
@@ -56,7 +57,8 @@
       {"value": "history.withdraw", "label": "Retirar o histórico aplicado", "feature": "Preparação"},
       {"value": "adventure.save", "label": "Guardar uma aventura", "feature": "Preparação"},
       {"value": "adventure.start", "label": "Começar por uma aventura", "feature": "Preparação"},
-      {"value": "improvise.incorporate", "label": "Incorporar um improviso", "feature": "Preparação"}
+      {"value": "improvise.incorporate", "label": "Incorporar um improviso", "feature": "Preparação"},
+      {"value": "presentation.publish", "label": "Publicar a apresentação da aventura", "feature": "Preparação"}
     ]
   },
   "complementaryGroups": [
@@ -146,6 +148,7 @@
     "scene.prepare": ["DND-136"],
     "battlemap.run": ["DND-136", "DND-158"],
     "atlas.build": ["DND-140", "DND-155"],
+    "presentation.suggest": ["DND-171"],
     "arcs.run": ["DND-141"],
     "coherence.run": ["DND-143"],
     "simulation.run": ["DND-143"],
@@ -171,6 +174,7 @@
     "adventure.save": ["DND-146"],
     "adventure.start": ["DND-146"],
     "improvise.incorporate": ["DND-144"],
+    "presentation.publish": ["DND-171"],
     "preparation.timeline.open": ["DND-126"],
     "preparation.network.open": ["DND-139"],
     "preparation.atlas.open": ["DND-140"],
@@ -206,7 +210,8 @@
     "history": ["DND-145"],
     "conclusion": ["DND-173"],
     "encounters": ["DND-177"],
-    "adventure": ["DND-146"]
+    "adventure": ["DND-146"],
+    "presentation": ["DND-171"]
   },
   "series": {
     "dndicas_preparation_material_extraction_total": {"read": "opex", "deliveries": ["DND-127"]},
@@ -264,6 +269,7 @@
     "DND-155": {"issue": 496, "epic": "DND-123"},
     "DND-157": {"issue": 504, "epic": "DND-123"},
     "DND-158": {"issue": 512, "epic": "DND-123"},
+    "DND-171": {"issue": 541, "epic": "DND-166"},
     "DND-173": {"issue": 543, "epic": "DND-166"},
     "DND-177": {"issue": 547, "epic": "DND-166"}
   }

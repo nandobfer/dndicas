@@ -17,6 +17,7 @@ import type { JournalSummaryDto } from "@/features/campaigns/journal/types"
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn(), request: vi.fn() }))
+import { emptyLobby } from "../lobby-api"
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas/c1", useSearchParams: () => new URLSearchParams() }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
@@ -61,6 +62,8 @@ beforeEach(() => {
     summary = summaryOf()
     recollection = async () => ok({ items: [] })
     http.get.mockImplementation(async (url: string) => {
+        const lobby = emptyLobby(url)
+        if (lobby) return lobby
         if (url === "/campaigns/c1/story") return ok(story)
         if (url === "/campaigns/c1/story/conclusion") return ok(dto)
         if (url === "/campaigns/c1/journal/summary") return ok(summary)

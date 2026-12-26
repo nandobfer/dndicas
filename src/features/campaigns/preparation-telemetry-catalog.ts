@@ -51,6 +51,8 @@ export const PREPARATION_RUNS = {
     "scene.prepare": run,
     "battlemap.run": unstoppable,
     "atlas.build": run,
+    /** Sugestão de sinopse e estilo para o lobby (DND-171). */
+    "presentation.suggest": run,
     "arcs.run": unstoppable,
     "coherence.run": run,
     "simulation.run": run,
@@ -83,6 +85,8 @@ export const PREPARATION_COMMANDS = {
     "adventure.save": master,
     "adventure.start": master,
     "improvise.incorporate": master,
+    /** A apresentação da aventura chegou ao convite e ao lobby. */
+    "presentation.publish": master,
 } as const satisfies Record<string, readonly CampaignResult[]>
 
 /** Resultados publicados por operação: cada par é uma série. */
@@ -121,6 +125,7 @@ export const PREPARATION_REQUESTS = {
     "story.propose": ["one"],
     "adventure.run": ["one"],
     "ready.run": ["one"],
+    "presentation.suggest": ["one"],
     "encounter.run": ["one"],
 } as const satisfies Record<PreparationRun, readonly PreparationScope[]>
 /**
@@ -207,7 +212,7 @@ export const MATERIAL_SIZES = ["1mb", "10mb", "50mb", "200mb"] as const
 /** Faixa fixa que contém o arquivo. O tamanho exato não é publicado. */
 export const materialSize = (bytes: number): (typeof MATERIAL_SIZES)[number] => (bytes <= MB ? "1mb" : bytes <= 10 * MB ? "10mb" : bytes <= 50 * MB ? "50mb" : "200mb")
 
-export const PREPARATION_AI_AREAS = ["materials", "structure", "chapters", "sessions", "cast", "placement", "divergence", "arcs", "coherence", "reconcile", "atlas", "history", "conclusion", "scenes", "battlemaps", "encounters"] as const
+export const PREPARATION_AI_AREAS = ["materials", "structure", "chapters", "sessions", "cast", "placement", "divergence", "arcs", "coherence", "reconcile", "atlas", "history", "conclusion", "scenes", "battlemaps", "presentation", "encounters"] as const
 /** Origem gravada em `ai_consumption_logs` → área publicada. `campaign-image` já é contada em Campanhas e não entra aqui. */
 export const PREPARATION_AI_ORIGINS: Partial<Record<string, (typeof PREPARATION_AI_AREAS)[number]>> = {
     "campaign-material-reading": "materials",
@@ -228,6 +233,7 @@ export const PREPARATION_AI_ORIGINS: Partial<Record<string, (typeof PREPARATION_
     "campaign-conclusion": "conclusion",
     "campaign-scene-prep": "scenes",
     "campaign-scene-description": "scenes",
+    "campaign-presentation": "presentation",
     "campaign-encounters": "encounters",
     "campaign-battlemap-plan": "battlemaps",
     "campaign-battlemap-repair": "battlemaps",

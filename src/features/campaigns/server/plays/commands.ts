@@ -29,6 +29,8 @@ import { checkedSettings, endDifference, initialPace, paceOf } from "./pacing"
 import { auditPlay, notifyPlay } from "./realtime"
 import { openRecording, requireRecording } from "./recordings"
 import { requirePlayable } from "../adventures/playable"
+import { endGroupReadiness } from "../readiness"
+import { notifyReadiness } from "../realtime"
 import { Scenes } from "../../models/scenes"
 import { objectId } from "../../scenes/schema"
 import { activationMeter } from "../attempt-meter"
@@ -120,6 +122,7 @@ export async function startPlay(master: Master, sessionId: string, operation: st
 
 /** Encerra e deixa a partida pendente para a análise, que espera as transcrições. `closing`: o que o mestre preencheu ao encerrar. */
 export async function endPlay(master: Master, id: string, operation: string, closing?: ClosingInput) {
+    let unready = false
     let paced: { pace: PlayPace; endedAt: number } | null = null
     const changed = await change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) => {
         // O Mongo pode repetir a transação: vale o que a última tentativa leu.
@@ -130,8 +133,10 @@ export async function endPlay(master: Master, id: string, operation: string, clo
         const endedAt = commandTime(pace, Date.now(), 0)
         if (pace.settings?.on) paced = { pace, endedAt }
         if (closing?.elapsed !== undefined) await closePlayTime(viewer.campaignId, id, operation, closing.elapsed, closing.elapsedVersion ?? null, session)
+        unready = await endGroupReadiness(viewer.campaignId, session)
         return { status: "closed", endedAt, pace, analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) }
     })
+    if (unready) await notifyReadiness(master.campaignId)
     const ended = paced as { pace: PlayPace; endedAt: number } | null
     if (changed && ended) countPaceEnd(endDifference(ended.pace, ended.endedAt))
     if (closing?.elapsed !== undefined) await notifyArcs(master.campaignId, master.userId)
