@@ -14,6 +14,7 @@ import { roomFor, settleBudget } from "../structure/capacity"
 import { LostLease } from "../structure/job"
 import { condenser, shorten } from "../structure/reading"
 import { asks, commit, type BatchJob, type DraftJob, type PregenStage, type QueueJob } from "./job"
+import { loadCheckSpells, strikesOf } from "./check"
 import { readContext } from "./context"
 import { currentConcept, sheetDigest } from "./digest"
 import { readMarks, STORY_FIELDS, type StoredPregen } from "./marks"
@@ -96,7 +97,7 @@ function settleConcepts({ members }: ConceptOutput, picks: readonly PregenPick[]
     const problems = countProblem(picks.length, members.length)
     const names = new Set(taken)
     for (const { name } of members) {
-        if (names.has(nameKey(name))) problems.push(`Já existe um personagem com o nome ${name}. Use outro.`)
+        if (names.has(nameKey(name))) problems.push(`O nome ${name} não está disponível. Use outro.`)
         names.add(nameKey(name))
     }
     return problems.length ? { problems } : { value: members.map((row, i) => ({ ...row, ...picks[i]! })) }
@@ -121,7 +122,7 @@ export async function runConcept(job: BatchJob) {
     // O texto que os jogadores leem sai de outro pedido, que não recebe a preparação nem a ligação oculta.
     const told = conceptInstructions(own)
     const { party, offered, bank } = doc.context!
-    const known = await fit("concept", { public: doc.context!.public, party, offered }, told)
+    const known = await fit("concept", { public: doc.context!.public, offered }, told)
     const taken = new Set(`${party}\n${bank}`.split("\n").map((line) => nameKey(line.split(":")[0]!)))
     const concepts = await corrected((retry) => run("concept", conceptOutput, { instructions: told, prompt: conceptPrompt(known, ask, picks, retry) }), (output) => settleConcepts(output, picks, taken))
     const now = Date.now()
@@ -233,7 +234,7 @@ export async function runSheet(job: DraftJob) {
             const settled = await settleSheet(concept, level, output, options)
             if ("problems" in settled) return settled
             const value = await computeSheet(_id, concept.name, level, settled)
-            const problems = combatGaps(value.items, value.attacks)
+            const problems = combatGaps(value.items, value.attacks, strikesOf(value, await loadCheckSpells([value])))
             return problems.length ? { problems } : { value }
         },
     )

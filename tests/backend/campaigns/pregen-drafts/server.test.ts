@@ -42,10 +42,13 @@ vi.mock("@/features/perfix/server/access", async () => (await import("../cast/mo
 vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U), notifyScenes: vi.fn() }))
 
 let cat: SheetCatalogIds
+const describeSpell = (_id: unknown, description: string) => mongoose.connection.collection("spells").updateOne({ _id } as never, { $set: { description } })
 setupWorld()
 beforeAll(async () => {
     image.png = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#884422" } }).png().toBuffer()
     cat = await seedSheetCatalog()
+    await describeSpell(cat.spells.fireBolt, "Faça um ataque à distância com magia. Se acertar, o alvo sofre 1d10 de dano Ígneo.")
+    await describeSpell(cat.spells.fireball, "Cada criatura faz uma salvaguarda de Destreza. Se falhar, sofre 8d6 de dano Ígneo.")
 })
 /** O que só o mestre sabe da aventura. */
 const TWIST = "O duque é o vampiro"
@@ -88,7 +91,8 @@ const redo = async (draft: PregenDraftDto, part: string, guidance = "") => {
     return (await load()).drafts.find((row) => row.id === draft.id)!
 }
 const item = (draft: PregenDraftDto, over: object = {}) => ({ id: draft.id, revision: draft.revision, sheet: draft.sheetRevision, withoutPortrait: true, ...over })
-const approve = (...items: object[]) => read(api("approve", "POST", { items })) as Promise<PregenApprovalDto>
+const approveAs = (operation: string, ...items: object[]) => read(api("approve", "POST", { operation, items })) as Promise<PregenApprovalDto>
+const approve = (...items: object[]) => approveAs(randomUUID(), ...items)
 const stored = async (draft: PregenDraftDto) => (await Pregens.findById(draft.pregenId).lean())!
 const edit = (draft: PregenDraftDto, body: unknown, section = "") => read(bank(`${draft.pregenId}${section}`, "PATCH", body, { rev: draft.sheetRevision! }))
 const claim = (as: string, pregenId: string, status = 200) => read(characters("", "POST", { operation: randomUUID(), pregenId }, { as }), status)
@@ -98,7 +102,7 @@ describe("acesso", () => {
         const draft = await one()
         await read(api("", "GET", undefined, { as: U.A }), 403)
         await read(api("generate", "POST", request(), { as: U.A }), 403)
-        await read(api("approve", "POST", { items: [item(draft)] }, { as: U.A }), 403)
+        await read(api("approve", "POST", { operation: randomUUID(), items: [item(draft)] }, { as: U.A }), 403)
         await read(api("", "GET", undefined, { as: U.admin }), 404)
         state.realUserId = U.admin
         await read(api(""), 404)
@@ -107,7 +111,7 @@ describe("acesso", () => {
         await CampaignModel.updateOne({ _id: world.id }, { status: "archived" })
         expect(await load()).toMatchObject({ canEdit: false, drafts: [{ name: "Brann" }] })
         await read(api("generate", "POST", request()), 409)
-        await read(api("approve", "POST", { items: [item(draft)] }), 409)
+        await read(api("approve", "POST", { operation: randomUUID(), items: [item(draft)] }), 409)
     })
     it("recusa pedido fora dos limites e avisa quando o agente está indisponível", async () => {
         for (const over of [{ count: 0 }, { count: 99 }, { level: 21 }, { ideas: ["a", "b"] }, { extra: 1 }]) await read(api("generate", "POST", request(over)), 400)
@@ -213,6 +217,73 @@ describe("criação", () => {
         expect(draft.blocks).toEqual([])
         await Pregens.updateOne({ _id: draft.pregenId }, { $set: { attacks: [] } })
         expect((await approve(item(draft))).refused[0]!.reasons.join()).toContain("“Espada longa” está em uso, mas sem ataque")
+    })
+    it("magia de cura não vale como ataque; magia ofensiva com salvaguarda vale", async () => {
+        const db = mongoose.connection
+        const [cure, burn, hands] = [1, 2, 3].map(() => new mongoose.Types.ObjectId()) as [mongoose.Types.ObjectId, mongoose.Types.ObjectId, mongoose.Types.ObjectId]
+        const added = [
+            { _id: cure, name: "Palavra Curativa", circle: 1, baseDice: { quantidade: 2, tipo: "d4" }, description: "O alvo recupera 2d4 + seu modificador de conjuração em pontos de vida." },
+            { _id: burn, name: "Mãos Flamejantes", circle: 1, baseDice: { quantidade: 3, tipo: "d6" }, description: "Cada criatura faz uma <b>Salvaguarda</b> de Destreza. Se falhar, sofre <b>3d6</b> de dano Ígneo." },
+            { _id: hands, name: "Mãos Mágicas", circle: 0, description: "Uma mão espectral aparece." },
+        ]
+        await db.collection("spells").insertMany(added.map((spell) => ({ school: "Evocação", status: "active", component: ["Verbal"], ...spell })))
+        const { spells } = (await db.collection("characterclasses").findOne({ _id: cat.wizard }))!
+        await db.collection("characterclasses").updateOne({ _id: cat.wizard }, { $set: { spells: [...spells, ...added.map(({ _id, name, circle }) => ({ id: String(_id), name, circle }))] } })
+        try {
+            ai.answers.group = ((valid) => (prompt) => ({ members: (valid(prompt) as { members: object[] }).members.map((row) => ({ ...row, class: code(prompt, "C", "Mago") })) }))(ai.answers.group)
+            ai.answers.sheet = ((valid) => (prompt) => {
+                const base = valid(prompt) as { escolhas: object }
+                const second = prompt.includes("Por que ela foi recusada") ? "Mãos Flamejantes" : "Escudo Arcano"
+                return { ...base, escolhas: { ...base.escolhas, truques: ["Luz", "Mãos Mágicas"].map((name) => code(prompt, "S", name)), magias: ["Palavra Curativa", second].map((name) => code(prompt, "S", name)) } }
+            })(ai.answers.sheet)
+            const draft = await one()
+            const [asked, retried] = promptsOf("sheet")
+            expect(asked).toMatch(/Palavra Curativa \(1º círculo, cura\)/)
+            expect(asked).toMatch(/Mãos Flamejantes \(1º círculo, causa dano\)/)
+            expect(retried).toContain("Falta uma ação de combate pronta para rolar")
+            expect(draft.blocks).toEqual([])
+            const { attacks } = await stored(draft)
+            expect(attacks.map((row) => [String(row.name).includes("Mãos Flamejantes"), row.attackBonus])).toEqual([[true, ""]])
+            // A cura que o mestre põe nos ataques, até de uma magia fora da lista da ficha, também não vale.
+            const manual = { name: String(attacks[0]!.name).replaceAll("Mãos Flamejantes", "Palavra Curativa").replaceAll(String(burn), String(cure)), attackBonus: "", damageType: "2d4" }
+            await Pregens.updateOne({ _id: draft.pregenId }, { $set: { attacks: [manual] } })
+            expect((await load()).drafts[0]).toMatchObject({ stats: { damage: null } })
+            expect((await load()).drafts[0]!.warnings.join()).toContain("“Palavra Curativa” cura, mas está nos ataques da ficha")
+            await Pregens.updateOne({ _id: draft.pregenId }, { $pull: { spells: { catalogSpellId: cure } } })
+            expect((await approve(item(draft))).refused[0]!.reasons.join()).toContain("Falta uma ação de combate pronta para rolar")
+        } finally {
+            await db.collection("spells").deleteMany({ _id: { $in: [cure, burn, hands] } })
+            await db.collection("characterclasses").updateOne({ _id: cat.wizard }, { $set: { spells } })
+        }
+    })
+    it("quem já joga fica fora do pedido que escreve o texto público, e do banco só entra o que os jogadores veem", async () => {
+        const [first] = (await generate({ count: 1 })).drafts
+        await approve(item(first!))
+        // Personagem criado por um jogador, que ainda não apareceu para o grupo.
+        await claim(U.A, first!.pregenId!)
+        await Characters.updateMany({ campaignId: world.id }, { $set: { "sheet.name": "Vesper", "sheet.class": "Assassina das Sombras" } })
+        await Pregens.updateOne({ _id: first!.pregenId }, { $set: { "sheet.name": "Oferecido" } })
+        ai.answers.concept = ((valid) => (prompt) => {
+            const { members } = valid(prompt) as { members: object[] }
+            return { members: members.map((row) => ({ ...row, name: prompt.includes("não está disponível") ? "Doran" : "Vesper" })) }
+        })(ai.answers.concept)
+        const { drafts } = await generate({ portraits: true })
+        // O nome repetido é trocado sem dizer de quem é.
+        expect(drafts.at(-1)!.name).toBe("Doran")
+        expect(promptsOf("group").at(-1)).toContain("Vesper: Humano, Assassina das Sombras, nível 1")
+        const [open, retry] = promptsOf("concept").slice(-2) as [string, string]
+        expect(open).toContain("Oferecido")
+        expect(open).not.toContain("Vesper")
+        for (const prompt of [open, retry, promptsOf("story").at(-1), promptsOf("sheet").at(-1)]) expect(prompt).not.toContain("Assassina das Sombras")
+        // Com a escolha desligada, ninguém além do mestre vê o banco.
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { "characterOptions.pregens": false } })
+        try {
+            ai.answers.concept = ((valid) => (prompt) => ({ members: (valid(prompt) as { members: object[] }).members.map((row) => ({ ...row, name: "Ada" })) }))(ai.answers.concept)
+            await generate()
+            expect(promptsOf("concept").at(-1)).not.toContain("Oferecido")
+        } finally {
+            await CampaignModel.updateOne({ _id: world.id }, { $unset: { characterOptions: 1 } })
+        }
     })
     it("raça que sai do catálogo antes da ficha é trocada só naquele personagem, com aviso", async () => {
         const races = mongoose.connection.collection("races")
@@ -471,7 +542,7 @@ describe("na mesa", () => {
         const extra = { level: 5, description: "Ataque Extra" }
         await db.collection("characterclasses").updateOne({ _id: cat.fighter }, { $push: { traits: extra } } as never)
         await db.collection("characterclasses").updateOne({ _id: cat.wizard }, { $set: { "progressionTable.spellSlots.5": { cantrips: 2, preparedSpells: 3, slots: { 1: 4, 2: 3, 3: 2 } } } })
-        await db.collection("spells").updateOne({ _id: cat.spells.fireBolt }, { $set: { description: "Faça um ataque à distância com magia contra o alvo.", damageType: "ígneo" } })
+        await db.collection("spells").updateOne({ _id: cat.spells.fireBolt }, { $set: { damageType: "ígneo" } })
         await db.collection("spells").updateOne({ _id: cat.spells.fireball }, { $set: { baseDice: { quantidade: 8, tipo: "d6" } } })
     }
     const talent = (prompt: string, attributes: object) => [{ nivel: 4, talento: code(prompt, "T", "Aperfeiçoamento da pontuação de atributo"), atributos: attributes }]
@@ -547,7 +618,7 @@ describe("custo e métricas", () => {
         ai.answers.concept = (
             (valid) => (prompt) => {
                 const { members } = valid(prompt) as { members: object[] }
-                return prompt.includes("Já existe um personagem com o nome Brann") ? { members: members.map((row) => ({ ...row, name: "Doran" })) } : { members }
+                return prompt.includes("O nome Brann não está disponível") ? { members: members.map((row) => ({ ...row, name: "Doran" })) } : { members }
             }
         )(ai.answers.concept)
         const { drafts } = await generate()
@@ -564,5 +635,16 @@ describe("custo e métricas", () => {
         expect(results("pregen.approve")).toEqual({ ok: 1 })
         expect(preparation("requests_total", "pregen.generate")).toEqual({ batch: 2 })
         expect(preparation("suggestions_total", "pregens")).toEqual({ accepted: 1 })
+    })
+    it("aprovação parcial reenviada não conta outro resultado; um pedido novo conta", async () => {
+        const [brann, lia] = (await generate({ count: 2 })).drafts as [PregenDraftDto, PregenDraftDto]
+        await Pregens.updateOne({ _id: lia.pregenId }, { $set: { items: [] } })
+        const operation = randomUUID()
+        const sent = () => approveAs(operation, item(brann), item(lia))
+        for (const answer of [await sent(), await sent(), ...(await Promise.all([sent(), sent()]))]) expect(answer).toMatchObject({ approved: [brann.id], refused: [{ id: lia.id }] })
+        expect(results("pregen.approve")).toEqual({ ok: 1 })
+        expect(preparation("suggestions_total", "pregens")).toEqual({ accepted: 1 })
+        await approve(item(lia))
+        expect(results("pregen.approve")).toEqual({ ok: 1, refused: 1 })
     })
 })

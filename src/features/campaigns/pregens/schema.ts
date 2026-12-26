@@ -24,6 +24,8 @@ export type PregenRequest = z.infer<typeof pregenRequestSchema>
 
 export const pregenRedoSchema = z.strictObject({ part: z.enum(PREGEN_PARTS), guidance: text(L.guidance).default("") })
 export const pregenApproveSchema = z.strictObject({
+    /** Identifica o pedido. O reenvio leva o mesmo, para não contar outro resultado. */
+    operation: z.uuid(),
     items: z
         .array(
             z.strictObject({

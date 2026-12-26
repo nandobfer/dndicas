@@ -1,8 +1,11 @@
 "use client"
 
+import { useRef } from "react"
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { isAxiosError } from "axios"
 import { toast } from "sonner"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
+import { randomId } from "@/lib/random-id"
 import type { ApiResponse } from "@/lib/types/api"
 import type { PregenPart } from "../pregens/constants"
 import type { PregenApprovalDto, PregenDraftsDto, PregenEstimateDto } from "../pregens/dto"
@@ -36,10 +39,15 @@ export function usePregenDrafts(campaign: Campaign, { active = true, paused = fa
         onSuccess: (data) => client.setQueryData(queryKey, "refused" in data ? data.drafts : data),
         onSettled: () => client.invalidateQueries({ queryKey: bank }),
     })
-    const send = async (path: string, body?: unknown, seen?: number) => {
+    /** Aprovação que ficou sem resposta: o mesmo pedido leva o mesmo identificador, e o servidor não conta outro resultado. */
+    const unanswered = useRef<{ request: string; operation: string }>(undefined)
+    const send = async (path: string, body?: unknown, seen?: number, answered?: () => void) => {
         try {
-            return await mutateAsync({ path, body, seen })
+            const data = await mutateAsync({ path, body, seen })
+            answered?.()
+            return data
         } catch (error) {
+            if (isAxiosError(error) && error.response) answered?.()
             toast.error(apiErrorMessage(error, "Não foi possível concluir. Tente de novo."))
             return null
         }
@@ -49,7 +57,11 @@ export function usePregenDrafts(campaign: Campaign, { active = true, paused = fa
         query,
         busy: isPending,
         generate: (input: PregenRequest) => send("generate", input),
-        approve: async (items: PregenApproval["items"]) => (await send("approve", { items })) as PregenApprovalDto | null,
+        approve: async (items: PregenApproval["items"]) => {
+            const request = JSON.stringify(items)
+            if (unanswered.current?.request !== request) unanswered.current = { request, operation: randomId() }
+            return (await send("approve", { operation: unanswered.current.operation, items }, undefined, () => (unanswered.current = undefined))) as PregenApprovalDto | null
+        },
         redo: ({ id, revision }: Seen, part: PregenPart, guidance: string) => send(`${id}/redo`, { part, guidance }, revision),
         resume: ({ id, revision }: Seen) => send(`${id}/resume`, undefined, revision),
         stop: ({ id }: Seen) => send(`${id}/stop`),

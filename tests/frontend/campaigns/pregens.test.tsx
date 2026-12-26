@@ -2,6 +2,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { AxiosError } from "axios"
 import { renderWithQueryClient } from "../test-utils"
 import { CampaignCharacters } from "@/features/campaigns/components/preparation/CampaignCharacters"
 import { characterOptionsOf, type CharacterOptions } from "@/features/campaigns/character-options"
@@ -543,7 +544,7 @@ describe("mestre, com IA", () => {
         expect(within(lia).getByText("O retrato não foi criado.")).toBeInTheDocument()
         server.post.mockResolvedValueOnce({ data: { success: true, data: { approved: ["d-Lia"], refused: [], drafts: made() } } })
         press("Usar Lia sem retrato", lia)
-        await waitFor(() => expect(posts("/approve").map(([, body]) => body)).toEqual([{ items: [{ id: "d-Lia", revision: 4, sheet: 2, withoutPortrait: true, exposure: false }] }]))
+        await waitFor(() => expect(posts("/approve").map(([, body]) => body)).toEqual([{ operation: expect.any(String), items: [{ id: "d-Lia", revision: 4, sheet: 2, withoutPortrait: true, exposure: false }] }]))
     })
     it("aprova os prontos de uma vez e mostra por que um deles foi recusado", async () => {
         server.drafts = made([draft("Kael"), draft("Lia"), draft("Doran", { ready: false, blocks: ["Falta a história."] })])
@@ -553,6 +554,21 @@ describe("mestre, com IA", () => {
         const alert = await within(await review()).findByRole("alert")
         expect(alert).toHaveTextContent("Lia não foi aprovado. A ficha mudou. Confira de novo.")
         expect(posts("/approve")[0]![1].items.map((row: { id: string }) => row.id)).toEqual(["d-Kael", "d-Lia"])
+    })
+    it("aprovação sem resposta é reenviada com o mesmo identificador; depois da resposta, ele muda", async () => {
+        server.drafts = made([draft("Lia")])
+        renderWithQueryClient(<CampaignCharacters campaign={campaign(master)} active />)
+        const refusal = { data: { success: true, data: { approved: [], refused: [{ id: "d-Lia", name: "Lia", code: "blocked", reasons: ["Falta o nome."] }], drafts: made([draft("Lia")]) } } }
+        server.post.mockRejectedValueOnce(new AxiosError("rede")).mockResolvedValueOnce(refusal).mockResolvedValueOnce(refusal)
+        for (const count of [1, 2, 3]) {
+            const button = within(await card("Lia")).getByRole("button", { name: "Aprovar e disponibilizar Lia" })
+            await waitFor(() => expect(button).toBeEnabled())
+            fireEvent.click(button)
+            await waitFor(() => expect(posts("/approve")).toHaveLength(count))
+        }
+        const [lost, again, next] = posts("/approve").map(([, body]) => body.operation)
+        expect(again).toBe(lost)
+        expect(next).not.toBe(lost)
     })
     it("retrato “Só mestre” e descarte pedem confirmação", async () => {
         server.drafts = made([draft("Lia", { exposure: true, ready: false })])

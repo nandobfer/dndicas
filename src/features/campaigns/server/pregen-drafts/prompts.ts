@@ -75,12 +75,11 @@ export const conceptInstructions = (own: string) =>
             'Formato, na ordem dos personagens: {"members":[{"name":"","concept":"uma frase","hook":"por que está na aventura","relations":[{"name":"outro personagem do grupo","text":"a relação"}]}]}',
         ].join("\n"),
     )
-/** Só recebe o que os jogadores já podem saber: nem a preparação do mestre nem a ligação oculta entram aqui. */
-export const conceptPrompt = (context: Pick<PregenContext, "public" | "party" | "offered">, ask: GroupAsk, picks: readonly PregenPick[], retry: Retry) =>
+/** Só recebe o que os jogadores já podem saber: nem a preparação do mestre, nem a ligação oculta, nem as fichas da mesa entram aqui. */
+export const conceptPrompt = (context: Pick<PregenContext, "public" | "offered">, ask: GroupAsk, picks: readonly PregenPick[], retry: Retry) =>
     join(
         askBlock(ask),
         block("Composição já decidida", picks.map((row, i) => `Personagem ${i + 1}: ${PREGEN_ROLE_LABELS[row.role]}. ${row.race.name}, ${row.class.name}, origem ${row.origin.name}.`).join("\n")),
-        block("Personagens que já estão na mesa", context.party),
         block("Personagens que os jogadores já podem escolher", context.offered),
         block("O que os jogadores já podem saber", context.public),
         corrections(retry.problems, retry.previous),
@@ -116,7 +115,7 @@ export const sheetInstructions = (own: string) =>
             "Você monta a ficha de um personagem de D&D 2024. Escolha só entre as opções listadas, pelos códigos. O sistema calcula os números.",
             "Distribua o conjunto padrão (15, 14, 13, 12, 10 e 8), cada valor uma vez, com o maior no atributo principal da classe. O bônus da origem soma exatamente 3 pontos, com no máximo +2 em um atributo.",
             "Dê o equipamento inicial de uma ficha pronta para jogar: armas que ele usa bem e, se for proficiente, armadura e escudo, com `equipado` verdadeiro no que está em uso. Só uma armadura e um escudo equipados.",
-            "A ficha precisa de ao menos uma ação de combate com dano: uma arma em uso ou, para quem conjura, uma magia marcada com dado.",
+            "A ficha precisa de ao menos uma ação de combate com dano: uma arma em uso ou, para quem conjura, uma magia marcada com `causa dano`. Magia que cura ou só soma dano a outro ataque não basta.",
             "Se a raça ou um talento concede magias, registre-as em `magiasExtras`, com o nome da raça ou do talento em `fonte`. Se o texto só parece conceder, ponha o nome em `semMagiasExtras`. Se a classe não conjura e há magias extras, escolha `atributoConjuracao`.",
             'Formato: {"atributos":{"Força":0,"Destreza":0,"Constituição":0,"Inteligência":0,"Sabedoria":0,"Carisma":0},"bonus":{"Força":2,"Constituição":1},"escolhas":{"subclasse":"código U","periciasClasse":["nome"],"especialista":["nome"],"estiloLuta":"código T","talentos":[{"nivel":4,"talento":"código T","atributos":{"Força":2}}],"truques":["código S"],"magias":["código S"],"magiasExtras":[{"fonte":"nome","magia":"código S"}],"semMagiasExtras":["nome"],"atributoConjuracao":"Inteligência|Sabedoria|Carisma","equipamento":[{"item":"código I","quantidade":1,"equipado":true}],"moedas":{"po":0},"idiomas":["Comum"],"ferramentas":["nome"]}}',
             "Em `escolhas`, omita o que as regras abaixo dizem para não enviar.",

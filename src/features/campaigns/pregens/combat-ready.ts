@@ -28,11 +28,12 @@ export function attacksFor<T extends ReadyAttack>(attacks: readonly T[], type: "
 }
 export const hasRoll = (attacks: readonly ReadyAttack[]) => attacks.some(rolls)
 
-export function combatGaps(items: readonly ReadyItem[], attacks: readonly ReadyAttack[]): string[] {
+/** `strikes`: o ataque fere sozinho. A linha não diz se o dado é de cura; quem sabe é a magia no catálogo. */
+export function combatGaps<T extends ReadyAttack>(items: readonly ReadyItem[], attacks: readonly T[], strikes: (attack: T) => boolean = () => true): string[] {
     const gaps = items
         .filter((item) => item.equipped && item.catalogItemType === "arma" && !attacksFor(attacks, "Item", item.catalogItemId, item.name).some((attack) => hits(attack) && rolls(attack)))
         .map((item) => `“${plain(item.name)}” está em uso, mas sem ataque com bônus e dano prontos para rolar. Confira os ataques da ficha.`)
     if (gaps.length) return gaps
     // Sem bônus, vale o que pede salvaguarda; bônus que a mesa não lê não rola.
-    return attacks.some((attack) => rolls(attack) && (!bonusOf(attack) || hits(attack))) ? [] : ["Falta uma ação de combate pronta para rolar: ponha uma arma em uso ou acrescente um ataque com dano."]
+    return attacks.some((attack) => strikes(attack) && rolls(attack) && (!bonusOf(attack) || hits(attack))) ? [] : ["Falta uma ação de combate pronta para rolar: ponha uma arma em uso ou acrescente um ataque com dano. Magia de cura ou que só soma dano a outro ataque não basta."]
 }

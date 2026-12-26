@@ -20,7 +20,9 @@ O guia fica em `brief`, na ficha do banco, em três blocos. As respostas saem po
 
 - Quem ainda não escolheu não recebe nem a indicação de que existe guia privado. Colega de grupo que abre a ficha de outro também não.
 - **Quem escreve texto público não recebe a preparação do mestre.** Vale para nome, conceito, gancho, relações, história e a troca de uma referência:
-  recebem só `public`, `party` e `offered` do contexto. A composição e o guia leem tudo, e da composição só passam os códigos e a função.
+  recebem no máximo `public` e `offered` do contexto. A composição e o guia leem tudo, e da composição só passam os códigos e a função.
+- As fichas da mesa (`party`) só entram na composição: uma ficha ativa pode ser de alguém que ainda não apareceu para o grupo. `offered` é o que os
+  jogadores veem no banco, e fica vazio com a escolha de preparados desligada. O nome repetido volta à IA sem dizer de quem é.
 - O pedido do mestre (ideia e orientação) entra nos textos públicos. A tela avisa para não escrever segredos nele.
 - O que o mestre muda no guia depois da escolha não chega ao jogador.
 - Campo novo no guia: decida o bloco pelo leitor e acrescente na lista fechada. Não devolva `brief` inteiro.
@@ -58,8 +60,9 @@ As duas primeiras são deste grupo e não entram na [cópia de aventura](campaig
 - **Impedem:** referência que não está mais no catálogo, escolha obrigatória faltando, falta de ação de combate pronta, texto que não ficou pronto e retrato ausente sem "Usar sem retrato".
 - **Só avisam:** equilíbrio do grupo, proficiência que o catálogo não permite confirmar, referência trocada pela IA e magia com dado sem rolagem.
 - **Ação de combate** (`pregens/combat-ready.ts`): arma em uso precisa de ataque com bônus e dano, e a ficha precisa de ao menos um ataque com dano. Usa a
-  mesma leitura de dano da mesa (`combat/rolls.ts`).
-- Aprovar de novo o que já está aprovado devolve sucesso, mas não conta outra aprovação.
+  mesma leitura de dano da mesa (`combat/rolls.ts`). Magia que cura, ou que só soma dano a outro ataque, não conta (`strikesOf`, em `check.ts`).
+- Aprovar de novo o que já está aprovado devolve sucesso, mas não conta outra aprovação. O pedido leva `operation`, e cada um conta um resultado só, mesmo
+  com parte recusada (`firstOutcome`). A tela repete o identificador só quando o pedido anterior ficou sem resposta.
 - `pregens/balance.ts` calcula o equilíbrio das fichas, sem IA.
 - Retrato "Só mestre" pede confirmação, como no resto do banco.
 
@@ -68,6 +71,8 @@ As duas primeiras são deste grupo e não entram na [cópia de aventura](campaig
 - Arma com a propriedade Munição usa Destreza no ataque e no dano (`buildWeaponAttackAutofill`).
 - Classe com a lista de perícias vazia no catálogo escolhe entre todas (`classSkillOptions`): é o caso do Bardo.
 - A magia de círculo com dado vira rolagem pronta só nas fichas criadas aqui (`rollSpells`). O bônus aparece apenas nas que pedem jogada de ataque.
+- O catálogo não diz para que serve o dado da magia: `spellRollPurpose` lê no texto se ele fere, soma a outro ataque, fere quem conjura ou cura. Só os dois
+  primeiros viram linha de ataque nas fichas criadas aqui, porque a mesa rola toda linha como dano.
 
 ## API `/api/campaigns/[id]/pregen-drafts`
 

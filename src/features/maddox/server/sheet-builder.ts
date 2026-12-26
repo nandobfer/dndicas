@@ -18,6 +18,7 @@ import {
     mapSpellSlotsForLevel,
     mentionParagraphHtml,
     resolveCatalogItemType,
+    spellRollPurpose,
     xpForLevel,
     type ParsedMention,
 } from "@/features/character-sheets/utils/sheet-rules"
@@ -274,6 +275,8 @@ export async function computeCharacterSheet(input: BuildSheetInput): Promise<Com
     for (const ref of [...build.cantrips, ...(input.rollSpells ? build.spells : []), ...extraSpells]) {
         const spell = ref.id ? (catalog.spells.get(ref.id) as (CatalogSpell & { baseDice?: { quantidade: number; tipo: string }; description?: string }) | undefined) : undefined
         if (!spell?.baseDice || (spell.circle !== 0 && !input.rollSpells)) continue
+        // A mesa rola toda linha de ataque como dano: cura e dado sem finalidade clara ficam só na magia.
+        if (input.rollSpells && !["damage", "extra"].includes(spellRollPurpose(spell) ?? "")) continue
         const autofill = buildSpellAttackAutofill(spell as never, { spellAttackBonus: { value: prof + spellMod } }, level)
         if (input.rollSpells && !isSpellAttack(spell.description)) autofill.attackBonus = ""
         attacks.push({ sheetId: input.sheetId, name: paragraph({ id: String(spell._id), entityType: "Magia", label: spell.name }), ...autofill, notes: getAutoSpellAttackNotes(String(spell._id)) })

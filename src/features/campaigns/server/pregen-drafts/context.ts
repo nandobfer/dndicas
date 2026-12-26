@@ -1,3 +1,4 @@
+import { characterOptionsOf } from "../../character-options"
 import { GROUP_EXPERIENCE_LABELS } from "../../format/constants"
 import { campaignDefaultsSchema } from "../../format/schema"
 import { CampaignModel } from "../../models"
@@ -17,8 +18,8 @@ import { contentOf } from "../plan/plan"
 import { missing } from "../access"
 
 /**
- * O que a IA lê da campanha ao criar personagens (DND-170). `public`, `party` e `offered` levam só o que os jogadores já podem saber, e
- * são os únicos blocos entregues às etapas que escrevem texto público. Tudo pode estar vazio: valem então o pedido e os dados previstos.
+ * O que a IA lê da campanha ao criar personagens (DND-170). `public` e `offered` levam só o que os jogadores já podem saber, e são
+ * os únicos blocos entregues às etapas que escrevem texto público. `party` não: ficha na mesa pode ser de alguém que ainda não apareceu. Tudo pode estar vazio: valem então o pedido e os dados previstos.
  */
 
 /** Classe e raça ficam na ficha como menção em HTML. */
@@ -33,7 +34,7 @@ const sheetLine = ({ sheet }: SheetLine) => `${plainText(sheet?.name) || "Sem no
 
 export async function readContext(campaignId: string): Promise<PregenContext> {
     const [campaign, plan, state, records, arcs, party, bank] = await Promise.all([
-        CampaignModel.findById(campaignId).select("name description defaults").lean(),
+        CampaignModel.findById(campaignId).select("name description defaults characterOptions").lean(),
         CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(),
         JournalStates.findOne({ campaignId }).lean<JournalStateDoc>(),
         loadRecords(campaignId, null),
@@ -71,7 +72,8 @@ export async function readContext(campaignId: string): Promise<PregenContext> {
         records: rows(records.filter((record) => CHAPTER_RECORDS.has(record.kind)).map((record) => `${record.title}${record.entry?.body ? `: ${clean(record.entry.body)}` : ""}`)),
         party: rows(party.map(sheetLine)),
         bank: rows(bank.map(sheetLine)),
-        offered: rows(bank.filter((row) => row.available).map(sheetLine)),
+        // Com a escolha desligada, o banco inteiro some para os jogadores.
+        offered: characterOptionsOf(campaign.characterOptions).pregens ? rows(bank.filter((row) => row.available).map(sheetLine)) : "",
         experience: experience ? GROUP_EXPERIENCE_LABELS[experience] : "",
     }
 }

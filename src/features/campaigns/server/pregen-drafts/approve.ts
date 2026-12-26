@@ -7,6 +7,7 @@ import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
 import { notifyPregens } from "../preparation"
 import { countApproved, measurePreparation } from "../preparation-telemetry"
+import { firstOutcome } from "../telemetry"
 import { checkSheet, loadCheckCatalog } from "./check"
 import { plainText } from "./context"
 import { editedParts, masterOnlyPortraits, readPregenDrafts, textBlocks, type PregenRow } from "./queries"
@@ -42,18 +43,22 @@ const approveOne = (master: Master, item: Item) =>
         return { id: item.id, pregenId, edited: editedParts(draft, doc).length > 0, repeated: false }
     })
 
-export async function approveDrafts(master: Master, { items }: PregenApproval): Promise<PregenApprovalDto> {
-    const outcomes = await measurePreparation(
+export async function approveDrafts(master: Master, { operation, items }: PregenApproval): Promise<PregenApprovalDto> {
+    // Um pedido tem um resultado só, mesmo reenviado com parte dos personagens recusada.
+    const first = () => firstOutcome("pregen-approve", master.campaignId, operation)
+    const { outcomes } = await measurePreparation(
         "pregen.approve",
         async () => {
             const out: Outcome[] = []
             for (const item of new Map(items.map((item) => [item.id, item])).values()) out.push(await approveOne(master, item))
-            return out
+            // O mesmo personagem aprovado de novo não aprova nada: contar inventaria outro sucesso.
+            const counts = !out.every((row) => "id" in row && row.repeated) && (await first())
+            return { outcomes: out, counts }
         },
         {
-            // O mesmo pedido reenviado não aprova nada: contar de novo inventaria outro sucesso.
-            skip: (out) => out.every((row) => "id" in row && row.repeated),
-            result: (out) => (out.some((row) => "id" in row && !row.repeated) ? "ok" : "refused"),
+            skip: ({ counts }) => !counts,
+            ignore: async () => !(await first()),
+            result: ({ outcomes: out }) => (out.some((row) => "id" in row && !row.repeated) ? "ok" : "refused"),
         },
     )
     const approved = outcomes.flatMap((row) => ("id" in row ? [row] : []))

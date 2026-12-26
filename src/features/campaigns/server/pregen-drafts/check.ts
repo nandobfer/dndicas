@@ -1,6 +1,6 @@
 import type { SkillName } from "@/features/character-sheets/types/character-sheet.types"
 import { computeSheetArmorClass, type ArmorClassItem, type ArmorClassSheet } from "@/features/character-sheets/utils/armor-class"
-import { parseMentionsFromHtml } from "@/features/character-sheets/utils/sheet-rules"
+import { parseMentionsFromHtml, spellRollPurpose } from "@/features/character-sheets/utils/sheet-rules"
 import { featAttributeRule } from "@/features/maddox/character-build-rules"
 import {
     activeDocs,
@@ -30,12 +30,13 @@ export interface PregenCheck {
     warnings: string[]
     stats: PregenStats
 }
+type CheckSpell = CatalogSpell & { baseDice?: { quantidade: number; tipo: string } | null; description?: string | null }
 interface CheckCatalog {
     races: Map<string, CatalogRace>
     classes: Map<string, CatalogClass>
     origins: Map<string, CatalogBackground>
     feats: Map<string, CatalogFeat>
-    spells: Map<string, CatalogSpell & { baseDice?: unknown }>
+    spells: Map<string, CheckSpell>
     items: Map<string, CatalogItem>
 }
 type Row = Record<string, unknown>
@@ -50,13 +51,31 @@ const featIds = (doc: StoredPregen) => [
     ...rowsOf(doc.feats).flatMap((row) => (row.catalogFeatId ? [{ id: String(row.catalogFeatId), name: label(row.name) }] : [])),
 ]
 
+type SpellRows = { spells?: unknown; attacks?: unknown }
+/** As magias da ficha e as que o mestre citou só nos ataques. */
+export const loadCheckSpells = (docs: readonly SpellRows[]) =>
+    activeDocs<CheckSpell>("spell", docs.flatMap((doc) => [
+        ...rowsOf(doc.spells).flatMap((row) => (row.catalogSpellId ? [String(row.catalogSpellId)] : [])),
+        ...rowsOf(doc.attacks).flatMap((row) => parseMentionsFromHtml(html(row.name)).flatMap((mention) => (mention.entityType === "Magia" ? [mention.id] : []))),
+    ]))
+/** Ataques da ficha que ferem sozinhos: tira a linha de uma magia que cura, só soma dano ou não diz para que serve o dado. */
+export function strikesOf(doc: SpellRows, spells: Map<string, CheckSpell>) {
+    const attacks = rowsOf(doc.attacks)
+    const names = new Map([...rowsOf(doc.spells).map((row) => [String(row.catalogSpellId), row.name] as const), ...[...spells].map(([id, spell]) => [id, spell.name] as const)])
+    const idle = new Set([...names].flatMap(([id, name]) => {
+        const spell = spells.get(id)
+        return spell?.baseDice && spellRollPurpose(spell) !== "damage" ? attacksFor(attacks, "Magia", id, name) : []
+    }))
+    return (attack: object) => !idle.has(attack as Row)
+}
+
 /** O catálogo de todas as fichas de uma vez. */
 export async function loadCheckCatalog(docs: readonly StoredPregen[]): Promise<CheckCatalog> {
     const [races, classes, origins, spells, items] = await Promise.all([
         activeDocs<CatalogRace>("race", docs.map((doc) => refOf(sheetOf(doc), "race"))),
         activeDocs<CatalogClass>("class", docs.map((doc) => refOf(sheetOf(doc), "class"))),
         activeDocs<CatalogBackground>("background", docs.map((doc) => refOf(sheetOf(doc), "origin"))),
-        activeDocs<CatalogSpell>("spell", docs.flatMap((doc) => rowsOf(doc.spells).map((row) => row.catalogSpellId && String(row.catalogSpellId)) as string[])),
+        loadCheckSpells(docs),
         activeDocs<CatalogItem>("item", docs.flatMap((doc) => rowsOf(doc.items).map((row) => row.catalogItemId && String(row.catalogItemId)) as string[])),
     ])
     const feats = await activeDocs<CatalogFeat>("feat", [...docs.flatMap((doc) => featIds(doc).map((feat) => feat.id)), ...[...origins.values()].map((origin) => origin.featId && String(origin.featId))])
@@ -87,7 +106,8 @@ export function checkSheet(doc: StoredPregen, catalog: CheckCatalog): PregenChec
     const origin = pick("origin", "A origem", catalog.origins)
     if (!Number(sheet.hpMax)) blocks.push("Faltam os pontos de vida.")
     if (!items.length) blocks.push("Falta o equipamento inicial.")
-    blocks.push(...combatGaps(items, attacks))
+    const strikes = strikesOf(doc, catalog.spells)
+    blocks.push(...combatGaps(items, attacks, strikes))
 
     const feats = featIds(doc)
     for (const feat of feats) if (!catalog.feats.has(feat.id)) blocks.push(`O talento “${feat.name}” não está no catálogo.`)
@@ -98,7 +118,13 @@ export function checkSheet(doc: StoredPregen, catalog: CheckCatalog): PregenChec
     for (const row of spells) {
         if (!row.catalogSpellId) warnings.push(`A magia “${label(row.name)}” não vem do catálogo.`)
         else if (!catalog.spells.has(String(row.catalogSpellId))) blocks.push(`A magia “${label(row.name)}” não está no catálogo.`)
-        else if (catalog.spells.get(String(row.catalogSpellId))!.baseDice && !hasRoll(attacksFor(attacks, "Magia", row.catalogSpellId, row.name))) warnings.push(`A magia “${label(row.name)}” tem dado no catálogo, mas não tem rolagem nos ataques da ficha.`)
+        else {
+            const spell = catalog.spells.get(String(row.catalogSpellId))!
+            const purpose = spellRollPurpose(spell)
+            const rolled = hasRoll(attacksFor(attacks, "Magia", row.catalogSpellId, row.name))
+            if (purpose === "heal" && rolled) warnings.push(`A magia “${label(row.name)}” cura, mas está nos ataques da ficha: a mesa rola essa linha como dano.`)
+            if (spell.baseDice && purpose !== "heal" && purpose !== "self" && !rolled) warnings.push(`A magia “${label(row.name)}” tem dado no catálogo, mas não tem rolagem nos ataques da ficha.`)
+        }
     }
     for (const row of items) {
         if (!row.catalogItemId) warnings.push(`O item “${label(row.name)}” não vem do catálogo.`)
@@ -157,7 +183,7 @@ export function checkSheet(doc: StoredPregen, catalog: CheckCatalog): PregenChec
             level,
             hp: Number(sheet.hpMax) || 0,
             armor: computeSheetArmorClass(sheet as unknown as ArmorClassSheet, items as unknown as ArmorClassItem[]),
-            ...attackStats(attacks as { attackBonus?: string; damageType?: string }[]),
+            ...attackStats(attacks.filter(strikes) as { attackBonus?: string; damageType?: string }[]),
             skills: proficient,
         },
     }

@@ -1,5 +1,5 @@
 import type { Types } from "mongoose"
-import { resolveCatalogItemType } from "@/features/character-sheets/utils/sheet-rules"
+import { resolveCatalogItemType, spellRollPurpose } from "@/features/character-sheets/utils/sheet-rules"
 import { featAttributeRule, featSlots, requiresFightingStyle, spellLimits, subclassLevel } from "@/features/maddox/character-build-rules"
 import { MADDOX_ABILITY_LABELS } from "@/features/maddox/check-modifier"
 import { MADDOX_CATALOG_ORIGIN_RIGORS } from "@/features/maddox/constants"
@@ -82,6 +82,8 @@ export interface GoneRef {
     key: RefKey
     text: string
 }
+const ROLLS = { damage: ", causa dano", extra: ", só soma dano a outro ataque", heal: ", cura", self: "" }
+const rollText = (spell: Parameters<typeof spellRollPurpose>[0]) => ROLLS[spellRollPurpose(spell) ?? "self"]
 export async function sheetOptions(concept: PregenConcept, level: number) {
     const codes = new Codes()
     const [race, cls, origin, feats, allSpells, items] = await Promise.all([
@@ -89,7 +91,7 @@ export async function sheetOptions(concept: PregenConcept, level: number) {
         findCatalogEntity<CatalogClass>("class", concept.class.id),
         findCatalogEntity<CatalogBackground>("background", concept.origin.id),
         activeCatalog<CatalogFeat & { description?: string }>("feat"),
-        activeCatalog<CatalogSpell & { baseDice?: unknown }>("spell"),
+        activeCatalog<CatalogSpell & { baseDice?: { quantidade: number; tipo: string } | null; description?: string | null }>("spell"),
         activeCatalog<CatalogItem>("item"),
     ])
     const gone: GoneRef[] = []
@@ -140,7 +142,7 @@ export async function sheetOptions(concept: PregenConcept, level: number) {
         subclasses.length ? `Subclasses (escolha 1):\n${casting.map(({ sub, limits }) => `${codes.add("U", subclassRefId(cls, sub), sub.name)} ${sub.name}${limits ? ` (conjura: ${limitText(limits)})` : ""}`).join("\n")}` : "Sem subclasse neste nível: não envie `subclasse`.",
         `Origem: ${origin.name}\nPerícias da origem: ${origin.skillProficiencies.join(", ") || "nenhuma"}\nBônus de atributos só em: ${origin.suggestedAttributes.join(", ") || "qualquer atributo"}\nTalento da origem, já incluído: ${originFeat ? `${originFeat.name}. ${plainText(originFeat.description)}` : "nenhum"}\n${plainText((origin as CatalogBackground & { description?: string }).description)}`,
         wanted.length ? `Talentos:\n${wanted.map(featLine).join("\n")}` : "",
-        listed.length ? `Magias:\n${listed.map((spell) => `${codes.add("S", String(spell._id), spell.name)} ${spell.name} (${ordinal(spell.circle)}${spell.baseDice ? ", com dado" : ""}${own.has(String(spell._id)) ? "" : "; fora da lista da classe, só em `magiasExtras`"})`).join("\n")}` : "",
+        listed.length ? `Magias:\n${listed.map((spell) => `${codes.add("S", String(spell._id), spell.name)} ${spell.name} (${ordinal(spell.circle)}${rollText(spell)}${own.has(String(spell._id)) ? "" : "; fora da lista da classe, só em `magiasExtras`"})`).join("\n")}` : "",
         `Itens:\n${items.map((doc) => `${codes.add("I", String(doc._id), doc.name)} ${doc.name}${item(doc) && ` (${item(doc)})`}`).join("\n")}`,
     ].filter(Boolean)
     return { codes, text: text.join("\n\n"), origin }

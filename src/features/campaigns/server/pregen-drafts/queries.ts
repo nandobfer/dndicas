@@ -125,7 +125,7 @@ export async function estimatePregens(master: Master, { count, portraits }: { co
     const size = (texts: readonly string[]) => Math.min(CONTEXT_MAX, Math.ceil(texts.join("").length / 3.5))
     const all = size(Object.values(context))
     const each = [ASKS.sheet, { ...ASKS.story, input: ASKS.story.input + size([context.public]) }, { ...ASKS.guide, input: ASKS.guide.input + all }]
-    const asks = [{ input: ASKS.group.input + all, output: ASKS.group.output * count }, { input: ASKS.concept.input + size([context.public, context.party, context.offered]), output: ASKS.concept.output * count }, ...Array.from({ length: count }, () => each).flat()]
+    const asks = [{ input: ASKS.group.input + all, output: ASKS.group.output * count }, { input: ASKS.concept.input + size([context.public, context.offered]), output: ASKS.concept.output * count }, ...Array.from({ length: count }, () => each).flat()]
     const [prices, media] = await Promise.all([priceOf(settings, [asks]), portraits ? actor(campaignId, userId).then(availability) : null])
     return { characters: count, images: portraits ? count : 0, uses: usesOf(context), usd: prices[0] ?? null, generator: media?.available ?? true }
 }
