@@ -23,7 +23,7 @@ export function StaleNotice({ dto, onChecked }: { dto: ImprovisationDto; /** O f
         ) : null
     const redo = () => {
         askTime(dto.campaignId, {
-            request: redone(time, time.told, randomId()),
+            request: redone({ ...time, place: place && { sessionId: place.sessionId, sceneId: place.sceneId } }, time.told, randomId()),
             sceneId: place?.sceneId ?? null,
             focus: place ? [{ kind: "session", id: place.sessionId, label: place.sessionTitle }, ...(place.sceneId ? [{ kind: "scene" as const, id: place.sceneId, label: place.sceneTitle ?? "" }] : [])] : [],
             chat: null,

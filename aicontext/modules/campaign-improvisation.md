@@ -52,6 +52,10 @@ escolhe a duração, ou usa a que resta no [ritmo da partida](campaign-shield.md
   Usar uma descarta as outras na mesma transação.
 - **O pedido viaja com a mensagem** (`time`, em `improvisation/time.ts`) e fica guardado nela: "Tentar de novo" no chat reenvia o mesmo. Repetir o
   `requestId`, mesmo ao mesmo tempo, devolve os rascunhos que já existem (índice único por campanha, pedido e opção).
+- **As opções ficam onde o mestre pediu.** `time.place` leva a sessão e a cena do Escudo (`sceneId` nulo: "Todas as cenas"). O servidor confere no
+  plano e ignora a cena que o modelo disser. Só o pedido digitado no chat usa a do modelo, ou a que está em jogo.
+- **Com confirmação ligada**, a ação pendente guarda o pedido inteiro e a hora do envio, cifrados como a entrada. Confirmar atende ao mesmo pedido,
+  no mesmo lugar, e troca as opções de `replaces`. Se falhar, o agente recebe o pedido de volta para tentar de novo.
 - **Quem faz a conta é o servidor.** O total é a soma dos passos. A duração dita pelo mestre vence o relógio. Sem ela:
 
 | Pedido | Tempo disponível |
@@ -60,12 +64,14 @@ escolhe a duração, ou usa a que resta no [ritmo da partida](campaign-shield.md
 | Encurtar, resolver sem luta, recuperar pista | o que resta, menos o tempo guardado para outras cenas e o epílogo |
 | Preencher um tempo | a folga entre o término combinado e o previsto |
 
-  Cena com tempo guardado que o plano leva até o fim sem citar entra na soma. Se nenhuma opção couber, a ferramenta só aceita com `impasse`: o
+  Nos três primeiros, a cena e o epílogo com tempo guardado que o plano não cita entram na soma, uma vez cada. O plano os cita com `cena` ou
+  `epilogo` num passo, e deixa uma cena de fora com `opcional`. Se nenhuma opção couber, a ferramenta só aceita com `impasse`: o
   cartão diz por que não cabe e mostra a menor saída.
 - **Parte do que aconteceu.** `get_campaign_play_context` devolve ao mestre `fatos` com chave (anotação, pista descoberta, cena, luta e saída de
-  encontro), vida e recursos do grupo e o que cada personagem sabe. A opção cita chaves, e o servidor recusa a que não é desta partida.
+  encontro), vida, espaços de magia e cargas dos recursos de cada ficha e o que cada personagem sabe. A opção cita chaves, e o servidor recusa a que não é desta partida.
+  A chave leva a versão do texto (`factKey`): corrigir uma anotação troca a chave, mesmo com o mesmo registro.
   `relato` é o que o mestre contou no pedido, guardado inteiro em `time.told`.
-- **Rascunho vencido não entra** (409 `IMPROVISATION_STALE`): outra cena em jogo, cena citada concluída ou pulada, fato desfeito, estimativa mudada
+- **Rascunho vencido não entra** (409 `IMPROVISATION_STALE`): outra cena em jogo, cena citada concluída ou pulada, fato desfeito ou corrigido, estimativa mudada
   ou mais de 5 minutos a menos do que ele pede. A conferência é feita na transação que grava. Anotação nova, vida do grupo e combate só avisam.
   O prazo conta tempo **jogado**: a pausa não o gasta.
 - **Conferi, ainda vale** (`POST :id/revalidate`) refaz a conta com a partida de agora, sem IA. **Refazer** envia um pedido novo com `replaces`: os
@@ -73,7 +79,8 @@ escolhe a duração, ou usa a que resta no [ritmo da partida](campaign-shield.md
 - **Incorporar** grava uma nota privada na cena e as novas estimativas (`pace`). A cena cortada vira **opcional**: não é pulada, e nenhuma reserva,
   luta ou pista muda sozinha. As estimativas só valem na sessão em que o plano nasceu.
 - **Se o agente não responde**, a cena segue igual e o pedido continua nela (`improvisation/requests.ts`, no navegador), com o motivo, **Pedir de
-  novo**, **Editar pedido** e **Desistir**. Editar, conferir, incorporar e descartar não usam IA.
+  novo**, **Editar pedido** e **Desistir**. Enquanto ele trabalha, o cartão confere a conversa no servidor a cada 5 s, sem depender do aviso em
+  tempo real, e **Abrir conversa** e **Desistir** ficam sempre à mão. Se não der para conferir, ele diz isso e oferece pedir de novo. Editar, conferir, incorporar e descartar não usam IA.
 - Limitações: os minutos de cada passo são estimativa do modelo, e o mestre os corrige no cartão. Que a opção não decida pelos personagens depende da
   instrução e da revisão do mestre.
 

@@ -165,7 +165,7 @@ export const measureCampaign = <T>(operation: CampaignOperation, run: () => Prom
  * Se este é o primeiro desfecho do pedido. A recusa e o cancelamento, ou o reenvio da mesma desistência, chegam em qualquer ordem e em
  * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha. Desligada, `false`.
  */
-export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "pace-stale" | "encounter" | "pregen-approve", campaignId: string, operation: string): Promise<boolean> {
+export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "pace-stale" | "time-refused" | "time-error" | "time-cancelled" | "encounter" | "pregen-approve", campaignId: string, operation: string): Promise<boolean> {
     if (!measuring()) return false
     if (mongoose.connection.readyState !== 1) return true
     const _id = `${scope}:${campaignId}:${operation}`.toLowerCase()

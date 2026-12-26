@@ -10,6 +10,7 @@ import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CAMPAIGN_CONSUMPTION_ORIGIN, OP
 import { appDocsInstructions } from "../app-docs"
 import { omitOtherCampaigns, redactToolCalls, selectHistory, stripPastReasoning, summaryFromOtherCampaign, withTurnContext } from "../history"
 import type { OpexFocusInput } from "../focus"
+import { TIME_TOOL } from "@/features/campaigns/improvisation/chat"
 import type { TimeRequest } from "@/features/campaigns/improvisation/time"
 import { closeRunningTools, partsText } from "../live-message"
 import type { OpexAgentSettings } from "../schemas"
@@ -30,6 +31,7 @@ import { memoriesSection } from "@/features/ai/memories-prompt"
 import { memoryBlock } from "@/features/ai/server/memory-block"
 import { buildToolRuntime, stringifyForDisplay } from "./tool-runtime"
 import { assertAnonymousTurnAllowed } from "./rate-limit"
+import { countTimeRequest } from "./time-outcome"
 import { actorIdOf, actorNameOf, reloadScopeActor, roleOf, sessionScopeOf, userOpexScope, withCampaignContext, type OpexCampaignScope, type OpexServerScope } from "./scope"
 import { anonymousExpiry } from "./sessions"
 import { nowContext } from "./tools/context"
@@ -163,22 +165,14 @@ export async function sendMessage(sessionId: string, input: { text: string; file
     const current = await withCampaignContext(scope, input.campaignId)
     return startTurn(sessionId, { kind: "message", text: input.text, fileIds: input.fileIds ?? [], focus: input.focus ?? [], time: input.time }, actorId, current, request).catch(async (error: unknown) => {
         // O agente desligado ou ocupado também é uma tentativa que não deu em rascunho.
-        if (input.time && campaignOf(current)?.owner) await countTimeAttempt("refused")
+        const campaign = campaignOf(current)
+        if (input.time && campaign?.owner) await countTimeRequest(campaign.id, input.time.requestId, { thrown: error })
         throw error
     })
 }
 
 /** O pedido de tempo deste turno (DND-176). Só o mestre da campanha aberta o tem. */
-const timeTurnOf = (scope: OpexServerScope, request: TimeRequest | undefined): OpexTimeTurn | null => (campaignOf(scope)?.owner ? { request: request ?? null, startedAt: performance.now(), outcome: "none" } : null)
-
-async function countTimeAttempt(outcome: "refused" | "error" | "cancelled", startedAt?: number): Promise<void> {
-    try {
-        const { countCampaign } = await import("@/features/campaigns/server/telemetry")
-        countCampaign("pacing.improvise", outcome, startedAt === undefined ? undefined : (performance.now() - startedAt) / 1000)
-    } catch (error) {
-        log.warn({ err: error }, "[opex] falha ao contar o pedido de tempo")
-    }
-}
+const timeTurnOf = (scope: OpexServerScope, request: TimeRequest | undefined): OpexTimeTurn | null => (campaignOf(scope)?.owner ? { request: request ?? null, startedAt: Date.now(), outcome: "none" } : null)
 
 /** Mensagem do sistema (decisão de confirmação): roda já ou depois do turno atual. */
 export async function queueFollowUp(sessionId: string, followUp: OpexFollowUp): Promise<void> {
@@ -510,6 +504,7 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
     const consulted = hasJournalRefs(args.journalRefs)
     const storedRefs = { campaigns: [...args.journalRefs.campaigns], entries: [...args.journalRefs.entries], notes: [...args.journalRefs.notes], recordings: [...args.journalRefs.recordings], analyses: [...args.journalRefs.analyses], blocks: [...args.journalRefs.blocks], knowledge: [...args.journalRefs.knowledge], moments: [...args.journalRefs.moments] }
     let pendingConfirmation = false
+    let timePending = false
     try {
         parts = await refreshConfirmations(parts)
         const fallback = [
@@ -534,8 +529,10 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
             campaignId: linkCampaign,
             ...(consulted ? { journalRefs: storedRefs } : {}),
         })
-        const pending = parts.some((part) => part.type === "tool" && part.confirmation?.status === "pending")
+        const waiting = parts.filter((part) => part.type === "tool" && part.confirmation?.status === "pending")
+        const pending = waiting.length > 0
         pendingConfirmation = pending
+        timePending = waiting.some((part) => part.type === "tool" && part.name === TIME_TOOL)
         const sessionStatus: OpexSessionStatus = status === "error" ? "error" : pending ? "awaiting_confirmation" : "idle"
         await OpexSession.updateOne({ _id: sessionId }, { $set: { status: sessionStatus, lastError: status === "error" ? error : null, lastMessageAt: new Date() } })
     } catch (persistError) {
@@ -544,8 +541,9 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
     }
     endTurn(sessionId, controller, { type: "turn-end", messageId: assistantId.toString(), status, error })
     await publishSessionUpdated(sessionId)
-    // O rascunho pronto já foi contado ao ser guardado; um que espera a confirmação do mestre será contado então.
-    if (args.time && args.time.outcome !== "done" && (args.time.request || args.time.outcome === "tried") && !pendingConfirmation) await countTimeAttempt(status === "interrupted" ? "cancelled" : status === "error" ? "error" : "refused", args.time.startedAt)
+    // O rascunho pronto já foi contado ao ser guardado; um que espera a confirmação do mestre é contado na decisão.
+    if (campaign && args.time && args.time.outcome !== "done" && (args.time.request || args.time.outcome === "tried") && !timePending)
+        await countTimeRequest(campaign.id, args.time.request?.requestId ?? assistantId.toString(), status === "interrupted" ? "cancelled" : status === "error" ? "error" : "refused", args.time.startedAt)
     if (args.jobId) await settleJobTurn(args.jobId, { status, error, pendingConfirmation })
 
     if (outcome.usage && settings.main.provider && settings.main.model) {

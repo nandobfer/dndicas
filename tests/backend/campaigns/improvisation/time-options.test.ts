@@ -18,6 +18,7 @@ import { emptyJournalRefs } from "@/features/campaigns/server/journal/agent-refs
 import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { decideAction, requestConfirmation } from "@/features/opex-agent/server/confirmations"
+import { queueFollowUp } from "@/features/opex-agent/server/runner"
 import { withCampaignContext, type OpexServerScope } from "@/features/opex-agent/server/scope"
 import type { OpexTimeTurn, OpexToolContext } from "@/features/opex-agent/server/tools/define"
 import { findOpexTool } from "@/features/opex-agent/server/tools/registry"
@@ -67,7 +68,7 @@ afterEach(() => void vi.useRealTimers())
 const ALL = ["campaigns.play", "campaigns.journal.agent"]
 const actorOf = (id: string, over: object = {}) => ({ kind: "user" as const, actor: { id, name: id, role: "user" as const, permissions: ALL, ...over } })
 const scopeOf = (user = U.gm, over: object = {}, campaign = world.id) => withCampaignContext(actorOf(user, over), campaign)
-const turnOf = (request: TimeRequest | null): OpexTimeTurn => ({ request, startedAt: performance.now(), outcome: "none" })
+const turnOf = (request: TimeRequest | null): OpexTimeTurn => ({ request, startedAt: Date.now(), outcome: "none" })
 const contextOf = (scope: OpexServerScope, time?: OpexTimeTurn): OpexToolContext => ({ sessionId: "s", actorId: U.gm, scope, journalRefs: emptyJournalRefs(), ...(time ? { time } : {}) })
 async function run<T = Record<string, unknown>>(name: string, input: unknown = {}, time?: OpexTimeTurn, scope?: OpexServerScope): Promise<T> {
     const tool = findOpexTool(name)!
@@ -98,19 +99,19 @@ let playId = ""
 const command = (path: string, body: unknown, rev = 0) => read(playApi(`${playId}/${path}`, "POST", body, { rev, operation: op() }))
 const toScene = async (sceneId: string) => command("current", { sceneId, sceneRevision: null }, (await plays().findOne({ _id: playId }))!.current.revision)
 const mark = async (sceneId: string, value: string) => command(`scenes/${sceneId}`, { mark: value, currentRevision: null }, (await plays().findOne({ _id: playId }))!.scenes[sceneId]?.revision ?? 0)
-const note = (text: string) => command("notes", { id: randomUUID(), kind: "note", text, sceneId: GATE })
+const note = (text: string, id: string = randomUUID()) => command("notes", { id, kind: "note", text, sceneId: GATE })
 async function start(settings: Partial<PaceSettings> | null = {}) {
     playId = ((await read(playApi("", "POST", { sessionId: S }, { operation: op() }), 201)) as { play: { id: string } }).play.id
     await toScene(GATE)
     if (settings) await command("pace/settings", { on: true, end: { type: "played", minutes: 240 }, climax: ALTAR, reserves: {}, epilogue: 15, ...settings })
 }
-/** O desvio do critério de aceite: o grupo fez as pazes e o Salão não vai acontecer. */
-async function detour() {
-    await start()
+/** O desvio do critério de aceite: o grupo fez as pazes e o Salão não vai acontecer. Sem tempo guardado, salvo no caso que o confere. */
+async function detour(settings: Partial<PaceSettings> = { climax: null, epilogue: 0 }) {
+    await start(settings)
     await note("O grupo fez as pazes com os guardas")
     await command(`clues/${P("chave")}`, { found: true, sceneId: GATE })
 }
-const request = (over: Partial<TimeRequest> = {}): TimeRequest => ({ requestId: randomUUID(), action: "end", minutes: 30, told: "", ...over })
+const request = (over: Partial<TimeRequest> = {}): TimeRequest => ({ requestId: randomUUID(), action: "end", minutes: 30, told: "", place: { sessionId: S, sceneId: GATE }, ...over })
 const option = (titulo: string, minutos: number, over: object = {}) => ({ titulo, transicao: "Os guardas abrem o portão.", passos: [{ texto: "O capitão oferece um acordo.", minutos }], consequencias: "A cripta continua fechada.", ...over })
 const factKey = async (part: string) => (await context()).fatos.find(({ texto }) => texto.includes(part))!.chave
 async function prepare(options: object[], asked: TimeRequest = request(), over: object = {}, turn = turnOf(asked)) {
@@ -127,13 +128,13 @@ const proposals = (outcome: string) => published("dndicas_campaign_pacing_propos
 
 describe("depois de um desvio, um final em 30 minutos", () => {
     it("o agente recebe o que aconteceu, o que resta e o estado do grupo", async () => {
-        await detour()
-        await Characters.collection.insertOne({ campaignId: world.id, memberId: world.a, name: "Lia", active: true, conditions: ["poisoned"], sheet: { name: "Lia", level: 5, hpCurrent: 7, hpMax: 30, spellSlots: { 1: { total: 4, used: 3 } } } } as never)
+        await detour({})
+        await Characters.collection.insertOne({ campaignId: world.id, memberId: world.a, name: "Lia", active: true, conditions: ["poisoned"], sheet: { name: "Lia", level: 5, hpCurrent: 7, hpMax: 30, spellSlots: { 1: { total: 4, used: 3 } }, resourceCharges: [{ name: "<p>Fúria</p>", total: 3, used: 3 }, { name: "Inspiração", total: 4, used: 1 }, { name: "Sem carga", total: 0, used: 0 }] } } as never)
         after(120)
         const now = await context()
         expect(now.fatos.map(({ texto }) => texto)).toEqual(expect.arrayContaining(["O grupo fez as pazes com os guardas", "Pista “A chave” descoberta"]))
-        expect(now.tempo).toMatchObject({ acompanhado: true, minutosPorPedido: { end: 120, climax: 120, shorten: 45 } })
-        expect(now.grupo).toEqual([expect.objectContaining({ personagem: "Lia", nivel: 5, vida: "7 de 30", espacosDeMagia: ["nível 1: 1 de 4"] })])
+        expect(now.tempo).toMatchObject({ acompanhado: true, guardadoParaEpilogo: "15 min", minutosPorPedido: { end: 120, climax: 120, shorten: 45 } })
+        expect(now.grupo).toEqual([expect.objectContaining({ personagem: "Lia", nivel: 5, vida: "7 de 30", espacosDeMagia: ["nível 1: 1 de 4"], recursos: [{ nome: "Fúria", restam: "0 de 3" }, { nome: "Inspiração", restam: "3 de 4" }] })])
         expect(now.combateEmCurso).toBe(false)
     })
 
@@ -171,13 +172,41 @@ describe("depois de um desvio, um final em 30 minutos", () => {
     })
 
     it("o tempo guardado para o clímax entra na conta mesmo que o modelo o esqueça", async () => {
-        await detour()
+        await detour({ epilogue: 0 })
         after(180)
         const asked = request({ action: "climax", minutes: null })
         await expect(prepare([option("Direto ao altar", 10)], asked)).rejects.toThrow("somam 1 h 10 min")
         const step = { texto: "O ritual começa.", minutos: 45, cena: ALTAR }
         const made = await prepare([option("Direto ao altar", 10, { passos: [{ texto: "Descem.", minutos: 10 }, step] })], asked)
         expect(made.opcoes[0]).toMatchObject({ soma: "55 min", tempo: "Cabe" })
+    })
+
+    it.each(["climax", "adapt", "end"] as const)("%s: o epílogo guardado conta uma vez, citado ou não", async (action) => {
+        await detour({ climax: null, epilogue: 10 })
+        after(210)
+        const asked = request({ action, minutes: null })
+        // Restam 30 min: 30 de plano mais 10 de epílogo não cabem.
+        await expect(prepare([option("Sem epílogo", 30)], asked)).rejects.toThrow("somam 40 min")
+        const made = await prepare([option("Curto", 20), option("Com epílogo", 0, { passos: [{ texto: "Descem.", minutos: 22 }, { texto: "O grupo se despede.", minutos: 8, epilogo: true }] })], asked)
+        expect(made).toMatchObject({ limite: "30 min", opcoes: [{ soma: "30 min", tempo: "Cabe" }, { soma: "30 min", tempo: "Cabe" }] })
+        expect((await get(made.improvisacaoId)).content.time!.steps.map(({ text, epilogue }) => [text, epilogue])).toEqual([["O capitão oferece um acordo.", undefined], ["Epílogo, com o tempo guardado para ele.", true]])
+    })
+
+    it("num final apressado, a cena guardada sai da conta quando o plano a deixa de fora", async () => {
+        await detour({})
+        const cut = { passos: [{ texto: "Todos voltam à vila.", minutos: 25, epilogo: true }], estimativas: [{ cena: ALTAR, opcional: true }] }
+        await expect(prepare([option("Esquecido", 25)])).rejects.toThrow("somam 1 h 40 min")
+        expect((await prepare([option("O acordo", 25, cut)])).opcoes[0]).toMatchObject({ soma: "25 min", tempo: "Cabe" })
+    })
+
+    it("as opções ficam onde o mestre pediu, mesmo que o modelo não diga a cena ou diga outra", async () => {
+        await detour()
+        const listed = async (scene: string) => ((await read(api(`?session=${S}&scene=${scene}&status=draft`))) as ImprovisationsDto).items.map((row) => row.content.title)
+        await prepare([option("No salão", 20)], request({ action: "shorten", place: { sessionId: S, sceneId: HALL } }))
+        await prepare([option("Também no salão", 20)], request({ action: "shorten", place: { sessionId: S, sceneId: HALL } }), { cena: GATE })
+        await prepare([option("Na sessão inteira", 20)], request({ place: { sessionId: S, sceneId: null } }))
+        expect([(await listed(HALL)).sort(), await listed("none"), await listed(GATE)]).toEqual([["No salão", "Também no salão"], ["Na sessão inteira"], []])
+        await expect(prepare([option("Longe", 20)], request({ place: { sessionId: S, sceneId: randomUUID() } }))).rejects.toThrow("saiu do plano")
     })
 
     it("só aceita fato, cena e situação da partida de agora", async () => {
@@ -198,8 +227,7 @@ describe("depois de um desvio, um final em 30 minutos", () => {
         const asked = request({ told: "Eles querem ir embora" })
         const { situacao, tempo } = await context()
         expect(tempo).toBeNull()
-        const { requestId, action, minutes, told } = asked
-        const made = await run<Made>("prepare_campaign_time_options", { acao: "shorten", cena: GATE, situacao, opcoes: [option("O acordo", 20, { fatos: ["relato"] })] }, turnOf({ requestId, action, minutes, told }))
+        const made = await run<Made>("prepare_campaign_time_options", { acao: "shorten", cena: GATE, situacao, opcoes: [option("O acordo", 20, { fatos: ["relato"] })] }, turnOf(asked))
         // O pedido do menu vence a ação que o modelo escreveu.
         expect(await get(made.improvisacaoId)).toMatchObject({ time: { action: "end", asked: 30, total: 20 }, content: { time: { facts: [{ key: "relato", text: "Eles querem ir embora" }] } } })
     })
@@ -214,7 +242,7 @@ describe("depois de um desvio, um final em 30 minutos", () => {
         await CombatFacts.create({ campaignId: world.id, operation: "x", kind: "end", at: new Date(), encounter: "luta-1", round: 2 })
         const now = await context()
         expect(now.saidasPreparadas).toBeUndefined()
-        expect(now.fatos).toEqual([{ chave: `encontro:${P("guarda")}`, texto: "Encontro “Os guardas”: acordo. Pagaram 50 PO" }])
+        expect(now.fatos).toEqual([{ chave: expect.stringContaining(`encontro:${P("guarda")}@`), texto: "Encontro “Os guardas”: acordo. Pagaram 50 PO" }])
     })
 })
 
@@ -305,6 +333,27 @@ describe("a partida mudou", () => {
         expect(await paceOf(HALL)).toMatchObject({ required: reason === "resolved" })
     })
 
+    it("corrigir a anotação de que ele partiu vence o rascunho, mesmo com o mesmo registro", async () => {
+        await detour()
+        const id = randomUUID()
+        await note("O grupo aceitou o acordo", id)
+        const { improvisacaoId } = await prepare([option("O acordo", 25, { fatos: [await factKey("aceitou")] })])
+        await read(playApi(`${playId}/notes/${id}`, "PATCH", { kind: "note", text: "O grupo recusou o acordo" }, { rev: (await playNotes().findOne({ _id: id }))!.revision, operation: op() }))
+        await stale(improvisacaoId, "fact")
+        // Conferido, o cartão passa a dizer o que vale agora.
+        expect(await act(improvisacaoId, "revalidate")).toMatchObject({ content: { time: { facts: [{ text: "O grupo recusou o acordo" }] } }, time: { stale: [] } })
+        await act(improvisacaoId, "incorporate")
+    })
+
+    it("a anotação corrigida enquanto o modelo escrevia o manda ler de novo", async () => {
+        await detour()
+        const id = randomUUID()
+        await note("O grupo aceitou o acordo", id)
+        const read1 = await factKey("aceitou")
+        await read(playApi(`${playId}/notes/${id}`, "PATCH", { kind: "note", text: "O grupo recusou o acordo" }, { rev: (await playNotes().findOne({ _id: id }))!.revision, operation: op() }))
+        await expect(prepare([option("O acordo", 25, { fatos: [read1] })])).rejects.toThrow("A partida mudou depois da sua leitura")
+    })
+
     it("anotação nova só avisa; a pausa não gasta o prazo", async () => {
         await detour()
         const id = await withPlan()
@@ -362,16 +411,57 @@ describe("repetir um pedido", () => {
         expect(outcomes("pacing.improvise").ok).toBeGreaterThanOrEqual(1)
     })
 
-    it("com a confirmação ligada, o pedido do menu continua sendo o mesmo depois do clique", async () => {
-        await detour()
-        const asked = request()
+    /** O card de confirmação de um pedido do menu. */
+    async function confirmationOf(asked: TimeRequest, turn = turnOf(asked)) {
         const { situacao } = await context()
         const session = await OpexSession.create({ userId: U.gm, title: "Mesa", status: "idle", nextSeq: 0, messageCount: 0 })
         const input = { acao: "adapt", situacao, opcoes: [option("O acordo", 25, { fatos: [await factKey("fez as pazes")] })] }
-        const confirmation = await requestConfirmation(String(session._id), new Types.ObjectId().toHexString(), findOpexTool("prepare_campaign_time_options")!, input, "call", contextOf(await scopeOf(), turnOf(asked)))
+        return requestConfirmation(String(session._id), new Types.ObjectId().toHexString(), findOpexTool("prepare_campaign_time_options")!, input, "call", contextOf(await scopeOf(), turn))
+    }
+    const decide = (actionId: string, decision: "confirm" | "cancel") => decideAction(actionId, decision, U.gm, actorOf(U.gm), world.id)
+
+    it("com a confirmação ligada, o pedido do menu continua sendo o mesmo depois do clique", async () => {
+        await detour()
+        const asked = request({ told: "Eles querem ir embora", place: { sessionId: S, sceneId: HALL } })
+        const confirmation = await confirmationOf(asked)
         expect(confirmation.summary).toBe("Guardar uma opção para “Encerrar a sessão”, em rascunho.")
-        expect(await decideAction(confirmation.actionId, "confirm", U.gm, actorOf(U.gm), world.id)).toMatchObject({ status: "confirmed", error: null })
-        expect(await rows(asked.requestId)).toMatchObject([{ time: { action: "end", asked: 30 } }])
+        expect(await decide(confirmation.actionId, "confirm")).toMatchObject({ status: "confirmed", error: null })
+        expect(await rows(asked.requestId)).toMatchObject([{ place: { sceneId: HALL }, time: { action: "end", asked: 30, told: "Eles querem ir embora" } }])
+        expect((await OpexPendingAction.findById(confirmation.actionId).lean())!.input).toBeNull()
+    })
+
+    it("refazer pela confirmação também tira as opções antigas", async () => {
+        await detour()
+        const old = request()
+        await prepare([option("O acordo", 25), option("A despedida", 30)], old)
+        const again = request({ replaces: old.requestId })
+        const { actionId } = await confirmationOf(again)
+        expect((await rows(old.requestId)).map((row) => row.status)).toEqual(["draft", "draft"])
+        await decide(actionId, "confirm")
+        expect([(await rows(old.requestId)).map((row) => row.status), (await rows(again.requestId)).map((row) => row.status)]).toEqual([["discarded", "discarded"], ["draft"]])
+    })
+
+    it("a decisão conta o desfecho do pedido, uma vez por resultado, com o tempo desde o envio", async () => {
+        await detour()
+        const counted = () => ({ ok: 0, refused: 0, cancelled: 0, ...outcomes("pacing.improvise") })
+        const seconds = () => published("dndicas_campaign_operation_duration_seconds_sum", { operation: "pacing.improvise" })
+        const [base, start] = [counted(), seconds()]
+        const asked = request()
+        for (const _ of [1, 2]) await decide((await confirmationOf(asked)).actionId, "cancel")
+        expect(counted()).toMatchObject({ ok: base.ok, cancelled: base.cancelled + 1 })
+        // A partida mudou antes do clique: nada é guardado, e o agente recebe o mesmo pedido para tentar de novo.
+        const late = await confirmationOf(asked)
+        await toScene(HALL)
+        expect(await decide(late.actionId, "confirm")).toMatchObject({ status: "failed" })
+        expect(vi.mocked(queueFollowUp).mock.calls.at(-1)![1]).toMatchObject({ kind: "confirmation", time: asked })
+        expect(counted()).toMatchObject({ ok: base.ok, refused: base.refused + 1 })
+        const turn = turnOf(asked)
+        const last = await confirmationOf(asked, turn)
+        const before = seconds()
+        vi.setSystemTime(turn.startedAt + 90_000)
+        await decide(last.actionId, "confirm")
+        expect(counted()).toMatchObject({ ok: base.ok + 1, refused: base.refused + 1, cancelled: base.cancelled + 1 })
+        expect([before >= start, Math.round(seconds() - before)]).toEqual([true, 90])
     })
 })
 

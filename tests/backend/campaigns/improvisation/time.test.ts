@@ -37,19 +37,24 @@ describe("quanto o relógio deixa para cada pedido", () => {
         expect(totalOf([{ minutes: 10 }, { minutes: 20 }])).toBe(30)
         expect([fitText(fitOf(30, 30)), fitText(fitOf(45, 30)), fitText(fitOf(45, null))]).toEqual(["Cabe", "Passa 15 min", "Sem tempo combinado"])
     })
-    it("o clímax esquecido no plano continua contando, a não ser que o plano o deixe de fora", () => {
+    it("o clímax e o epílogo esquecidos no plano continuam contando, uma vez cada, a não ser que o plano os cite ou deixe de fora", () => {
         const step = (sceneId: string | null) => ({ id: "s", text: "x", minutes: 5, sceneId })
         const out = { sceneId: "altar", minutes: 60, required: false, before: { minutes: 60, required: true } }
-        const missing = (action: TimeAction, plan: Partial<TimePlanParts>) => forgotten(action, at(120), { steps: [], scenes: [], ...plan })
-        expect(missing("climax", {})).toEqual([{ sceneId: "altar", title: "Altar", minutes: 60 }])
-        expect([missing("climax", { steps: [step("altar")] }), missing("adapt", { scenes: [out] }), missing("end", {}), missing("shorten", {})]).toEqual([[], [], [], []])
+        const ending = { ...step(null), epilogue: true }
+        const missing = (action: TimeAction, plan: Partial<TimePlanParts>) => forgotten(action, at(120), { steps: [], scenes: [], ...plan }).map(({ title, minutes }) => [title, minutes])
+        for (const action of ["climax", "adapt", "end"] as const) {
+            expect(missing(action, {})).toEqual([["Altar", 60], ["Epílogo", 15]])
+            expect(missing(action, { steps: [step("altar")] })).toEqual([["Epílogo", 15]])
+            expect(missing(action, { scenes: [out], steps: [ending] })).toEqual([])
+        }
+        for (const action of ["shorten", "peace", "clue", "fill"] as const) expect(missing(action, {})).toEqual([])
     })
 })
 
 describe("quando um rascunho envelhece", () => {
     const basis: TimeBasis = { requestId: "r", option: 0, action: "end", asked: 30, told: "", limit: 30, impasse: "", played: 0, sceneId: "gate", notes: 1, party: "p", fight: null, checkedAt: 0 }
-    const plan: TimePlanParts = { steps: [{ id: "a", text: "Fecham o portão.", minutes: 25, sceneId: "altar" }], scenes: [{ sceneId: "altar", minutes: 20, required: true, before: { minutes: 60, required: true } }], facts: [{ key: "nota:1", text: "Fizeram as pazes" }, { key: TOLD, text: "Querem ir embora" }] }
-    const now = (over: Partial<TimeSituation> = {}): TimeSituation => ({ playId: "p1", sceneId: "gate", reading: null, played: 0, resolved: new Set(), facts: new Map([["nota:1", "Fizeram as pazes"]]), estimates: new Map([["altar", { minutes: 60, required: true }]]), notes: 1, party: "p", fight: null, ...over })
+    const plan: TimePlanParts = { steps: [{ id: "a", text: "Fecham o portão.", minutes: 25, sceneId: "altar" }], scenes: [{ sceneId: "altar", minutes: 20, required: true, before: { minutes: 60, required: true } }], facts: [{ key: "nota:1@a", text: "Fizeram as pazes" }, { key: TOLD, text: "Querem ir embora" }] }
+    const now = (over: Partial<TimeSituation> = {}): TimeSituation => ({ playId: "p1", sceneId: "gate", reading: null, played: 0, resolved: new Set(), facts: new Map([["nota:1@a", "Fizeram as pazes"]]), estimates: new Map([["altar", { minutes: 60, required: true }]]), notes: 1, party: "p", fight: null, ...over })
     const fresh = (over: Partial<TimeSituation> = {}, playId: string | null = "p1") => freshness({ basis, playId, sceneId: "gate", plan }, now(over))
 
     it("nada mudou: continua valendo", () => expect(fresh()).toEqual({ reasons: [], notices: [], left: 30, canRevalidate: true }))
@@ -57,6 +62,7 @@ describe("quando um rascunho envelhece", () => {
         ["outra cena em jogo", { sceneId: "altar" }, "scene"],
         ["cena do plano concluída", { resolved: new Set(["altar"]) }, "resolved"],
         ["fato desfeito", { facts: new Map() }, "fact"],
+        ["fato corrigido", { facts: new Map([["nota:1@b", "Não fizeram as pazes"]]) }, "fact"],
         ["duração da cena mudou no roteiro", { estimates: new Map([["altar", { minutes: 30, required: true }]]) }, "estimate"],
         ["o tempo passou", { played: 11 * MIN }, "time"],
     ])("vence: %s", (_name, over, reason) => expect(fresh(over)).toMatchObject({ reasons: [reason], canRevalidate: true }))
@@ -75,17 +81,19 @@ describe("quando um rascunho envelhece", () => {
     it("conferir tira o que não vale mais e parte da estimativa de agora", () => {
         expect(reviewed(plan, now({ resolved: new Set(["altar"]), facts: new Map() }))).toMatchObject({ steps: [{ sceneId: null }], scenes: [], facts: [{ key: TOLD }] })
         expect(reviewed(plan, now({ estimates: new Map([["altar", { minutes: 30, required: true }]]) })).scenes[0]!.before).toEqual({ minutes: 30, required: true })
+        // O fato corrigido passa a ser o de agora.
+        expect(reviewed(plan, now({ facts: new Map([["nota:1@b", "Não fizeram as pazes"]]) })).facts[0]).toEqual({ key: "nota:1@b", text: "Não fizeram as pazes" })
     })
 })
 
 describe("o pedido", () => {
     it("diz a duração, o que aconteceu e se é para refazer", () => {
-        const request = { requestId: "r", action: "end" as const, minutes: 30, told: "Fizeram as pazes" }
+        const request = { requestId: "r", action: "end" as const, minutes: 30, told: "Fizeram as pazes", place: { sessionId: "s", sceneId: "gate" } }
         expect(requestText(request)).toBe("Encerre a sessão com um final coerente com o que aconteceu. Tenho 30 min. O que aconteceu: Fizeram as pazes")
         expect(requestText({ ...request, minutes: null, told: "" })).toContain("Use o tempo que resta.")
-        expect(redone({ requestId: "r", action: "end", asked: 30, left: 12 }, "", "novo")).toEqual({ requestId: "novo", action: "end", minutes: 12, told: "", replaces: "r" })
-        expect(redone({ requestId: "r", action: "end", asked: 30, left: 1 }, "", "novo").minutes).toBe(5)
-        expect(redone({ requestId: "r", action: "end", asked: null, left: 12 }, "", "novo").minutes).toBeNull()
+        expect(redone({ requestId: "r", action: "end", asked: 30, left: 12, place: request.place }, "", "novo")).toEqual({ requestId: "novo", action: "end", place: request.place, minutes: 12, told: "", replaces: "r" })
+        expect(redone({ requestId: "r", action: "end", asked: 30, left: 1, place: null }, "", "novo").minutes).toBe(5)
+        expect(redone({ requestId: "r", action: "end", asked: null, left: 12, place: null }, "", "novo").minutes).toBeNull()
     })
     it("junta as opções do mesmo pedido sem mexer no resto", () => {
         const item = (id: string, requestId?: string, option = 0) => ({ id, time: requestId ? { requestId, option } : null })

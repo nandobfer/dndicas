@@ -23,10 +23,11 @@ export interface OpexToolContext {
     time?: OpexTimeTurn
 }
 
-/** Pedido de tempo do mestre (DND-176) neste turno. O que não virou rascunho até o fim dele é contado como falha, uma vez só. */
+/** Pedido de tempo do mestre (DND-176) neste turno. O que não virou rascunho até o fim dele é contado como falha. Uma ação à espera de confirmação leva o pedido junto. */
 export interface OpexTimeTurn {
     /** Do menu do Escudo; nulo quando o mestre digitou no chat. */
     request: TimeRequest | null
+    /** `Date.now()` do envio: a confirmação pode vir em outro processo. */
     startedAt: number
     outcome: "none" | "tried" | "done"
 }

@@ -65,6 +65,8 @@ export interface TimeStep {
     text: string
     minutes: number
     sceneId: string | null
+    /** O epílogo da sessão: não é uma cena, mas também tem tempo guardado. */
+    epilogue?: boolean
 }
 export interface Estimate {
     minutes: number | null
@@ -95,11 +97,18 @@ export function clockLimit(action: TimeAction, reading: PaceReading | null, scen
     return minutes(reading.remaining - (reading.reserved.ms - own))
 }
 
-/** A cena com tempo guardado que o plano leva até o fim da sessão sem mencionar: o tempo dela conta mesmo assim. */
-export function forgotten(action: TimeAction, reading: PaceReading | null, { steps, scenes }: Pick<TimePlanParts, "steps" | "scenes">): { sceneId: string; title: string; minutes: number }[] {
-    if (!reading || (action !== "climax" && action !== "adapt")) return []
+/**
+ * O tempo guardado que o plano leva até o fim da sessão sem mencionar, nem deixar de fora: cenas e epílogo contam mesmo assim, uma vez.
+ * `sceneId` nulo é o epílogo.
+ */
+export function forgotten(action: TimeAction, reading: PaceReading | null, { steps, scenes }: { steps: readonly Pick<TimeStep, "sceneId" | "epilogue">[]; scenes: readonly Pick<SceneEstimate, "sceneId" | "required">[] }): { sceneId: string | null; title: string; minutes: number }[] {
+    if (!reading || !toTheEnd(action)) return []
+    const { rows, epilogue } = reading.reserved
     const seen = new Set([...steps.flatMap((step) => step.sceneId ?? []), ...scenes.flatMap((scene) => (scene.required ? [] : [scene.sceneId]))])
-    return reading.reserved.rows.flatMap(({ id, title, left }) => (left && !seen.has(id) ? [{ sceneId: id, title, minutes: Math.ceil(left / MINUTE) }] : []))
+    return [
+        ...rows.flatMap(({ id, title, left }) => (left && !seen.has(id) ? [{ sceneId: id, title, minutes: Math.ceil(left / MINUTE) }] : [])),
+        ...(epilogue && !steps.some((step) => step.epilogue) ? [{ sceneId: null, title: "Epílogo", minutes: Math.ceil(epilogue / MINUTE) }] : []),
+    ]
 }
 
 export type TimeFit = { type: "fits" } | { type: "over"; by: number } | { type: "none" }
@@ -140,6 +149,7 @@ export interface TimeSituation {
     played: number
     /** Concluídas ou puladas. */
     resolved: ReadonlySet<string>
+    /** Pela chave com a versão do texto (`factKey`): corrigir um fato troca a chave dele. */
     facts: ReadonlyMap<string, string>
     estimates: ReadonlyMap<string, Estimate>
     notes: number
@@ -154,7 +164,7 @@ export const STALE_TEXT: Record<StaleReason, string> = {
     play: "Uma partida começou depois dele.",
     scene: "O grupo está em outra cena.",
     resolved: "Uma cena deste plano já foi concluída ou pulada.",
-    fact: "Algo de que ele partiu foi desfeito.",
+    fact: "Algo de que ele partiu foi desfeito ou corrigido.",
     estimate: "A duração de uma cena mudou no roteiro.",
     time: "Resta menos tempo do que ele pede.",
 }
@@ -168,6 +178,10 @@ export const NOTICE_TEXT: Record<TimeNotice, string> = {
 
 /** O relato vale sempre: é o que o mestre disse ao pedir. */
 export const TOLD = "relato"
+/** A chave leva a versão do texto: quem partiu de uma anotação que o mestre corrigiu depois não vale mais. */
+export const factKey = (id: string, version: string) => `${id}@${version}`
+/** O mesmo fato, em qualquer versão. */
+export const sameFact = (a: string, b: string) => a.split("@", 1)[0] === b.split("@", 1)[0]
 const sameEstimate = (a: Estimate, b: Estimate | undefined) => a.minutes === (b?.minutes ?? null) && a.required === (b?.required ?? true)
 
 /** Minutos que o pedido ainda tem. */
@@ -209,7 +223,11 @@ export function reviewed<T extends TimePlanParts>(plan: T, now: TimeSituation): 
         ...plan,
         steps: plan.steps.map((step) => (step.sceneId && now.resolved.has(step.sceneId) ? { ...step, sceneId: null } : step)),
         scenes: plan.scenes.flatMap((scene) => (now.resolved.has(scene.sceneId) ? [] : [{ ...scene, before: now.estimates.get(scene.sceneId) ?? { minutes: null, required: true } }])),
-        facts: plan.facts.flatMap((fact) => (fact.key === TOLD ? [fact] : now.facts.has(fact.key) ? [{ key: fact.key, text: now.facts.get(fact.key)! }] : [])),
+        facts: plan.facts.flatMap((fact) => {
+            if (fact.key === TOLD) return [fact]
+            const found = [...now.facts].find(([key]) => sameFact(key, fact.key))
+            return found ? [{ key: found[0], text: found[1] }] : []
+        }),
     }
 }
 
@@ -223,11 +241,13 @@ export interface TimeRequest {
     minutes: number | null
     /** O que aconteceu, nas palavras do mestre. */
     told: string
+    /** De onde o mestre pediu: é lá que as opções aparecem. `sceneId` nulo, a sessão inteira; tudo nulo, fora do plano. */
+    place: { sessionId: string; sceneId: string | null } | null
     /** Pedido que este refaz: os rascunhos dele saem quando os novos ficam prontos. */
     replaces?: string
 }
 /** O mesmo pedido, com o que mudou na partida: a duração dita pelo mestre vira a que ainda resta. */
-export const redone = ({ requestId, action, asked, left }: { requestId: string; action: TimeAction; asked: number | null; left: number | null }, told: string, fresh: string): TimeRequest => ({ requestId: fresh, action, minutes: asked === null ? null : Math.max(TIME_LIMITS.minutes.min, left ?? asked), told, replaces: requestId })
+export const redone = ({ requestId, action, asked, left, place }: { requestId: string; action: TimeAction; asked: number | null; left: number | null; place: TimeRequest["place"] }, told: string, fresh: string): TimeRequest => ({ requestId: fresh, action, place, minutes: asked === null ? null : Math.max(TIME_LIMITS.minutes.min, left ?? asked), told, replaces: requestId })
 /** Opções do mesmo pedido juntas, na ordem em que o agente as mandou; o resto fica como veio. */
 export function byRequest<T extends { time: { requestId: string; option: number } | null }>(items: readonly T[]): (T | T[])[] {
     const seen = new Set<string>()

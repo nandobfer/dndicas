@@ -61,7 +61,7 @@ export const improvisedDifficultySchema = z.strictObject({
 export type ImprovisedDifficulty = z.infer<typeof improvisedDifficultySchema>
 
 const estimateShape = { minutes: z.number().int().min(1).max(PLAN_LIMITS.minutes).nullable(), required: z.boolean() }
-const timeStepSchema = z.strictObject({ id: uuid, text: text(T.stepText).min(1, "Descreva o passo."), minutes: z.number({ error: "Diga quantos minutos." }).int("Use minutos inteiros.").min(T.step.min, "Use ao menos 1 minuto.").max(T.step.max, `Use até ${T.step.max} minutos.`), sceneId: uuid.nullable() })
+const timeStepSchema = z.strictObject({ id: uuid, text: text(T.stepText).min(1, "Descreva o passo."), minutes: z.number({ error: "Diga quantos minutos." }).int("Use minutos inteiros.").min(T.step.min, "Use ao menos 1 minuto.").max(T.step.max, `Use até ${T.step.max} minutos.`), sceneId: uuid.nullable(), epilogue: z.boolean().optional() })
 /** O plano de uma opção de tempo (DND-176). O total é sempre a soma dos passos. */
 export const timePlanSchema = z.strictObject({
     transition: text(T.transition),
@@ -80,6 +80,7 @@ export const timeRequestSchema = z.strictObject({
     action: z.enum(TIME_ACTIONS),
     minutes: z.number().int().min(T.minutes.min).max(T.minutes.max).nullable(),
     told: text(T.told).default(""),
+    place: z.strictObject({ sessionId: uuid, sceneId: uuid.nullable() }).nullable(),
     replaces: uuid.optional(),
 })
 

@@ -13,9 +13,15 @@ const mocks = vi.hoisted(() => ({
     findOneAndUpdate: vi.fn(),
     messageCreate: vi.fn(),
     count: vi.fn(),
+    counted: new Set<string>(),
 }))
 
-vi.mock("@/features/campaigns/server/telemetry", () => ({ countCampaign: mocks.count }))
+vi.mock("@/features/campaigns/server/telemetry", async (original) => ({
+    ...(await original<object>()),
+    countCampaign: mocks.count,
+    // O banco guarda o primeiro desfecho de cada pedido.
+    firstOutcome: async (scope: string, campaignId: string, operation: string) => !mocks.counted.has(`${scope}:${campaignId}:${operation}`) && Boolean(mocks.counted.add(`${scope}:${campaignId}:${operation}`)),
+}))
 
 vi.mock("ai", () => ({ streamText: mocks.streamText, isLoopFinished: () => () => false }))
 vi.mock("@/lib/ai/stream", () => ({
@@ -93,6 +99,7 @@ describe("Agente Opex — custo do OpenCode Go no consumo", () => {
     }, 60_000)
     beforeEach(() => {
         vi.clearAllMocks()
+        mocks.counted.clear()
         mocks.prepareModel.mockResolvedValue({ model: {}, apiKeyId: "key_go", takeStepCost: stepCost, dispose: async () => undefined })
         mocks.findOneAndUpdate.mockResolvedValue({ nextSeq: 1, status: "idle", lastError: null })
         mocks.messageCreate.mockImplementation(async (doc: Record<string, unknown>) => ({ ...doc, toObject: () => doc }))
@@ -147,9 +154,16 @@ describe("Agente Opex — custo do OpenCode Go no consumo", () => {
     })
 
     describe("pedido de tempo do mestre (DND-176)", () => {
-        const time = { requestId: "00000000-0000-4000-8000-000000000001", action: "end" as const, minutes: 30, told: "" }
+        const time = { requestId: "00000000-0000-4000-8000-000000000001", action: "end" as const, minutes: 30, told: "", place: null }
         const master = { ...scope, campaign: { id: "c1", owner: true } } as unknown as typeof scope
         const ask = (as = master) => sendMessage(new Types.ObjectId().toString(), { text: "Encerre.", time, focus: [] }, "admin-1", as)
+        const failing = () =>
+            mocks.streamText.mockReturnValue({
+                fullStream: (async function* () {
+                    yield { type: "error", error: new Error("caiu") }
+                })(),
+                responseMessages: Promise.resolve([]),
+            })
         const ended = () => vi.waitFor(() => expect(mocks.recordAiConsumption).toHaveBeenCalledTimes(1))
 
         it("o custo tem origem própria, a mensagem guarda o pedido, e a resposta sem rascunho conta uma vez", async () => {
@@ -161,14 +175,25 @@ describe("Agente Opex — custo do OpenCode Go no consumo", () => {
         })
 
         it("falha do modelo conta como erro", async () => {
-            mocks.streamText.mockReturnValue({
-                fullStream: (async function* () {
-                    yield { type: "error", error: new Error("caiu") }
-                })(),
-                responseMessages: Promise.resolve([]),
-            })
+            failing()
             await ask()
             await vi.waitFor(() => expect(mocks.count.mock.calls).toEqual([["pacing.improvise", "error", expect.any(Number)]]))
+        })
+
+        it("insistir no mesmo pedido não soma a mesma falha de novo; outro resultado e outro pedido contam", async () => {
+            const { refreshSessionTitle } = await import("@/features/opex-agent/server/titler")
+            const turns = (amount: number) => vi.waitFor(() => expect(refreshSessionTitle).toHaveBeenCalledTimes(amount))
+            for (const amount of [1, 2]) {
+                failing()
+                await ask()
+                await turns(amount)
+            }
+            expect(mocks.count.mock.calls.map(([, outcome]) => outcome)).toEqual(["error"])
+            vi.mocked(opexAvailability).mockResolvedValue({ available: false, reason: "Desligado." } as never)
+            for (const id of [time.requestId, time.requestId, "00000000-0000-4000-8000-000000000002"])
+                await expect(sendMessage(new Types.ObjectId().toString(), { text: "Encerre.", time: { ...time, requestId: id }, focus: [] }, "admin-1", master)).rejects.toThrow("Desligado.")
+            vi.mocked(opexAvailability).mockResolvedValue({ available: true, reason: null } as never)
+            expect(mocks.count.mock.calls.map(([, outcome]) => outcome)).toEqual(["error", "refused", "refused"])
         })
 
         it("com o agente indisponível, a recusa conta uma vez e chega a quem pediu", async () => {

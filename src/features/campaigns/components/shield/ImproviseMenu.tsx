@@ -25,6 +25,8 @@ interface Props {
     campaignId: string
     /** `null`: a sessão, sem cena escolhida. */
     sceneId: string | null
+    /** `null`: a sessão não está mais no plano. */
+    sessionId: string | null
     focus: readonly OpexFocusItem[]
     encounter: boolean
     /** O tempo combinado, se o mestre acompanha o ritmo. */
@@ -34,7 +36,7 @@ interface Props {
 }
 
 /** Pede um improviso no Agente Opex que já existe. O pedido usa IA; abrir o menu, não. */
-export function ImproviseMenu({ campaignId, sceneId, focus, encounter, reading, start, onStarted }: Props) {
+export function ImproviseMenu({ campaignId, sceneId, sessionId, focus, encounter, reading, start, onStarted }: Props) {
     const id = useId()
     const visit = usePreparationVisit()
     const [open, setOpen] = useState(false)
@@ -83,7 +85,7 @@ export function ImproviseMenu({ campaignId, sceneId, focus, encounter, reading, 
         if (wanted.type === "time") {
             if (minutes === undefined) return
             // Guardado antes de sair: sem o agente, o próprio pedido fica na cena para tentar de novo.
-            askTime(campaignId, { request: { requestId: randomId(), action: wanted.action, minutes, told: told.trim(), ...(replaces ? { replaces } : {}) }, sceneId, focus: [...focus], chat: null })
+            askTime(campaignId, { request: { requestId: randomId(), action: wanted.action, minutes, told: told.trim(), place: sessionId ? { sessionId, sceneId } : null, ...(replaces ? { replaces } : {}) }, sceneId, focus: [...focus], chat: null })
             return done()
         }
         const text = [IMPROVISATION_REQUESTS[wanted.kind], guidance.trim()].filter(Boolean).join("\n\n")

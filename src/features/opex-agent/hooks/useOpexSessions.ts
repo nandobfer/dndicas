@@ -28,9 +28,10 @@ export const opexSessionKey = (prefix: string, id: string) => [prefix, "session"
 
 const get = async <T,>(http: AxiosInstance, path: string) => unwrapApi((await http.get<ApiResponse<T>>(path)).data)
 
-export const useOpexSessions = (enabled = true) => {
+/** `every`: de quanto em quanto tempo conferir a lista, para quem não pode depender só do aviso em tempo real. */
+export const useOpexSessions = (enabled = true, every?: (sessions: OpexSessionDto[] | undefined) => number | false) => {
     const { http, apiBase, queryPrefix } = useOpexScope()
-    return useQuery({ queryKey: opexSessionsKey(queryPrefix), queryFn: () => get<OpexSessionDto[]>(http, `${apiBase}/sessions`), enabled, staleTime: 30_000 })
+    return useQuery<OpexSessionDto[]>({ queryKey: opexSessionsKey(queryPrefix), queryFn: () => get<OpexSessionDto[]>(http, `${apiBase}/sessions`), enabled, staleTime: 30_000, refetchInterval: every && ((query) => every(query.state.data)) })
 }
 
 export const useOpexSession = (id: string | null) => {

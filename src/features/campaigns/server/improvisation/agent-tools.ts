@@ -71,6 +71,14 @@ function placeOf(content: PlanContent, sceneId: string | undefined, play: PlayDo
     return { sessionId: play.sessionId, sceneId: current && scenesOf(content, play.sessionId).some((scene) => scene.id === current) ? current : null }
 }
 
+/** O lugar em que o mestre fez o pedido no Escudo, conferido no plano de agora. É lá que ele espera as opções. */
+function askedPlace(content: PlanContent, place: ImprovisationPlace | null): ImprovisationPlace | null {
+    if (!place) return null
+    const session = content.nodes.find((node) => node.id === place.sessionId && node.kind === "session")
+    if (!session || (place.sceneId && !scenesOf(content, session.id).some((scene) => scene.id === place.sceneId))) throw new OpexToolError("A sessão ou a cena em que o mestre fez este pedido saiu do plano. Diga a ele para pedir de novo no Escudo.")
+    return place
+}
+
 async function encounterPlace(campaignId: string, content: PlanContent, blockId: string): Promise<ImprovisationPlace> {
     const block = await sessionBlocks().findOne({ _id: blockId, campaignId, removed: { $ne: true } }, { projection: { sessionId: 1, sceneId: 1, "content.kind": 1 } })
     const sessionId = block?.sceneId ? sessionOf(content, block.sceneId)?.id : block?.sessionId
@@ -145,6 +153,7 @@ function clockView({ reading, sceneId, play }: Situation) {
         ...(reading.paused ? { pausada: true } : {}),
         resta: reading.remaining === null ? "sem término combinado" : reading.remaining > 0 ? leftText(reading.remaining) : "o tempo combinado acabou",
         guardado: reading.reserved.rows.map((row) => ({ cena: row.id, titulo: row.title, tempo: row.left === null ? "sem estimativa" : leftText(row.left) })),
+        ...(reading.reserved.epilogue ? { guardadoParaEpilogo: leftText(reading.reserved.epilogue) } : {}),
         minutosPorPedido: Object.fromEntries(TIME_ACTIONS.map((action) => [action, clockLimit(action, reading, sceneId)])),
     }
 }
@@ -155,7 +164,7 @@ const contextTool = defineTool({
     name: "get_campaign_play_context",
     label: "Ler a partida",
     description:
-        "Situação da partida desta campanha para improvisar: a cena em jogo, as cenas da sessão com ids, as pistas já descobertas ou não, os fatos anotados, os níveis do grupo e os improvisos em rascunho. Traz também o que um pedido de tempo precisa: `tempo` (o que resta e o que está guardado), `fatos` com a chave de cada um, a vida, as condições e as magias do grupo, o combate em curso, as saídas já preparadas para os encontros, o que cada jogador sabe e a `situacao` a devolver. Sem partida aberta, traz a próxima sessão. Com `improviso`, traz também o conteúdo inteiro dele, para refazê-lo.",
+        "Situação da partida desta campanha para improvisar: a cena em jogo, as cenas da sessão com ids, as pistas já descobertas ou não, os fatos anotados, os níveis do grupo e os improvisos em rascunho. Traz também o que um pedido de tempo precisa: `tempo` (o que resta e o que está guardado), `fatos` com a chave de cada um, a vida, as condições, as magias e os recursos com carga do grupo, o combate em curso, as saídas já preparadas para os encontros, o que cada jogador sabe e a `situacao` a devolver. Sem partida aberta, traz a próxima sessão. Com `improviso`, traz também o conteúdo inteiro dele, para refazê-lo.",
     input: z.strictObject({ sessao: uuid.optional().describe("Outra sessão do plano"), improviso: uuid.optional().describe("Id de um improviso") }),
     async execute(input, context) {
         const master = await masterOf(context)
@@ -167,8 +176,10 @@ const contextTool = defineTool({
             improvisations().find({ campaignId, status: "draft" }).sort({ updatedAt: -1 }).limit(NOTES).toArray(),
             input.improviso ? readImprovisation(master, input.improviso) : null,
         ])
-        const next = input.sessao || play ? null : shieldTarget(await readPlays(master), { playId: null, sessionId: null })
-        const sessionId = input.sessao ?? play?.sessionId ?? next?.id
+        // Num pedido do Escudo, a sessão em que o mestre está, que pode não ser a da partida.
+        const wantedSession = input.sessao ?? context.time?.request?.place?.sessionId
+        const next = wantedSession || play ? null : shieldTarget(await readPlays(master), { playId: null, sessionId: null })
+        const sessionId = wantedSession ?? play?.sessionId ?? next?.id
         const session = content.nodes.find((node) => node.id === sessionId && node.kind === "session")
         if (input.sessao && !session) throw new OpexToolError("Esta sessão não está no plano desta campanha.")
         const mine = play && play.sessionId === session?.id ? play : null
@@ -205,12 +216,12 @@ const sceneTool = defineTool({
     risk: "read",
     name: "get_campaign_script_scene",
     label: "Ler a cena do roteiro",
-    description: "Roteiro privado de uma cena, como está agora: cada trecho com `bloco` e `revisao` (para `substitui`), o texto completo e os registros e criaturas citados, com o `link` para citar. Sem `cena`, a que está em jogo.",
+    description: "Roteiro privado de uma cena, como está agora: cada trecho com `bloco` e `revisao` (para `substitui`), o texto completo e os registros e criaturas citados, com o `link` para citar. Sem `cena`, a do pedido do mestre ou a que está em jogo.",
     input: z.strictObject({ cena: uuid.optional() }),
     async execute(input, context) {
         const master = await masterOf(context)
         const content = await planOf(master.campaignId)
-        const place = placeOf(content, input.cena, await openPlay(master.campaignId))
+        const place = placeOf(content, input.cena ?? context.time?.request?.place?.sceneId ?? undefined, await openPlay(master.campaignId))
         if (!place?.sceneId) throw new OpexToolError("Não há cena em jogo. Informe `cena`, com um id de get_campaign_play_context.")
         const script = await readCurrentScript(master, place.sessionId)
         const scene = script.scenes.find((row) => row.id === place.sceneId)
@@ -427,9 +438,9 @@ const incorporateTool = defineTool({
 
 const timeOptionsTool = timeTool({
     masterOf,
-    locate: async (master, sceneId) => {
+    locate: async (master, sceneId, asked) => {
         const [content, play] = await Promise.all([planOf(master.campaignId), openPlay(master.campaignId)])
-        return { content, place: placeOf(content, sceneId, play) }
+        return { content, place: asked === undefined ? placeOf(content, sceneId, play) : askedPlace(content, asked) }
     },
 })
 
@@ -444,9 +455,9 @@ export const campaignPrepInstructions = (): string =>
         "- Respeite o que já aconteceu e o que já existe: ligue o que é novo a lugares e pessoas do diário pelo id, em vez de criar outro com o mesmo nome.",
         `- Pedido de tempo (${TIME_ACTIONS.map((action) => TIME_ACTION_LABELS[action].toLowerCase()).join(", ")}): leia get_campaign_play_context e guarde com prepare_campaign_time_options de uma a três opções bem diferentes entre si, da mais simples à mais completa.`,
         `- Cada opção parte do que aconteceu: cite em \`fatos\` as chaves da partida, ou \`${TOLD}\` para o que o mestre contou. Não trate como vivido o que só estava no roteiro, nem como sabido o que os jogadores não descobriram.`,
-        "- Os minutos dos passos precisam caber no tempo do pedido. Encerrar, ir para o clímax e adaptar o restante vão até o fim da sessão e contam as cenas com tempo guardado e o epílogo; os outros pedidos não usam esse tempo. Se nada couber, diga o motivo em `impasse` e mande a menor saída, nem que seja um gancho para a próxima sessão.",
+        "- Os minutos dos passos precisam caber no tempo do pedido. Encerrar, ir para o clímax e adaptar o restante vão até o fim da sessão e contam as cenas com tempo guardado e o epílogo: cite cada cena num passo, ou deixe-a de fora em `estimativas` com `opcional`, e marque com `epilogo` o passo que é o epílogo. O que faltar, o servidor soma. Os outros pedidos não usam esse tempo. Se nada couber, diga o motivo em `impasse` e mande a menor saída, nem que seja um gancho para a próxima sessão.",
         "- Para resolver sem luta, comece por `saidasPreparadas`, se houver, e adapte ao que aconteceu.",
-        "- Conte com a vida, as condições e as magias que o grupo tem agora. Descreva situações e saídas, nunca o que os personagens decidem ou sentem.",
+        "- Conte com a vida, as condições, as magias e os recursos que o grupo tem agora; o que está em 0 já foi gasto. Descreva situações e saídas, nunca o que os personagens decidem ou sentem.",
         "- O improviso vira um cartão no chat: responda em uma ou duas frases, sem repetir o conteúdo. Ele é um rascunho; nunca diga que já faz parte da campanha.",
         "- Só chame incorporate_campaign_improvisation quando o mestre pedir. Ele também pode incorporar pelo cartão.",
         "- Você não publica, não revela, não inicia combate, não vende itens e não gera fichas ou retratos: diga onde o mestre faz isso (diário, Escudo, Elenco).",

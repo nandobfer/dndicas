@@ -37,7 +37,7 @@ export function SceneImprovisations({ scene }: { scene: PlayScriptDto["scenes"][
     const active = campaign.status === "active"
     return (
         <section aria-label="Improvisos" className="space-y-2">
-            {active && <ImproviseMenu campaignId={campaign.id} sceneId={sceneId} focus={focus} encounter={sceneId !== null && hasEncounter(script.blocks, sceneId)} reading={state.pace?.settings?.on ? pacing : null} start={start} onStarted={started} />}
+            {active && <ImproviseMenu campaignId={campaign.id} sceneId={sceneId} sessionId={session.id} focus={focus} encounter={sceneId !== null && hasEncounter(script.blocks, sceneId)} reading={state.pace?.settings?.on ? pacing : null} start={start} onStarted={started} />}
             {active &&
                 pending.map((row) => (
                     <PendingTime

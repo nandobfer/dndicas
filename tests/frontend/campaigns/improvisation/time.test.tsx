@@ -129,7 +129,7 @@ describe("pedir pela cena", () => {
                 text: "Encerre a sessão com um final coerente com o que aconteceu. Tenho 30 min. O que aconteceu: Fizeram as pazes",
                 campaignId: C,
                 focus: [{ kind: "session", id: SESSION, label: "Chegada" }, { kind: "scene", id: SCENE, label: "Portão" }],
-                time: { requestId, action: "end", minutes: 30, told: "Fizeram as pazes" },
+                time: { requestId, action: "end", minutes: 30, told: "Fizeram as pazes", place: { sessionId: SESSION, sceneId: SCENE } },
             },
         ])
         expect(screen.queryByRole("form", { name: "Improvisar nesta cena" })).toBeNull()
@@ -226,7 +226,8 @@ describe("o agente não atende", () => {
         act(() => markTimeRequestSent(C, requestId, "s1"))
         const card = within(await pending())
         expect(card.getByRole("status").textContent).toBe("Preparando as opções. Você pode seguir com a cena.")
-        expect(card.queryByRole("button")).toBeNull()
+        // Enquanto ele trabalha, só não dá para pedir de novo.
+        expect(card.getAllByRole("button").map((row) => row.textContent?.trim())).toEqual(["Abrir conversa", "Desistir"])
         opex.sessions = [{ id: "s1", status: "idle", lastMessageAt: "2" }]
         view.rerender(<ShieldProvider value={shieldOf()}><SceneImprovisations scene={scene} /></ShieldProvider>)
         await waitFor(() => expect(card.getByRole("status").textContent).toContain("parou sem guardar nenhuma opção"))
@@ -320,7 +321,7 @@ describe("a partida mudou", () => {
         show()
         await screen.findByRole("group", { name: "A partida mudou" })
         click("Refazer com o que mudou")
-        expect(asked[0]!.time).toEqual({ requestId: expect.any(String), action: "end", minutes: 18, told: "Fizeram as pazes", replaces: REQUEST })
+        expect(asked[0]!.time).toEqual({ requestId: expect.any(String), action: "end", minutes: 18, told: "Fizeram as pazes", place: { sessionId: SESSION, sceneId: SCENE }, replaces: REQUEST })
         expect(asked[0]!.time!.requestId).not.toBe(REQUEST)
         // As antigas continuam na cena até as novas ficarem prontas.
         expect(screen.getByRole("region", { name: "Opções: Encerrar a sessão" })).toBeTruthy()

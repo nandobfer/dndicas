@@ -15,6 +15,11 @@ import { timeText } from "../../session-prep/timing"
 
 /** Quanto esperar o chat receber o pedido antes de dizer que ele não saiu. */
 const SENDING = 4_000
+/** De quanto em quanto tempo conferir a resposta no servidor: o aviso de que ela terminou pode não chegar. */
+const CHECKING = 5_000
+/** Já parada, só para não ficar com uma situação antiga. */
+const SETTLED = 30_000
+const busy = (status: string | undefined) => status === "running" || status === "awaiting_confirmation"
 
 interface Props {
     campaignId: string
@@ -34,7 +39,7 @@ function Pending({ campaignId, row, onEdit }: Props) {
     const { request, chat } = row
     const { requestId } = request
     const { data: view } = useOpexView()
-    const sessions = useOpexSessions()
+    const sessions = useOpexSessions(true, (list) => (!chat ? false : busy(list?.find((item) => item.id === chat)?.status) ? CHECKING : SETTLED))
     const [late, setLate] = useState(false)
     useEffect(() => {
         if (chat || late) return
@@ -43,7 +48,9 @@ function Pending({ campaignId, row, onEdit }: Props) {
     }, [chat, late])
 
     const session = chat ? sessions.data?.find((item) => item.id === chat) : undefined
-    const working = Boolean(chat) && (sessions.isLoading || session?.status === "running" || session?.status === "awaiting_confirmation")
+    // Sem conseguir conferir, não dá para dizer que ele ainda trabalha: a última situação conhecida pode ser antiga.
+    const lost = Boolean(chat) && sessions.isError
+    const working = Boolean(chat) && !lost && (sessions.isLoading || busy(session?.status))
     // Lido de novo a cada resposta que termina: o rascunho pode ter ficado pronto sem o aviso chegar.
     const found = useRequestImprovisations(campaignId, requestId, `${chat ?? "-"}:${session?.status ?? "-"}:${session?.lastMessageAt ?? "-"}`)
     const ready = Boolean(found.data?.items.length)
@@ -53,8 +60,8 @@ function Pending({ campaignId, row, onEdit }: Props) {
     if (ready) return null
 
     const off = view && !view.availability.available ? (view.availability.reason ?? "O Agente Opex não está disponível agora.") : null
-    const waiting = chat ? working || found.isFetching : !late && !off
-    const confirm = session?.status === "awaiting_confirmation"
+    const waiting = chat ? working || (found.isFetching && !lost) : !late && !off
+    const confirm = !lost && session?.status === "awaiting_confirmation"
     const name = TIME_ACTION_LABELS[request.action]
     const again = () => {
         setLate(false)
@@ -69,12 +76,12 @@ function Pending({ campaignId, row, onEdit }: Props) {
             <p role="status" className="flex items-start gap-1.5 text-xs text-white/75">
                 {waiting && !confirm ? <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden /> : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-200" aria-hidden />}
                 <span className="min-w-0 break-words">
-                    {confirm ? "O Agente Opex espera a sua confirmação no chat." : waiting ? (chat ? "Preparando as opções. Você pode seguir com a cena." : "Enviando ao Agente Opex.") : `${off ?? (chat ? "O Agente Opex parou sem guardar nenhuma opção." : "O Agente Opex ainda não recebeu este pedido.")} Nada mudou na partida, e o pedido continua aqui.`}
+                    {confirm ? "O Agente Opex espera a sua confirmação no chat." : waiting ? (chat ? "Preparando as opções. Você pode seguir com a cena." : "Enviando ao Agente Opex.") : `${off ?? (lost ? "Não foi possível conferir a resposta do Agente Opex." : chat ? "O Agente Opex parou sem guardar nenhuma opção." : "O Agente Opex ainda não recebeu este pedido.")} Nada mudou na partida, e o pedido continua aqui.`}
                 </span>
             </p>
-            {(confirm || !waiting) && (
+            {(chat || !waiting) && (
                 <div className="flex flex-wrap gap-1.5">
-                    {!confirm && (
+                    {!confirm && !waiting && (
                         <>
                             <Button size="sm" className="pointer-coarse:min-h-11" onClick={again}>
                                 <RefreshCw aria-hidden /> Pedir de novo
@@ -89,11 +96,9 @@ function Pending({ campaignId, row, onEdit }: Props) {
                             <MessageSquare aria-hidden /> Abrir conversa
                         </Button>
                     )}
-                    {!confirm && (
-                        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => clearTimeRequest(campaignId, requestId)}>
-                            <X aria-hidden /> Desistir
-                        </Button>
-                    )}
+                    <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => clearTimeRequest(campaignId, requestId)}>
+                        <X aria-hidden /> Desistir
+                    </Button>
                 </div>
             )}
         </div>

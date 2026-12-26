@@ -240,7 +240,7 @@ describe("pedido vindo da tela numa conversa aberta", () => {
 })
 
 describe("pedido de tempo (DND-176)", () => {
-    const time = { requestId: "00000000-0000-4000-8000-000000000009", action: "end" as const, minutes: 30, told: "" }
+    const time = { requestId: "00000000-0000-4000-8000-000000000009", action: "end" as const, minutes: 30, told: "", place: null }
     const timed: OpexComposeRequest = { text: requestText(time), campaignId: C, focus: [scene], time }
 
     it("“Tentar de novo” reenvia o mesmo pedido e o mesmo foco, não só o texto", async () => {

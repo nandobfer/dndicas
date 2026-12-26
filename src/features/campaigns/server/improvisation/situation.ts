@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
 import type { ClientSession } from "mongoose"
+import { plainText } from "@/features/maddox/combat-options"
 import { conditions as CONDITION_LABELS } from "../../combat/schema"
 import { ALTERNATIVE_LABELS, OUTCOME_LABELS } from "../../encounters/constants"
-import { TIME_LIMITS, type TimeSituation } from "../../improvisation/time"
+import { factKey, TIME_LIMITS, type TimeSituation } from "../../improvisation/time"
 import { MemberModel } from "../../models"
 import { CombatFacts } from "../../models/combat-facts"
 import { Combats } from "../../models/combats"
@@ -22,6 +23,7 @@ import { readScript } from "../session-prep/versions"
 
 const FIGHTS = 10
 const KNOWN = 40
+const CHARGES = 30
 const clip = (text: string, max: number = TIME_LIMITS.factText) => {
     const line = text.replace(/\s+/g, " ").trim()
     return line.length > max ? `${line.slice(0, max - 1)}…` : line
@@ -84,7 +86,7 @@ export async function loadSituation(campaignId: string, sessionId: string | null
 }
 
 const SCENE_FACTS = { done: "foi concluída", postponed: "ficou para depois", skipped: "foi pulada" } as const
-/** O que aconteceu na partida, na ordem em que se soube. Cada fato tem uma chave: é ela que o modelo cita e que o servidor confere. */
+/** O que aconteceu na partida, na ordem em que se soube. Cada fato tem uma chave: é ela que o modelo cita e que o servidor confere. A versão sai do texto inteiro, não do que é mostrado. */
 function factsOf(play: PlayDoc, script: Awaited<ReturnType<typeof usedScript>>, notes: readonly PlayNote[], ended: readonly { encounter: string; round: number; at: Date; actors?: { name: string }[] }[], settled: readonly Pick<EncounterDoc, "_id" | "outcome" | "started">[]): ReadonlyMap<string, string> {
     const sceneTitle = (id: string) => script.scenes.find((scene) => scene.id === id)?.title
     const rows = [
@@ -104,7 +106,7 @@ function factsOf(play: PlayDoc, script: Awaited<ReturnType<typeof usedScript>>, 
         // O desfecho do encontro já conta a luta dele.
         ...ended.filter(({ encounter }) => !settled.some((row) => row.started?.combat === encounter)).map(({ encounter, round, at, actors }) => ({ key: `combate:${encounter}`, text: `Combate encerrado na rodada ${round}${actors?.length ? `: ${actors.map((actor) => actor.name).filter(Boolean).join(", ")}` : ""}`, at: at.getTime() })),
     ]
-    return new Map(rows.sort((a, b) => a.at - b.at).map(({ key, text }) => [key, clip(text)]))
+    return new Map(rows.sort((a, b) => a.at - b.at).map(({ key, text }) => [factKey(key, digest(text).slice(0, 8)), clip(text)]))
 }
 
 /** As saídas que o mestre já preparou para os encontros da sessão (DND-177): resolver sem luta parte delas. */
@@ -125,6 +127,9 @@ export const partyView = (members: Party) =>
         ...(conditions?.length ? { condicoes: conditions.map((name) => CONDITION_LABELS[name as keyof typeof CONDITION_LABELS] ?? name) } : {}),
         ...(sheet.exhaustion ? { exaustao: sheet.exhaustion } : {}),
         espacosDeMagia: Object.entries((sheet.spellSlots ?? {}) as Record<string, { total: number; used: number }>).flatMap(([level, { total, used }]) => (total ? [`nível ${level}: ${Math.max(0, total - used)} de ${total}`] : [])),
+        recursos: ((sheet.resourceCharges ?? []) as { name: string; total: number; used: number }[])
+            .flatMap(({ name, total, used }) => (total > 0 && plainText(name) ? [{ nome: clip(plainText(name), 80), restam: `${Math.max(0, total - used)} de ${total}` }] : []))
+            .slice(0, CHARGES),
     }))
 
 /** O que cada jogador sabe, pelo mesmo caminho que ele lê o diário. As mais recentes primeiro; o que vários sabem vem uma vez só. */
