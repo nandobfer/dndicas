@@ -50,7 +50,11 @@ export async function approveDrafts(master: Master, { items }: PregenApproval): 
             for (const item of new Map(items.map((item) => [item.id, item])).values()) out.push(await approveOne(master, item))
             return out
         },
-        { result: (out) => (out.some((row) => "id" in row) ? "ok" : "refused") },
+        {
+            // O mesmo pedido reenviado não aprova nada: contar de novo inventaria outro sucesso.
+            skip: (out) => out.every((row) => "id" in row && row.repeated),
+            result: (out) => (out.some((row) => "id" in row && !row.repeated) ? "ok" : "refused"),
+        },
     )
     const approved = outcomes.flatMap((row) => ("id" in row ? [row] : []))
     const fresh = approved.filter((row) => !row.repeated)

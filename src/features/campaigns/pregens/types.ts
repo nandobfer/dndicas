@@ -15,7 +15,7 @@ export interface PregenRef {
     id: string
     name: string
 }
-/** O que o grupo decide para cada um antes da ficha. `secret` nunca chega à etapa pública. */
+/** O que o grupo decide para cada um antes da ficha. `secret` nunca chega a um pedido que escreve texto público. */
 export interface PregenConcept {
     name: string
     concept: string
@@ -44,7 +44,7 @@ export interface PregenPartState {
 }
 export type PregenParts = Record<PregenPart, PregenPartState>
 export interface PregenAsked {
-    part: PregenPart | "concept"
+    part: PregenPart | "group" | "concept"
     round: number
     calls: number
 }
@@ -60,5 +60,7 @@ export interface PregenContext {
     records: string
     party: string
     bank: string
+    /** Do banco, só os que os jogadores já veem. */
+    offered: string
     experience: string
 }

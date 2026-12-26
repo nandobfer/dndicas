@@ -4,6 +4,7 @@ import { textToSheetHtml } from "@/features/maddox/server/sheet-builder"
 import { CampaignModel } from "../../models"
 import { pregenDrafts, type PregenDraftDoc } from "../../models/pregen-drafts"
 import { Pregens, type PregenAggregate } from "../../models/pregens"
+import { combatGaps } from "../../pregens/combat-ready"
 import { PREGEN_LIMITS as L, type PregenFailure, type PregenPart } from "../../pregens/constants"
 import type { PregenConcept, PregenContext, PregenParts, PregenPartState } from "../../pregens/types"
 import { nameKey } from "../../journal/aliases"
@@ -14,11 +15,27 @@ import { LostLease } from "../structure/job"
 import { condenser, shorten } from "../structure/reading"
 import { asks, commit, type BatchJob, type DraftJob, type PregenStage, type QueueJob } from "./job"
 import { readContext } from "./context"
+import { currentConcept, sheetDigest } from "./digest"
 import { readMarks, STORY_FIELDS, type StoredPregen } from "./marks"
-import { conceptOutput, guideOutput, sheetOutput, storyOutput, type ConceptOutput } from "./outputs"
-import { conceptInstructions, conceptPrompt, guideInstructions, guidePrompt, sheetInstructions, sheetPrompt, storyInstructions, storyPrompt } from "./prompts"
+import { conceptOutput, groupOutput, guideOutput, sheetOutput, storyOutput, swapOutput, type ConceptOutput, type GroupOutput } from "./outputs"
+import {
+    conceptInstructions,
+    conceptPrompt,
+    groupInstructions,
+    groupPrompt,
+    guideInstructions,
+    guidePrompt,
+    sheetInstructions,
+    sheetPrompt,
+    storyInstructions,
+    storyPrompt,
+    swapInstructions,
+    swapPrompt,
+    type PregenPick,
+    type Retry,
+} from "./prompts"
 import { auditPregenDrafts } from "./realtime"
-import { computeSheet, conceptOptions, settleSheet, sheetOptions, type Codes } from "./sheet"
+import { computeSheet, conceptOptions, settleSheet, sheetOptions, type Codes, type GoneRef } from "./sheet"
 
 /** Etapas da criação (DND-170). Cada uma grava o que terminou junto com o próprio andamento, na mesma transação. */
 
@@ -34,11 +51,11 @@ export class PregenError extends Error {
 const instructionsOf = (job: { settings: BatchJob["settings"] }) => job.settings.structurer.instructions
 
 /** O contexto grande é resumido, nunca cortado: os textos curtos vão inteiros e os longos dividem o espaço que sobra. */
-async function fitContext(job: Pick<QueueJob<PregenDraftDoc>, "doc">, run: ReturnType<typeof asks>, stage: PregenStage, context: PregenContext, fixed: readonly string[]): Promise<PregenContext> {
+async function fitContext<K extends keyof PregenContext>(job: Pick<QueueJob<PregenDraftDoc>, "doc">, run: ReturnType<typeof asks>, stage: PregenStage, context: Pick<PregenContext, K>, fixed: readonly string[]): Promise<Pick<PregenContext, K>> {
     const budget = job.doc.budget!
     // Títulos e molduras dos blocos.
     const room = roomFor(budget, budget.total, ...fixed) - 2000
-    const keys = (Object.keys(context) as (keyof PregenContext)[]).sort((a, b) => context[a].length - context[b].length)
+    const keys = (Object.keys(context) as K[]).sort((a, b) => context[a].length - context[b].length)
     const out = { ...context }
     let left = room
     for (const [i, key] of keys.entries()) {
@@ -48,23 +65,41 @@ async function fitContext(job: Pick<QueueJob<PregenDraftDoc>, "doc">, run: Retur
     return out
 }
 
+/** A recusa volta à IA com o motivo, um número certo de vezes. Depois disso, é pendência. */
+async function corrected<O, R>(ask: (retry: Retry) => Promise<O>, settle: (output: O) => Promise<{ value: R } | { problems: string[] }> | { value: R } | { problems: string[] }): Promise<R> {
+    let retry: Retry = { problems: [] }
+    for (let turn = 0; turn <= L.corrections; turn++) {
+        const previous = await ask(retry)
+        const settled = await settle(previous)
+        if ("value" in settled) return settled.value
+        retry = { problems: settled.problems, previous }
+    }
+    throw new PregenError("choices", [...retry.problems])
+}
+
 /* ------------------------------------------------------------------ grupo */
 
-function settleConcepts({ members }: ConceptOutput, count: number, codes: Codes): { concepts: PregenConcept[] } | { problems: string[] } {
-    const problems: string[] = []
-    if (members.length !== count) problems.push(`Foram pedidos ${count} personagens e vieram ${members.length}.`)
-    const pick = (value: string, prefix: string, label: string, name: string) => {
-        const found = codes.find(value, prefix)
-        if (!found) problems.push(`${name}: ${label} “${value}” não está na lista. Use um código ${prefix}.`)
-        return found ?? { id: "", name: "" }
-    }
-    const names = new Set<string>()
-    const concepts = members.map((row): PregenConcept => {
-        if (names.has(nameKey(row.name))) problems.push(`Há dois personagens com o nome ${row.name}.`)
-        names.add(nameKey(row.name))
-        return { ...row, race: pick(row.race, "R", "raça", row.name), class: pick(row.class, "C", "classe", row.name), origin: pick(row.origin, "O", "origem", row.name) }
+const countProblem = (count: number, came: number) => (came === count ? [] : [`Foram pedidos ${count} personagens e vieram ${came}.`])
+function settleGroup({ members }: GroupOutput, count: number, codes: Codes): { value: PregenPick[] } | { problems: string[] } {
+    const problems = countProblem(count, members.length)
+    const value = members.map((row, i): PregenPick => {
+        const pick = (code: string, prefix: string, label: string) => {
+            const found = codes.find(code, prefix)
+            if (!found) problems.push(`Personagem ${i + 1}: ${label} “${code}” não está na lista. Use um código ${prefix}.`)
+            return found ?? { id: "", name: "" }
+        }
+        return { role: row.role, secret: row.secret, race: pick(row.race, "R", "raça"), class: pick(row.class, "C", "classe"), origin: pick(row.origin, "O", "origem") }
     })
-    return problems.length ? { problems } : { concepts }
+    return problems.length ? { problems } : { value }
+}
+function settleConcepts({ members }: ConceptOutput, picks: readonly PregenPick[], taken: ReadonlySet<string>): { value: PregenConcept[] } | { problems: string[] } {
+    const problems = countProblem(picks.length, members.length)
+    const names = new Set(taken)
+    for (const { name } of members) {
+        if (names.has(nameKey(name))) problems.push(`Já existe um personagem com o nome ${name}. Use outro.`)
+        names.add(nameKey(name))
+    }
+    return problems.length ? { problems } : { value: members.map((row, i) => ({ ...row, ...picks[i]! })) }
 }
 
 export const newPart = (state: PregenPartState["state"]): PregenPartState => ({ state, failure: null, round: 1, guidance: "" })
@@ -75,19 +110,20 @@ export async function runConcept(job: BatchJob) {
     await commit(job, { budget: await settleBudget(doc.budget, job.settings) })
     const run = asks(job, doc.round)
     const { codes, text: options } = await conceptOptions(doc.level)
-    const instructions = conceptInstructions(instructionsOf(job))
-    const ask = { count: doc.count, level: doc.level, idea: doc.idea, ideas: doc.ideas, options }
-    const context = await fitContext(job as unknown as DraftJob, run, "concept", doc.context!, [instructions, options, doc.idea, ...doc.ideas, " ".repeat(8000)])
-    let concepts: PregenConcept[] | null = null
-    let problems: string[] = []
-    let previous: unknown
-    for (let turn = 0; turn <= L.corrections && !concepts; turn++) {
-        const output = await run("concept", conceptOutput, { instructions, prompt: conceptPrompt(context, { ...ask, problems, previous }) })
-        const settled = settleConcepts(output, doc.count, codes)
-        if ("concepts" in settled) concepts = settled.concepts
-        else [problems, previous] = [settled.problems, output]
-    }
-    if (!concepts) throw new PregenError("choices", problems)
+    const { count, level, idea, ideas } = doc
+    const ask = { count, level, idea, ideas, experience: doc.context!.experience }
+    const own = instructionsOf(job)
+    const fit = <K extends keyof PregenContext>(stage: PregenStage, context: Pick<PregenContext, K>, ...fixed: string[]) => fitContext(job as unknown as DraftJob, run, stage, context, [...fixed, idea, ...ideas, " ".repeat(8000)])
+
+    const chosen = groupInstructions(own)
+    const all = await fit("group", doc.context!, chosen, options)
+    const picks = await corrected((retry) => run("group", groupOutput, { instructions: chosen, prompt: groupPrompt(all, ask, options, retry) }), (output) => settleGroup(output, count, codes))
+    // O texto que os jogadores leem sai de outro pedido, que não recebe a preparação nem a ligação oculta.
+    const told = conceptInstructions(own)
+    const { party, offered, bank } = doc.context!
+    const known = await fit("concept", { public: doc.context!.public, party, offered }, told)
+    const taken = new Set(`${party}\n${bank}`.split("\n").map((line) => nameKey(line.split(":")[0]!)))
+    const concepts = await corrected((retry) => run("concept", conceptOutput, { instructions: told, prompt: conceptPrompt(known, ask, picks, retry) }), (output) => settleConcepts(output, picks, taken))
     const now = Date.now()
     const rows = concepts.map((concept, i): PregenDraftDoc => ({
         _id: randomUUID(),
@@ -104,7 +140,6 @@ export async function runConcept(job: BatchJob) {
         idea: [doc.idea, doc.ideas[i]].filter(Boolean).join("\n"),
         pregenId: null,
         look: "",
-        digest: "",
         parts: { sheet: newPart("queued"), story: newPart("waiting"), guide: newPart("waiting"), portrait: newPart(doc.portraits ? "waiting" : "skipped") },
         busy: true,
         attempts: 0,
@@ -154,25 +189,54 @@ async function finish(job: DraftJob, part: PregenPart, marks: Record<PregenPart,
 
 /** Partes da ficha que não vêm do montador e sobrevivem a uma ficha refeita. */
 const KEPT = [...STORY_FIELDS, "name", "photo", "slug", "userId"] as const
+/** Troca só o que saiu do catálogo neste personagem. Os outros do grupo não mudam, e o mestre é avisado. */
+async function swapRefs(job: DraftJob, gone: readonly GoneRef[]) {
+    const { doc } = job
+    const concept = doc.concept!
+    const { guidance, round } = doc.parts.sheet
+    const { codes, text: options } = await conceptOptions(doc.level, gone.map(({ key }) => key))
+    const instructions = swapInstructions(instructionsOf(job))
+    const next = await corrected(
+        (retry) => asks(job, round)("concept", swapOutput, { instructions, prompt: swapPrompt(concept, gone.map((ref) => ref.text), options, { idea: doc.idea, guidance }, retry) }),
+        (output): { value: PregenConcept } | { problems: string[] } => {
+            const value: PregenConcept = { ...concept, concept: output.concept, hook: output.hook }
+            const problems: string[] = []
+            for (const { key } of gone) {
+                const prefix = { race: "R", class: "C", origin: "O" }[key]
+                const found = codes.find(output[key], prefix)
+                if (found) value[key] = found
+                else problems.push(`“${output[key]}” não está na lista. Use um código ${prefix} em \`${key}\`.`)
+            }
+            return problems.length ? { problems } : { value }
+        },
+    )
+    await commit(job, { concept: next, swapped: [...(doc.swapped ?? []), ...gone.map(({ key, text }) => `${text} A IA pôs “${next[key].name}” no lugar. Confira o conceito e a história.`)] })
+}
 export async function runSheet(job: DraftJob) {
     const { doc } = job
-    const { concept, level } = doc
+    const { level } = doc
     const { guidance, round } = doc.parts.sheet
-    const options = await sheetOptions(concept!, level)
-    if ("problems" in options) throw new PregenError("choices", options.problems)
+    let found = await sheetOptions(doc.concept!, level)
+    if (found.gone) {
+        await swapRefs(job, found.gone)
+        found = await sheetOptions(doc.concept!, level)
+    }
+    if (found.gone) throw new PregenError("choices", found.gone.map((ref) => ref.text))
+    const options = found
+    const concept = doc.concept!
     const run = asks(job, round)
     const instructions = sheetInstructions(instructionsOf(job))
-    let settled: Awaited<ReturnType<typeof settleSheet>> = { problems: [] }
-    let previous: unknown
-    for (let turn = 0; turn <= L.corrections && "problems" in settled; turn++) {
-        const output = await run("sheet", sheetOutput, { instructions, prompt: sheetPrompt(concept!, options.text, { idea: doc.idea, guidance, experience: doc.context?.experience ?? "", problems: settled.problems, previous }) })
-        settled = await settleSheet(concept!, level, output, options)
-        previous = output
-    }
-    if ("problems" in settled) throw new PregenError("choices", settled.problems)
-
     const _id = doc.pregenId ? new Types.ObjectId(doc.pregenId) : new Types.ObjectId()
-    const { sheet, digest } = await computeSheet(_id, concept!.name, level, settled)
+    const sheet = await corrected(
+        (retry) => run("sheet", sheetOutput, { instructions, prompt: sheetPrompt(concept, options.text, { idea: doc.idea, guidance, experience: doc.context?.experience ?? "" }, retry) }),
+        async (output) => {
+            const settled = await settleSheet(concept, level, output, options)
+            if ("problems" in settled) return settled
+            const value = await computeSheet(_id, concept.name, level, settled)
+            const problems = combatGaps(value.items, value.attacks)
+            return problems.length ? { problems } : { value }
+        },
+    )
     const rows = (list: Record<string, unknown>[]) => list.map((row) => ({ ...row, _id: new Types.ObjectId(), sheetId: _id }))
     const content = { items: rows(sheet.items), spells: rows(sheet.spells), attacks: rows(sheet.attacks), traits: [], feats: [] }
     if (doc.pregenId)
@@ -183,7 +247,6 @@ export async function runSheet(job: DraftJob) {
                 const old = saved.sheet.toObject() as unknown as Record<string, unknown>
                 saved.set({ ...content, sheet: { ...sheet.set, ...Object.fromEntries(KEPT.map((key) => [key, old[key]])), _id } })
             },
-            { digest },
         )
     const { campaignId, ownerId } = doc
     const pregenId = String(_id)
@@ -198,11 +261,11 @@ export async function runSheet(job: DraftJob) {
             review: true,
             sheet: { ...sheet.set, _id, slug: `preparado-${_id}`, userId: ownerId, photo: null },
             ...content,
-            brief: { public: { concept: concept!.concept, role: concept!.role, hook: concept!.hook, relations: concept!.relations } },
+            brief: { public: { concept: concept.concept, role: concept.role, hook: concept.hook, relations: concept.relations } },
         }).save({ session })
-        return finish(job, "sheet", (await readMarks(pregenId, session))!, { digest, pregenId }, session, true)
+        return finish(job, "sheet", (await readMarks(pregenId, session))!, { pregenId }, session, true)
     })
-    Object.assign(doc, { digest, pregenId, parts })
+    Object.assign(doc, { pregenId, parts })
     await auditPregenDrafts(ownerId, pregenId, { campaignId, operation: "criação com IA: ficha", review: true })
 }
 
@@ -212,20 +275,23 @@ const storyText = (doc: StoredPregen) => {
     const sheet = doc.sheet as unknown as Record<string, string | null | undefined>
     return STORY_FIELDS.map((key) => String(sheet[key] ?? "").replace(/<[^>]*>/g, " ").trim()).filter(Boolean).join("\n")
 }
-async function prepared(job: DraftJob): Promise<PregenContext> {
+/** O contexto e a ficha como está agora, com o que o mestre mudou nela. */
+async function prepared(job: DraftJob): Promise<{ context: PregenContext; saved: StoredPregen; self: PregenConcept; digest: string }> {
     await commit(job, { budget: await settleBudget(job.doc.budget, job.settings) })
-    return job.doc.context!
+    const saved = await Pregens.findOne({ _id: job.doc.pregenId, active: true }).lean<StoredPregen>()
+    if (!saved) throw new LostLease()
+    return { context: job.doc.context!, saved, self: currentConcept(job.doc.concept!, saved), digest: sheetDigest(saved) }
 }
 
 export async function runStory(job: DraftJob) {
     const { doc } = job
     const { guidance, round } = doc.parts.story
-    const context = await prepared(job)
+    const { context, self, digest } = await prepared(job)
     const run = asks(job, round)
     const instructions = storyInstructions(instructionsOf(job))
     // Só o bloco público entra: o que é do mestre não chega a este pedido.
-    const known = await shorten({ budget: doc.budget!, width: 2 }, condenser(run, "story"), context.public, roomFor(doc.budget!, doc.budget!.share, instructions, doc.digest, guidance, " ".repeat(6000)))
-    const output = await run("story", storyOutput, { instructions, prompt: storyPrompt(doc.concept!, doc.digest, { public: known }, guidance) })
+    const known = await shorten({ budget: doc.budget!, width: 2 }, condenser(run, "story"), context.public, roomFor(doc.budget!, doc.budget!.share, instructions, digest, guidance, " ".repeat(6000)))
+    const output = await run("story", storyOutput, { instructions, prompt: storyPrompt(self, digest, { public: known }, guidance) })
     const html = Object.fromEntries(await Promise.all((["history", "personalityTraits", "ideals", "bonds", "flaws", "appearance"] as const).map(async (key) => [key, await textToSheetHtml(output[key])] as const)))
     const { age, height, weight, eyes, skin, hair, hook, relations, look } = output
     await savePart(
@@ -243,13 +309,12 @@ export async function runStory(job: DraftJob) {
 export async function runGuide(job: DraftJob) {
     const { doc } = job
     const { guidance, round } = doc.parts.guide
-    const [context, saved] = await Promise.all([prepared(job), Pregens.findOne({ _id: doc.pregenId, active: true }).lean<StoredPregen>()])
-    if (!saved) throw new LostLease()
+    const { context, saved, self, digest } = await prepared(job)
     const story = storyText(saved)
     const run = asks(job, round)
     const instructions = guideInstructions(instructionsOf(job))
-    const fitted = await fitContext(job, run, "guide", context, [instructions, doc.digest, story, guidance, " ".repeat(6000)])
-    const { ties, notes, ...holder } = await run("guide", guideOutput, { instructions, prompt: guidePrompt(doc.concept!, doc.digest, story, fitted, guidance) })
+    const fitted = await fitContext(job, run, "guide", context, [instructions, digest, story, guidance, " ".repeat(6000)])
+    const { ties, notes, ...holder } = await run("guide", guideOutput, { instructions, prompt: guidePrompt(self, digest, story, fitted, guidance) })
     await savePart(job, "guide", (row) => {
         row.brief = { ...row.brief, holder, master: { ties, notes } }
         row.markModified("brief")

@@ -19,7 +19,9 @@ O guia fica em `brief`, na ficha do banco, em três blocos. As respostas saem po
 | `master` | Ligação com a trama, anotações | Só o mestre. **Nunca é copiado** |
 
 - Quem ainda não escolheu não recebe nem a indicação de que existe guia privado. Colega de grupo que abre a ficha de outro também não.
-- A história e as anotações da ficha são públicas: a etapa que as escreve **não recebe os segredos da aventura**.
+- **Quem escreve texto público não recebe a preparação do mestre.** Vale para nome, conceito, gancho, relações, história e a troca de uma referência:
+  recebem só `public`, `party` e `offered` do contexto. A composição e o guia leem tudo, e da composição só passam os códigos e a função.
+- O pedido do mestre (ideia e orientação) entra nos textos públicos. A tela avisa para não escrever segredos nele.
 - O que o mestre muda no guia depois da escolha não chega ao jogador.
 - Campo novo no guia: decida o bloco pelo leitor e acrescente na lista fechada. Não devolva `brief` inteiro.
 
@@ -35,8 +37,10 @@ As duas primeiras são deste grupo e não entram na [cópia de aventura](campaig
 
 ## Etapas (`server/pregen-drafts/`)
 
-1. **Grupo**, uma chamada por pedido: conceito, função e relações de todos juntos.
+1. **Grupo**, duas chamadas por pedido. A primeira (`group`) lê a aventura e decide função, raça, classe, origem e a ligação oculta. A segunda
+   (`concept`) só vê o que é público e escreve nome, conceito, gancho e relações.
 2. **Ficha:** a IA recebe as opções reais. Escolha recusada volta com o motivo e as opções, até duas vezes; depois disso a ficha fica com pendência.
+   Raça, classe ou origem que saiu do catálogo é trocada antes, só naquele personagem, e a troca aparece como aviso (`swapped`).
 3. **História**, só com o que é público.
 4. **Guia**, com o contexto privado da aventura.
 5. **Retrato**, só com a aparência pública. Falhar aqui não mexe no resto. O custo tem origem própria (`campaign-pregen-image`).
@@ -44,14 +48,18 @@ As duas primeiras são deste grupo e não entram na [cópia de aventura](campaig
 - Cada personagem anda, falha e é retomado sozinho. Um pedido repetido com a mesma `operation` devolve o mesmo lote.
 - **Refazer** troca só a parte pedida. Exige o personagem fora da lista dos jogadores e sem dono; um aprovado volta para a revisão.
 - O que o mestre escreve enquanto a IA trabalha fica: a parte termina com a falha `changed`, sem sobrescrever.
+- História e guia leem a ficha gravada agora (`digest.ts`), com o que o mestre mudou nela.
 - Cada chamada é paga uma vez por rodada. Retomar depois de uma queda reaproveita a resposta guardada.
 - `recovery.ts` retoma na subida do servidor, na leitura da tela e na rotina `campaign-pregens-recovery`, de 1 minuto.
 
 ## Aprovação (`approve.ts`, `check.ts`)
 
 - Aprovar confere a ficha de novo no servidor e já a disponibiliza. No lote, cada personagem tem o próprio resultado.
-- **Impedem:** referência que não está mais no catálogo, escolha obrigatória faltando, texto que não ficou pronto e retrato ausente sem "Usar sem retrato".
-- **Só avisam:** equilíbrio do grupo e proficiência que o catálogo não permite confirmar.
+- **Impedem:** referência que não está mais no catálogo, escolha obrigatória faltando, falta de ação de combate pronta, texto que não ficou pronto e retrato ausente sem "Usar sem retrato".
+- **Só avisam:** equilíbrio do grupo, proficiência que o catálogo não permite confirmar, referência trocada pela IA e magia com dado sem rolagem.
+- **Ação de combate** (`pregens/combat-ready.ts`): arma em uso precisa de ataque com bônus e dano, e a ficha precisa de ao menos um ataque com dano. Usa a
+  mesma leitura de dano da mesa (`combat/rolls.ts`).
+- Aprovar de novo o que já está aprovado devolve sucesso, mas não conta outra aprovação.
 - `pregens/balance.ts` calcula o equilíbrio das fichas, sem IA.
 - Retrato "Só mestre" pede confirmação, como no resto do banco.
 
@@ -72,7 +80,8 @@ Só o mestre. A campanha arquivada só lê. `campaigns.play` mais vínculo e pap
 | `batches/[id]/{stop,retry,dismiss}` | POST sobre o pedido |
 | `[draftId]/{redo,resume,stop,discard}` | POST sobre um personagem, com `If-Match` ao refazer, continuar e descartar |
 
-O guia é editado por `PATCH .../brief` na ficha do banco, na mesma revisão dela.
+O guia é editado por `PATCH .../brief` na ficha do banco, na mesma revisão dela. O texto que ainda não salvou vive acima das abas e conta como rascunho:
+trocar de aba não o perde, e fechar a ficha avisa.
 
 ## Tela e testes
 

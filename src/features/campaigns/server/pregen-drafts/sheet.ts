@@ -1,15 +1,13 @@
 import type { Types } from "mongoose"
-import { parseMentionsFromHtml, resolveCatalogItemType } from "@/features/character-sheets/utils/sheet-rules"
+import { resolveCatalogItemType } from "@/features/character-sheets/utils/sheet-rules"
 import { featAttributeRule, featSlots, requiresFightingStyle, spellLimits, subclassLevel } from "@/features/maddox/character-build-rules"
 import { MADDOX_ABILITY_LABELS } from "@/features/maddox/check-modifier"
 import { MADDOX_CATALOG_ORIGIN_RIGORS } from "@/features/maddox/constants"
-import { ABILITY_BY_LABEL, ABILITY_KEYS, scoresLine, validateBonus, validateSubmission, type AbilityBonusParts, type AbilityScores } from "@/features/maddox/interview-scores"
+import { ABILITY_BY_LABEL, ABILITY_KEYS, validateBonus, validateSubmission, type AbilityBonusParts, type AbilityScores } from "@/features/maddox/interview-scores"
 import type { IMaddoxCharacterBuild } from "@/features/maddox/models"
 import {
     activeCatalog,
     applyBuildInput,
-    buildFinalScores,
-    buildSummary,
     classRules,
     classSkillOptions,
     findCatalogEntity,
@@ -60,22 +58,30 @@ export function progressionLimit(cls: Pick<CatalogClass, "traits" | "progression
     return Math.max(0, ...(cls.traits ?? []).map((trait) => trait.level ?? 1), ...Object.keys(cls.progressionTable?.spellSlots ?? {}).map(Number))
 }
 
-/** Raças, classes e origens que o grupo pode usar neste nível. */
-export async function conceptOptions(level: number) {
+const REF_KEYS = ["race", "class", "origin"] as const
+export type RefKey = (typeof REF_KEYS)[number]
+/** Raças, classes e origens que o grupo pode usar neste nível. `only`: as listas do que será trocado. */
+export async function conceptOptions(level: number, only: readonly RefKey[] = REF_KEYS) {
     const codes = new Codes()
     const [races, classes, origins] = await Promise.all([activeCatalog<CatalogRace>("race"), activeCatalog<CatalogClass>("class"), activeCatalog<CatalogBackground>("background")])
     const line = (prefix: string, doc: { _id: unknown; name: string }, note = "") => `${codes.add(prefix, String(doc._id), doc.name)} ${doc.name}${note && ` (${note})`}`
-    const text = [
-        `Raças:\n${races.map((doc) => line("R", doc)).join("\n")}`,
-        `Classes:\n${classes.filter((doc) => progressionLimit(doc) >= level).map((doc) => line("C", doc)).join("\n")}`,
-        `Origens:\n${origins.map((doc) => line("O", doc, [...doc.skillProficiencies, `atributos: ${doc.suggestedAttributes.join(", ") || "qualquer um"}`].join(", "))).join("\n")}`,
-    ].join("\n\n")
+    const lists: Record<RefKey, () => string> = {
+        race: () => `Raças:\n${races.map((doc) => line("R", doc)).join("\n")}`,
+        class: () => `Classes:\n${classes.filter((doc) => progressionLimit(doc) >= level).map((doc) => line("C", doc)).join("\n")}`,
+        origin: () => `Origens:\n${origins.map((doc) => line("O", doc, [...doc.skillProficiencies, `atributos: ${doc.suggestedAttributes.join(", ") || "qualquer um"}`].join(", "))).join("\n")}`,
+    }
+    const text = only.map((key) => lists[key]()).join("\n\n")
     return { codes, text }
 }
 
 const spells = (text: string | undefined) => /\btruques?\b|\bmagias?\b|\bc[ií]rculo\b/i.test(text ?? "")
 const ordinal = (circle: number) => (circle ? `${circle}º círculo` : "truque")
 
+/** Raça, classe ou origem que não serve mais. */
+export interface GoneRef {
+    key: RefKey
+    text: string
+}
 export async function sheetOptions(concept: PregenConcept, level: number) {
     const codes = new Codes()
     const [race, cls, origin, feats, allSpells, items] = await Promise.all([
@@ -83,12 +89,15 @@ export async function sheetOptions(concept: PregenConcept, level: number) {
         findCatalogEntity<CatalogClass>("class", concept.class.id),
         findCatalogEntity<CatalogBackground>("background", concept.origin.id),
         activeCatalog<CatalogFeat & { description?: string }>("feat"),
-        activeCatalog<CatalogSpell>("spell"),
+        activeCatalog<CatalogSpell & { baseDice?: unknown }>("spell"),
         activeCatalog<CatalogItem>("item"),
     ])
-    const gone = [!race && `a raça ${concept.race.name}`, !cls && `a classe ${concept.class.name}`, !origin && `a origem ${concept.origin.name}`].filter(Boolean)
-    if (!race || !cls || !origin) return { problems: [`Saiu do catálogo: ${gone.join(", ")}.`] }
-    if (progressionLimit(cls) < level) return { problems: [`O catálogo descreve ${cls.name} só até o nível ${progressionLimit(cls)}.`] }
+    const gone: GoneRef[] = []
+    if (!race) gone.push({ key: "race", text: `A raça “${concept.race.name}” saiu do catálogo.` })
+    if (!cls) gone.push({ key: "class", text: `A classe “${concept.class.name}” saiu do catálogo.` })
+    else if (progressionLimit(cls) < level) gone.push({ key: "class", text: `O catálogo descreve ${cls.name} só até o nível ${progressionLimit(cls)}.` })
+    if (!origin) gone.push({ key: "origin", text: `A origem “${concept.origin.name}” saiu do catálogo.` })
+    if (!race || !cls || !origin || gone.length) return { gone }
 
     const base = classRules({ race, cls, subclass: null, background: origin, originFeat: null, feats: new Map(), spells: new Map(), items: new Map() }, level)
     const slots = featSlots(cls.traits, level)
@@ -131,7 +140,7 @@ export async function sheetOptions(concept: PregenConcept, level: number) {
         subclasses.length ? `Subclasses (escolha 1):\n${casting.map(({ sub, limits }) => `${codes.add("U", subclassRefId(cls, sub), sub.name)} ${sub.name}${limits ? ` (conjura: ${limitText(limits)})` : ""}`).join("\n")}` : "Sem subclasse neste nível: não envie `subclasse`.",
         `Origem: ${origin.name}\nPerícias da origem: ${origin.skillProficiencies.join(", ") || "nenhuma"}\nBônus de atributos só em: ${origin.suggestedAttributes.join(", ") || "qualquer atributo"}\nTalento da origem, já incluído: ${originFeat ? `${originFeat.name}. ${plainText(originFeat.description)}` : "nenhum"}\n${plainText((origin as CatalogBackground & { description?: string }).description)}`,
         wanted.length ? `Talentos:\n${wanted.map(featLine).join("\n")}` : "",
-        listed.length ? `Magias:\n${listed.map((spell) => `${codes.add("S", String(spell._id), spell.name)} ${spell.name} (${ordinal(spell.circle)}${own.has(String(spell._id)) ? "" : "; fora da lista da classe, só em `magiasExtras`"})`).join("\n")}` : "",
+        listed.length ? `Magias:\n${listed.map((spell) => `${codes.add("S", String(spell._id), spell.name)} ${spell.name} (${ordinal(spell.circle)}${spell.baseDice ? ", com dado" : ""}${own.has(String(spell._id)) ? "" : "; fora da lista da classe, só em `magiasExtras`"})`).join("\n")}` : "",
         `Itens:\n${items.map((doc) => `${codes.add("I", String(doc._id), doc.name)} ${doc.name}${item(doc) && ` (${item(doc)})`}`).join("\n")}`,
     ].filter(Boolean)
     return { codes, text: text.join("\n\n"), origin }
@@ -186,16 +195,5 @@ export async function settleSheet(concept: PregenConcept, level: number, output:
     }
 }
 
-export async function computeSheet(sheetId: Types.ObjectId, name: string, level: number, doc: SettledSheet): Promise<{ sheet: ComputedCharacterSheet; digest: string }> {
-    const ctx = buildContext(level)
-    const sheet = await computeCharacterSheet({ sheetId, name, portraitUrl: null, doc, seed: null, ctx, reserved: [], rollSpells: true })
-    const { faltando: _missing, regras: _rules, nivelDaMesa: _table, ...chosen } = buildSummary(doc, await loadBuildCatalog(doc.build), ctx)
-    const scores = buildFinalScores(doc)!
-    const digest = [
-        ...Object.entries(chosen).flatMap(([key, value]) => (value === null || (Array.isArray(value) && !value.length) ? [] : [`${key}: ${typeof value === "object" ? JSON.stringify(value) : value}`])),
-        `atributos: ${scoresLine(scores)}`,
-        `pontos de vida: ${sheet.set.hpMax}`,
-        `ataques: ${sheet.attacks.map((row) => `${parseMentionsFromHtml(String(row.name))[0]?.label ?? plainText(String(row.name))} ${row.attackBonus} ${plainText(String(row.damageType))}`.trim()).join("; ")}`,
-    ].join("\n")
-    return { sheet, digest }
-}
+export const computeSheet = (sheetId: Types.ObjectId, name: string, level: number, doc: SettledSheet): Promise<ComputedCharacterSheet> =>
+    computeCharacterSheet({ sheetId, name, portraitUrl: null, doc, seed: null, ctx: buildContext(level), reserved: [], rollSpells: true })

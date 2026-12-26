@@ -55,8 +55,8 @@ export interface PregenDraftDoc extends Queued {
     pregenId: string | null
     /** O que a etapa pública escreveu para o retrato. */
     look: string
-    /** Resumo da ficha para as etapas de texto. */
-    digest: string
+    /** O que saiu do catálogo e foi trocado antes de a ficha ser criada, para o mestre conferir. */
+    swapped?: string[]
     parts: PregenParts
     asked?: PregenAsked[]
 }

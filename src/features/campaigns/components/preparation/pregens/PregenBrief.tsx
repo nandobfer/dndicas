@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useState, type ReactNode } from "react"
+import { useId, type ReactNode } from "react"
 import { Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Field } from "@/components/ui/opex/field"
@@ -66,9 +66,17 @@ function LongField({ label, value, max = L.text, onChange, onCommit }: { label: 
     )
 }
 
-export function PregenBriefForm({ brief, block, save }: { brief: PregenBrief | null; block: BriefBlock; save: (patch: BriefPatch) => Promise<unknown> }) {
+type Typed = PregenBrief[BriefBlock]
+interface BriefFormProps {
+    brief: PregenBrief | null
+    block: BriefBlock
+    /** Texto deste bloco ainda por salvar. Fica com quem abriu a ficha: trocar de aba desmonta este formulário. */
+    typed: Typed
+    onTyped: (update: (now: Typed) => Typed) => void
+    save: (patch: BriefPatch) => Promise<unknown>
+}
+export function PregenBriefForm({ brief, block, typed, onTyped, save }: BriefFormProps) {
     // Enquanto há texto por salvar, ele vale mais que o do servidor.
-    const [typed, setTyped] = useState<PregenBrief[BriefBlock]>()
     const values = { ...EMPTY[block], ...brief?.[block], ...typed }
     const commit = async (next: typeof values = values) => {
         if (next === values && !typed) return
@@ -79,15 +87,15 @@ export function PregenBriefForm({ brief, block, save }: { brief: PregenBrief | n
         try {
             await save({ [block]: sent } as BriefPatch)
             // O que foi digitado durante o envio continua por salvar.
-            if (!unnamed) setTyped((now) => (now === typed || now === next ? undefined : now))
+            if (!unnamed) onTyped((now) => (now === typed || now === next ? undefined : now))
         } catch {
             // A ficha já mostra o erro, e o texto continua no campo.
         }
     }
-    const put = (change: object) => setTyped({ ...values, ...change } as typeof values)
+    const put = (change: object) => onTyped(() => ({ ...values, ...change }) as typeof values)
     const now = (change: object) => {
         const next = { ...values, ...change } as typeof values
-        setTyped(next)
+        onTyped(() => next)
         void commit(next)
     }
     if (block !== "public") {

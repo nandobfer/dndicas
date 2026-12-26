@@ -133,7 +133,7 @@ beforeEach(() => {
             writes.push(write)
             const answer = reply(write)
             if (answer instanceof Error) throw answer
-            return Response.json(answer.body, { status: answer.status ?? 200 })
+            return Response.json(answer.body, { status: answer.status ?? 200, headers: { "X-Revision": "2" } })
         }),
     )
 })
@@ -613,6 +613,25 @@ describe("o que cada um lê", () => {
         fireEvent.blur(secrets)
         await waitFor(() => expect(writes).toMatchObject([{ url: "/api/campaigns/c/pregens/p-Lia/brief", method: "PATCH", body: { holder: { ...brief.holder, secrets: "Deve muito ao duque." } }, headers: { "If-Match": "2" } }]))
         expect(Object.keys(writes[0]!.body)).toEqual(["holder"])
+    })
+    it("o texto que falhou ao salvar continua lá depois de trocar de aba, e sai na próxima tentativa", async () => {
+        server.pregens = [hero("Lia", { available: false, brief })]
+        reply = () => new Error("sem rede")
+        renderWithQueryClient(<CampaignCharacters campaign={campaign(master)} active />)
+        press("Editar Lia", await item(await bank(), "Lia"))
+        const window = await screen.findByRole("dialog")
+        const go = async (name: string) => fireEvent.click(await within(window).findByRole("radio", { name }))
+        await go("Só quem jogar")
+        const secrets = within(window).getByLabelText("Segredos")
+        fireEvent.change(secrets, { target: { value: "Traiu o duque." } })
+        fireEvent.blur(secrets)
+        await go("Só você")
+        await waitFor(() => expect(writes).toHaveLength(1))
+        await go("Só quem jogar")
+        expect(within(window).getByLabelText("Segredos")).toHaveValue("Traiu o duque.")
+        reply = () => ({ body: { data: {} } })
+        fireEvent.blur(within(window).getByLabelText("Segredos"))
+        await waitFor(() => expect(writes[1]).toMatchObject({ body: { holder: { secrets: "Traiu o duque." } } }))
     })
     it("uma relação escrita antes do nome não se perde ao salvar", async () => {
         server.pregens = [hero("Lia", { available: false, brief })]

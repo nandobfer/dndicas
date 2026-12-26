@@ -30,11 +30,13 @@ function Editor({
     campaign,
     applyPortrait,
     saveBrief,
+    keepBrief,
     kind,
     opened,
 }: {
     kind: SheetKind
     saveBrief: ReturnType<typeof campaignSheetClient>["saveBrief"]
+    keepBrief: ReturnType<typeof campaignSheetClient>["keepBrief"]
     opened?: (error?: unknown) => void
     id: string
     editable: boolean
@@ -44,13 +46,16 @@ function Editor({
 }) {
     const query = useSheet(id),
         { guard, dialog } = useExposure(),
-        [reader, read] = useState<BriefBlock>("public")
+        [reader, read] = useState<BriefBlock>("public"),
+        [typed, setTyped] = useState<Partial<PregenBrief>>({})
     const shown = !!query.data,
         { error } = query
     useEffect(() => {
         if (shown) opened?.()
         else if (error) opened?.(error)
     }, [shown, error, opened])
+    const unsaved = Object.values(typed).some(Boolean)
+    useEffect(() => keepBrief(unsaved), [keepBrief, unsaved])
     if (!query.data) return <p data-sheet-aside>{query.isError ? "Não foi possível abrir a ficha." : "Carregando ficha…"}</p>
     const sheet = query.data as typeof query.data & { canEdit: boolean; brief?: PregenBrief | null }
     const brief = sheet.brief ?? null,
@@ -59,6 +64,9 @@ function Editor({
         await saveBrief(patch)
         await query.refetch()
     }
+    const briefForm = (block: BriefBlock) => (
+        <PregenBriefForm key={block} brief={brief} block={block} typed={typed[block]} onTyped={(update) => setTyped((now) => ({ ...now, [block]: update(now[block]) }))} save={save} />
+    )
     const form = (
         <SheetForm
             sheet={sheet}
@@ -99,7 +107,7 @@ function Editor({
                 <div data-sheet-aside className="space-y-2">
                     <OptionTabs aria-label="Quem lê" options={READERS} value={reader} onChange={read} />
                     <p className="text-sm text-white/60">{READERS.find(({ value }) => value === reader)!.hint}</p>
-                    <PregenBriefForm key={reader} brief={brief} block={reader} save={save} />
+                    {briefForm(reader)}
                 </div>
                 <div hidden={reader !== "public"} className="space-y-4">
                     {body}
@@ -113,7 +121,7 @@ function Editor({
                 <details data-sheet-aside open={!frame || undefined} className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
                     <summary className="cursor-pointer text-sm font-semibold text-white">{blocks.includes("holder") ? "Guia do personagem" : "Sobre o personagem"}</summary>
                     <div className="mt-3 space-y-4">
-                        {writes ? blocks.map((block) => <PregenBriefForm key={block} brief={brief} block={block} save={save} />) : <PregenBriefView brief={brief} blocks={blocks} />}
+                        {writes ? blocks.map(briefForm) : <PregenBriefView brief={brief} blocks={blocks} />}
                     </div>
                 </details>
             )}
@@ -215,7 +223,7 @@ export function CampaignSheetEditor({
             )}
             <div inert={paused}>
                 <CharacterSheetClientProvider config={hpBusy ? { ...editor.config, hpBusy } : editor.config}>
-                    <Editor id={card._id} editable={editable} frame={frame} campaign={campaign} applyPortrait={editor.applyPortrait} saveBrief={editor.saveBrief} kind={kind} opened={opened} />
+                    <Editor id={card._id} editable={editable} frame={frame} campaign={campaign} applyPortrait={editor.applyPortrait} saveBrief={editor.saveBrief} keepBrief={editor.keepBrief} kind={kind} opened={opened} />
                 </CharacterSheetClientProvider>
             </div>
             <ConfirmDialog

@@ -17,8 +17,8 @@ import { contentOf } from "../plan/plan"
 import { missing } from "../access"
 
 /**
- * O que a IA lê da campanha ao criar personagens (DND-170). `public` leva só o que os jogadores já podem saber, e é o único bloco
- * entregue à etapa que escreve a história pública. Tudo pode estar vazio: valem então o pedido e os dados previstos.
+ * O que a IA lê da campanha ao criar personagens (DND-170). `public`, `party` e `offered` levam só o que os jogadores já podem saber, e
+ * são os únicos blocos entregues às etapas que escrevem texto público. Tudo pode estar vazio: valem então o pedido e os dados previstos.
  */
 
 /** Classe e raça ficam na ficha como menção em HTML. */
@@ -26,6 +26,7 @@ export const plainText = (html: string | null | undefined) => String(html ?? "")
 
 const SHEET = "sheet.name sheet.class sheet.race sheet.level"
 interface SheetLine {
+    available?: boolean
     sheet?: { name?: string | null; class?: string | null; race?: string | null; level?: number | null } | null
 }
 const sheetLine = ({ sheet }: SheetLine) => `${plainText(sheet?.name) || "Sem nome"}: ${[plainText(sheet?.race), plainText(sheet?.class) || "classe não informada", `nível ${sheet?.level ?? 1}`].filter(Boolean).join(", ")}`
@@ -38,7 +39,7 @@ export async function readContext(campaignId: string): Promise<PregenContext> {
         loadRecords(campaignId, null),
         arcsContext(campaignId),
         Characters.find({ campaignId, active: true }).select(SHEET).sort({ _id: 1 }).lean<SheetLine[]>(),
-        Pregens.find({ campaignId, active: true }).select(SHEET).sort({ _id: 1 }).lean<SheetLine[]>(),
+        Pregens.find({ campaignId, active: true }).select(`${SHEET} available`).sort({ _id: 1 }).lean<SheetLine[]>(),
     ])
     if (!campaign) throw missing()
     const content = contentOf(plan)
@@ -70,6 +71,7 @@ export async function readContext(campaignId: string): Promise<PregenContext> {
         records: rows(records.filter((record) => CHAPTER_RECORDS.has(record.kind)).map((record) => `${record.title}${record.entry?.body ? `: ${clean(record.entry.body)}` : ""}`)),
         party: rows(party.map(sheetLine)),
         bank: rows(bank.map(sheetLine)),
+        offered: rows(bank.filter((row) => row.available).map(sheetLine)),
         experience: experience ? GROUP_EXPERIENCE_LABELS[experience] : "",
     }
 }

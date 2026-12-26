@@ -68,7 +68,7 @@ function draftDto(draft: PregenDraftDoc, doc: PregenRow | undefined, check: Preg
         busy: draft.busy,
         parts,
         blocks,
-        warnings: [...(check?.warnings ?? []), ...(old.length ? [`A ficha mudou depois de escrever: ${old.map((part) => PREGEN_PART_LABELS[part]).join(" e ")}. Confira se ainda combinam.`] : [])],
+        warnings: [...(draft.swapped ?? []), ...(check?.warnings ?? []), ...(old.length ? [`A ficha mudou depois de escrever: ${old.map((part) => PREGEN_PART_LABELS[part]).join(" e ")}. Confira se ainda combinam.`] : [])],
         portraitMissing,
         exposure,
         ready: !approved && !blocks.length && !portraitMissing && !exposure,
@@ -117,7 +117,7 @@ export async function readPregenDrafts(master: Master): Promise<PregenDraftsDto>
 }
 
 /** Tamanho médio de cada pedido, em tokens. O contexto da aventura entra pelo tamanho que tem hoje. */
-const ASKS = { concept: { input: 6000, output: 700 }, sheet: { input: 14000, output: 1800 }, story: { input: 3000, output: 2000 }, guide: { input: 4000, output: 1800 } }
+const ASKS = { group: { input: 6000, output: 200 }, concept: { input: 1500, output: 500 }, sheet: { input: 14000, output: 1800 }, story: { input: 3000, output: 2000 }, guide: { input: 4000, output: 1800 } }
 const CONTEXT_MAX = 60000
 export async function estimatePregens(master: Master, { count, portraits }: { count: number; portraits: boolean }): Promise<PregenEstimateDto> {
     const { campaignId, userId } = master
@@ -125,7 +125,7 @@ export async function estimatePregens(master: Master, { count, portraits }: { co
     const size = (texts: readonly string[]) => Math.min(CONTEXT_MAX, Math.ceil(texts.join("").length / 3.5))
     const all = size(Object.values(context))
     const each = [ASKS.sheet, { ...ASKS.story, input: ASKS.story.input + size([context.public]) }, { ...ASKS.guide, input: ASKS.guide.input + all }]
-    const asks = [{ input: ASKS.concept.input + all, output: ASKS.concept.output * count }, ...Array.from({ length: count }, () => each).flat()]
+    const asks = [{ input: ASKS.group.input + all, output: ASKS.group.output * count }, { input: ASKS.concept.input + size([context.public, context.party, context.offered]), output: ASKS.concept.output * count }, ...Array.from({ length: count }, () => each).flat()]
     const [prices, media] = await Promise.all([priceOf(settings, [asks]), portraits ? actor(campaignId, userId).then(availability) : null])
     return { characters: count, images: portraits ? count : 0, uses: usesOf(context), usd: prices[0] ?? null, generator: media?.available ?? true }
 }

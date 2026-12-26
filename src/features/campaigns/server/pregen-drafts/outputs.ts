@@ -8,25 +8,26 @@ import { PREGEN_LIMITS as L, PREGEN_ROLES } from "../../pregens/constants"
 const text = (max: number = L.text) => z.string().trim().max(max)
 const optional = (max?: number) => text(max).nullish().transform((value) => value ?? "")
 
+/** A composição, decidida com o que só o mestre sabe. Daqui, só códigos e a função seguem para texto público. */
+export const groupOutput = z.object({
+    members: z
+        .array(z.object({ role: z.enum(PREGEN_ROLES), race: text(200).min(1), class: text(200).min(1), origin: text(200).min(1), secret: optional(2000) }))
+        .min(1)
+        .max(L.count),
+})
+export type GroupOutput = z.infer<typeof groupOutput>
+
+const concept = text(400).min(1)
+const hook = text(1000).min(1)
 export const conceptOutput = z.object({
     members: z
-        .array(
-            z.object({
-                name: text(120).min(1),
-                concept: text(400).min(1),
-                role: z.enum(PREGEN_ROLES),
-                race: text(200).min(1),
-                class: text(200).min(1),
-                origin: text(200).min(1),
-                hook: text(1000).min(1),
-                relations: z.array(z.object({ name: text(120).min(1), text: text(1000).min(1) })).max(L.count).default([]),
-                secret: optional(2000),
-            }),
-        )
+        .array(z.object({ name: text(120).min(1), concept, hook, relations: z.array(z.object({ name: text(120).min(1), text: text(1000).min(1) })).max(L.count).default([]) }))
         .min(1)
         .max(L.count),
 })
 export type ConceptOutput = z.infer<typeof conceptOutput>
+/** A troca do que saiu do catálogo. */
+export const swapOutput = z.object({ race: optional(200), class: optional(200), origin: optional(200), concept, hook })
 
 const score = z.number().int().min(3).max(18)
 export const sheetOutput = z.object({

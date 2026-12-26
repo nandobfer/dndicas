@@ -9,9 +9,11 @@ interface Call {
     consumptionKey: string
     dispatch?: () => Promise<void>
 }
-export type Stage = "concept" | "sheet" | "story" | "guide"
+export type Stage = "group" | "concept" | "swap" | "sheet" | "story" | "guide"
 const MARKS: [Stage, string][] = [
-    ["concept", "decida só quem é o grupo"],
+    ["group", "decida só a composição do grupo"],
+    ["concept", "Você dá nome e apresentação pública"],
+    ["swap", "não vale mais no catálogo"],
     ["sheet", "Você monta a ficha"],
     ["story", "Você escreve a parte pública"],
     ["guide", "Você escreve o guia"],
@@ -60,13 +62,14 @@ const wizard = (prompt: string) => ({
 })
 type Answers = Record<Stage, (prompt: string) => unknown>
 const story: Answers = {
+    group: (prompt) => ({
+        members: CAST.slice(0, asked(prompt)).map((row) => ({ role: row.role, secret: row.secret, race: code(prompt, "R", "Humano"), class: code(prompt, "C", row.class), origin: code(prompt, "O", "Soldado") })),
+    }),
+    swap: (prompt) => ({ race: code(prompt, "R", "Elfo"), concept: "Elfa da muralha.", hook: "Procura a cripta." }),
     concept: (prompt) => ({
         members: CAST.slice(0, asked(prompt)).map((row, i, all) => ({
-            ...row,
+            name: row.name,
             concept: `${row.name}, sempre alerta.`,
-            race: code(prompt, "R", "Humano"),
-            class: code(prompt, "C", row.class),
-            origin: code(prompt, "O", "Soldado"),
             hook: `${row.name} procura a cripta.`,
             relations: all.length > 1 ? [{ name: all[(i + 1) % all.length]!.name, text: "Viajam juntos." }] : [],
         })),

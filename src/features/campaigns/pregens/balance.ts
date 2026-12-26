@@ -23,9 +23,23 @@ export interface PregenBalance {
     notes: string[]
 }
 
+/** O dano da ficha em texto. O dado do editor é um `<span>` sem texto: sem isto, "1d8+3 cortante" viraria só "cortante". */
+export const diceText = (html: string | null | undefined) =>
+    String(html ?? "")
+        .replace(/<span\b([^>]*)>[^<]*<\/span>/gi, (full, attrs: string) => {
+            const read = (name: string) => new RegExp(`\\bdata-${name}=["']([^"']*)["']`, "i").exec(attrs)?.[1] ?? ""
+            if (read("type") !== "dice-value") return full
+            const bonus = Number(read("bonus")) || 0
+            return `${read("qty")}d${read("faces")}${bonus > 0 ? `+${bonus}` : bonus || ""}`
+        })
+        .replace(/<[^>]*>/g, " ")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+
 /** Média dos dados e do modificador de um texto como "2d6 + 3 cortante". Nulo: não há dado. */
 export function averageDamage(text: string | null | undefined): number | null {
-    const source = String(text ?? "").replace(/<[^>]*>/g, " ").replace(/−/g, "-")
+    const source = diceText(text).replace(/−/g, "-")
     const dice = [...source.matchAll(/(\d+)\s*d\s*(\d+)/gi)]
     if (!dice.length) return null
     const rolled = dice.reduce((sum, [, count, sides]) => sum + (Number(count) * (Number(sides) + 1)) / 2, 0)

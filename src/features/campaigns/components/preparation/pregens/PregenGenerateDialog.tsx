@@ -71,6 +71,7 @@ export function PregenGenerateDialog({ campaign, dto: { ai, images, defaults }, 
                             ))}
                         </div>
                     </details>
+                    <p className="text-xs text-white/60">O que você pedir aqui pode aparecer nos textos que todos os jogadores leem. Não escreva segredos: a IA já lê a aventura para criar a parte privada.</p>
                     <CheckboxField checked={portraits} disabled={!images} onChange={setPortraits}>
                         Gerar os retratos
                     </CheckboxField>

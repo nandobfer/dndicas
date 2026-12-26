@@ -19,7 +19,7 @@ export interface QueueJob<D extends Queued & { asked?: PregenAsked[]; budget?: B
 export type BatchJob = QueueJob<PregenBatchDoc>
 export type DraftJob = QueueJob<PregenDraftDoc>
 type AnyDoc = Queued & { asked?: PregenAsked[]; budget?: Budget }
-export type PregenStage = "concept" | "sheet" | "story" | "guide"
+export type PregenStage = "group" | "concept" | "sheet" | "story" | "guide"
 
 const owned = <D extends AnyDoc>(job: QueueJob<D>) => ({ _id: job.doc._id, claim: job.claim, busy: true }) as unknown as mongo.Filter<D>
 
@@ -37,7 +37,7 @@ export async function advance<D extends AnyDoc>(job: QueueJob<D>, set: Partial<D
 }
 
 /** Refazer sem orientação nova repete o pedido e precisa de outro texto: a resposta vale só na mesma rodada. */
-const FRESH: ReadonlySet<PregenStage> = new Set(["concept", "sheet", "story", "guide"])
+const FRESH: ReadonlySet<PregenStage> = new Set(["group", "concept", "sheet", "story", "guide"])
 
 /** Paga cada pedido uma vez. O personagem, a rodada e a parte vão na chave do gasto, e o custo os lê de volta. */
 export const asks =

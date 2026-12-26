@@ -44,6 +44,7 @@ export function RedoDialog({ draft, part, pending, onConfirm, onClose }: { draft
             <Field id={id} label="O que mudar (opcional)">
                 <Textarea id={id} rows={3} maxLength={L.guidance} value={guidance} onChange={(event) => setGuidance(event.target.value)} />
             </Field>
+            {part !== "guide" && <p className="text-xs text-white/60">Não escreva segredos aqui: o pedido orienta o que todos os jogadores veem.</p>}
         </ConfirmDialog>
     )
 }

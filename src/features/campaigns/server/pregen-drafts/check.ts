@@ -16,13 +16,14 @@ import {
     type CatalogSpell,
 } from "@/features/maddox/server/character-build"
 import { attackStats, type PregenStats } from "../../pregens/balance"
+import { attacksFor, combatGaps, hasRoll } from "../../pregens/combat-ready"
 import { plainText } from "./context"
 import type { StoredPregen } from "./marks"
 import { progressionLimit } from "./sheet"
 
 /**
  * Confere uma ficha gravada (DND-170), com o que a IA escolheu e o que o mestre mudou. `blocks` impede a aprovação: referência fora do
- * catálogo ou escolha obrigatória faltando. `warnings` é o que o catálogo não permite confirmar.
+ * catálogo, escolha obrigatória faltando ou ficha sem ação de combate pronta. `warnings` é o que o catálogo não permite confirmar.
  */
 export interface PregenCheck {
     blocks: string[]
@@ -34,7 +35,7 @@ interface CheckCatalog {
     classes: Map<string, CatalogClass>
     origins: Map<string, CatalogBackground>
     feats: Map<string, CatalogFeat>
-    spells: Map<string, CatalogSpell>
+    spells: Map<string, CatalogSpell & { baseDice?: unknown }>
     items: Map<string, CatalogItem>
 }
 type Row = Record<string, unknown>
@@ -70,6 +71,7 @@ export function checkSheet(doc: StoredPregen, catalog: CheckCatalog): PregenChec
     const warnings: string[] = []
     const level = Number(sheet.level) || 1
     const items = rowsOf(doc.items)
+    const attacks = rowsOf(doc.attacks)
     const skills = (sheet.skills ?? {}) as Partial<Record<SkillName, { proficient?: boolean; expertise?: boolean }>>
     const proficient = (Object.keys(skills) as SkillName[]).filter((skill) => skills[skill]?.proficient)
 
@@ -85,6 +87,7 @@ export function checkSheet(doc: StoredPregen, catalog: CheckCatalog): PregenChec
     const origin = pick("origin", "A origem", catalog.origins)
     if (!Number(sheet.hpMax)) blocks.push("Faltam os pontos de vida.")
     if (!items.length) blocks.push("Falta o equipamento inicial.")
+    blocks.push(...combatGaps(items, attacks))
 
     const feats = featIds(doc)
     for (const feat of feats) if (!catalog.feats.has(feat.id)) blocks.push(`O talento “${feat.name}” não está no catálogo.`)
@@ -95,6 +98,7 @@ export function checkSheet(doc: StoredPregen, catalog: CheckCatalog): PregenChec
     for (const row of spells) {
         if (!row.catalogSpellId) warnings.push(`A magia “${label(row.name)}” não vem do catálogo.`)
         else if (!catalog.spells.has(String(row.catalogSpellId))) blocks.push(`A magia “${label(row.name)}” não está no catálogo.`)
+        else if (catalog.spells.get(String(row.catalogSpellId))!.baseDice && !hasRoll(attacksFor(attacks, "Magia", row.catalogSpellId, row.name))) warnings.push(`A magia “${label(row.name)}” tem dado no catálogo, mas não tem rolagem nos ataques da ficha.`)
     }
     for (const row of items) {
         if (!row.catalogItemId) warnings.push(`O item “${label(row.name)}” não vem do catálogo.`)
@@ -153,7 +157,7 @@ export function checkSheet(doc: StoredPregen, catalog: CheckCatalog): PregenChec
             level,
             hp: Number(sheet.hpMax) || 0,
             armor: computeSheetArmorClass(sheet as unknown as ArmorClassSheet, items as unknown as ArmorClassItem[]),
-            ...attackStats(rowsOf(doc.attacks) as { attackBonus?: string; damageType?: string }[]),
+            ...attackStats(attacks as { attackBonus?: string; damageType?: string }[]),
             skills: proficient,
         },
     }

@@ -159,7 +159,7 @@ describe("criação", () => {
         await classes.updateOne({ _id: cat.fighter }, { $push: { traits: extra } } as never)
         try {
             await generate({ level: 5 })
-            const [prompt] = promptsOf("concept")
+            const [prompt] = promptsOf("group")
             expect(prompt).toMatch(/^C\d+ Guerreiro$/m)
             expect(prompt).not.toMatch(/^C\d+ Mago$/m)
         } finally {
@@ -181,11 +181,11 @@ describe("criação", () => {
             await classes.updateOne({ _id: cat.fighter }, { $set: { availableSkills } })
         }
     })
-    it("o que é do mestre não chega ao pedido da história pública, e chega ao guia", async () => {
+    it("o que é do mestre não chega a nenhum pedido que escreve texto público, e chega ao guia", async () => {
         await one({ portraits: true })
-        const [story] = promptsOf("story")
+        expect(promptsOf("group")[0]).toContain(TWIST)
         for (const hidden of [TWIST, SECRET]) {
-            expect(story).not.toContain(hidden)
+            for (const open of ["concept", "sheet", "story"] as const) expect(promptsOf(open)[0]).not.toContain(hidden)
             expect(promptsOf("guide")[0]).toContain(hidden)
         }
         const portrait = image.generate.mock.calls[0]![0]
@@ -200,6 +200,44 @@ describe("criação", () => {
         expect(draft.parts.sheet.state).toBe("ready")
         expect(promptsOf("sheet")).toHaveLength(2)
         expect(promptsOf("sheet")[1]).toContain("Arcanismo não está entre as perícias de Guerreiro")
+    })
+    it("ficha sem ação de combate pronta volta à IA, e uma que perde o ataque não é aprovada", async () => {
+        ai.answers.sheet = (prompt) => {
+            const base = fighter(prompt)
+            const [sword, mail] = base.escolhas.equipamento
+            return prompt.includes("Por que ela foi recusada") ? base : { ...base, escolhas: { ...base.escolhas, equipamento: [{ ...sword, equipado: false }, mail] } }
+        }
+        const draft = await one()
+        expect(promptsOf("sheet")).toHaveLength(2)
+        expect(promptsOf("sheet")[1]).toContain("Falta uma ação de combate pronta para rolar")
+        expect(draft.blocks).toEqual([])
+        await Pregens.updateOne({ _id: draft.pregenId }, { $set: { attacks: [] } })
+        expect((await approve(item(draft))).refused[0]!.reasons.join()).toContain("“Espada longa” está em uso, mas sem ataque")
+    })
+    it("raça que sai do catálogo antes da ficha é trocada só naquele personagem, com aviso", async () => {
+        const races = mongoose.connection.collection("races")
+        const elf = new mongoose.Types.ObjectId()
+        const human = (await races.findOne({ _id: cat.race }))!
+        await races.insertOne({ ...human, _id: elf, name: "Elfo", originalName: "Elf" })
+        await read(api("generate", "POST", request()), 202)
+        // A primeira passada decide o grupo. A ficha ainda não foi pedida.
+        await sweep()
+        await races.updateOne({ _id: cat.race }, { $set: { status: "inactive" } })
+        try {
+            await work()
+            const [draft] = (await load()).drafts
+            expect(draft).toMatchObject({ name: "Brann", summary: "Elfo · Guerreiro · Nível 1", blocks: [], parts: { sheet: { state: "ready" } } })
+            expect(draft!.warnings.join()).toContain("A raça “Humano” saiu do catálogo. A IA pôs “Elfo” no lugar.")
+            expect(String((await stored(draft!)).sheet.raceRef)).toBe(String(elf))
+            const [swap] = promptsOf("swap")
+            for (const text of [TWIST, SECRET]) expect(swap).not.toContain(text)
+            // Só a lista do que será trocado.
+            expect(swap).not.toMatch(/^[CO]\d+ /m)
+            expect(promptsOf("swap")).toHaveLength(1)
+        } finally {
+            await races.deleteOne({ _id: elf })
+            await races.updateOne({ _id: cat.race }, { $set: { status: "active" } })
+        }
     })
     it("escolha que nunca fica válida para aquele personagem, com os motivos, sem segurar os outros", async () => {
         ai.answers.sheet = (
@@ -218,12 +256,12 @@ describe("criação", () => {
         expect(promptsOf("sheet").at(-1)).toContain("Prefira magias simples.")
     })
     it("grupo com código inventado é recusado e o pedido pode ser tentado de novo", async () => {
-        ai.answers.concept = (
+        ai.answers.group = (
             (valid) => (prompt) => {
                 const { members } = valid(prompt) as { members: object[] }
                 return { members: members.map((row) => ({ ...row, race: "R999" })) }
             }
-        )(ai.answers.concept)
+        )(ai.answers.group)
         const { batches, drafts } = await generate()
         expect(drafts).toEqual([])
         expect(batches).toMatchObject([{ state: "failed" }])
@@ -237,7 +275,7 @@ describe("criação", () => {
         await Promise.all([api("generate", "POST", body), api("generate", "POST", body)])
         await read(api("generate", "POST", body), 202)
         await work()
-        expect([await pregenBatches().countDocuments(), await pregenDrafts().countDocuments(), promptsOf("concept").length]).toEqual([1, 1, 1])
+        expect([await pregenBatches().countDocuments(), await pregenDrafts().countDocuments(), promptsOf("group").length, promptsOf("concept").length]).toEqual([1, 1, 1, 1])
     })
 })
 
@@ -337,6 +375,20 @@ describe("refazer", () => {
         const after = await redo(draft, "sheet")
         expect((await stored(after)).sheet.history).toBe(sheet.history)
         expect(after.warnings.join()).toContain("A ficha mudou depois de escrever")
+    })
+    it("o guia refeito lê a ficha como o mestre deixou", async () => {
+        const draft = await one()
+        expect(promptsOf("guide")[0]).toContain("Espada longa (em uso)")
+        const { items, attacks } = await stored(draft)
+        const rename = (row: { name: string }) => ({ ...row, name: String(row.name).replaceAll("Espada longa", "Machado do avô") })
+        await Pregens.updateOne({ _id: draft.pregenId }, { $set: { items: items.map(rename), attacks: attacks.map(rename), "sheet.hpMax": 77, "sheet.class": "Cavaleiro", "brief.public.concept": "Lenhador aposentado." } })
+        await redo((await load()).drafts[0]!, "guide")
+        const prompt = promptsOf("guide").at(-1)!
+        expect(prompt).toContain("Machado do avô (em uso)")
+        expect(prompt).toMatch(/Machado do avô \+5 1d8\+3/)
+        for (const text of ["Pontos de vida: 77", "Classe: Cavaleiro. Origem", "Lenhador aposentado.", SECRET]) expect(prompt).toContain(text)
+        expect(prompt).not.toContain("Classe: Guerreiro")
+        expect(prompt).not.toContain("Espada longa")
     })
     it("não passa por cima do que o mestre escreveu enquanto a IA trabalhava", async () => {
         const draft = await one()
@@ -491,12 +543,22 @@ describe("custo e métricas", () => {
         // Ficha, história e guia, mais o retrato.
         expect(draft.spent).toEqual({ usd: expect.closeTo(0.11), unknown: 0, calls: 4 })
         ai.usd = null
+        // Repetir um nome que já está no banco volta à IA com o motivo.
+        ai.answers.concept = (
+            (valid) => (prompt) => {
+                const { members } = valid(prompt) as { members: object[] }
+                return prompt.includes("Já existe um personagem com o nome Brann") ? { members: members.map((row) => ({ ...row, name: "Doran" })) } : { members }
+            }
+        )(ai.answers.concept)
         const { drafts } = await generate()
+        expect(drafts.at(-1)!.name).toBe("Doran")
         expect(drafts.at(-1)!.spent).toEqual({ usd: null, unknown: 3, calls: 3 })
     })
     it("conta o lote, cada personagem e a decisão do mestre, sem inventar descarte", async () => {
         const { drafts } = await generate({ count: 2 })
         await approve(item(drafts[0]!))
+        // O mesmo pedido de novo não é outra aprovação.
+        expect((await approve(item(drafts[0]!))).approved).toEqual([drafts[0]!.id])
         expect(results("pregen.compose")).toEqual({ ok: 1 })
         expect(results("pregen.generate")).toEqual({ ok: 2 })
         expect(results("pregen.approve")).toEqual({ ok: 1 })
