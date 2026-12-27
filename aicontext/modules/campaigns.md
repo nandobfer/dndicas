@@ -93,7 +93,8 @@ Páginas, API e canais exigem a identidade efetiva do Perfix e `campaigns.play` 
 ## Formato e previsto para o jogo (DND-167)
 
 Uma one-shot é a mesma campanha com `format: "one_shot"`. Sem o campo, é uma campanha convencional: não há migração. `kind: "adventure"` é
-outra coisa, o modelo privado da biblioteca, que não tem formato (`ADVENTURE_FORMAT`).
+outra coisa, o modelo privado da biblioteca: ele guarda o formato e o previsto da campanha de onde veio e os mostra
+([aventura one-shot](campaign-adventures.md#aventura-one-shot-dnd-182)), mas não os edita (`ADVENTURE_FORMAT`).
 
 - `defaults` guarda `{ sessions, minutes, players, level, experience }`, cada um com valor ou `null` ("Não sei"). Sessões não têm teto. O total
   de horas só aparece quando sessões e duração são conhecidas (`playTimeText`).

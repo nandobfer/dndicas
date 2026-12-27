@@ -31,7 +31,8 @@ export const oneShotRoute = withRoute<{ id: string }>(async ({ req, params }) =>
         if (req.method === "GET") {
             if (action) throw missing()
             const data = await readOneShot(master)
-            await resumeOneShot(master.campaignId)
+            // A aventura da biblioteca não tem rodada: abrir só lê (DND-182).
+            if (master.kind !== "adventure") await resumeOneShot(master.campaignId)
             return reply(data)
         }
         if (req.method !== "POST" || !action) throw missing()

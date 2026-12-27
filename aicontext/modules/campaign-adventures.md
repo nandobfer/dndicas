@@ -1,4 +1,4 @@
-# Biblioteca de aventuras e reutilização entre campanhas (DND-146, DND-179)
+# Biblioteca de aventuras e reutilização entre campanhas (DND-146, DND-179, DND-182)
 
 O mestre guarda a preparação de uma campanha como **aventura** e a usa para começar outras, ou leva só alguns capítulos, cenas, encontros
 e registros a uma campanha que já existe. Vai **só a preparação**: nada do que um grupo viveu passa a outro. Depois da cópia não há
@@ -16,13 +16,32 @@ sincronização; cada lado segue sozinho.
 alcançado. Calendário, datas, relógios, tempo passado e decisões não são copiados.
 
 - Guarda o `format`, o previsto (`defaults`) e o grupo esperado (`expectedParty`, com a dificuldade) da campanha. Uma aventura salva antes da DND-179 não diz o formato: a tela pede a escolha.
+  Nada é deduzido do número de sessões. `knownFormat` (`server/defaults.ts`) é a leitura única: nulo quando ela não o diz.
 - Tem a aba **Personagens**, só com os preparados. Lá não há "Disponível para os jogadores" nem criação com IA: isso é de cada campanha.
+
+## Aventura one-shot (DND-182)
+
+A aventura que veio de uma one-shot **é mostrada como one-shot, mas não é jogada**. São duas perguntas, com um predicado para cada (`oneshot/rules.ts`):
+
+| Predicado | Decide | Na aventura one-shot |
+| --- | --- | --- |
+| `looksOneShot` | abas, selos e textos | sim |
+| `isOneShot` e `requireOneShot` | preparar com a IA e jogar | não |
+
+**Nunca use `looksOneShot` para liberar uma ação.** As recusas de `requirePlayable` não mudam com o formato.
+
+- O DTO da campanha leva `format` e, ao dono, `defaults` também na aventura, com o grupo esperado já no lugar de jogadores e nível (`withParty`): é o que a
+  próxima mesa herda. A correção é na leitura, então as aventuras já guardadas aparecem certas sem nova cópia nem migração.
+- Cartão e detalhe mostram **Aventura**, **One-shot** e o previsto. Na aventura convencional, ou sem formato, eles ficam como eram (`showsPlanning`).
+- A Preparação tem as abas da [one-shot](campaign-oneshot.md#na-biblioteca-dnd-182). "Reaproveitar a preparação" fica no alto da Visão geral, com **Criar one-shot**.
+- O formato não é editável na aventura (`ADVENTURE_FORMAT`): outro se escolhe ao criar a mesa.
 
 ## Jogar novamente com outro grupo (DND-179)
 
 O mesmo motor, com `replay: true` e sempre para uma campanha nova. O botão (`ReplayButton`) aparece só para o dono, na campanha com a história
 concluída (cartão, página e final) e na aventura que veio de uma campanha já jogada ou já deu origem a outra (`adventure.played`). Nela, ele
-substitui "Criar campanha". Três passos: **Versão**, **O que vai junto** e **Nova campanha**, com nome, formato e previsto da origem.
+substitui "Criar campanha" e "Criar one-shot", porque só ele revisa os textos do primeiro grupo; na aventura one-shot, diz ao lado que cria uma
+one-shot nova. Três passos: **Versão**, **O que vai junto** e **Nova campanha** (ou **Nova one-shot**), com nome, formato e previsto da origem.
 
 - **Versão.** A tela compara a original e a revisada (`compareVersions`). A aventura guarda uma versão só: a tela diz qual (`origin`) e deixa
   partir da campanha de origem.
@@ -172,7 +191,14 @@ copiados outra vez. Por isso, use sempre a chave gravada no documento, nunca uma
   [campanha](campaigns.md#formato-e-previsto-para-o-jogo-dnd-167).
 - O pedido leva `format` e `defaults` (DND-167). A duração vem preenchida com a da origem, e a confirmada substitui a do ritmo copiado e a dos
   roteiros que só a herdaram (`config.manual`), também quando é "Não sei". Um roteiro preparado fica com a duração dele, mesmo se for igual à
-  da origem. Uma cópia sem esses campos, pedida antes, conclui com a duração da origem.
+  da origem.
+- **O formato e o previsto vêm da origem, campo a campo (DND-182).** O assistente guarda o que o mestre escolheu e em que campos mexeu
+  (`FormatChoice`), e aplica isso sobre a origem (`applyChoice`). O padrão "Campanha" do formulário não conta como escolha. O que foi escolhido em
+  "Começar do zero" conta; trocar a origem recalcula só o resto. Origem sem formato impede criar até o mestre escolher.
+- Ao concluir, o que o pedido diz vence, e o que ele não diz vem da origem (`newPlanning` em `finish.ts`).
+  O cartão, o assistente e a conclusão usam a mesma regra (`inheritedDefaults`): na origem one-shot, a duração prevista,
+  que é a que o cartão mostra, vence a do ritmo do plano; nas outras, vale o ritmo do plano e, sem ele, a prevista.
+  O ritmo da mesa nova acompanha. Uma cópia sem esses campos, pedida antes, conclui com o formato, o previsto e a duração da origem.
 - Jogadores e nível são opcionais na cópia; o nível da origem é só uma sugestão. `expectedParty` só é gravado com quantidade, nível e
   dificuldade escolhidos.
 - Ao criar a campanha com um nível, os dos capítulos são deslocados pela diferença, de 1 a 20 (`adventures/levels.ts`). Sem ele, ficam como na

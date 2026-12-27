@@ -105,6 +105,12 @@ describe("uma aventura não é jogada", () => {
         expect(res.status).toBe(409)
     })
 
+    it("parecer uma one-shot não libera nada (DND-182)", async () => {
+        await setKind({ $set: { format: "one_shot" } })
+        for (const [name, run] of Object.entries(services)) await expect(run(), name).rejects.toMatchObject({ code: "ADVENTURE_ONLY" })
+        for (const [name, run] of Object.entries(routes)) expect((await run()).status, name).toBe(409)
+    })
+
     it("a recusa não deixa nada para trás", async () => {
         const before = await plays().countDocuments({ campaignId: world.id })
         await services["iniciar a partida"]!().catch(() => null)

@@ -47,9 +47,10 @@ async function chapterChanges(doc: ChapterPrepDoc | undefined, content: PlanCont
     return doc?.state === "ready" && doc.appliedAt ? (await chapterState(doc, content)).preview.changes.length : 0
 }
 
-/** `level`: o que o mestre está escolhendo agora. Sem ele, o da rodada. */
+/** `level`: o que o mestre está escolhendo agora. Sem ele, o da rodada. Na aventura da biblioteca (DND-182) nada é gravado nem procurado para outra rodada. */
 export async function loadOneShot(master: Master, level?: ReadyLevel) {
     const { campaignId } = master
+    const playable = master.kind !== "adventure"
     const [run, plan, structure, items, preps, scripts, library, files] = await Promise.all([
         oneShotRuns().findOne({ _id: campaignId }),
         planDocOf(campaignId),
@@ -92,10 +93,10 @@ export async function loadOneShot(master: Master, level?: ReadyLevel) {
             sessions.map(async ({ node, chapter }) => {
                 const past = hasHappened(node, lived)
                 const has = written.has(node.id)
-                const ready = has && !past ? await loadReady(master, node.id) : null
-                if (ready) await rememberReady(master, node.id, ready)
+                const ready = has && !past ? await loadReady(master, node.id, playable) : null
+                if (ready && playable) await rememberReady(master, node.id, ready)
                 if (ready?.run) readyOf.set(node.id, ready.run)
-                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items.filter((item) => !item.out) ?? [], ready: ready?.run ? { state: ready.run.state } : null, ...(ready ? await resumeOf(master, node.id, ready, level ?? run?.level ?? DEFAULT_LEVEL) : { resume: [], todo: false, left: {} }) }
+                return { id: node.id, title: node.title, chapterId: chapter.id, chapter: chapter.title, lived: past, blocks: has ? 1 : 0, run: work(scriptOf.get(node.id), PREP_FAILURES), items: ready?.items.filter((item) => !item.out) ?? [], ready: ready?.run ? { state: ready.run.state } : null, ...(ready && playable ? await resumeOf(master, node.id, ready, level ?? run?.level ?? DEFAULT_LEVEL) : { resume: [], todo: false, left: {} }) }
             }),
         ),
     }

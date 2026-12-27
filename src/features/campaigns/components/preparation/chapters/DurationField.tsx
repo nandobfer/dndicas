@@ -17,6 +17,7 @@ const choiceOf = (minutes: number | null) => (minutes === null ? UNKNOWN : USUAL
 export function DurationField({
     value,
     onChange,
+    onKeep,
     disabled = false,
     recent,
     planned,
@@ -26,6 +27,8 @@ export function DurationField({
 }: {
     value: number | null
     onChange: (minutes: number | null) => void
+    /** Escolheu de novo o valor que já estava. */
+    onKeep?: () => void
     disabled?: boolean
     /** Quanto duraram as últimas sessões gravadas. */
     recent?: ChaptersDto["recent"]
@@ -49,6 +52,7 @@ export function DurationField({
     const set = (minutes: number | null) => {
         type(null)
         if (minutes !== value) onChange(minutes)
+        else onKeep?.()
     }
     const commit = () => {
         const minutes = typing === null ? null : parseDuration(typing)

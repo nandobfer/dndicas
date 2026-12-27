@@ -4,11 +4,12 @@ import { useState, type ReactNode } from "react"
 import Link from "next/link"
 import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, Globe2, History, Layers, Mic, Route, TriangleAlert, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
+import { cn } from "@/lib/utils"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { lostAccess, usePreparationOverview } from "../../../hooks/useCampaignWorld"
 import { playDate } from "../../../play/when"
-import { isOneShot } from "../../../oneshot/rules"
+import { looksOneShot } from "../../../oneshot/rules"
 import { campaignRoutes } from "../../../routes"
 import type { Campaign } from "../../../types"
 import { WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/constants"
@@ -37,7 +38,9 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
     const summary = useCampaignJournalSummary(campaign.id)
     const data = overview.isError && lostAccess(overview.error) ? undefined : overview.data
     const adventure = campaign.kind === "adventure"
-    const oneShot = isOneShot(campaign)
+    const oneShot = looksOneShot(campaign)
+    /** A one-shot guardada na biblioteca (DND-182): o próximo passo dela é virar outra mesa. */
+    const library = adventure && oneShot
     const retry = () => void Promise.all([overview.refetch(), summary.refetch()])
     return (
         <div className="pt-4">
@@ -60,6 +63,7 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                         <CopiesPanel campaignId={campaign.id} />
                         {/* Na one-shot, o que vem do que já foi jogado continua aparecendo; o resto do caminho é o dela (DND-174). */}
                         {(!oneShot || data.status === "archived" || data.next === "review") && <NextStep campaign={campaign} data={data} navigation={navigation} />}
+                        {library && <ReuseBlock campaign={campaign} navigation={navigation} />}
                         {oneShot && <OneShotOverview campaign={campaign} navigation={navigation} active={active} />}
                         {!oneShot && (
                             <>
@@ -72,16 +76,18 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                                 <CoherenceSummary campaignId={campaign.id} enabled={active} navigation={navigation} />
                             </>
                         )}
-                        <div className="grid items-start gap-4 lg:grid-cols-2">
-                            <div className="min-w-0 space-y-4">
-                                {!adventure && summary.data && (
-                                    <JournalMasterProvider summary={summary.data} preparing>
-                                        <JournalStateAside summary={summary.data} color={summary.data.color} preparing />
-                                    </JournalMasterProvider>
-                                )}
-                                {!adventure && <Stopped campaignId={campaign.id} data={data} navigation={navigation} />}
-                                <ReuseBlock campaign={campaign} navigation={navigation} />
-                            </div>
+                        <div className={cn("grid items-start gap-4", !library && "lg:grid-cols-2")}>
+                            {!library && (
+                                <div className="min-w-0 space-y-4">
+                                    {!adventure && summary.data && (
+                                        <JournalMasterProvider summary={summary.data} preparing>
+                                            <JournalStateAside summary={summary.data} color={summary.data.color} preparing />
+                                        </JournalMasterProvider>
+                                    )}
+                                    {!adventure && <Stopped campaignId={campaign.id} data={data} navigation={navigation} />}
+                                    <ReuseBlock campaign={campaign} navigation={navigation} />
+                                </div>
+                            )}
                             <div className="min-w-0 space-y-4">
                                 {!oneShot && (
                                     <>

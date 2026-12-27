@@ -12,7 +12,7 @@ import { useRouteDrafts } from "../../../hooks/useRouteDrafts"
 import { useSessionPrepActions, useSessionPreps, type SessionPrepActions } from "../../../hooks/useCampaignSessionPrep"
 import { useCampaignOneShot } from "../../../hooks/useCampaignOneShot"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
-import { isOneShot, showsChapter } from "../../../oneshot/rules"
+import { looksOneShot, showsChapter } from "../../../oneshot/rules"
 import { PREP_LIMITS } from "../../../session-prep/constants"
 import type { PrepSessionDto, SessionPrepDto, SessionPrepsDto } from "../../../session-prep/dto"
 import { sameContent } from "../../../session-prep/merge"
@@ -85,7 +85,7 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
     const data = query.isError && lostAccess(query.error) ? undefined : query.data
     const editable = Boolean(data?.canEdit) && campaign.status === "active"
     const { location, go } = navigation
-    const oneShot = isOneShot(campaign)
+    const oneShot = looksOneShot(campaign)
     const shot = useCampaignOneShot(campaign.id, active && oneShot).data
     // Na one-shot, as abas são partes de uma sessão: sem uma escolhida, vale a primeira por jogar.
     const script = oneShot && data ? currentSession(data.sessions, location.script) : location.script
@@ -107,7 +107,11 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
                         <LostDrafts drafts={homeless} onDiscard={(id) => setDraft(id, null)} />
                         {oneShot && script && !location.encounter && <SessionPicker sessions={data.sessions} value={script} chapters={chapters} navigation={navigation} />}
                         {oneShot && !script ? (
-                            <EmptyState card icon={ClipboardList} title="Nenhuma sessão ainda" description="A one-shot ganha sessões depois que você aprova a história e a divisão dela." action={{ label: "Ir para Preparar one-shot", onClick: () => go({ area: "visao-geral" }) }} />
+                            campaign.kind === "adventure" ? (
+                                <NoSessions navigation={navigation} />
+                            ) : (
+                                <EmptyState card icon={ClipboardList} title="Nenhuma sessão ainda" description="A one-shot ganha sessões depois que você aprova a história e a divisão dela." action={{ label: "Ir para Preparar one-shot", onClick: () => go({ area: "visao-geral" }) }} />
+                            )
                         ) : script && location.encounter ? (
                             <EncounterPage key={location.encounter} campaign={campaign} navigation={navigation} sessionId={script} blockId={location.encounter} />
                         ) : script && location.cast ? (
@@ -161,6 +165,18 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
     )
 }
 
+function NoSessions({ navigation }: { navigation: PreparationNavigation }) {
+    return (
+        <EmptyState
+            card
+            icon={ClipboardList}
+            title="Nenhuma sessão no plano"
+            description="O roteiro é de uma sessão. Crie uma na linha do tempo ou prepare um capítulo para dividi-lo em sessões."
+            action={{ label: "Ir para a linha do tempo", onClick: () => navigation.go({ area: "linha-do-tempo" }) }}
+        />
+    )
+}
+
 interface ListProps {
     data: SessionPrepsDto
     editable: boolean
@@ -177,16 +193,7 @@ const canPick = (session: PrepSessionDto) => !session.lived && session.run?.stat
 
 function SessionList({ data, editable, refreshing, actions, picking, setPicking, navigation, unsaved, onPrepare }: ListProps) {
     const { sessions } = data
-    if (!sessions.length)
-        return (
-            <EmptyState
-                card
-                icon={ClipboardList}
-                title="Nenhuma sessão no plano"
-                description="O roteiro é de uma sessão. Crie uma na linha do tempo ou prepare um capítulo para dividi-lo em sessões."
-                action={{ label: "Ir para a linha do tempo", onClick: () => navigation.go({ area: "linha-do-tempo" }) }}
-            />
-        )
+    if (!sessions.length) return <NoSessions navigation={navigation} />
     const names = new Map(sessions.map((session) => [session.id, session.title]))
     // Quem deixou de poder ser preparada desde a escolha não vai junto.
     const picked = sessions.filter((session) => picking?.has(session.id) && canPick(session)).map((session) => session.id)

@@ -8,13 +8,13 @@ import { Input } from "@/components/ui/opex/input"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { useSaveCampaign } from "../hooks/useCampaigns"
 import { EMPTY_DEFAULTS } from "../format/schema"
-import { changedDefaults, draftOf, readDraft, sameDefaults, type FormatDraft, type FormatErrors } from "../format/view"
+import { changedDefaults, choose, draftOf, readDraft, sameDefaults, type FormatChoice, type FormatErrors } from "../format/view"
 import { campaignSchema, type CampaignEdit, type CampaignInput } from "../schemas"
 import type { Campaign } from "../types"
 import { NewCampaignStart } from "./adventures/NewCampaignStart"
 import { FormatFields } from "./FormatFields"
 
-export function CampaignDialog({ campaign, start, close, saved, copy }: { campaign?: Campaign; start?: FormatDraft; close: () => void; saved: (id: string) => void; copy?: (draft: FormatDraft) => void }) {
+export function CampaignDialog({ campaign, start, close, saved, copy }: { campaign?: Campaign; start?: FormatChoice; close: () => void; saved: (id: string) => void; copy?: (choice: FormatChoice) => void }) {
     const [name, setName] = useState(campaign?.name ?? ""),
         [description, setDescription] = useState(campaign?.description ?? "")
     const [file, setFile] = useState<File | null>(),
@@ -24,7 +24,9 @@ export function CampaignDialog({ campaign, start, close, saved, copy }: { campai
     const adventure = campaign?.kind === "adventure"
     /** Como estava ao abrir: só vai no pedido o que o mestre mudou aqui. */
     const [before] = useState(() => draftOf(campaign))
-    const [format, setFormat] = useState(start ?? before)
+    const [format, setFormat] = useState(start?.draft ?? before)
+    /** Usar uma aventura (DND-182) mantém o que ele escolheu aqui e traz dela o resto. */
+    const [choice, setChoice] = useState<FormatChoice>(start ?? { draft: before, touched: [] })
     const [formatErrors, setFormatErrors] = useState<FormatErrors | null>(null)
     const save = useSaveCampaign(campaign?.id)
     useEffect(() => {
@@ -73,14 +75,15 @@ export function CampaignDialog({ campaign, start, close, saved, copy }: { campai
                 save.mutate({ input, file }, { onSuccess: saved })
             }}
         >
-            {copy && <NewCampaignStart value="blank" onChange={(value) => value === "copy" && copy(format)} />}
+            {copy && <NewCampaignStart value="blank" onChange={(value) => value === "copy" && copy(choice)} />}
             {!adventure && (
                 <FormatFields
                     value={format}
                     errors={formatErrors}
                     note={campaign && "Mudar o formato não apaga nada."}
-                    onChange={(next) => {
+                    onChange={(next, fields) => {
                         setFormat(next)
+                        setChoice(choose(choice, next, fields))
                         setFormatErrors(null)
                     }}
                 />

@@ -7,7 +7,9 @@ import { characterOptionsOf } from "../character-options"
 import { missing, requireCampaignMember } from "./access"
 import { conclusions } from "../models/conclusion"
 import { libraryInfo } from "./adventures/library"
-import { planningOf } from "./defaults"
+import { expectedPartySchema } from "../adventures/schema"
+import { inheritedDefaults } from "../format/view"
+import { knownFormat, planningOf } from "./defaults"
 
 export async function userLabels(ids: string[]) {
     const users = await User.find({ _id: { $in: [...new Set(ids)] } })
@@ -26,7 +28,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
         .sort({ role: 1, joinedAt: 1, _id: 1 })
         .lean()
     const labels = await userLabels(rows.map((row) => row.userId))
-    const { info, origins } = await libraryInfo(campaigns, userId)
+    const { info, origins, pacings } = await libraryInfo(campaigns, userId)
     const concluded = new Set((await conclusions().find({ _id: { $in: ids }, ownerId: userId, status: "concluded" }, { projection: { _id: 1 } }).toArray()).map((row) => row._id))
     const groups = new Map<string, CampaignMember[]>()
     for (const row of rows) {
@@ -46,7 +48,10 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
             members = groups.get(id) ?? [],
             me = members.find((m) => m.userId === userId)
         if (!me) return []
-        const { format, defaults } = planningOf(c)
+        const adventure = c.kind === "adventure"
+        const planned = planningOf(c).defaults
+        const format = knownFormat(c)
+        const defaults = adventure ? inheritedDefaults(format, planned, expectedPartySchema.safeParse(c.expectedParty).data, pacings.get(id)) : planned
         const origin = me.role === "owner" ? origins.get(c.copiedFrom ?? "") : undefined
         return [
             {
@@ -62,7 +67,8 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
                 updatedAt: c.updatedAt.toISOString(),
                 members,
                 me,
-                ...(c.kind === "adventure" ? { kind: "adventure" as const, adventure: info.get(id) } : { format, ...(me.role === "owner" ? { defaults } : {}) }),
+                ...(adventure ? { kind: "adventure" as const, adventure: info.get(id) } : {}),
+                ...(format ? { format, ...(me.role === "owner" ? { defaults } : {}) } : {}),
                 ...(origin ? { origin } : {}),
                 ...(me.role === "owner" && concluded.has(id) ? { concluded: true as const } : {}),
             },

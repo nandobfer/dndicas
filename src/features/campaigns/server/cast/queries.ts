@@ -86,9 +86,9 @@ function memberDto(doc: CastMemberDoc, stock: CastStock, names: ReadonlyMap<stri
     }
 }
 
-export async function readCast(master: Master, sessionId: string): Promise<CastDto> {
+export async function readCast(master: Master, sessionId: string, save = true): Promise<CastDto> {
     const { campaignId } = master
-    const [{ members, stock, scenes: script }, { settings }] = await Promise.all([syncCast(master, sessionId), loadCampaignStructurer()])
+    const [{ members, stock, scenes: script }, { settings }] = await Promise.all([syncCast(master, sessionId, save), loadCampaignStructurer()])
     const ids = members.flatMap((doc) => doc.slots.flatMap((slot) => slot.npcId ?? []))
     const [ai, sheets, placed, scenes, players, campaign, sources, spent, fixes] = await Promise.all([
         structurerAvailability(settings),

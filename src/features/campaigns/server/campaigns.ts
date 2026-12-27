@@ -40,7 +40,7 @@ export async function createCampaign(input: CampaignInput, userId: string) {
 
 /** Muda o formato e o previsto para o jogo no documento aberto na transação, sem gravar. Virar campanha (DND-173) usa a mesma regra. */
 export function setPlanning(campaign: InstanceType<typeof CampaignModel>, input: Pick<CampaignEdit, "format" | "defaults">) {
-    if (campaign.kind === "adventure") throw new DomainError(400, "Uma aventura da biblioteca não tem formato: ele é escolhido na campanha que nasce dela.", "ADVENTURE_FORMAT")
+    if (campaign.kind === "adventure") throw new DomainError(400, "O formato de uma aventura da biblioteca vem da campanha guardada. Para usar outro, escolha-o ao criar a mesa nova.", "ADVENTURE_FORMAT")
     const before = planningOf(campaign)
     if (input.format !== undefined) campaign.format = input.format
     if (input.defaults !== undefined) campaign.defaults = { ...before.defaults, ...input.defaults }

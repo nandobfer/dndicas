@@ -14,6 +14,8 @@ export interface CopySourceDto {
     name: string
     kind: CampaignKind
     status: "active" | "archived"
+    /** Nulo: uma aventura guardada antes da DND-179 não diz o seu. */
+    format: CampaignFormat | null
 }
 export interface CopyItemDto {
     id: string
@@ -38,7 +40,7 @@ export interface CopyContentDto {
     items: CopyItemDto[]
     /** Nível do primeiro capítulo que diz o seu. */
     level: number | null
-    /** Duração por sessão que a origem usa. */
+    /** A duração que a próxima mesa herda: na one-shot, a prevista vence a do ritmo do plano; nas outras, o contrário. */
     minutes: number | null
     /** Nulo: uma aventura guardada antes da DND-179 não diz o seu. */
     format: CampaignFormat | null
@@ -130,7 +132,7 @@ export interface CopyDto {
     progress: { done: number; total: number }
     failure: { code: CopyFailure; message: string } | null
     source: { id: string; name: string }
-    target: { kind: CopyTargetKind; id: string; name: string }
+    target: { kind: CopyTargetKind; id: string; name: string; /** O da mesa nova. Nulo: não é uma, ou ainda não se sabe. */ format: CampaignFormat | null }
     counts: Record<string, number>
     lost: number
     /** Arquivos que pararam a cópia, à espera da decisão do mestre. */

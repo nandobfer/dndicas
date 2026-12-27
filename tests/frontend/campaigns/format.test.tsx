@@ -165,8 +165,16 @@ describe("editar", () => {
         await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/campaigns/c1", { name: "Ilha", description: "", defaults: { sessions: 3 } }))
     })
 
-    it("a aventura da biblioteca não tem formato", async () => {
+    it("a aventura que não diz o formato não o pede ao editar", async () => {
         campaigns = [{ ...base, format: undefined, defaults: undefined, kind: "adventure" }]
+        const dialog = await edit()
+        expect(dialog.queryByRole("radiogroup", { name: "Formato" })).toBeNull()
+        fireEvent.click(dialog.getByRole("button", { name: "Salvar alterações" }))
+        await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/campaigns/c1", { name: "Ilha", description: "" }))
+    })
+
+    it("a aventura one-shot mostra o dela, mas não o edita", async () => {
+        campaigns = [{ ...base, format: "one_shot", defaults: nights, kind: "adventure" }]
         const dialog = await edit()
         expect(dialog.queryByRole("radiogroup", { name: "Formato" })).toBeNull()
         fireEvent.click(dialog.getByRole("button", { name: "Salvar alterações" }))
@@ -191,6 +199,26 @@ describe("lista e lobby", () => {
         pick(screen, "Formato", "One-shots")
         fireEvent.click(await screen.findByRole("button", { name: "Ver todos os formatos" }))
         expect(await screen.findByText("Ilha")).toBeTruthy()
+    })
+
+    it("o detalhe da aventura one-shot tem os selos, o previsto e Criar one-shot, sem nada de jogo", async () => {
+        const adventure: Campaign = { ...base, kind: "adventure", format: "one_shot", defaults: nights, adventure: { levels: null, chapters: 1, sessions: 2, created: [], played: false } }
+        campaigns = [adventure]
+        const view = renderWithQueryClient(<CampaignPage campaignId="c1" />)
+        expect(await screen.findByRole("button", { name: "Criar one-shot" })).toBeTruthy()
+        expect(screen.getByText("Aventura")).toBeTruthy()
+        expect(screen.getByText("One-shot")).toBeTruthy()
+        expect(screen.getByText("2 sessões de 3h · 6h no total")).toBeTruthy()
+        expect(screen.getByText(/crie uma one-shot com ela/)).toBeTruthy()
+        expect(screen.queryByRole("link", { name: "Entrar na mesa" })).toBeNull()
+        expect(screen.queryByText(/convite/i)).toBeNull()
+        view.unmount()
+
+        campaigns = [{ ...adventure, format: "campaign" }]
+        renderWithQueryClient(<CampaignPage campaignId="c1" />)
+        expect(await screen.findByRole("button", { name: "Criar campanha" })).toBeTruthy()
+        expect(screen.queryByText("One-shot")).toBeNull()
+        expect(screen.queryByText("2 sessões de 3h · 6h no total")).toBeNull()
     })
 
     it("o lobby mostra o formato a todos e o previsto só a quem o recebeu", async () => {

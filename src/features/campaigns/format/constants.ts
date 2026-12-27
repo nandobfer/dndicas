@@ -9,6 +9,12 @@ export const CAMPAIGN_FORMAT_HINTS: Record<CampaignFormat, string> = {
     one_shot: "Uma aventura com começo, meio e fim, em uma ou poucas sessões.",
 }
 
+/** Os textos de quem cria uma mesa a partir de uma aventura (DND-182). */
+export const CAMPAIGN_FORMAT_TEXTS: Record<CampaignFormat, { create: string; fresh: string; name: string; noun: string }> = {
+    campaign: { create: "Criar campanha", fresh: "Nova campanha", name: "Nome da campanha", noun: "campanha" },
+    one_shot: { create: "Criar one-shot", fresh: "Nova one-shot", name: "Nome da one-shot", noun: "one-shot" },
+}
+
 export const GROUP_EXPERIENCES = ["beginner", "experienced", "mixed"] as const
 export type GroupExperience = (typeof GROUP_EXPERIENCES)[number]
 export const GROUP_EXPERIENCE_LABELS: Record<GroupExperience, string> = { beginner: "Iniciante", experienced: "Experiente", mixed: "Mista" }

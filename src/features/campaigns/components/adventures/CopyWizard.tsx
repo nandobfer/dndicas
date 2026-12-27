@@ -13,7 +13,8 @@ import { COPY_LIMITS, type CopyTargetKind, type CopyVersion, type TextUse } from
 import { hasPicks, type CopyRequest, type CopySelection, type CopyTarget, type ExpectedParty } from "../../adventures/schema"
 import { decisionsOf, printsOf } from "../../adventures/labels"
 import { copyTree, emptySelection, selectionOf, withExtras } from "../../adventures/tree"
-import { draftGroup, draftOf, readDraft, type FormatDraft, type FormatErrors } from "../../format/view"
+import { CAMPAIGN_FORMAT_TEXTS, type CampaignFormat } from "../../format/constants"
+import { applyChoice, choose, draftGroup, draftOf, keptFields, noChoice, readDraft, withParty, type FormatChoice, type FormatDraft, type FormatErrors, type FormatField } from "../../format/view"
 import { useCopyActions, useCopyContent, useCopyFiles, useCopyPreview, useCopySources } from "../../hooks/useAdventures"
 import { ContentStep } from "./ContentStep"
 import { DependenciesStep } from "./DependenciesStep"
@@ -34,18 +35,23 @@ const STEPS: readonly StepInfo[] = [
     { id: "finish", label: "Confirmação" },
 ]
 /** Jogar novamente (DND-179) leva tudo, e a escolha item por item fica à mão no segundo passo. */
-const REPLAY_STEPS: readonly StepInfo[] = [
+const replaySteps = (format: CampaignFormat): readonly StepInfo[] => [
     { id: "source", label: "Versão" },
     { id: "check", label: "O que vai junto" },
-    { id: "finish", label: "Nova campanha" },
+    { id: "finish", label: CAMPAIGN_FORMAT_TEXTS[format].fresh },
 ]
-const REPLAY_TEXTS = { title: "Jogar novamente com outro grupo", description: "Uma campanha nova, com a mesma preparação e sem a história do primeiro grupo.", submit: "Criar campanha" }
-const TEXTS: Record<CopyTargetKind, { title: string; description: string; submit: string }> = {
+/** O que nasce daqui, no formato que a mesa nova vai ter (DND-182). */
+const newTexts = (format: CampaignFormat, replay: boolean) => {
+    const { create, fresh, noun } = CAMPAIGN_FORMAT_TEXTS[format]
+    return replay
+        ? { title: "Jogar novamente com outro grupo", description: `Uma ${noun} nova, com a mesma preparação e sem a história do primeiro grupo.`, submit: create }
+        : { title: `${fresh} a partir de uma aventura`, description: `A ${noun} nasce com a preparação pronta e segue sozinha: mudar uma não muda a outra.`, submit: create }
+}
+const TEXTS: Record<Exclude<CopyTargetKind, "campaign">, { title: string; description: string; submit: string }> = {
     adventure: { title: "Salvar como aventura", description: "Guarda a preparação, sem o que o grupo viveu, para começar outras campanhas.", submit: "Salvar aventura" },
-    campaign: { title: "Nova campanha a partir de uma aventura", description: "A campanha nasce com a preparação pronta e segue sozinha: mudar uma não muda a outra.", submit: "Criar campanha" },
     existing: { title: "Trazer de outra campanha ou aventura", description: "Leva capítulos, sessões, encontros e registros para esta campanha, sem mexer no que já está nela.", submit: "Trazer para cá" },
 }
-type Ref = { id: string; name: string }
+type Ref = { id: string; name: string; /** O da origem, para a janela já abrir com os textos certos. */ format?: CampaignFormat | null }
 
 export interface CopyWizardProps {
     kind: CopyTargetKind
@@ -55,16 +61,15 @@ export interface CopyWizardProps {
     target?: Ref
     close: () => void
     /** Formato e previsto já escolhidos em "Começar do zero". */
-    start?: FormatDraft
+    start?: FormatChoice
     /** Voltar a "Começar do zero", em Nova campanha. */
-    blank?: (draft: FormatDraft) => void
+    blank?: (choice: FormatChoice) => void
     /** Jogar novamente com outro grupo, a partir de `source`. */
     replay?: boolean
 }
 
 /** Levar a preparação de um lugar para outro (DND-146): origem, conteúdo, o que ele precisa e a confirmação. */
 export function CopyWizard({ kind, source, target, start, close, blank, replay = false }: CopyWizardProps) {
-    const steps = replay ? REPLAY_STEPS : STEPS
     const [step, setStep] = useState(0)
     const [sourceId, setSourceId] = useState(source?.id ?? null)
     const [version, setVersion] = useState<CopyVersion>("prepared")
@@ -76,11 +81,8 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
     const [name, setName] = useState(kind === "adventure" || replay ? (source?.name.slice(0, COPY_LIMITS.name) ?? "") : "")
     /** Nulo: cada encontro fica com a dele. Ausente: o mestre ainda não mexeu. */
     const [chosen, setDifficulty] = useState<ExpectedParty["difficulty"] | null>()
-    const [draft, setDraft] = useState(() => start ?? draftOf())
-    /** Até o mestre dizer a duração, vale a da origem escolhida. */
-    const [timed, setTimed] = useState(draft.minutes !== null)
-    /** Até o mestre mexer no formato ou no previsto, valem os da origem. */
-    const [touched, touch] = useState(false)
+    /** O que o mestre escolheu. Cada campo em que ele não mexeu segue a origem, mesmo que ela mude. */
+    const [choice, setChoice] = useState<FormatChoice>(() => start ?? noChoice())
     const [picking, pick] = useState(false)
     const [uses, setUses] = useState<ReadonlyMap<string, TextUse>>(new Map())
     /** O que estava na tela quando o mestre confirmou: se mudar, ele confere de novo. */
@@ -101,6 +103,12 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
     const requestFor = (to: CopyTarget): CopyRequest | null => (sourceId ? { sourceId, version, selection, target: to, current: [...current], ...(replay ? { replay } : {}) } : null)
     // O nome e o grupo não mudam o que vai: a prévia não é refeita a cada letra.
     const previewTarget: CopyTarget = kind === "existing" ? { kind, campaignId: target!.id } : kind === "campaign" ? { kind, name: "Prévia", party: null } : { kind, name: "Prévia" }
+    const origin = content.data
+    const picks = choice.touched.includes("format")
+    /** Nulo: nem o mestre nem a origem disseram. Até ela carregar, vale o que quem abriu a janela já sabia. */
+    const known = picks ? choice.draft.format : ((origin ? origin.format : sourceId === source?.id ? source?.format : sources.data?.find((row) => row.id === sourceId)?.format) ?? null)
+    const named = known ?? "campaign"
+    const steps = replay ? replaySteps(named) : STEPS
     const at = steps[step]!.id
     const checking = (at === "check" || at === "finish") && picked ? requestFor(previewTarget) : null
     const preview = useCopyPreview(checking)
@@ -126,18 +134,17 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
         pick(false)
         setWhole(kind !== "existing")
     }
-    const origin = content.data
     /** O grupo esperado vale no lugar do previsto, como na origem. */
-    const planned = origin && { ...origin.defaults, ...(origin.expected ? { players: origin.expected.size, level: origin.expected.level } : {}) }
-    const inherited = !start && !touched && planned && origin?.format ? draftOf({ format: origin.format, defaults: { ...planned, minutes: origin.minutes } }) : null
-    const format = inherited ?? (timed ? draft : { ...draft, minutes: origin?.minutes ?? null })
+    const planned = origin && withParty(origin.defaults, origin.expected)
+    const base = draftOf(origin && planned && { format: origin.format ?? undefined, defaults: { ...planned, minutes: origin.minutes } })
+    const format = applyChoice(base, choice)
+    const kept = origin ? keptFields(base, choice.touched).filter((key) => key !== "format" || origin.format) : []
+    const inherited = !kept.length ? null : kept.length === 1 && kept[0] === "minutes" ? "minutes" : choice.touched.length ? "rest" : "all"
     /** Uma aventura antiga não diz se era campanha ou one-shot. */
-    const askFormat = replay && !touched && !!origin && !origin.format
+    const askFormat = kind === "campaign" && !!origin && !known
     const difficulty = chosen === undefined ? (replay ? (origin?.expected?.difficulty ?? null) : null) : chosen
-    const changeFormat = (next: FormatDraft) => {
-        if (inherited || next.minutes !== format.minutes) setTimed(true)
-        touch(true)
-        setDraft(next)
+    const changeFormat = (next: FormatDraft, fields: readonly FormatField[]) => {
+        setChoice(choose(choice, next, fields))
         setFormatErrors(null)
     }
     const title = name.trim()
@@ -158,7 +165,7 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
     const go = (next: number) => {
         moved.current = true
         // A duração pela metade fica no campo que saiu da tela.
-        setDraft({ ...draft, pending: false })
+        setChoice({ ...choice, draft: { ...choice.draft, pending: false } })
         setStep(next)
     }
     const submit = async () => {
@@ -169,7 +176,8 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
         const party = players !== null && level !== null && difficulty ? { size: players, level, difficulty } : null
         const request = requestFor(kind === "existing" ? { kind, campaignId: target!.id } : kind === "campaign" ? { kind, name: title, party, ...plan.value } : { kind, name: title })
         if (!request || !(await actions.start(replay ? { ...request, review: decisionsOf(texts, uses), ...(withoutFiles ? { accepted: lacking.map((file) => file.id) } : {}) } : request))) return
-        toast.success(replay ? "A campanha nova está sendo criada. Acompanhe em Campanhas." : "A cópia começou. Acompanhe o andamento aqui.")
+        const { noun } = CAMPAIGN_FORMAT_TEXTS[format.format]
+        toast.success(replay ? `A ${noun} nova está sendo criada. Acompanhe em Campanhas.` : kind === "campaign" ? `A ${noun} está sendo criada. Acompanhe o andamento aqui.` : "A cópia começou. Acompanhe o andamento aqui.")
         close()
     }
     const toggle = (set: ReadonlySet<string>, save: (next: ReadonlySet<string>) => void) => (id: string, on: boolean) => {
@@ -178,7 +186,7 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
         else next.delete(id)
         save(next)
     }
-    const { title: heading1, description, submit: submitLabel } = replay ? REPLAY_TEXTS : TEXTS[kind]
+    const { title: heading1, description, submit: submitLabel } = kind === "campaign" ? newTexts(named, replay) : TEXTS[kind]
     const changeWhole = (next: boolean) => {
         setWhole(next)
         setWithout(new Set())
@@ -242,9 +250,10 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
                                             restart()
                                         }}
                                         content={content}
-                                        blank={blank && (() => blank(draft))}
-                                        format={blank && draft.format}
-                                        onFormat={(value) => setDraft({ ...draft, format: value })}
+                                        blank={blank && (() => blank(choice))}
+                                        format={blank && known}
+                                        chosen={picks}
+                                        onFormat={(value) => changeFormat({ ...format, format: value }, ["format"])}
                                     />
                                 )}
                                 {at === "content" && contentStep}
@@ -293,7 +302,7 @@ export function CopyWizard({ kind, source, target, start, close, blank, replay =
                                     />
                                 )}
                                 {at === "finish" && !filesSettled && filesCheck}
-                                {at === "finish" && <FinishStep kind={kind} preview={checked} source={content.data?.source.name ?? ""} target={target?.name} version={content.data?.version ?? version} name={name} onName={setName} nameError={nameError} difficulty={difficulty} onDifficulty={setDifficulty} format={format} onFormat={changeFormat} formatErrors={formatErrors} inherited={inherited ? "all" : !timed && format.minutes !== null ? "minutes" : null} base={planned?.level ?? null} askFormat={askFormat} />}
+                                {at === "finish" && <FinishStep kind={kind} preview={checked} source={content.data?.source.name ?? ""} target={target?.name} version={content.data?.version ?? version} name={name} onName={setName} nameError={nameError} difficulty={difficulty} onDifficulty={setDifficulty} format={format} onFormat={changeFormat} formatErrors={formatErrors} inherited={inherited} named={named} base={planned?.level ?? null} askFormat={askFormat} />}
                             </motion.section>
                         </AnimatePresence>
 

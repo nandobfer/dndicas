@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { CopyContentDto, CopyDto, CopyFilesDto, CopyItemDto, CopyPreviewDto, CopyTextDto, PartyDto } from "@/features/campaigns/adventures/types"
+import type { CopyContentDto, CopyDto, CopyFilesDto, CopyItemDto, CopyPreviewDto, CopySourceDto, CopyTextDto, PartyDto } from "@/features/campaigns/adventures/types"
 import type { CopyRequest } from "@/features/campaigns/adventures/schema"
 import { CopiesPanel } from "@/features/campaigns/components/adventures/CopyProgress"
 import { CopyWizard } from "@/features/campaigns/components/adventures/CopyWizard"
@@ -10,6 +10,8 @@ import { ReplayButton } from "@/features/campaigns/components/adventures/ReplayB
 import { PartyDialog } from "@/features/campaigns/components/adventures/PartyPanel"
 import { ReuseBlock } from "@/features/campaigns/components/adventures/ReuseBlock"
 import { CampaignsPage } from "@/features/campaigns/components/CampaignsPage"
+import { EMPTY_DEFAULTS } from "@/features/campaigns/format/schema"
+import { noChoice, type FormatChoice } from "@/features/campaigns/format/view"
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 import { renderWithQueryClient } from "../test-utils"
 
@@ -29,7 +31,7 @@ const items = [
     item("varn", "entry", "Duque Varn", { kind: "npc" }),
     item("cobra", "entry", "Culto da Cobra", { kind: "faction", born: true }),
 ]
-const content: CopyContentDto = { source: { id: "adv", name: "Ponte partida", kind: "adventure", status: "active" }, version: "prepared", originalMissing: null, items, level: 3, minutes: 240, format: null, defaults: { sessions: null, minutes: null, players: null, level: null, experience: null }, expected: null, compare: null, origin: null }
+const content: CopyContentDto = { source: { id: "adv", name: "Ponte partida", kind: "adventure", status: "active", format: "campaign" }, version: "prepared", originalMissing: null, items, level: 3, minutes: 240, format: "campaign", defaults: { sessions: null, minutes: null, players: null, level: null, experience: null }, expected: null, compare: null, origin: null }
 const preview: CopyPreviewDto = {
     counts: { chapters: 1, sessions: 1, entries: 1 },
     bytes: 2048,
@@ -50,7 +52,7 @@ const preview: CopyPreviewDto = {
     texts: [],
     moreTexts: 0,
 }
-const copy = (over: Partial<CopyDto> = {}): CopyDto => ({ id: "k1", state: "running", stage: "files", progress: { done: 2, total: 5 }, failure: null, source: { id: "adv", name: "Ponte partida" }, target: { kind: "campaign", id: "nova", name: "Mesa de sexta" }, counts: { chapters: 1 }, lost: 0, missing: [], without: [], unplaced: 0, replay: false, updatedAt: "2026-12-24T00:00:00.000Z", ...over })
+const copy = (over: Partial<CopyDto> = {}): CopyDto => ({ id: "k1", state: "running", stage: "files", progress: { done: 2, total: 5 }, failure: null, source: { id: "adv", name: "Ponte partida" }, target: { kind: "campaign", id: "nova", name: "Mesa de sexta", format: "campaign" }, counts: { chapters: 1 }, lost: 0, missing: [], without: [], unplaced: 0, replay: false, updatedAt: "2026-12-24T00:00:00.000Z", ...over })
 const party: PartyDto = {
     planned: null,
     expected: { size: 4, level: 3, difficulty: "moderate" },
@@ -59,7 +61,7 @@ const party: PartyDto = {
     items: [{ sessionId: "noite", blockId: "luta", title: "Emboscada", session: "Noite 1", revision: 7, target: "moderate", goal: "moderate", enemies: 6, xp: 1200, rating: "high", gap: null, suggestion: { kind: "out", keys: ["g1"], names: [{ name: "Goblin", count: 1 }], xp: 800, rating: "moderate" } }],
 }
 const noFiles: CopyFilesDto = { missing: [], unknown: false }
-const state = { content, preview, files: noFiles, texts: [] as CopyTextDto[], copies: [] as CopyDto[], party, campaigns: [] as Campaign[] }
+const state = { content, preview, files: noFiles, texts: [] as CopyTextDto[], copies: [] as CopyDto[], party, campaigns: [] as Campaign[], sources: null as CopySourceDto[] | null, contents: {} as Record<string, CopyContentDto> }
 const button = (name: string | RegExp) => screen.getByRole("button", { name })
 const next = async (step: string) => {
     await waitFor(() => expect(button("Continuar")).toBeEnabled())
@@ -72,12 +74,12 @@ const sent = (path = "copies") => posts(path).at(-1)![1] as CopyRequest
 beforeEach(() => {
     vi.clearAllMocks()
     window.localStorage.clear()
-    Object.assign(state, { content, preview, files: noFiles, texts: [], copies: [], party, campaigns: [] })
+    Object.assign(state, { content, preview, files: noFiles, texts: [], copies: [], party, campaigns: [], sources: null, contents: {} })
     api.get.mockImplementation(async (path: string) => {
         if (path.endsWith("/copies")) return ok(state.copies)
         if (path.endsWith("/texts")) return ok({ texts: state.texts, moreTexts: 0 })
-        if (path.endsWith("/sources")) return ok([state.content.source, { id: "aqui", name: "Ravenloft", kind: "campaign", status: "active" }])
-        if (path.includes("/sources/")) return ok(state.content)
+        if (path.endsWith("/sources")) return ok(state.sources ?? [state.content.source, { id: "aqui", name: "Ravenloft", kind: "campaign", status: "active", format: "campaign" }])
+        if (path.includes("/sources/")) return ok(state.contents[path.split("/").at(-1)!] ?? state.content)
         if (path.includes("/party/")) return ok(state.party)
         return ok(state.campaigns)
     })
@@ -229,12 +231,12 @@ describe("janela de cópia", () => {
 const text = (over: Partial<CopyTextDto> = {}): CopyTextDto => ({ key: "entry:varn:body", print: "p1", area: "entry", title: "Duque Varn", field: "Texto", reason: "name", name: "Lia", excerpt: "Lia o poupou.", before: null, ...over })
 
 describe("jogar novamente com outro grupo", () => {
-    const shot: CopyContentDto = { ...content, source: { id: "camp", name: "Ravenloft", kind: "campaign", status: "active" }, format: "one_shot", defaults: { sessions: 1, minutes: null, players: 4, level: 2, experience: "beginner" }, expected: { size: 5, level: 3, difficulty: "high" } }
-    const start = async () => {
+    const shot: CopyContentDto = { ...content, source: { id: "camp", name: "Ravenloft", kind: "campaign", status: "active", format: "one_shot" }, format: "one_shot", defaults: { sessions: 1, minutes: null, players: 4, level: 2, experience: "beginner" }, expected: { size: 5, level: 3, difficulty: "high" } }
+    const start = async (format: Campaign["format"] = "one_shot") => {
         const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
         renderWithQueryClient(
             <QueryClientProvider client={client}>
-                <ReplayButton source={{ id: "camp", name: "Ravenloft" }} />
+                <ReplayButton source={{ id: "camp", name: "Ravenloft", format }} />
             </QueryClientProvider>,
         )
         fireEvent.click(button("Jogar novamente com outro grupo"))
@@ -247,15 +249,15 @@ describe("jogar novamente com outro grupo", () => {
 
     it("em três passos, com o nome, o formato e o previsto da origem já preenchidos", async () => {
         await start()
-        expect(within(screen.getByRole("list", { name: "Passos" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["1.Versão", "2.O que vai junto", "3.Nova campanha"])
+        expect(within(screen.getByRole("list", { name: "Passos" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["1.Versão", "2.O que vai junto", "3.Nova one-shot"])
         await next("O que vai junto")
         await waitFor(() => expect(screen.getByRole("heading", { name: "O que vai junto" })).toHaveFocus())
-        await next("Nova campanha")
-        await waitFor(() => expect(screen.getByRole("heading", { name: "Nova campanha" })).toHaveFocus())
-        expect(screen.getByLabelText(/Nome da campanha/)).toHaveValue("Ravenloft")
+        await next("Nova one-shot")
+        await waitFor(() => expect(screen.getByRole("heading", { name: "Nova one-shot" })).toHaveFocus())
+        expect(screen.getByLabelText(/Nome da one-shot/)).toHaveValue("Ravenloft")
         expect(screen.getByLabelText("Quantos jogadores")).toHaveValue("5")
         expect(screen.getByText(/veio de “Ravenloft”/)).toBeTruthy()
-        fireEvent.click(button("Criar campanha"))
+        fireEvent.click(button("Criar one-shot"))
         await waitFor(() => expect(posts("copies")).toHaveLength(1))
         expect(sent()).toMatchObject({
             sourceId: "camp",
@@ -271,22 +273,25 @@ describe("jogar novamente com outro grupo", () => {
     it("mudar um campo mantém os outros que vieram da origem", async () => {
         await start()
         await next("O que vai junto")
-        await next("Nova campanha")
+        await next("Nova one-shot")
         fireEvent.change(screen.getByLabelText("Quantos jogadores"), { target: { value: "3" } })
-        fireEvent.click(button("Criar campanha"))
+        fireEvent.click(button("Criar one-shot"))
         await waitFor(() => expect(posts("copies")).toHaveLength(1))
         expect(sent().target).toMatchObject({ format: "one_shot", defaults: { sessions: 1, minutes: 240, players: 3, level: 3, experience: "beginner" } })
     })
 
     it("uma aventura antiga, que não diz o formato, pede a escolha antes de criar", async () => {
-        state.content = { ...shot, format: null }
-        await start()
+        // Uma sessão só no previsto não quer dizer one-shot: nada é presumido.
+        state.content = { ...shot, source: { ...shot.source, format: null }, format: null }
+        renderWithQueryClient(<ReplayButton source={{ id: "camp", name: "Ravenloft", kind: "adventure" }} />)
+        expect(screen.queryByText("Cria uma one-shot nova")).toBeNull()
+        fireEvent.click(button("Jogar novamente com outro grupo"))
         await next("O que vai junto")
         await next("Nova campanha")
         expect(button("Criar campanha")).toBeDisabled()
         fireEvent.click(screen.getByRole("radio", { name: /One-shot/ }))
-        expect(button("Criar campanha")).toBeEnabled()
-        fireEvent.click(button("Criar campanha"))
+        expect(button("Criar one-shot")).toBeEnabled()
+        fireEvent.click(button("Criar one-shot"))
         await waitFor(() => expect(posts("copies")).toHaveLength(1))
         expect(sent().target).toMatchObject({ format: "one_shot" })
     })
@@ -317,8 +322,8 @@ describe("jogar novamente com outro grupo", () => {
         fireEvent.click(within(first!).getByRole("radio", { name: "Deixar de fora" }))
         fireEvent.click(within(second!).getByRole("radio", { name: /antes do jogo/i }))
         fireEvent.click(within(review).getByRole("checkbox", { name: /Conferi os textos/ }))
-        await next("Nova campanha")
-        fireEvent.click(button("Criar campanha"))
+        await next("Nova one-shot")
+        fireEvent.click(button("Criar one-shot"))
         await waitFor(() => expect(posts("copies")).toHaveLength(1))
         expect(sent().review).toEqual([
             { key: "entry:varn:body", print: "p1", use: "omit" },
@@ -334,8 +339,8 @@ describe("jogar novamente com outro grupo", () => {
         expect(await screen.findByText(/“Cripta”/)).toBeTruthy()
         expect(button("Continuar")).toBeDisabled()
         fireEvent.click(screen.getByRole("checkbox", { name: "Continuar sem estes arquivos" }))
-        await next("Nova campanha")
-        fireEvent.click(button("Criar campanha"))
+        await next("Nova one-shot")
+        fireEvent.click(button("Criar one-shot"))
         await waitFor(() => expect(posts("copies")).toHaveLength(1))
         expect(sent()).toMatchObject({ accepted: ["f1"] })
     })
@@ -362,14 +367,14 @@ describe("jogar novamente com outro grupo", () => {
     it("um arquivo que some já no último passo pede o aceite ali, antes de criar", async () => {
         const client = await start()
         await next("O que vai junto")
-        await next("Nova campanha")
-        expect(button("Criar campanha")).toBeEnabled()
+        await next("Nova one-shot")
+        expect(button("Criar one-shot")).toBeEnabled()
         state.files = { missing: [{ id: "f2", kind: "cover", title: "" }], unknown: false }
         void client.invalidateQueries({ queryKey: ["campaigns", "u1", "adventures", "files"] })
         const accept = await screen.findByRole("checkbox", { name: "Continuar sem estes arquivos" })
-        expect(button("Criar campanha")).toBeDisabled()
+        expect(button("Criar one-shot")).toBeDisabled()
         fireEvent.click(accept)
-        fireEvent.click(button("Criar campanha"))
+        fireEvent.click(button("Criar one-shot"))
         await waitFor(() => expect(posts("copies")).toHaveLength(1))
         expect(sent()).toMatchObject({ accepted: ["f2"] })
     })
@@ -400,17 +405,119 @@ describe("jogar novamente com outro grupo", () => {
     it("uma falha ao criar mantém o que foi digitado", async () => {
         await start()
         await next("O que vai junto")
-        await next("Nova campanha")
-        fireEvent.change(screen.getByLabelText(/Nome da campanha/), { target: { value: "Mesa de sexta" } })
+        await next("Nova one-shot")
+        fireEvent.change(screen.getByLabelText(/Nome da one-shot/), { target: { value: "Mesa de sexta" } })
         api.post.mockRejectedValueOnce(new Error("rede"))
-        fireEvent.click(button("Criar campanha"))
+        fireEvent.click(button("Criar one-shot"))
         await waitFor(() => expect(toast.error).toHaveBeenCalled())
-        expect(screen.getByLabelText(/Nome da campanha/)).toHaveValue("Mesa de sexta")
-        await waitFor(() => expect(button("Criar campanha")).toBeEnabled())
+        expect(screen.getByLabelText(/Nome da one-shot/)).toHaveValue("Mesa de sexta")
+        await waitFor(() => expect(button("Criar one-shot")).toBeEnabled())
+    })
+})
+
+describe("nova mesa a partir de uma aventura (DND-182)", () => {
+    const natal: CopyContentDto = { ...content, source: { id: "natal", name: "Natal", kind: "adventure", status: "active", format: "one_shot" }, minutes: 300, format: "one_shot", defaults: { sessions: 1, minutes: 300, players: 3, level: 4, experience: null } }
+    const longa: CopyContentDto = { ...content, source: { ...content.source, id: "longa", name: "Longa" }, minutes: 180, defaults: { sessions: 12, minutes: 180, players: 5, level: 1, experience: null } }
+    const antiga: CopyContentDto = { ...content, source: { ...content.source, id: "antiga", name: "Antiga", format: null }, format: null, minutes: null, defaults: { ...EMPTY_DEFAULTS, sessions: 1 } }
+    beforeEach(() => {
+        state.contents = { natal, longa, antiga }
+        state.sources = [natal.source, longa.source, antiga.source]
+    })
+    const open = (start: FormatChoice = noChoice()) => renderWithQueryClient(<CopyWizard kind="campaign" start={start} blank={vi.fn()} close={vi.fn()} />)
+    const choose = async (name: string) => {
+        fireEvent.click(await screen.findByRole("combobox", { name: "Aventura ou campanha de origem" }))
+        fireEvent.click(await screen.findByRole("option", { name: new RegExp(`^${name}`) }))
+        await waitFor(() => expect(button("Continuar")).toBeEnabled())
+    }
+    const format = () => within(screen.getByRole("radiogroup", { name: "Formato" }))
+    const finish = async () => {
+        await next("Conteúdo")
+        await next("Dependências")
+        await next("Confirmação")
+    }
+    const create = async (kind: "campanha" | "one-shot") => {
+        fireEvent.change(screen.getByLabelText(new RegExp(`Nome da ${kind}`)), { target: { value: "Mesa de sexta" } })
+        fireEvent.click(button(`Criar ${kind}`))
+        await waitFor(() => expect(posts("copies")).toHaveLength(1))
+        return sent().target
+    }
+
+    it("herda o formato e o previsto da one-shot, sem o padrão do formulário por cima", async () => {
+        open()
+        fireEvent.click(await screen.findByRole("combobox", { name: "Aventura ou campanha de origem" }))
+        expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Natal · Aventura one-shot", "Longa · Aventura", "Antiga · Aventura"])
+        fireEvent.click(screen.getAllByRole("option")[0]!)
+        expect(await screen.findByText(/Veio de “Natal”/)).toBeTruthy()
+        expect(format().getByRole("radio", { checked: true })).toHaveTextContent("One-shot")
+        expect(screen.getByRole("heading", { name: "Nova one-shot a partir de uma aventura" })).toBeTruthy()
+        await finish()
+        expect(await create("one-shot")).toMatchObject({ format: "one_shot", defaults: natal.defaults })
+    })
+
+    it("o que o mestre mudou vence a origem, e só isso", async () => {
+        open()
+        await choose("Natal")
+        fireEvent.click(format().getByRole("radio", { name: "Campanha" }))
+        expect(screen.getByText(/foi guardada como One-shot. Vale o formato que você escolheu/)).toBeTruthy()
+        await finish()
+        fireEvent.change(screen.getByLabelText("Quantos jogadores"), { target: { value: "6" } })
+        expect(screen.getByText(/O que você não mudou veio de “Natal”/)).toBeTruthy()
+        expect(await create("campanha")).toMatchObject({ format: "campaign", defaults: { ...natal.defaults, players: 6 } })
+    })
+
+    it("o que já tinha sido escolhido em Começar do zero continua valendo", async () => {
+        const { draft } = noChoice()
+        open({ draft: { ...draft, format: "campaign", players: "2" }, touched: ["format", "players"] })
+        await choose("Natal")
+        await finish()
+        expect(await create("campanha")).toMatchObject({ format: "campaign", defaults: { ...natal.defaults, players: 2 } })
+    })
+
+    it("“Não sei” escolhido em Começar do zero não é trocado pela duração da origem", async () => {
+        renderWithQueryClient(<CampaignsPage />)
+        fireEvent.click((await screen.findAllByRole("button", { name: "Nova campanha" }))[0]!)
+        const dialog = within(await screen.findByRole("dialog"))
+        fireEvent.click(dialog.getByRole("button", { name: /Detalhes do jogo/ }))
+        const unknown = within(dialog.getByRole("radiogroup", { name: "Quanto dura uma sessão" })).getByRole("radio", { name: "Não sei" })
+        // Já vem marcado: escolher de novo é o que diz que o mestre quer assim.
+        expect(unknown).toBeChecked()
+        fireEvent.click(unknown)
+        fireEvent.click(dialog.getByRole("radio", { name: /Usar uma aventura/ }))
+        await choose("Natal")
+        await finish()
+        expect(within(screen.getByRole("radiogroup", { name: "Quanto dura uma sessão" })).getByRole("radio", { checked: true })).toHaveTextContent("Não sei")
+        expect(await create("one-shot")).toMatchObject({ format: "one_shot", defaults: { ...natal.defaults, minutes: null } })
+    })
+
+    it("trocar a origem troca o que veio dela", async () => {
+        open()
+        await choose("Natal")
+        await choose("Longa")
+        await waitFor(() => expect(format().getByRole("radio", { checked: true })).toHaveTextContent("Campanha"))
+        await finish()
+        expect(await create("campanha")).toMatchObject({ format: "campaign", defaults: longa.defaults })
+    })
+
+    it("a que não diz o formato espera a escolha, mesmo com uma sessão prevista", async () => {
+        open()
+        await choose("Antiga")
+        expect(await screen.findByText(/“Antiga” não diz se era/)).toBeTruthy()
+        expect(format().queryByRole("radio", { checked: true })).toBeNull()
+        await finish()
+        fireEvent.change(screen.getByLabelText(/Nome da campanha/), { target: { value: "Mesa de sexta" } })
+        expect(button("Criar campanha")).toBeDisabled()
+        fireEvent.click(format().getByRole("radio", { name: "One-shot" }))
+        expect(await create("one-shot")).toMatchObject({ format: "one_shot", defaults: { sessions: 1 } })
     })
 })
 
 describe("andamento", () => {
+    it("diz o formato da mesa que está nascendo", async () => {
+        state.copies = [copy({ target: { kind: "campaign", id: "nova", name: "Mesa de sexta", format: "one_shot" } })]
+        renderWithQueryClient(<CopiesPanel />)
+        expect(await screen.findByText("One-shot “Mesa de sexta”, a partir de “Ponte partida”")).toBeTruthy()
+    })
+
     it("mostra a etapa e só para depois de confirmar", async () => {
         state.copies = [copy()]
         renderWithQueryClient(<CopiesPanel />)
@@ -485,7 +592,7 @@ describe("andamento", () => {
     })
 
     it("numa campanha, mostra só as cópias dela", async () => {
-        state.copies = [copy(), copy({ id: "k2", source: { id: "outra", name: "Outra" }, target: { kind: "existing", id: "aqui", name: "Ravenloft" } })]
+        state.copies = [copy(), copy({ id: "k2", source: { id: "outra", name: "Outra" }, target: { kind: "existing", id: "aqui", name: "Ravenloft", format: null } })]
         renderWithQueryClient(<CopiesPanel campaignId="aqui" />)
         expect(await screen.findAllByTestId("copy-progress")).toHaveLength(1)
         expect(screen.getByText("De “Outra” para “Ravenloft”")).toBeTruthy()
@@ -559,6 +666,37 @@ describe("onde a biblioteca aparece", () => {
         renderWithQueryClient(<ReuseBlock campaign={{ ...adventure, adventure: { ...adventure.adventure!, played: true } }} navigation={{ go: vi.fn() } as never} />)
         expect(button("Jogar novamente com outro grupo")).toBeTruthy()
         expect(screen.queryByRole("button", { name: "Criar campanha com esta aventura" })).toBeNull()
+    })
+
+    const shot: Campaign = { ...adventure, id: "natal", name: "Natal", format: "one_shot", defaults: { sessions: 1, minutes: 300, players: 3, level: 4, experience: null }, adventure: { ...adventure.adventure!, levels: { from: 4, to: 4 }, chapters: 1 } }
+
+    it("o cartão da aventura one-shot diz o formato e o previsto; o das outras fica como era", async () => {
+        const planned = { sessions: 1, minutes: 180, players: 6, level: 2, experience: null }
+        state.campaigns = [shot, { ...adventure, format: "campaign", defaults: planned }, { ...adventure, id: "antiga", name: "Antiga" }]
+        renderWithQueryClient(<CampaignsPage />)
+        await waitFor(() => expect(api.get).toHaveBeenCalled())
+        fireEvent.click(button("Aventuras"))
+        const card = within((await screen.findByText("Natal")).closest("article, li, a, [data-testid]")!.parentElement!)
+        expect(card.getByText("Aventura")).toBeTruthy()
+        expect(card.getByText("One-shot")).toBeTruthy()
+        expect(card.getByText(/5h/)).toHaveTextContent(/3 jogadores/)
+        expect(card.getByText("Mesas criadas: Mesa de sexta")).toBeTruthy()
+        expect(screen.getAllByText("Aventura")).toHaveLength(3)
+        expect(screen.getAllByText("One-shot")).toHaveLength(1)
+        expect(screen.queryByText("Campanha")).toBeNull()
+        expect(screen.queryByText(/6 jogadores/)).toBeNull()
+    })
+
+    it("da aventura one-shot nasce uma one-shot, também quando ela já foi jogada", async () => {
+        const navigation = { go: vi.fn() } as never
+        const view = renderWithQueryClient(<ReuseBlock campaign={shot} navigation={navigation} />)
+        expect(screen.getByText(/Mesas criadas/)).toBeTruthy()
+        fireEvent.click(button("Criar one-shot com esta aventura"))
+        expect(await screen.findByRole("heading", { name: "Nova one-shot a partir de uma aventura" })).toBeTruthy()
+        view.unmount()
+        renderWithQueryClient(<ReuseBlock campaign={{ ...shot, adventure: { ...shot.adventure!, played: true } }} navigation={navigation} />)
+        expect(button("Jogar novamente com outro grupo")).toHaveAccessibleDescription("Cria uma one-shot nova")
+        expect(screen.queryByRole("button", { name: /Criar one-shot/ })).toBeNull()
     })
 
     it("oferece o que cabe em cada uma", () => {

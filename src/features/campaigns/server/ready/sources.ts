@@ -49,13 +49,14 @@ async function draftStates(master: Master, run: ReadyRunDoc | null): Promise<Map
     return new Map(rows.flatMap((row) => (row ? [row] : [])))
 }
 
-export async function loadReady(master: Master, sessionId: string) {
+/** `save`: o elenco acompanha o roteiro também no banco. Sem ele, só é calculado. */
+export async function loadReady(master: Master, sessionId: string, save = true) {
     const { campaignId } = master
     // O elenco se acerta com o roteiro ao ser lido: uma leitura só serve a todos os encontros.
     const [prep, run] = await Promise.all([readPrep(master, sessionId), readyRuns().findOne({ _id: sessionId, campaignId })])
     const papers = prep.blocks.flatMap(({ id, content }) => (content.kind === "reward" ? content.items.flatMap((row) => (row.type === "document" ? [`document:${id}:${row.id}`] : [])) : []))
     const [cast, places, plans, marks, documents, drafts] = await Promise.all([
-        readCast(master, sessionId),
+        readCast(master, sessionId, save),
         readPlaces(master, sessionId),
         encounters().find({ campaignId, sessionId }, { projection: { sceneId: 1, sceneChosen: 1, started: 1, outcome: 1 } }).toArray(),
         readyMarks().find({ campaignId, $or: [{ sessionId }, { key: { $in: [...prep.scenes.map((scene) => `place:${scene.id}`), ...papers] } }] }).toArray(),

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+import { Types } from "mongoose"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterDto } from "@/features/campaigns/chapters/dto"
 import { EMPTY_DEFAULTS } from "@/features/campaigns/format/schema"
@@ -36,6 +38,8 @@ import { holdStructureWorker } from "@/features/campaigns/server/structure/wake"
 import { sweepStructures } from "@/features/campaigns/server/structure/worker"
 import type { ReadyDto } from "@/features/campaigns/ready/dto"
 import type { SessionPrepDto } from "@/features/campaigns/session-prep/dto"
+import type { PrepContent } from "@/features/campaigns/session-prep/schema"
+import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import type { StructureDto } from "@/features/campaigns/structure/dto"
 import { previewApproval } from "@/features/campaigns/structure/preview"
 import type { StructureItem } from "@/features/campaigns/structure/types"
@@ -408,6 +412,60 @@ describe("acesso e sigilo", () => {
         await read(call(""), 409)
         await start({}, 409)
         expect(await oneShotRuns().countDocuments({})).toBe(0)
+    })
+    it("a aventura one-shot só é lida: sem próximo passo, sem IA, sem marca e sem rodada (DND-182)", async () => {
+        await seedPlan()
+        // O tipo não muda pelo modelo; a rodada é a de uma campanha, e não pode ser retomada daqui.
+        await start({ story: null })
+        const before = await oneShotRuns().findOne({})
+        await CampaignModel.collection.updateOne({ _id: new Types.ObjectId(world.id) }, { $set: { kind: "adventure" } })
+        vi.clearAllMocks()
+        expect(await load()).toMatchObject({ canEdit: true, next: null, run: null, ai: { available: false, reason: null }, sessions: [{ title: "Noite 1", scriptReady: false }] })
+        const refused: [string, unknown][] = [["estimate", { level: "reuse", story: null }], ["start", { level: "reuse", story: story(), limitUsd: null }], ["continue", {}], ["budget", { limitUsd: 1 }]]
+        for (const [action, body] of refused) expect((await post(action, body, 409)).code, action).toBe("INVALID_STATE")
+        expect(await oneShotRuns().findOne({})).toEqual(before)
+        expect(await readyMarks().countDocuments({})).toBe(0)
+        expect(asked()).toEqual({ story: 0, chapters: 0, scripts: 0, cast: 0 })
+        expect(audit).not.toHaveBeenCalled()
+        expect(publish).not.toHaveBeenCalled()
+
+        for (const update of [{ $set: { format: "campaign" } }, { $unset: { format: 1 } }]) {
+            await CampaignModel.collection.updateOne({ _id: new Types.ObjectId(world.id) }, update as never)
+            await read(call(""), 409)
+        }
+        await CampaignModel.collection.updateOne({ _id: new Types.ObjectId(world.id) }, { $unset: { kind: 1 } })
+    })
+    it("na aventura, o elenco que não acompanhou o roteiro é calculado sem gravar nada (DND-182)", async () => {
+        await seedPlan(add("Portão", "scene", "Noite 1"))
+        const row = (name: string, count: number) => ({ id: randomUUID(), name, ref: null, count, role: "" })
+        const [goblin, mira] = [row("Goblin", 2), row("Mira", 1)]
+        const fight = { ...emptyBlock("encounter", "Emboscada"), type: "combat", participants: [goblin, mira] } as PrepContent
+        const id = randomUUID()
+        await read(scripts(`${P("Noite 1")}/blocks`, "POST", { id, sceneId: P("Portão"), index: null, content: fight }))
+        await load()
+        const cast = () => castMembers().find({}).sort({ _id: 1 }).toArray()
+        const seen = async () => (await cast()).map((doc) => [doc.name, doc.scripted]).sort()
+        expect(await seen()).toEqual([["Goblin", 2], ["Mira", 1]])
+        // O roteiro muda sem ninguém abrir o elenco: um participante muda, um sai e dois entram.
+        await sessionBlocks().updateOne({ _id: id }, { $set: { "content.participants": [{ ...goblin, count: 3 }, row("Lobo", 1), row("Urso", 1)] } } as never)
+        await readyMarks().deleteMany({})
+        const type = (update: object) => CampaignModel.collection.updateOne({ _id: new Types.ObjectId(world.id) }, update)
+        await type({ $set: { kind: "adventure" } })
+        vi.clearAllMocks()
+        const before = { cast: await cast(), entries: await JournalEntries.find({}).lean(), plan: await CampaignPlans.find({}).lean() }
+
+        const { sessions } = await load()
+        // A resposta é a do roteiro de agora, e não a das duas linhas guardadas.
+        expect(sessions[0]).toMatchObject({ scriptReady: true, tableReady: false })
+        expect(sessions[0]!.pending).toContainEqual({ kind: "cast", state: "missing", count: 3 })
+        expect({ cast: await cast(), entries: await JournalEntries.find({}).lean(), plan: await CampaignPlans.find({}).lean() }).toEqual(before)
+        expect(await readyMarks().countDocuments({})).toBe(0)
+        expect(audit).not.toHaveBeenCalled()
+
+        // Numa one-shot jogável, a mesma leitura acerta o elenco guardado.
+        await type({ $unset: { kind: 1 } })
+        await load()
+        expect(await seen()).toEqual([["Goblin", 3], ["Lobo", 1], ["Urso", 1]])
     })
     it("a campanha arquivada só consulta, e o arquivamento no meio encerra a rodada", async () => {
         await seedPlan()

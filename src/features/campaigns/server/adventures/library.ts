@@ -1,4 +1,5 @@
 import type { AdventureInfo } from "../../adventures/types"
+import type { PlanPacing } from "../../chapters/types"
 import { CampaignModel } from "../../models"
 import { CampaignPlans } from "../../models/plan"
 import { plays } from "../../models/plays"
@@ -11,7 +12,7 @@ export async function libraryInfo(rows: readonly { _id: unknown; ownerId: string
     const from = mine.flatMap((row) => row.copiedFrom ?? [])
     const origins = new Map((from.length ? await CampaignModel.find({ _id: { $in: from }, ownerId: userId }).select("name").lean() : []).map((row) => [String(row._id), { id: String(row._id), name: row.name }]))
     const created = adventures.length ? await CampaignModel.find({ copiedFrom: { $in: adventures }, ownerId: userId, kind: { $ne: "adventure" } }).select("name copiedFrom").sort({ createdAt: 1 }).lean() : []
-    const plans = adventures.length ? await CampaignPlans.find({ campaignId: { $in: adventures } }).select("campaignId nodes.kind nodes.levels").lean<{ campaignId: string; nodes: { kind: string; levels?: PlanLevels | null }[] }[]>() : []
+    const plans = adventures.length ? await CampaignPlans.find({ campaignId: { $in: adventures } }).select("campaignId pacing nodes.kind nodes.levels").lean<{ campaignId: string; pacing?: PlanPacing | null; nodes: { kind: string; levels?: PlanLevels | null }[] }[]>() : []
     const lived = new Set(adventures.length && from.length ? await plays().distinct("campaignId", { campaignId: { $in: from } }) : [])
     const info = new Map<string, AdventureInfo>()
     for (const id of adventures) {
@@ -26,5 +27,5 @@ export async function libraryInfo(rows: readonly { _id: unknown; ownerId: string
             played: started.length > 0 || lived.has(mine.find((row) => String(row._id) === id)?.copiedFrom ?? ""),
         })
     }
-    return { info, origins }
+    return { info, origins, pacings: new Map(plans.map((plan) => [String(plan.campaignId), plan.pacing ?? null])) }
 }

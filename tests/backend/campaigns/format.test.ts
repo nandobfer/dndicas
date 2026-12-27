@@ -82,7 +82,7 @@ describe("one-shot de duas sessões de 3 h", () => {
             return Object.fromEntries(rows.map((row) => [nodes.find((node) => node.id === row._id)!.title, row.config.minutes]))
         }
         const base = await copy(request(adventure()))
-        expect(await open(base)).not.toHaveProperty("format")
+        expect(await open(base)).toMatchObject({ kind: "adventure", format: "campaign" })
         expect((await read(api(`sources/${base}?version=prepared`))).minutes).toBe(240)
 
         const id = await copy(request({ ...campaign("Mesa de sexta"), format: "one_shot", defaults: { ...NIGHTS, players: 5, level: 3 } }, { sourceId: base }))
@@ -95,11 +95,11 @@ describe("one-shot de duas sessões de 3 h", () => {
         const unknown = await copy(request({ ...campaign("Sem horário"), format: "one_shot", defaults: EMPTY_DEFAULTS }, { sourceId: base }))
         expect((await chaptersOf(unknown)).pacing).toEqual({ minutes: null, pace: "slow" })
         expect(await durations(unknown)).toEqual({ "Noite 1": null, "Noite 2": 240 })
-        // Um pedido de antes da DND-167 não diz a duração: vale a da origem.
+        // Um pedido de antes da DND-167 não diz a duração: vale a que a aventura mostra, que aqui só está no ritmo.
         const old = await copy(request(campaign("Antiga"), { sourceId: base }))
         expect((await chaptersOf(old)).pacing).toEqual({ minutes: 240, pace: "slow" })
         expect(await durations(old)).toEqual({ "Noite 1": 240, "Noite 2": 240 })
-        expect(await open(old)).toMatchObject({ format: "campaign", defaults: EMPTY_DEFAULTS })
+        expect(await open(old)).toMatchObject({ format: "campaign", defaults: { ...EMPTY_DEFAULTS, minutes: 240 } })
     })
 })
 

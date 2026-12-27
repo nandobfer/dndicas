@@ -35,6 +35,7 @@ const path = "/campaigns/c1/oneshot"
 
 const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null, format: "one_shot" } as Campaign
+const library: Campaign = { ...campaign, kind: "adventure", adventure: { levels: null, chapters: 1, sessions: 1, created: [], played: false } }
 
 const stages = (over: Partial<Record<OneShotStep, OneShotStage>> = {}): OneShotDto["stages"] => ONE_SHOT_STEPS.map((step) => ({ step, stage: over[step] ?? "todo", detail: "", parts: step === "chapters" ? [{ id: CHAPTER, title: "O cerco", stage: over[step] ?? "todo", detail: "" }] : [] }))
 const run = (over: Partial<OneShotRunDto> = {}): OneShotRunDto => ({ id: RUN, state: "running", level: "reuse", limitUsd: null, step: "story", pause: null, failure: null, estimated: { usd: 0.4, partial: false }, spent: { usd: 0.1, unknown: 0 }, results: [], startedAt: "2026-12-26T12:00:00Z", ...over })
@@ -343,13 +344,55 @@ describe("barra de abas", () => {
         fireEvent.click(screen.getByRole("button", { name: "Mais recursos" }))
         await waitFor(() => expect(location.area).toBe("mais-recursos"))
     })
-    it("a campanha comum e a aventura da biblioteca continuam com a central de sempre", () => {
+    it("a campanha comum e a aventura que não é one-shot continuam com a central de sempre", () => {
         const view = renderWithQueryClient(<Central as={{ ...campaign, format: undefined }} start="area=mais-recursos" />)
         expect(names()).toContain("Linha do tempo")
         expect(names()).not.toContain("Mais recursos")
         expect(active().textContent).toBe("Visão geral")
         view.unmount()
-        renderWithQueryClient(<Central as={{ ...campaign, kind: "adventure" }} start="" />)
-        expect(names()).toContain("Linha do tempo")
+        for (const format of ["campaign", undefined] as const) {
+            const other = renderWithQueryClient(<Central as={{ ...library, format }} start="" />)
+            expect(names()).toContain("Linha do tempo")
+            other.unmount()
+        }
+    })
+})
+
+describe("a one-shot guardada na biblioteca (DND-182)", () => {
+    const names = () => screen.getAllByRole("tab").map((tab) => tab.textContent)
+    beforeEach(() => {
+        dto = { ...dto, next: null, needsStory: false, scriptReady: true, sessions: [session(S1, "A chegada", { scriptReady: true })], chapters: 1 }
+    })
+    it("tem as abas da one-shot, com Reaproveitar no lugar do próximo passo e sem nada de IA ou de jogo", async () => {
+        renderWithQueryClient(<Central as={library} start="" />)
+        expect(names()).toEqual(["Visão geral", "Roteiro", "Personagens", "Elenco", "Lugares", "Encontros", "Conferência", "Mais recursos"])
+        const ready = within(await screen.findByTestId("one-shot-library"))
+        expect(ready.getByText("Recursos prontos")).toBeTruthy()
+        expect(ready.getByText("A chegada")).toBeTruthy()
+        const reuse = screen.getAllByRole("region", { name: "Reaproveitar a preparação" })
+        expect(reuse).toHaveLength(1)
+        expect(within(reuse[0]!).getByRole("button", { name: "Criar one-shot com esta aventura" })).toBeTruthy()
+        expect(screen.queryByTestId("one-shot-next")).toBeNull()
+        for (const gone of [/Preparar one-shot/, /Entrar na mesa/, /Abrir a mesa/, /convite/i]) expect(screen.queryByText(gone)).toBeNull()
+        // Abrir só lê.
+        expect(http.post).not.toHaveBeenCalled()
+        click(ready, "Abrir a Conferência de A chegada")
+        await waitFor(() => expect(location).toMatchObject({ area: "sessoes", ready: true, script: S1 }))
+        await waitFor(() => expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Conferência"))
+    })
+    it("não oferece o Histórico, e o link antigo dele abre Mais recursos", async () => {
+        renderWithQueryClient(<Central as={library} start="area=historico" />)
+        const tab = screen.getByRole("tab", { selected: true })
+        expect(tab.textContent).toBe("Mais recursos")
+        const more = await screen.findByRole("region", { name: "Mais recursos" })
+        expect(document.getElementById(tab.getAttribute("aria-controls")!)).toContainElement(more)
+        expect(within(more).queryByText("Histórico")).toBeNull()
+        expect(within(more).getByText("Linha do tempo")).toBeTruthy()
+    })
+    it("sem sessão no plano, leva à linha do tempo", async () => {
+        sessions = []
+        renderWithQueryClient(<Central as={library} start="area=sessoes" />)
+        fireEvent.click(await screen.findByRole("button", { name: "Ir para a linha do tempo" }))
+        await waitFor(() => expect(location.area).toBe("linha-do-tempo"))
     })
 })

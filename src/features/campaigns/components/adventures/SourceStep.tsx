@@ -8,10 +8,11 @@ import { ErrorState } from "@/components/ui/error-state"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
+import { sourceLabel } from "../../adventures/labels"
 import { COPY_VERSION_LABELS, COPY_VERSIONS, type CopyVersion } from "../../adventures/constants"
-import type { CopyCompareDto } from "../../adventures/types"
+import type { CopyCompareDto, CopyContentDto } from "../../adventures/types"
 import type { useCopyContent, useCopySources } from "../../hooks/useAdventures"
-import type { CampaignFormat } from "../../format/constants"
+import { CAMPAIGN_FORMAT_LABELS, type CampaignFormat } from "../../format/constants"
 import { FormatSelector } from "../FormatFields"
 import { PlainRow, RefList } from "./copy-ui"
 import { NewCampaignStart } from "./NewCampaignStart"
@@ -32,6 +33,7 @@ export function SourceStep({
     content,
     blank,
     format,
+    chosen = false,
     onFormat,
     replay = false,
 }: {
@@ -44,8 +46,10 @@ export function SourceStep({
     onVersion: (version: CopyVersion) => void
     content: ReturnType<typeof useCopyContent>
     blank?: () => void
-    /** Só ao criar pela lista: o formato fica ao lado de como começar. */
-    format?: CampaignFormat
+    /** Só ao criar pela lista: o formato fica ao lado de como começar. Nulo: nem o mestre nem a origem o disseram. */
+    format?: CampaignFormat | null
+    /** Foi o mestre que o escolheu: a origem não manda mais nele. */
+    chosen?: boolean
     onFormat: (format: CampaignFormat) => void
     /** Jogar novamente (DND-179): mostra o que mudou entre as versões e de onde a aventura veio. */
     replay?: boolean
@@ -61,7 +65,6 @@ export function SourceStep({
     return (
         <div className="space-y-4">
             {blank && <NewCampaignStart value="copy" onChange={(value) => value === "blank" && blank()} />}
-            {format && <FormatSelector value={format} onChange={onFormat} />}
             {fixed ? (
                 <p className="text-sm text-white/80">
                     A partir de <strong className="text-white">{moved ? (content.data?.source.name ?? "…") : fixed.name}</strong>.
@@ -87,7 +90,7 @@ export function SourceStep({
                         <SelectContent>
                             {options.map((row) => (
                                 <SelectItem key={row.id} value={row.id}>
-                                    {`${row.name} · ${row.kind === "adventure" ? "Aventura" : "Campanha"}${row.status === "archived" ? " arquivada" : ""}`}
+                                    {`${row.name} · ${sourceLabel(row)}`}
                                 </SelectItem>
                             ))}
                         </SelectContent>
@@ -95,6 +98,14 @@ export function SourceStep({
                 </div>
             ) : (
                 <EmptyState icon={BookCopy} title="Nada para copiar ainda" description="Abra a preparação de uma campanha sua e escolha “Salvar como aventura”." />
+            )}
+            {format !== undefined && (
+                <div className="space-y-1.5">
+                    <FormatSelector value={format} onChange={onFormat} />
+                    <p role="status" className="text-xs text-white/60">
+                        {formatNote(content.data, chosen)}
+                    </p>
+                </div>
             )}
             {sourceId && (
                 <div className="space-y-2">
@@ -129,6 +140,14 @@ export function SourceStep({
             )}
         </div>
     )
+}
+
+/** De onde veio o formato que está marcado (DND-182). */
+function formatNote(origin: CopyContentDto | undefined, chosen: boolean): string {
+    if (!origin) return chosen ? "Vale o formato que você escolheu, seja qual for a origem." : "O formato vem da origem que você escolher. Dá para trocar."
+    const { source, format } = origin
+    if (chosen) return format ? `“${source.name}” foi guardada como ${CAMPAIGN_FORMAT_LABELS[format]}. Vale o formato que você escolheu.` : "Vale o formato que você escolheu."
+    return format ? `Veio de “${source.name}”: confirme ou troque.` : `“${source.name}” não diz se era uma campanha ou uma one-shot. Escolha para poder criar.`
 }
 
 /** O que as correções do mestre mudaram, da versão original para a revisada. */

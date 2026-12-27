@@ -10,9 +10,9 @@ import { MATERIAL_LIMITS } from "../../materials/constants"
 import { CampaignModel } from "../../models"
 import { copies, type CopyDoc } from "../../models/adventures"
 import { JournalEntries } from "../../models/journal"
-import { effectivePacing } from "../../format/view"
+import { inheritedDefaults } from "../../format/view"
 import { missing } from "../access"
-import { planningOf } from "../defaults"
+import { knownFormat, planningOf } from "../defaults"
 import { loadMaster } from "../materials/access"
 import { usedBytes } from "../materials/uploads"
 import { originalMissing } from "./baseline"
@@ -28,11 +28,11 @@ const isPickable = (item: GraphItem): item is GraphItem & { type: PickableType }
 const refOf = ({ id, type, title, kind }: GraphItem & { type: PickableType }): CopyRefDto => ({ id, type, title, kind: kind ?? null })
 const plain = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase()
 
-const present = (row: { _id: unknown; name: string; kind?: string | null; status: string }): CopySourceDto => ({ id: String(row._id), name: row.name, kind: row.kind === "adventure" ? "adventure" : "campaign", status: row.status === "archived" ? "archived" : "active" })
+const present = (row: { _id: unknown; name: string; kind?: string | null; status: string; format?: unknown }): CopySourceDto => ({ id: String(row._id), name: row.name, kind: row.kind === "adventure" ? "adventure" : "campaign", status: row.status === "archived" ? "archived" : "active", format: knownFormat(row) })
 
 /** Só as campanhas e aventuras da própria pessoa. */
 export async function listSources(userId: string): Promise<CopySourceDto[]> {
-    return (await CampaignModel.find({ ownerId: userId }).select("name kind status").sort({ updatedAt: -1 }).lean()).map(present)
+    return (await CampaignModel.find({ ownerId: userId }).select("name kind status format").sort({ updatedAt: -1 }).lean()).map(present)
 }
 
 /** O que dá para levar da origem, nesta versão. */
@@ -45,6 +45,7 @@ export async function readContent(userId: string, sourceId: string, version: Cop
     const used = without ? "prepared" : version
     const graph = buildGraph(source, used)
     const planning = planningOf(row)
+    const expected = expectedPartySchema.safeParse(row.expectedParty).data ?? null
     const from = row.kind === "adventure" && row.copiedFrom ? await CampaignModel.findOne({ _id: row.copiedFrom, ownerId: userId }).select("name").lean() : null
     return {
         source: present(row),
@@ -52,10 +53,10 @@ export async function readContent(userId: string, sourceId: string, version: Cop
         originalMissing: without,
         items: [...graph.items.values()].filter(isPickable).map((item) => ({ ...refOf(item), parentId: item.parentId ?? null, order: item.order ?? 0, levels: item.levels ?? null, bytes: item.bytes, change: item.change ?? "none", born: !!item.born, players: !!item.players })),
         level: firstLevel(graph.content.nodes),
-        minutes: effectivePacing(source.plan?.pacing, planning.defaults.minutes)?.minutes ?? null,
-        format: row.kind === "adventure" && !row.format ? null : planning.format,
+        minutes: inheritedDefaults(knownFormat(row), planning.defaults, expected, source.plan?.pacing).minutes,
+        format: knownFormat(row),
         defaults: planning.defaults,
-        expected: expectedPartySchema.safeParse(row.expectedParty).data ?? null,
+        expected,
         compare: compareVersions(source, (which) => (which === used ? graph : buildGraph(source, which))),
         origin: from && { id: String(from._id), name: from.name, version: z.enum(COPY_VERSIONS).safeParse((row.copiedVersion as { version?: unknown } | null | undefined)?.version).data ?? null },
     }
@@ -133,7 +134,11 @@ export async function checkFiles(userId: string, request: CopyRequest): Promise<
 const RECENT = 24 * 3600_000
 
 async function presentCopies(rows: readonly CopyDoc[], userId: string): Promise<CopyDto[]> {
-    const names = new Map((await CampaignModel.find({ _id: { $in: rows.flatMap((row) => [row.sourceId, row.targetId]) }, ownerId: userId }).select("name").lean()).map((row) => [String(row._id), row.name]))
+    const found = await CampaignModel.find({ _id: { $in: rows.flatMap((row) => [row.sourceId, row.targetId]) }, ownerId: userId }).select("name kind format").lean()
+    const names = new Map(found.map((row) => [String(row._id), row.name]))
+    const formats = new Map(found.map((row) => [String(row._id), knownFormat(row)]))
+    /** O da mesa que já existe; até lá, o pedido ou, sem ele, o da origem. */
+    const formatOf = (target: CopyDoc["request"]["target"], sourceId: string, targetId: string) => (target.kind === "campaign" ? (formats.get(targetId) ?? target.format ?? formats.get(sourceId) ?? null) : null)
     /** Quem não é mais dono da origem não lê os nomes do que há nela. */
     const named = (sourceId: string, files: CopyDoc["missing"] = []) => (names.has(sourceId) ? files : files.map((file) => ({ ...file, title: "" })))
     return rows.map(({ _id, state, stage, progress, failure, detail, sourceId, targetId, request: { target, replay }, counts, lost, missing: absentNow, absent, unplaced, updatedAt }) => ({
@@ -143,7 +148,7 @@ async function presentCopies(rows: readonly CopyDoc[], userId: string): Promise<
         progress,
         failure: state === "failed" && failure ? { code: failure, message: [COPY_FAILURES[failure], ...(detail && names.has(targetId) ? [detail] : [])].join(" ") } : null,
         source: { id: sourceId, name: names.get(sourceId) ?? "Origem indisponível" },
-        target: { kind: target.kind, id: targetId, name: target.kind === "existing" ? (names.get(targetId) ?? "Campanha indisponível") : (names.get(targetId) ?? target.name) },
+        target: { kind: target.kind, id: targetId, name: target.kind === "existing" ? (names.get(targetId) ?? "Campanha indisponível") : (names.get(targetId) ?? target.name), format: formatOf(target, sourceId, targetId) },
         counts,
         lost: lost ?? 0,
         missing: state === "failed" && failure === "missing" ? presentMissing(named(sourceId, absentNow)) : [],

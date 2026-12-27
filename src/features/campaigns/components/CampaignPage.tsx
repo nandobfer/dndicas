@@ -30,7 +30,10 @@ import { History } from './recordings/History'
 import { CampaignJournalButton } from "./journal/JournalWindow"
 import { CampaignBadges } from "./CampaignCard"
 import { StoryDialog } from "./conclusion/StoryChoice"
+import { createdLabel } from "../adventures/labels"
+import { CAMPAIGN_FORMAT_TEXTS } from "../format/constants"
 import { defaultsSummary } from "../format/view"
+import { looksOneShot, showsPlanning } from "../oneshot/rules"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CopiesPanel } from "./adventures/CopyProgress"
 import { CopyWizard } from "./adventures/CopyWizard"
@@ -139,6 +142,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
     const active = campaign.status === "active",
         owner = campaign.me.role === "owner",
         adventure = campaign.kind === "adventure"
+    const texts = CAMPAIGN_FORMAT_TEXTS[looksOneShot(campaign) ? "one_shot" : "campaign"]
     const question = confirm && confirmations[confirm.kind === "archive" && adventure ? "archiveAdventure" : confirm.kind]
     if (active && table && !adventure)
         return (
@@ -158,7 +162,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                         {adventure && owner && !campaign.adventure?.played && (
                             <Button onClick={() => setCreating(true)}>
                                 <Swords />
-                                Criar campanha
+                                {texts.create}
                             </Button>
                         )}
                         {active && !adventure && (
@@ -214,7 +218,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                 }
             >
                 <p className="text-sm text-white/70">Mestre: {campaign.ownerName}</p>
-                {campaign.defaults && defaultsSummary(campaign.defaults) && <p className="text-sm text-white/70">{defaultsSummary(campaign.defaults)}</p>}
+                {showsPlanning(campaign) && campaign.defaults && defaultsSummary(campaign.defaults) && <p className="text-sm text-white/70">{defaultsSummary(campaign.defaults)}</p>}
                 {campaign.description && <p className="whitespace-pre-wrap break-words text-sm">{campaign.description}</p>}
                 {campaign.coverUrl && (
                     <img className="max-h-60 w-full rounded-lg object-cover" src={campaign.coverUrl} alt={`Capa de ${campaign.name}`} />
@@ -222,10 +226,10 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
             </CampaignHeader>
             {adventure && (
                 <section aria-label="Sobre a aventura" className="space-y-2 rounded-2xl border border-white/10 bg-black/20 p-5 text-sm text-white/80">
-                    <p>Uma aventura guarda só a preparação. Para jogar, crie uma campanha com ela: cada grupo segue separado dos outros.</p>
+                    <p>Uma aventura guarda só a preparação. Para jogar, crie uma {texts.noun} com ela: cada grupo segue separado dos outros.</p>
                     {campaign.adventure?.created.length ? (
                         <p>
-                            Campanhas criadas:{" "}
+                            {createdLabel(campaign.format)}:{" "}
                             {campaign.adventure.created.map((row, i) => (
                                 <span key={row.id}>
                                     {i > 0 && ", "}
@@ -305,7 +309,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
             {adventure ? null : active ? <CampaignCall /> : <History campaign={campaign} />}
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
             {!adventure && <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} presence={online} request={request} />}
-            {creating && <CopyWizard kind="campaign" source={{ id, name: campaign.name }} close={() => setCreating(false)} />}
+            {creating && <CopyWizard kind="campaign" source={{ id, name: campaign.name, format: campaign.format }} close={() => setCreating(false)} />}
             {ending && <StoryDialog campaignId={id} onEdit={() => setEditing(true)} onClose={() => setEnding(false)} />}
             {editing && active && owner && (
                 <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />

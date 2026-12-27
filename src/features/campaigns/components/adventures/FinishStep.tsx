@@ -12,9 +12,15 @@ import { firstLevel, shiftLevels } from "../../adventures/levels"
 import type { ExpectedParty } from "../../adventures/schema"
 import type { CopyPreviewDto } from "../../adventures/types"
 import { DIFFICULTIES, RATING_LABELS } from "../../encounters/constants"
-import { draftGroup, type FormatDraft, type FormatErrors } from "../../format/view"
+import { CAMPAIGN_FORMAT_TEXTS, type CampaignFormat } from "../../format/constants"
+import { draftGroup, type FormatDraft, type FormatErrors, type FormatField } from "../../format/view"
 import { FormatFields, FormatSelector } from "../FormatFields"
 
+const INHERITED: Record<"all" | "minutes" | "rest", (source: string) => string> = {
+    all: (source) => `O que está preenchido veio de “${source}”: confirme ou troque.`,
+    minutes: (source) => `A duração veio de “${source}”: confirme ou troque.`,
+    rest: (source) => `O que você não mudou veio de “${source}”.`,
+}
 const OWN = "de-cada-encontro"
 const DIFFICULTY_OPTIONS = [{ value: OWN as string, label: "A de cada encontro" }, ...DIFFICULTIES.map((value) => ({ value: value as string, label: RATING_LABELS[value] }))]
 
@@ -35,6 +41,7 @@ export function FinishStep({
     inherited,
     base,
     askFormat,
+    named,
 }: {
     kind: CopyTargetKind
     preview: CopyPreviewDto | null
@@ -48,14 +55,16 @@ export function FinishStep({
     difficulty: ExpectedParty["difficulty"] | null
     onDifficulty: (difficulty: ExpectedParty["difficulty"] | null) => void
     format: FormatDraft
-    onFormat: (format: FormatDraft) => void
+    onFormat: (format: FormatDraft, fields: FormatField[]) => void
     formatErrors: FormatErrors | null
-    /** O que está preenchido e veio da origem. */
-    inherited: "all" | "minutes" | null
+    /** O que está preenchido e veio da origem. `rest`: o mestre já mudou uma parte. */
+    inherited: "all" | "minutes" | "rest" | null
     /** Nível previsto na origem. */
     base: number | null
     /** A origem não diz o formato: o mestre escolhe antes de criar. */
     askFormat: boolean
+    /** O da mesa nova, enquanto se sabe: dá nome ao campo. */
+    named: CampaignFormat
 }) {
     const chapters = (preview?.levels ?? []).map((row) => ({ ...row, levels: row.from }))
     const first = firstLevel(chapters)
@@ -65,7 +74,7 @@ export function FinishStep({
     return (
         <div className="space-y-4">
             {kind !== "existing" && (
-                <Field id="copy-name" label={kind === "adventure" ? "Nome da aventura" : "Nome da campanha"} error={nameError}>
+                <Field id="copy-name" label={kind === "adventure" ? "Nome da aventura" : CAMPAIGN_FORMAT_TEXTS[named].name} error={nameError}>
                     <Input id="copy-name" required maxLength={COPY_LIMITS.name} value={name} onChange={(event) => onName(event.target.value)} />
                 </Field>
             )}
@@ -74,10 +83,10 @@ export function FinishStep({
                     <p role="status" className="text-sm text-amber-100">
                         “{source}” foi guardada sem dizer se era uma campanha ou uma one-shot. Escolha para continuar.
                     </p>
-                    <FormatSelector value={null} onChange={(value) => onFormat({ ...format, format: value })} />
+                    <FormatSelector value={null} onChange={(value) => onFormat({ ...format, format: value }, ["format"])} />
                 </div>
             )}
-            {kind === "campaign" && !askFormat && <FormatFields expanded value={format} errors={formatErrors} onChange={onFormat} hint={inherited ? (inherited === "all" ? `O que está preenchido veio de “${source}”: confirme ou troque.` : `A duração veio de “${source}”: confirme ou troque.`) : undefined} />}
+            {kind === "campaign" && !askFormat && <FormatFields expanded value={format} errors={formatErrors} onChange={onFormat} hint={inherited ? INHERITED[inherited](source) : undefined} />}
             {kind === "campaign" && (
                 <section aria-label="Grupo previsto" className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
                     <div>
@@ -97,7 +106,7 @@ export function FinishStep({
                     {first !== null && level !== first && (
                         <p className="flex flex-wrap items-center gap-x-1 text-xs text-white/60">
                             Na origem, começa no nível {first}.
-                            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onFormat({ ...format, level: String(first) })}>
+                            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onFormat({ ...format, level: String(first) }, ["level"])}>
                                 Usar nível {first}
                             </Button>
                         </p>
