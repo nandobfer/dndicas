@@ -21,32 +21,39 @@ const playing = (over: Partial<ChannelState> = {}): ChannelState => ({
 })
 
 describe("acervo de fábrica", () => {
-    it("traz 12 pares de música e ambiente e 3 batalhas, com identificadores e arquivos únicos", () => {
-        const scenes = Map.groupBy(
-            soundLibrary.filter((t) => t.categoria !== "Batalhas"),
-            (t) => t.cenario,
-        )
-        expect(scenes.size).toBe(12)
-        for (const pair of scenes.values()) expect(pair.map((t) => t.canal).sort()).toEqual(["ambiente", "musica"])
-        const battles = soundLibrary.filter((t) => t.categoria === "Batalhas")
-        expect(battles).toHaveLength(3)
-        expect(battles.every((t) => t.canal === "musica")).toBe(true)
-        for (const field of ["id", "sha256", "arquivo"] as const) expect(new Set(soundLibrary.map((t) => t[field])).size).toBe(27)
+    it("traz as sete coleções, três dificuldades e os 12 ambientes, com arquivos e identificadores únicos", () => {
+        const music = soundLibrary.filter((t) => t.canal === "musica")
+        const groups = Map.groupBy(music, (t) => t.categoria)
+        expect([...groups.values()].map((tracks) => tracks.length)).toEqual([8, 6, 4, 6, 6, 5, 5])
+        expect(music.every((t) => t.situacao && t.emocao && ["Baixa", "Média", "Alta"].includes(t.intensidade!))).toBe(true)
+        expect(groups.get("Masmorras e dragões")?.filter((t) => t.situacao === "Combate").map((t) => t.cenario))
+            .toEqual(["Batalha normal", "Batalha difícil / épica", "Chefe / mortal"])
+        expect(new Set(soundLibrary.filter((t) => t.canal === "ambiente").map((t) => t.cenario)).size).toBe(12)
+        for (const field of ["id", "sha256", "arquivo"] as const) expect(new Set(soundLibrary.map((t) => t[field])).size).toBe(52)
         expect(soundLibrary.every((t) => /^[a-f\d]{64}$/.test(t.sha256) && t.duracaoMs > 0 && t.bytes > 0)).toBe(true)
         expect(soundLibrary.every((t) => soundCommand.safeParse({ action: "play", channel: t.canal, trackId: t.id }).success)).toBe(true)
     })
     it.each(["taverna", "ruinas", "RUÍNAS", "boss"])("encontra %s sem depender de acento ou caixa", (query) => {
         const found = searchTracks(factoryTracks, { ...noFilter, query })
         expect(found.length).toBeGreaterThan(0)
-        expect(found.length).toBeLessThan(27)
+        expect(found.length).toBeLessThan(soundLibrary.length)
     })
     it("combina busca, tipo e categoria e limpa os filtros", () => {
         const all = searchTracks(factoryTracks, noFilter)
-        expect(all).toHaveLength(27)
+        expect(all).toHaveLength(52)
         expect(searchTracks(factoryTracks, { ...noFilter, kind: "ambiente" })).toHaveLength(12)
-        expect(searchTracks(factoryTracks, { query: "", category: "Batalhas", kind: "ambiente" })).toEqual([])
-        expect(searchTracks(factoryTracks, { ...noFilter, query: "  " })).toHaveLength(27)
+        expect(searchTracks(factoryTracks, { ...noFilter, category: "Alta fantasia", kind: "ambiente" })).toEqual([])
+        expect(searchTracks(factoryTracks, { ...noFilter, query: "  " })).toHaveLength(52)
         expect(searchTracks(factoryTracks, { ...noFilter, query: "xyz inexistente" })).toEqual([])
+    })
+    it("encontra situações entre coleções e cruza os filtros com as palavras da busca", () => {
+        const combat = { ...noFilter, situation: "Combate" }
+        expect(searchTracks(factoryTracks, combat)).toHaveLength(7)
+        expect(searchTracks(factoryTracks, { ...noFilter, query: "combate gotico" }).map((t) => t.title)).toEqual(["O Senhor da Noite"])
+        expect(searchTracks(factoryTracks, { ...noFilter, query: "exploracao natal" }).length).toBeGreaterThan(0)
+        const sea = { ...combat, query: "kraken", category: "Os horrores das profundezas", emotion: "Medo", intensity: "Alta" }
+        expect(searchTracks(factoryTracks, sea).map((t) => t.title)).toEqual(["Aquilo que Desperta"])
+        expect(searchTracks(factoryTracks, { ...sea, intensity: "Baixa" })).toEqual([])
     })
 })
 

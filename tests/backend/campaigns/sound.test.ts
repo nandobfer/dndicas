@@ -111,6 +111,24 @@ it("campanha nova começa em silêncio, sem gravar, e aceita o primeiro comando"
     expect(played.status).toBe(200)
     expect(played.data.state.channels.musica).toMatchObject({ trackId: music.id, title: music.titulo, status: "tocando", revision: 1, durationMs: music.duracaoMs })
 })
+it("retoma a seleção antiga com a nova duração e preserva a pausa e os ajustes da mesa", async () => {
+    const trackId = "dnd-01-musica-bosque-de-vidro"
+    const replacement = soundLibrary.find((t) => t.id === trackId)!
+    await command({ action: "play", channel: "musica", trackId }, 0)
+    const old = { trackId, durationMs: 192000, status: "pausado", positionMs: 5100, startedAt: null, loop: true, volume: 35, revision: 2 }
+    await SoundStates.updateOne({ campaignId: id }, { $set: { "channels.musica": old } })
+    const { data } = await json(await call("GET"))
+    expect(data.channels.musica).toMatchObject({
+        ...old, title: "O Bosque dos Eternos", durationMs: replacement.duracaoMs, version: replacement.sha256.slice(0, 12),
+    })
+    expect((await SoundStates.findOne({ campaignId: id }).lean())!.channels!.musica!.durationMs).toBe(old.durationMs)
+    const resumed = await command({ action: "resume", channel: "musica" }, 2)
+    expect(resumed.data.state.channels.musica).toMatchObject({ status: "tocando", durationMs: replacement.duracaoMs, positionMs: 5100 })
+    await SoundStates.updateOne({ campaignId: id }, {
+        $set: { "channels.musica": { ...old, status: "tocando", loop: false, startedAt: Date.now() - 200000 } },
+    })
+    expect((await json(await call("GET"))).data.channels.musica.status).toBe("parado")
+})
 it("os canais são independentes e campaign.revision não muda", async () => {
     const before = await CampaignModel.findById(id).lean()
     await command({ action: "play", channel: "musica", trackId: music.id }, 0)

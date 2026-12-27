@@ -1,4 +1,4 @@
-// Som da mesa em três navegadores. LAB_SOUND_DIR aponta para a pasta com os 27 MP3 do acervo.
+// Som da mesa em três navegadores. LAB_SOUND_DIR aponta para a pasta com os MP3 do acervo.
 const fs = require("node:fs"),
     path = require("node:path"),
     assert = require("node:assert/strict")
@@ -192,16 +192,16 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     await a.getByLabel("Selecionar", { exact: true }).click()
     await open(m)
     await panel(m).getByLabel("Buscar no acervo").fill("ruinas")
-    await panel(m).getByText("27 faixas").waitFor({ state: "hidden" })
+    await panel(m).getByText(`${library.length} faixas`).waitFor({ state: "hidden" })
     await shot(m, "acervo-busca")
     // Os dois canais do mestre continuam à vista com o acervo inteiro rolado até o fim.
     await panel(m).getByLabel("Buscar no acervo").fill("")
-    await panel(m).getByText("27 faixas").waitFor()
+    await panel(m).getByText(`${library.length} faixas`).waitFor()
     await panel(m).getByRole("button", { name: /^Tocar .+ em (Música|Ambiente)$/ }).last().scrollIntoViewIfNeeded()
     for (const label of ["Música", "Ambiente"]) await visible(panel(m).getByRole("slider", { name: `Volume da mesa: ${label}` }))
     await shot(m, "acervo-rolado")
     await panel(m).getByLabel("Buscar no acervo").fill("ruinas")
-    await panel(m).getByText("27 faixas").waitFor({ state: "hidden" })
+    await panel(m).getByText(`${library.length} faixas`).waitFor({ state: "hidden" })
     await panel(m).getByRole("button", { name: /^Tocar .+ em Música$/ }).first().click()
     await panel(m).getByRole("button", { name: /^Tocar .+ em Ambiente$/ }).first().click()
     await until(m, both, "mestre ouve os dois canais")

@@ -6,6 +6,7 @@ export type Channel = (typeof channels)[number]
 export const kinds = [...channels, "efeito"] as const
 export type Kind = (typeof kinds)[number]
 export const kindLabels: Record<Kind, string> = { musica: "Música", ambiente: "Ambiente", efeito: "Efeito" }
+/** Categorias dos envios do mestre, independentes das coleções de fábrica. */
 export const categories = ["Natureza e exploração", "Civilização", "Perigo e mistério", "Batalhas"] as const
 
 const MB = 1024 * 1024
@@ -28,6 +29,9 @@ export type LibraryTrack = {
     categoria: string
     cenario: string
     canal: Channel
+    situacao?: string
+    emocao?: string
+    intensidade?: string
     tags: string[]
     duracaoMs: number
     arquivo: string
@@ -46,6 +50,9 @@ export type Track = {
     kind: Kind
     category?: string
     scene?: string
+    situation?: string
+    emotion?: string
+    intensity?: string
     tags: string[]
     durationMs: number
 }
@@ -56,6 +63,9 @@ export const factoryTracks: Track[] = soundLibrary.map((t) => ({
     kind: t.canal,
     category: t.categoria,
     scene: t.cenario,
+    situation: t.situacao,
+    emotion: t.emocao,
+    intensity: t.intensidade,
     tags: t.tags,
     durationMs: t.duracaoMs,
 }))

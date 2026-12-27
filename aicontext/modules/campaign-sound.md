@@ -11,7 +11,11 @@ Música, ambiente e efeitos compartilhados na mesa de campanhas humanas. O mestr
 
 ## Acervo de fábrica
 
-`sound/library.json` é o índice versionado: 27 faixas (12 pares de música e ambiente e 3 músicas de batalha) com ID estável, duração e SHA-256. Só os MP3 ficam no storage, em `sound-library/v1/<sha256>.mp3`, uma vez para todas as campanhas. O estado guarda o ID: **não renomeie IDs já publicados**. Para trocar o arquivo de uma faixa, atualize o SHA-256 e importe de novo; a versão no endereço invalida o cache.
+`sound/library.json` é o índice versionado: 52 faixas com ID estável, duração e SHA-256. O acervo **Sete Mundos** tem 40 músicas em Alta fantasia (8), Masmorras e dragões (6), Reinos, intrigas e guerras (4), Horror gótico (6), Contos de inverno (6), Piratas e grandes navegações (5) e Os horrores das profundezas (5). As 12 ambientações mantêm arquivos, IDs e categorias. As três dificuldades de batalha ficam em Masmorras e dragões; **Situação → Combate** reúne também os confrontos das outras coleções.
+
+O mestre combina tipo, categoria, situação, emoção e intensidade. A busca ignora caixa e acentuação e cruza palavras dos campos e das tags (ex.: `combate gótico`, `exploração natal`). Os últimos três filtros se aplicam às músicas e são limpos ao escolher Ambiente ou uma categoria ambiental. As opções vêm do acervo em `sound/search.ts`; `categories` em `sound/schema.ts` continua sendo o conjunto aceito nos envios da campanha. Filtrar não comanda os canais.
+
+Só os MP3 ficam no storage, em `sound-library/v1/<sha256>.mp3`, uma vez para todas as campanhas. O estado guarda o ID: **não renomeie IDs já publicados**. Os 15 IDs musicais anteriores identificam as substitutas por cenário ou dificuldade. `channelsOf` aplica a duração da gravação atual na leitura e nos comandos, respeitando o fim de uma execução antiga sem repetição. A leitura não grava no banco. Para trocar o arquivo de uma faixa, atualize duração, tamanho e SHA-256 e importe antes de publicar o índice; a versão no endereço invalida o cache.
 
 ```sh
 pnpm sound:import --source <pasta com os MP3>           # simulação, só leitura
