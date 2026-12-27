@@ -189,15 +189,16 @@ copiados outra vez. Por isso, use sempre a chave gravada no documento, nunca uma
 - `expectedParty` (quantidade, nível e dificuldade) vale para a conta dos [encontros](campaign-encounters.md) enquanto não há fichas de
   jogadores; com elas, valem elas. Nos encontros aparece como "Grupo previsto". Sem ele, valem jogadores e nível previstos na
   [campanha](campaigns.md#formato-e-previsto-para-o-jogo-dnd-167).
-- O pedido leva `format` e `defaults` (DND-167). A duração vem preenchida com a prevista na origem ou, sem ela, com a do ritmo do plano, e a confirmada substitui a do ritmo copiado e a dos
+- O pedido leva `format` e `defaults` (DND-167). A duração vem preenchida com a da origem, e a confirmada substitui a do ritmo copiado e a dos
   roteiros que só a herdaram (`config.manual`), também quando é "Não sei". Um roteiro preparado fica com a duração dele, mesmo se for igual à
   da origem.
 - **O formato e o previsto vêm da origem, campo a campo (DND-182).** O assistente guarda o que o mestre escolheu e em que campos mexeu
   (`FormatChoice`), e aplica isso sobre a origem (`applyChoice`). O padrão "Campanha" do formulário não conta como escolha. O que foi escolhido em
   "Começar do zero" conta; trocar a origem recalcula só o resto. Origem sem formato impede criar até o mestre escolher.
 - Ao concluir, o que o pedido diz vence, e o que ele não diz vem da origem (`newPlanning` em `finish.ts`).
-  O cartão, o assistente e a conclusão usam a mesma regra (`inheritedDefaults`): a duração prevista vence a do ritmo, e o ritmo da mesa nova a acompanha. Uma cópia sem esses campos, pedida antes, conclui com
-  o formato, o previsto e a duração da origem.
+  O cartão, o assistente e a conclusão usam a mesma regra (`inheritedDefaults`): na origem one-shot, a duração prevista,
+  que é a que o cartão mostra, vence a do ritmo do plano; nas outras, vale o ritmo do plano e, sem ele, a prevista.
+  O ritmo da mesa nova acompanha. Uma cópia sem esses campos, pedida antes, conclui com o formato, o previsto e a duração da origem.
 - Jogadores e nível são opcionais na cópia; o nível da origem é só uma sugestão. `expectedParty` só é gravado com quantidade, nível e
   dificuldade escolhidos.
 - Ao criar a campanha com um nível, os dos capítulos são deslocados pela diferença, de 1 a 20 (`adventures/levels.ts`). Sem ele, ficam como na

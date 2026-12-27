@@ -173,23 +173,33 @@ describe("o formato e o previsto da aventura (DND-182)", () => {
     })
 
     it.each([
-        ["prevista, mesmo com outra no ritmo do plano", 300, 300],
-        ["do ritmo do plano, sem uma prevista", null, 240],
-    ] as const)("o cartão, o assistente e a mesa nova usam a mesma duração: a %s", async (_name, minutes, expected) => {
-        await setPlan({ $set: { format: "one_shot", defaults: { ...planned, minutes } } })
-        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { pacing: { minutes: 240, pace: "slow" } } })
+        ["one-shot: a prevista, mesmo com outra no ritmo do plano", "one_shot", 300, 240, 300],
+        ["one-shot: a do ritmo do plano, sem uma prevista", "one_shot", null, 240, 240],
+        ["convencional: a do ritmo do plano, mesmo com outra prevista", "campaign", 300, 240, 240],
+        ["convencional: “Não sei” no ritmo também vence a prevista", "campaign", 300, null, null],
+    ] as const)("a leitura, o assistente e a mesa nova usam a mesma duração. %s", async (_name, format, minutes, paced, expected) => {
+        await setPlan({ $set: { format, defaults: { ...planned, minutes } } })
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { pacing: { minutes: paced, pace: "slow" } } })
         const base = await copy(request(adventure()))
         const defaults = { ...planned, minutes: expected }
         expect((await listed(base)).defaults).toEqual(defaults)
         expect((await content(base)).minutes).toBe(expected)
         // Sem o previsto no pedido, e com o que o assistente preenche.
-        for (const [name, over] of [["Sem dizer", {}], ["Pelo assistente", { format: "one_shot", defaults }]] as const) {
+        for (const [name, over] of [["Sem dizer", {}], ["Pelo assistente", { format, defaults }]] as const) {
             const id = await copy({ ...(await checked({ sourceId: base }, name)), target: { ...campaign(name), ...over } })
             expect((await listed(id)).defaults, name).toEqual(defaults)
             expect((await planOf(id)).pacing, name).toMatchObject({ minutes: expected, pace: "slow" })
         }
         // O ritmo da aventura guardada continua o dela.
-        expect((await planOf(base)).pacing).toMatchObject({ minutes: 240 })
+        expect((await planOf(base)).pacing).toMatchObject({ minutes: paced })
+    })
+
+    it("sem formato gravado, o assistente parte da duração do ritmo do plano, como antes", async () => {
+        await setPlan({ $set: { defaults: planned } })
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { pacing: { minutes: 240, pace: "slow" } } })
+        const base = await copy(request(adventure()))
+        await CampaignModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(base) }, { $unset: { format: 1 } })
+        expect(await content(base)).toMatchObject({ format: null, minutes: 240, defaults: { minutes: 300 } })
     })
 })
 

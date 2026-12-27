@@ -73,7 +73,7 @@ const keptPlanning = (source: Planned) => {
 /** A mesa nova (DND-182): o que o pedido diz vence, e o que ele não diz vem da origem. Sem formato nos dois, ele continua ausente. */
 const newPlanning = ({ format, defaults }: { format?: CampaignFormat; defaults?: CampaignDefaults }, source: Planned, pacing: PlanPacing | undefined) => ({
     format: format ?? knownFormat(source) ?? undefined,
-    defaults: defaults ?? (knownFormat(source) ? inheritedDefaults(planningOf(source).defaults, partyOf(source), pacing) : undefined),
+    defaults: defaults ?? (knownFormat(source) ? inheritedDefaults(knownFormat(source), planningOf(source).defaults, partyOf(source), pacing) : undefined),
 })
 
 /** Repetir soma o mesmo: numa campanha que já existia, o que ela sabia do grupo anterior continua. */

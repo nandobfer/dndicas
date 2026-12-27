@@ -51,7 +51,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
         const adventure = c.kind === "adventure"
         const planned = planningOf(c).defaults
         const format = knownFormat(c)
-        const defaults = adventure ? inheritedDefaults(planned, expectedPartySchema.safeParse(c.expectedParty).data, pacings.get(id)) : planned
+        const defaults = adventure ? inheritedDefaults(format, planned, expectedPartySchema.safeParse(c.expectedParty).data, pacings.get(id)) : planned
         const origin = me.role === "owner" ? origins.get(c.copiedFrom ?? "") : undefined
         return [
             {

@@ -53,7 +53,7 @@ export async function readContent(userId: string, sourceId: string, version: Cop
         originalMissing: without,
         items: [...graph.items.values()].filter(isPickable).map((item) => ({ ...refOf(item), parentId: item.parentId ?? null, order: item.order ?? 0, levels: item.levels ?? null, bytes: item.bytes, change: item.change ?? "none", born: !!item.born, players: !!item.players })),
         level: firstLevel(graph.content.nodes),
-        minutes: inheritedDefaults(planning.defaults, expected, source.plan?.pacing).minutes,
+        minutes: inheritedDefaults(knownFormat(row), planning.defaults, expected, source.plan?.pacing).minutes,
         format: knownFormat(row),
         defaults: planning.defaults,
         expected,

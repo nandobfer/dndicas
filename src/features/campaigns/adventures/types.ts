@@ -40,7 +40,7 @@ export interface CopyContentDto {
     items: CopyItemDto[]
     /** Nível do primeiro capítulo que diz o seu. */
     level: number | null
-    /** A duração que a próxima mesa herda: a prevista ou, sem ela, a do ritmo do plano. */
+    /** A duração que a próxima mesa herda: na one-shot, a prevista vence a do ritmo do plano; nas outras, o contrário. */
     minutes: number | null
     /** Nulo: uma aventura guardada antes da DND-179 não diz o seu. */
     format: CampaignFormat | null

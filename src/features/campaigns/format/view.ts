@@ -13,8 +13,14 @@ export const effectivePacing = (saved: PlanPacing | null | undefined, minutes: n
 export const plannedParty = ({ players, level }: Pick<CampaignDefaults, "players" | "level">): PlannedParty | null => (players !== null && level !== null ? { size: players, level } : null)
 /** O grupo que o mestre informou vale no lugar de jogadores e nível do previsto: é o que aparece e o que a cópia herda (DND-182). */
 export const withParty = (defaults: CampaignDefaults, expected: PlannedParty | null | undefined): CampaignDefaults => (expected ? { ...defaults, players: expected.size, level: expected.level } : defaults)
-/** O previsto que a aventura mostra e a próxima mesa herda (DND-182): o grupo esperado e, se a campanha não previu a duração, a do ritmo do plano. */
-export const inheritedDefaults = (defaults: CampaignDefaults, expected: PlannedParty | null | undefined, pacing: PlanPacing | null | undefined): CampaignDefaults => ({ ...withParty(defaults, expected), minutes: defaults.minutes ?? pacing?.minutes ?? null })
+/**
+ * O previsto que a aventura mostra e a próxima mesa herda (DND-182), com o grupo esperado. Na one-shot, a duração prevista está à vista na
+ * biblioteca e vence a do ritmo do plano. Nas outras origens, vale o ritmo que o mestre escolheu, como em `effectivePacing`.
+ */
+export const inheritedDefaults = (format: CampaignFormat | null, defaults: CampaignDefaults, expected: PlannedParty | null | undefined, pacing: PlanPacing | null | undefined): CampaignDefaults => ({
+    ...withParty(defaults, expected),
+    minutes: (format === "one_shot" ? (defaults.minutes ?? pacing?.minutes) : effectivePacing(pacing, defaults.minutes)?.minutes) ?? null,
+})
 export const plannedChapters = (format: CampaignFormat | undefined) => (format === "one_shot" ? ONE_SHOT_CHAPTERS : null)
 /** Só na one-shot: numa campanha longa, o nível inicial faria a estruturação entender que o grupo nunca evolui. */
 export const plannedLevels = (format: CampaignFormat | undefined, level: number | null | undefined): PlanLevels | null => (format === "one_shot" && level ? { from: level, to: level } : null)
