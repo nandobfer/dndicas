@@ -1,7 +1,7 @@
 # One-shot: da ideia até a mesa (DND-174)
 
-Vale quando `format === "one_shot"` e a campanha não é uma aventura da biblioteca (`isOneShot`). Campanha comum, aventura, lobby e combate
-continuam com a navegação de sempre.
+Vale quando `format === "one_shot"` e a campanha não é uma aventura da biblioteca (`isOneShot`). A aventura one-shot tem só a apresentação dela
+([Na biblioteca](#na-biblioteca-dnd-182)). Campanha comum, as outras aventuras, lobby e combate continuam com a navegação de sempre.
 
 ## "Preparar one-shot" (`server/oneshot/`)
 
@@ -72,6 +72,15 @@ continuam com a navegação de sempre.
   trocar a rodada da sessão e a de uma sessão jogada deixa de ser lida. Se ela trocar antes da passada do coordenador, o resultado vai junto na
   rodada nova (`past`), e o que a one-shot já tinha pedido não é pedido de novo.
 - No nível Narrativo, a falta de mapas ainda impede o segundo.
+
+## Na biblioteca (DND-182)
+
+A [aventura](campaign-adventures.md#aventura-one-shot-dnd-182) que veio de uma one-shot tem as mesmas oito abas (`looksOneShot`), sem preparo com IA nem jogo.
+
+- Visão geral: "Reaproveitar a preparação" no lugar do próximo passo, os selos **Roteiro pronto** e **Recursos prontos** e as sessões. Sem custo, etapas nem rodada.
+- **Mais recursos** não tem Histórico; o link antigo dele abre essa aba. Sem sessão no plano, a saída é a linha do tempo.
+- `GET` responde com `next: null` e `run: null` e **só lê**: não consulta a IA, não marca prontidão e não retoma rodada (`readLibrary`). `estimate`, `start`,
+  `continue` e `budget` seguem com `409`.
 
 ## API e acesso
 

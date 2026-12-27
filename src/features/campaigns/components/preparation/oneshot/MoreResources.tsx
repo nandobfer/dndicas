@@ -21,14 +21,15 @@ const RESOURCES: readonly { area: PreparationArea; label: string; text: string; 
     { area: "historico", label: "Histórico", text: "O que já aconteceu antes de usar o app.", icon: History },
 ]
 
-export function MoreResources({ navigation }: { navigation: PreparationNavigation }) {
+/** `library`: a aventura guardada não tem história vivida para reconstruir. */
+export function MoreResources({ navigation, library = false }: { navigation: PreparationNavigation; library?: boolean }) {
     return (
         <section aria-label="Mais recursos" className="space-y-3 pt-4">
             <p className="flex items-center gap-2 text-sm text-white/70">
                 <ClipboardList className="size-4 shrink-0 text-primary" aria-hidden /> Nada aqui é obrigatório para jogar a one-shot.
             </p>
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2">
-                {RESOURCES.map(({ area, label, text, icon: Icon }) => (
+                {RESOURCES.filter(({ area }) => !library || area !== "historico").map(({ area, label, text, icon: Icon }) => (
                     <li key={area}>
                         <button type="button" onClick={() => navigation.go({ area, fromNetwork: false })} className="flex h-full min-h-16 w-full items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-left outline-none transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary motion-reduce:transition-none">
                             <Icon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />

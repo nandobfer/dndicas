@@ -3,9 +3,10 @@ import { Crown, UserRound } from "lucide-react"
 import { CampaignCardLayout } from "@/features/campaign-shared/components/CampaignCardLayout"
 import { StaticMemberAvatar, RarityChip } from "@/features/campaign-shared/components/visuals"
 import { rarityColors } from "@/lib/config/colors"
-import { levelsText } from "../adventures/labels"
+import { createdLabel, levelsText } from "../adventures/labels"
 import { CAMPAIGN_FORMAT_LABELS } from "../format/constants"
 import { defaultsSummary } from "../format/view"
+import { showsPlanning } from "../oneshot/rules"
 import type { Campaign } from "../types"
 import { campaignRoutes } from "../routes"
 import { ReplayButton } from "./adventures/ReplayButton"
@@ -18,7 +19,7 @@ export function CampaignBadges({ campaign }: { campaign: Campaign }) {
         <>
             <RarityChip color={rarityColors.rare}>D&amp;D</RarityChip>
             {campaign.kind === "adventure" && <RarityChip color={rarityColors.veryRare}>Aventura</RarityChip>}
-            {campaign.format && <RarityChip color={campaign.format === "one_shot" ? rarityColors.artifact : rarityColors.common}>{CAMPAIGN_FORMAT_LABELS[campaign.format]}</RarityChip>}
+            {campaign.format && showsPlanning(campaign) && <RarityChip color={campaign.format === "one_shot" ? rarityColors.artifact : rarityColors.common}>{CAMPAIGN_FORMAT_LABELS[campaign.format]}</RarityChip>}
             {(campaign.kind !== "adventure" || !active) && <RarityChip color={active ? rarityColors.uncommon : rarityColors.common}>{active ? "Ativa" : "Arquivada"}</RarityChip>}
             {campaign.concluded && <RarityChip color={rarityColors.artifact}>História concluída</RarityChip>}
             <RarityChip color={owner ? rarityColors.legendary : rarityColors.veryRare}>
@@ -39,10 +40,15 @@ export function CampaignBadges({ campaign }: { campaign: Campaign }) {
 }
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 /** O previsto para o jogo, os níveis e o tamanho da aventura, de onde veio e as campanhas que nasceram dela. */
-function detailLines({ defaults, adventure, origin }: Campaign): string[] {
+function detailLines(campaign: Campaign): string[] {
+    const { adventure, origin, format } = campaign
+    const defaults = showsPlanning(campaign) ? campaign.defaults : undefined
     const { levels, chapters = 0, sessions = 0, created = [] } = adventure ?? {}
-    const size = [levels && levelsText(levels), chapters && plural(chapters, "capítulo", "capítulos"), sessions && plural(sessions, "sessão", "sessões")].filter(Boolean).join(" · ")
-    return [defaults && defaultsSummary(defaults), size && size[0]!.toUpperCase() + size.slice(1), origin && `A partir de “${origin.name}”`, created.length > 0 && `Campanhas criadas: ${created.map((row) => row.name).join(", ")}`].filter((line): line is string => !!line)
+    // O nível que o previsto já diz não se repete.
+    const same = levels && levels.from === levels.to && levels.from === defaults?.level
+    const size = [levels && !same && levelsText(levels), chapters && plural(chapters, "capítulo", "capítulos"), sessions && plural(sessions, "sessão", "sessões")].filter(Boolean).join(" · ")
+    const lines = [defaults && defaultsSummary(defaults), size && size[0]!.toUpperCase() + size.slice(1), origin && `A partir de “${origin.name}”`, created.length > 0 && `${createdLabel(adventure && format)}: ${created.map((row) => row.name).join(", ")}`].filter((line): line is string => !!line)
+    return [...new Set(lines)]
 }
 export function CampaignCard({ campaign, index }: { campaign: Campaign; index: number }) {
     return (

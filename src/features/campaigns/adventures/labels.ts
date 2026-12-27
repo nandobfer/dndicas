@@ -1,3 +1,4 @@
+import { CAMPAIGN_FORMAT_LABELS, type CampaignFormat } from "../format/constants"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../journal/constants"
 import { MATERIAL_KIND_LABELS } from "../materials/constants"
 import type { PlanLevels } from "../plan/schema"
@@ -5,7 +6,7 @@ import { PLAN_KIND_LABELS } from "../plan/constants"
 import { WORLD_KIND_PLURALS } from "../world/constants"
 import { MISSING_FILES, type TextUse } from "./constants"
 import type { TextDecision } from "./schema"
-import type { CopyDto, CopyTextDto, MissingFileDto } from "./types"
+import type { CopyDto, CopySourceDto, CopyTextDto, MissingFileDto } from "./types"
 import type { PickableType } from "./selection"
 
 /** Textos da biblioteca de aventuras (DND-146). Módulo puro. */
@@ -43,9 +44,17 @@ export function sizeText(bytes: number): string {
 export const levelsText = ({ from, to }: PlanLevels) => (from === to ? `nível ${from}` : `níveis ${from} a ${to}`)
 export const lostText = (lost: number) => `${lost === 1 ? "1 token ficou" : `${lost} tokens ficaram`} de fora: a posição de antes do jogo não foi guardada. Confira os mapas.`
 
+/** As mesas que nasceram de uma aventura: de uma one-shot saem outras one-shots ou campanhas (DND-182). */
+export const createdLabel = (format: CampaignFormat | null | undefined) => (format === "one_shot" ? "Mesas criadas" : "Campanhas criadas")
+/** Como a origem aparece na lista de escolha. */
+export const sourceLabel = ({ kind, format, status }: Pick<CopySourceDto, "kind" | "format" | "status">) => {
+    const label = kind === "adventure" ? (format === "one_shot" ? "Aventura one-shot" : "Aventura") : CAMPAIGN_FORMAT_LABELS[format ?? "campaign"]
+    return `${label}${status === "archived" ? " arquivada" : ""}`
+}
+
 export function copyTitle({ target, source }: CopyDto): string {
     if (target.kind === "adventure") return `Aventura “${target.name}”, a partir de “${source.name}”`
-    if (target.kind === "campaign") return `Campanha “${target.name}”, a partir de “${source.name}”`
+    if (target.kind === "campaign") return `${CAMPAIGN_FORMAT_LABELS[target.format ?? "campaign"]} “${target.name}”, a partir de “${source.name}”`
     return `De “${source.name}” para “${target.name}”`
 }
 

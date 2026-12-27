@@ -8,7 +8,7 @@ import { usePreparationPlace } from "../../hooks/usePreparationTelemetry"
 import { useMarkedPlace } from "../../hooks/useMarkedPlace"
 import type { Campaign } from "../../types"
 import type { PreparationArea } from "../../world/constants"
-import { isOneShot } from "../../oneshot/rules"
+import { looksOneShot } from "../../oneshot/rules"
 import type { CharacterRequest } from "../lobby/character-request"
 import { CampaignCharacters } from "./CampaignCharacters"
 import { CampaignNpcs } from "./CampaignNpcs"
@@ -82,7 +82,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
  * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Arcos e tempo", "Coerência", "Sessões", "Mundo", "Atlas", "Rede", "Materiais", "Estruturar" e "Histórico", e a posição
- * vem de fora. Numa one-shot (DND-174), a central tem barra própria: só o que leva à mesa fica em destaque e o resto abre por "Mais recursos". Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
+ * vem de fora. Numa one-shot (DND-174), e na aventura guardada dela (DND-182), a central tem barra própria: só o que leva à mesa fica em destaque e o resto abre por "Mais recursos". Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
     campaign,
@@ -112,9 +112,9 @@ export function CampaignPreparation({
     // Uma aventura (DND-146) é só preparação: não tem jogadores nem história vivida.
     const adventure = campaign.kind === "adventure"
     const wanted = central ? AREA_TABS[central.location.area] : local
-    const shot = central && isOneShot(campaign) ? oneShotTab(central.location) : null
+    const shot = central && looksOneShot(campaign) ? oneShotTab(central.location) : null
     // Só a one-shot tem "Mais recursos".
-    const tab = !shot && wanted === "more" ? "overview" : adventure && (wanted === "history" || (wanted === "characters" && !central)) ? (central ? "overview" : "npcs") : wanted
+    const tab = !shot && wanted === "more" ? "overview" : adventure && (wanted === "history" || (wanted === "characters" && !central)) ? (shot ? "more" : central ? "overview" : "npcs") : wanted
     // Na one-shot várias abas usam o mesmo painel: ele responde pela aba ativa.
     const labelled = (id: PreparationTab) => (!shot || id === "overview" || id === "characters" ? id : id === "sessions" ? (isSessionTab(shot) ? shot : "script") : "more")
     const panelOf = (id: string) => (!shot ? id : id === "more" ? (shot === "more" ? tab : "more") : isSessionTab(id as OneShotTab) ? "sessions" : id)
@@ -186,7 +186,7 @@ export function CampaignPreparation({
                 {central && shot === "more" && tab !== "more" && <BackToMore navigation={central} />}
                 {central && shot && mounted("more") && (
                     <PreparationPanel scope={scope} id="more" active={tab === "more"}>
-                        <MoreResources navigation={central} />
+                        <MoreResources navigation={central} library={adventure} />
                     </PreparationPanel>
                 )}
                 {central && mounted("overview") && (

@@ -7,6 +7,9 @@ import { Button } from "@/components/ui/opex/button"
 import { EmptyState } from "@/components/feedback/EmptyState"
 import { ErrorState } from "@/components/feedback/ErrorState"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
+import { rarityColors } from "@/lib/config/colors"
+import { CAMPAIGN_FORMAT_LABELS } from "../../format/constants"
+import { looksOneShot } from "../../oneshot/rules"
 import { lostAccess } from "../../hooks/useCampaignWorld"
 import { useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import { usePreparationStay } from "../../hooks/usePreparationTelemetry"
@@ -77,6 +80,7 @@ function Central({ campaign, paused, back }: { campaign: Campaign; paused: boole
                     <Compass className="h-6 w-6 shrink-0" style={{ color: campaign.me.primaryColor }} aria-hidden />
                     <h1 className="min-w-0 break-words text-2xl font-semibold text-white">{campaign.name}</h1>
                     <span className="text-sm text-white/60">{adventure ? "Aventura" : "Preparação do mestre"}</span>
+                    {adventure && looksOneShot(campaign) && <RarityChip color={rarityColors.artifact}>{CAMPAIGN_FORMAT_LABELS.one_shot}</RarityChip>}
                     {!active && <RarityChip color="#9CA3AF">Arquivada</RarityChip>}
                     <div className="flex flex-wrap gap-2 sm:ml-auto">
                         <CampaignJournalButton campaignId={campaign.id} />

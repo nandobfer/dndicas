@@ -180,5 +180,9 @@ export function nextOneShotAction(stages: readonly OneShotStageDto[], rows: read
 export const pendingSummary = (rows: readonly OneShotSessionDto[]) => summaryOf(rows.flatMap((row) => (row.lived ? [] : row.pending)))
 /** Com um capítulo só, o nome dele não diz nada que a one-shot já não diga. */
 export const showsChapter = (chapters: number) => chapters > 1
-/** A central própria da one-shot. Uma aventura da biblioteca não vai para a mesa, então fica com a convencional. */
-export const isOneShot = ({ format, kind }: { format?: CampaignFormat | null; kind?: string }) => format === "one_shot" && kind !== "adventure"
+/** Mostrar como one-shot (DND-182): abas, selos e textos, também na aventura da biblioteca. Nunca decide o que pode ser feito. */
+export const looksOneShot = ({ format }: { format?: CampaignFormat | null }) => format === "one_shot"
+/** O formato e o previsto à vista: uma aventura convencional continua só como aventura (DND-182). */
+export const showsPlanning = (campaign: { format?: CampaignFormat | null; kind?: string }) => campaign.kind !== "adventure" || looksOneShot(campaign)
+/** A one-shot que vai à mesa: só ela é preparada pela IA e jogada. Uma aventura da biblioteca só parece uma. */
+export const isOneShot = (campaign: { format?: CampaignFormat | null; kind?: string }) => looksOneShot(campaign) && campaign.kind !== "adventure"

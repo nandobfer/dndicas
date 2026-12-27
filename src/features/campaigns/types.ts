@@ -30,11 +30,11 @@ export interface Campaign {
     updatedAt: string
     /** Ausente: campanha. Uma aventura só aparece para o dono e nunca vai à mesa (DND-146). */
     kind?: CampaignKind
-    /** Ausente nas aventuras (DND-167). */
+    /** Ausente só na aventura que não diz o seu (DND-179). Uma aventura one-shot é mostrada como one-shot, mas não é jogada (DND-182). */
     format?: CampaignFormat
     /** O mestre concluiu a história (DND-173). Só para ele. */
     concluded?: true
-    /** O previsto para o jogo, só para o dono da campanha. */
+    /** O previsto para o jogo, só para o dono. Na aventura, já com o grupo esperado: é o que a próxima mesa herda. */
     defaults?: CampaignDefaults
     /** Só nas aventuras, para o dono. */
     adventure?: AdventureInfo

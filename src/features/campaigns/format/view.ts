@@ -11,6 +11,8 @@ export type PlannedParty = Pick<ExpectedParty, "size" | "level">
 
 export const effectivePacing = (saved: PlanPacing | null | undefined, minutes: number | null): PlanPacing | null => saved ?? (minutes === null ? null : { minutes, pace: "normal" })
 export const plannedParty = ({ players, level }: Pick<CampaignDefaults, "players" | "level">): PlannedParty | null => (players !== null && level !== null ? { size: players, level } : null)
+/** O grupo que o mestre informou vale no lugar de jogadores e nível do previsto: é o que aparece e o que a cópia herda (DND-182). */
+export const withParty = (defaults: CampaignDefaults, expected: PlannedParty | null | undefined): CampaignDefaults => (expected ? { ...defaults, players: expected.size, level: expected.level } : defaults)
 export const plannedChapters = (format: CampaignFormat | undefined) => (format === "one_shot" ? ONE_SHOT_CHAPTERS : null)
 /** Só na one-shot: numa campanha longa, o nível inicial faria a estruturação entender que o grupo nunca evolui. */
 export const plannedLevels = (format: CampaignFormat | undefined, level: number | null | undefined): PlanLevels | null => (format === "one_shot" && level ? { from: level, to: level } : null)
@@ -58,6 +60,24 @@ export function draftOf({ format, defaults }: { format?: CampaignFormat; default
     const text = (value: number | null) => (value === null ? "" : String(value))
     return { format: format ?? "campaign", sessions: sessions === null ? null : String(sessions), minutes, pending: false, players: text(players), level: text(level), experience }
 }
+/** Os campos que o mestre escolhe, um a um. */
+export type FormatField = Exclude<keyof FormatDraft, "pending">
+/** O que o mestre escolheu até aqui (DND-182). `touched`: os campos em que ele mexeu; os outros seguem a origem da cópia. */
+export interface FormatChoice {
+    draft: FormatDraft
+    touched: readonly FormatField[]
+}
+export const noChoice = (): FormatChoice => ({ draft: draftOf(), touched: [] })
+/** A origem com o que o mestre mudou por cima, campo a campo. */
+export const applyChoice = (base: FormatDraft, { draft, touched }: FormatChoice): FormatDraft => ({ ...base, pending: draft.pending, ...Object.fromEntries(touched.map((key) => [key, draft[key]])) })
+/** Escolher o valor que já estava lá também conta: a origem deixa de mandar nele. O rascunho nunca guarda o que veio dela. */
+export function choose({ touched }: FormatChoice, next: FormatDraft, fields: readonly FormatField[]): FormatChoice {
+    const all = [...new Set([...touched, ...fields])]
+    return { draft: applyChoice(draftOf(), { draft: next, touched: all }), touched: all }
+}
+const filled = (draft: FormatDraft, key: FormatField) => draft[key] !== null && draft[key] !== ""
+/** Os campos preenchidos que ainda vêm da origem. */
+export const keptFields = (base: FormatDraft, touched: readonly FormatField[]): FormatField[] => (["format", "sessions", "minutes", "players", "level", "experience"] as const).filter((key) => !touched.includes(key) && filled(base, key))
 export const hasDetails = ({ sessions, minutes, players, level, experience }: FormatDraft) => sessions !== null || minutes !== null || !!players || !!level || experience !== null
 
 /** Jogadores e nível já digitados e válidos. Nulo: em branco ou ainda pela metade. */

@@ -7,7 +7,7 @@ import { GlassSelector } from "@/components/ui/glass-selector"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { CampaignListLayout } from "@/features/campaign-shared/components/CampaignListLayout"
 import { CAMPAIGN_FORMATS, type CampaignFormat } from "../format/constants"
-import { draftOf, type FormatDraft } from "../format/view"
+import { noChoice, type FormatChoice } from "../format/view"
 import { useCampaigns } from "../hooks/useCampaigns"
 import { campaignRoutes } from "../routes"
 import { CopiesPanel } from "./adventures/CopyProgress"
@@ -24,11 +24,11 @@ export function CampaignsPage() {
     const [creating, setCreating] = useState<"blank" | "copy" | null>(null),
         [shown, setShown] = useState<Shown>("active"),
         [format, setFormat] = useState<ShownFormat>("all")
-    /** O formato e o previsto acompanham a troca entre começar do zero e usar uma aventura. */
-    const [draft, setDraft] = useState<FormatDraft>(() => draftOf())
-    const start = (mode: "blank" | "copy", from = draftOf()) => {
+    /** O formato e o previsto, com o que o mestre mudou neles, acompanham a troca entre começar do zero e usar uma aventura. */
+    const [choice, setChoice] = useState<FormatChoice>(noChoice)
+    const start = (mode: "blank" | "copy", { draft, touched } = noChoice()) => {
         // A duração pela metade fica no campo que saiu da tela.
-        setDraft({ ...from, pending: false })
+        setChoice({ draft: { ...draft, pending: false }, touched })
         setCreating(mode)
     }
     const router = useRouter(),
@@ -74,7 +74,7 @@ export function CampaignsPage() {
             {creating === "blank" && (
                 <CampaignDialog
                     close={() => setCreating(null)}
-                    start={draft}
+                    start={choice}
                     copy={(from) => start("copy", from)}
                     saved={(id) => {
                         setCreating(null)
@@ -82,7 +82,7 @@ export function CampaignsPage() {
                     }}
                 />
             )}
-            {creating === "copy" && <CopyWizard kind="campaign" start={draft} close={() => setCreating(null)} blank={(from) => start("blank", from)} />}
+            {creating === "copy" && <CopyWizard kind="campaign" start={choice} close={() => setCreating(null)} blank={(from) => start("blank", from)} />}
         </CampaignListLayout>
     )
 }

@@ -20,6 +20,9 @@ export const planningOf = (row: { format?: unknown; defaults?: unknown } | null 
     defaults: campaignDefaultsSchema.safeParse(row?.defaults).data ?? { ...EMPTY_DEFAULTS },
 })
 
+/** O formato gravado (DND-182). Nulo: uma aventura guardada antes da DND-179 não diz o seu, e nada é presumido. */
+export const knownFormat = (row: { kind?: string | null; format?: unknown }): CampaignFormat | null => (row.kind === "adventure" ? (campaignFormatSchema.safeParse(row.format).data ?? null) : planningOf(row).format)
+
 export const loadPlanning = async (campaignId: string, session?: ClientSession): Promise<Planning> => planningOf(await CampaignModel.findById(campaignId).select("format defaults").session(session ?? null).lean())
 
 /** O ritmo que o mestre escolheu ou, sem ele, a duração prevista na campanha. */

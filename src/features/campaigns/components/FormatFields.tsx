@@ -8,7 +8,7 @@ import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { cn } from "@/lib/utils"
 import { CAMPAIGN_FORMAT_HINTS, CAMPAIGN_FORMAT_LABELS, CAMPAIGN_FORMATS, GROUP_EXPERIENCE_LABELS, GROUP_EXPERIENCES, type CampaignFormat } from "../format/constants"
 import { campaignDefaultsSchema } from "../format/schema"
-import { hasDetails, playTimeText, readDraft, type FormatDraft, type FormatErrors } from "../format/view"
+import { hasDetails, playTimeText, readDraft, type FormatDraft, type FormatErrors, type FormatField } from "../format/view"
 import { useOtherFocus } from "./use-other-focus"
 import { DurationField } from "./preparation/chapters/DurationField"
 
@@ -99,9 +99,9 @@ export function SessionCountField({ value, disabled, error, onChange, onPending 
 
 /**
  * O que o mestre prevê para o jogo. Tudo opcional: o que ele não souber fica "Não sei". `expanded`: à vista também na
- * campanha convencional.
+ * campanha convencional. `fields`: em que o mestre mexeu, mesmo que tenha escolhido o valor que já estava.
  */
-export function FormatFields({ value, onChange, errors, note, expanded = false, hint }: { value: FormatDraft; onChange: (value: FormatDraft) => void; errors: FormatErrors | null; note?: string; expanded?: boolean; hint?: string }) {
+export function FormatFields({ value, onChange, errors, note, expanded = false, hint }: { value: FormatDraft; onChange: (value: FormatDraft, fields: FormatField[]) => void; errors: FormatErrors | null; note?: string; expanded?: boolean; hint?: string }) {
     const id = useId()
     const [more, setMore] = useState(() => hasDetails(value))
     const box = useRef<HTMLDivElement>(null)
@@ -115,7 +115,7 @@ export function FormatFields({ value, onChange, errors, note, expanded = false, 
     const set = (change: Partial<FormatDraft>) => {
         // Corrigir o erro não fecha o que ele abriu.
         if (failed) setMore(true)
-        onChange({ ...value, ...change })
+        onChange({ ...value, ...change }, (Object.keys(change) as (keyof FormatDraft)[]).filter((key) => key !== "pending"))
     }
     const read = readDraft(value)
     const time = read.value && read.value.defaults.sessions !== null ? playTimeText(read.value.defaults) : null

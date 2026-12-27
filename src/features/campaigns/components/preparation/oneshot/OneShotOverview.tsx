@@ -50,6 +50,7 @@ type Dialog = "start" | "story" | "budget" | { read: string[] } | { chapter: str
 /** Da ideia até a mesa (DND-174): um próximo passo, o andamento, o custo e o que falta em cada sessão. */
 export function OneShotOverview({ campaign, navigation, active }: { campaign: Campaign; navigation: PreparationNavigation; active: boolean }) {
     const query = useCampaignOneShot(campaign.id, active)
+    if (query.data && campaign.kind === "adventure") return <Library navigation={navigation} dto={query.data} stale={query.isError} />
     if (query.data) return <Overview campaign={campaign} navigation={navigation} dto={query.data} stale={query.isError} refresh={() => void query.refetch()} />
     if (query.isError) return <ErrorState card size="sm" title="Não foi possível carregar a preparação da one-shot." description={apiErrorMessage(query.error, "Verifique a conexão e tente de novo.")} onRetry={() => void query.refetch()} isRetrying={query.isFetching} />
     return (
@@ -57,6 +58,23 @@ export function OneShotOverview({ campaign, navigation, active }: { campaign: Ca
             <Skeleton className="h-28 rounded-2xl bg-white/[0.07]" />
             <Skeleton className="h-64 rounded-2xl bg-white/[0.07]" />
         </PreparationLoading>
+    )
+}
+
+const visitor = (go: PreparationNavigation["go"]) => (tab: "check" | "places" | "script", id: string | undefined) => go({ ...(id ? { script: id } : {}), ...ONE_SHOT_PLACES[tab] })
+const Stale = () => <p className="text-xs text-amber-200">Sem atualização do servidor. O que está na tela pode ser antigo.</p>
+
+/** A aventura one-shot da biblioteca (DND-182): o que ela tem pronto. Preparar com a IA e jogar são da one-shot que nasce dela. */
+function Library({ navigation: { go }, dto, stale }: { navigation: PreparationNavigation; dto: OneShotDto; stale: boolean }) {
+    return (
+        <div className="space-y-4" data-testid="one-shot-library">
+            {stale && <Stale />}
+            <section aria-label="O que está pronto" className="flex flex-wrap gap-2">
+                <Seal on={dto.scriptReady} label="Roteiro pronto" />
+                <Seal on={dto.tableReady} label="Recursos prontos" />
+            </section>
+            <Sessions library dto={dto} visit={visitor(go)} onCharacters={() => go({ area: "personagens" })} onPlan={() => go({ area: "linha-do-tempo" })} />
+        </div>
     )
 }
 
@@ -84,10 +102,10 @@ function Overview({ campaign, navigation, dto, stale, refresh }: { campaign: Cam
     }
     /** A sessão em que ir: a primeira que ainda tem algo do tipo pedido. */
     const session = (kind?: "place") => (dto.sessions.find((row) => !row.lived && (kind ? row.pending.some((item) => item.kind === kind) : !row.tableReady)) ?? dto.sessions.find((row) => !row.lived) ?? dto.sessions[0])?.id
-    const visit = (tab: "check" | "places" | "script", id: string | undefined) => go({ ...(id ? { script: id } : {}), ...ONE_SHOT_PLACES[tab] })
+    const visit = visitor(go)
     return (
         <div ref={root} className="space-y-4" data-testid="one-shot-overview">
-            {stale && <p className="text-xs text-amber-200">Sem atualização do servidor. O que está na tela pode ser antigo.</p>}
+            {stale && <Stale />}
             <Next
                 dto={dto}
                 editable={editable}
@@ -269,14 +287,14 @@ function Stages({ dto }: { dto: OneShotDto }) {
     )
 }
 
-function Sessions({ dto, visit, onCharacters }: { dto: OneShotDto; visit: (tab: "check" | "script", id: string) => void; onCharacters: () => void }) {
+function Sessions({ dto, visit, onCharacters, library = false, onPlan }: { dto: OneShotDto; visit: (tab: "check" | "script", id: string) => void; onCharacters: () => void; library?: boolean; onPlan?: () => void }) {
     const chapters = showsChapter(dto.chapters)
     return (
         <Box
             title="Sessões"
             action={
                 <Button size="sm" variant="ghost" onClick={onCharacters}>
-                    Personagens dos jogadores <ArrowRight aria-hidden />
+                    {library ? "Personagens preparados" : "Personagens dos jogadores"} <ArrowRight aria-hidden />
                 </Button>
             }
         >
@@ -287,7 +305,7 @@ function Sessions({ dto, visit, onCharacters }: { dto: OneShotDto; visit: (tab: 
                             <div className="min-w-0 flex-1 basis-56 space-y-1">
                                 <p className="break-words font-medium text-white">{row.title}</p>
                                 {chapters && <p className="text-xs text-white/50">{row.chapter}</p>}
-                                <p className="break-words text-xs text-white/65">{row.lived ? "Já jogada ou em andamento." : row.pending.length ? `${summaryText(summaryOf(row.pending))}.` : "Tudo pronto para jogar."}</p>
+                                <p className="break-words text-xs text-white/65">{row.lived ? "Já jogada ou em andamento." : row.pending.length ? `${summaryText(summaryOf(row.pending))}.` : library ? "Tudo pronto." : "Tudo pronto para jogar."}</p>
                             </div>
                             <Button size="sm" variant="outline" aria-label={`Abrir o roteiro de ${row.title}`} onClick={() => visit("script", row.id)}>
                                 <ClipboardList aria-hidden /> Roteiro
@@ -298,6 +316,13 @@ function Sessions({ dto, visit, onCharacters }: { dto: OneShotDto; visit: (tab: 
                         </li>
                     ))}
                 </ul>
+            ) : library ? (
+                <div className="flex flex-wrap items-center gap-3">
+                    <p className="mr-auto text-sm text-white/60">Esta aventura ainda não tem sessões no plano.</p>
+                    <Button size="sm" variant="outline" onClick={onPlan}>
+                        Ir para a linha do tempo <ArrowRight aria-hidden />
+                    </Button>
+                </div>
             ) : (
                 <p className="text-sm text-white/60">As sessões aparecem aqui depois que você aprovar a história e a divisão dela.</p>
             )}

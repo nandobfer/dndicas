@@ -5,7 +5,7 @@ import AuditLog from "@/core/database/audit-log"
 import { GET as pregenRoute } from "@/app/api/campaigns/[id]/pregens/[[...path]]/route"
 import { idsOf } from "@/features/campaigns/adventures/refs"
 import type { CopyRequest } from "@/features/campaigns/adventures/schema"
-import type { CopyContentDto, CopyFilesDto, CopyPreviewDto, CopyTextDto, PendingTextsDto } from "@/features/campaigns/adventures/types"
+import type { CopyContentDto, CopyFilesDto, CopyPreviewDto, CopySourceDto, CopyTextDto, PendingTextsDto } from "@/features/campaigns/adventures/types"
 import type { TextUse } from "@/features/campaigns/adventures/constants"
 import { CampaignModel } from "@/features/campaigns/models"
 import { EMPTY_CONTENT } from "@/features/campaigns/history/types"
@@ -126,6 +126,50 @@ describe("a campanha nova não conta a história do primeiro grupo", () => {
         const base = await copy(request(adventure()))
         expect(await content(base)).toMatchObject({ format: "one_shot", defaults: { players: 5, level: 3 }, expected: expectedParty, origin: { id: world.id, name: "Ravenloft", version: "prepared" } })
         expect((await listMyCampaigns(U.gm)).find((row) => row.id === base)!.adventure!.played).toBe(true)
+    })
+})
+
+describe("o formato e o previsto da aventura (DND-182)", () => {
+    const planned = { sessions: 1, minutes: 300, players: 5, level: 3, experience: null }
+    const expectedParty = { size: 3, level: 4, difficulty: "high" }
+    const inherited = { ...planned, players: 3, level: 4 }
+    const setPlan = (update: object) => CampaignModel.updateOne({ _id: world.id }, update)
+    const listed = async (id: string) => (await listMyCampaigns(U.gm)).find((row) => row.id === id)!
+    const sources = () => read(api("sources")) as Promise<CopySourceDto[]>
+
+    it("aparecem na leitura, com o grupo esperado, inclusive na que já estava guardada", async () => {
+        await setPlan({ $set: { expectedParty, format: "one_shot", defaults: planned } })
+        const base = await copy(request(adventure()))
+        expect(await listed(base)).toMatchObject({ kind: "adventure", format: "one_shot", defaults: inherited })
+        expect((await sources()).find((row) => row.id === base)).toMatchObject({ kind: "adventure", format: "one_shot" })
+        // A campanha de origem continua mostrando o previsto dela.
+        expect(await listed(world.id)).toMatchObject({ format: "one_shot", defaults: planned })
+    })
+
+    it("sem formato gravado, ele continua ausente: uma sessão prevista não faz uma one-shot", async () => {
+        const base = await copy(request(adventure()))
+        await CampaignModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(base) }, { $unset: { format: 1 }, $set: { defaults: planned } })
+        const row = await listed(base)
+        expect(row).not.toHaveProperty("format")
+        expect(row).not.toHaveProperty("defaults")
+        expect((await sources()).find((found) => found.id === base)!.format).toBeNull()
+        const again = await copy(request(adventure("De novo"), { sourceId: base }))
+        expect(await listed(again)).not.toHaveProperty("format")
+    })
+
+    it("a mesa nova herda o que o pedido não diz, e o que ele diz vence", async () => {
+        await setPlan({ $set: { expectedParty, format: "one_shot", defaults: planned } })
+        const base = await copy(request(adventure()))
+        const same = await ask({ ...(await checked({ sourceId: base })) })
+        expect(same.target).toMatchObject({ kind: "campaign", format: "one_shot" })
+        await settle()
+        expect(await listed((await status(same.id)).target.id)).toMatchObject({ format: "one_shot", defaults: inherited })
+
+        const other = await checked({ sourceId: base }, "Longa")
+        const id = await copy({ ...other, target: { ...campaign("Longa"), format: "campaign", defaults: { ...planned, players: 6 } } })
+        expect(await listed(id)).toMatchObject({ format: "campaign", defaults: { ...planned, players: 6 } })
+        // A aventura guardada não muda.
+        expect(await listed(base)).toMatchObject({ format: "one_shot", defaults: inherited })
     })
 })
 

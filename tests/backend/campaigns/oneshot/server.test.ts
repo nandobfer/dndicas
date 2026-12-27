@@ -1,3 +1,4 @@
+import { Types } from "mongoose"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterDto } from "@/features/campaigns/chapters/dto"
 import { EMPTY_DEFAULTS } from "@/features/campaigns/format/schema"
@@ -408,6 +409,28 @@ describe("acesso e sigilo", () => {
         await read(call(""), 409)
         await start({}, 409)
         expect(await oneShotRuns().countDocuments({})).toBe(0)
+    })
+    it("a aventura one-shot só é lida: sem próximo passo, sem IA, sem marca e sem rodada (DND-182)", async () => {
+        await seedPlan()
+        // O tipo não muda pelo modelo; a rodada é a de uma campanha, e não pode ser retomada daqui.
+        await start({ story: null })
+        const before = await oneShotRuns().findOne({})
+        await CampaignModel.collection.updateOne({ _id: new Types.ObjectId(world.id) }, { $set: { kind: "adventure" } })
+        vi.clearAllMocks()
+        expect(await load()).toMatchObject({ canEdit: true, next: null, run: null, ai: { available: false, reason: null }, sessions: [{ title: "Noite 1", scriptReady: false }] })
+        const refused: [string, unknown][] = [["estimate", { level: "reuse", story: null }], ["start", { level: "reuse", story: story(), limitUsd: null }], ["continue", {}], ["budget", { limitUsd: 1 }]]
+        for (const [action, body] of refused) expect((await post(action, body, 409)).code, action).toBe("INVALID_STATE")
+        expect(await oneShotRuns().findOne({})).toEqual(before)
+        expect(await readyMarks().countDocuments({})).toBe(0)
+        expect(asked()).toEqual({ story: 0, chapters: 0, scripts: 0, cast: 0 })
+        expect(audit).not.toHaveBeenCalled()
+        expect(publish).not.toHaveBeenCalled()
+
+        for (const update of [{ $set: { format: "campaign" } }, { $unset: { format: 1 } }]) {
+            await CampaignModel.collection.updateOne({ _id: new Types.ObjectId(world.id) }, update as never)
+            await read(call(""), 409)
+        }
+        await CampaignModel.collection.updateOne({ _id: new Types.ObjectId(world.id) }, { $unset: { kind: 1 } })
     })
     it("a campanha arquivada só consulta, e o arquivamento no meio encerra a rodada", async () => {
         await seedPlan()

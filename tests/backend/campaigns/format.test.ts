@@ -82,7 +82,7 @@ describe("one-shot de duas sessões de 3 h", () => {
             return Object.fromEntries(rows.map((row) => [nodes.find((node) => node.id === row._id)!.title, row.config.minutes]))
         }
         const base = await copy(request(adventure()))
-        expect(await open(base)).not.toHaveProperty("format")
+        expect(await open(base)).toMatchObject({ kind: "adventure", format: "campaign" })
         expect((await read(api(`sources/${base}?version=prepared`))).minutes).toBe(240)
 
         const id = await copy(request({ ...campaign("Mesa de sexta"), format: "one_shot", defaults: { ...NIGHTS, players: 5, level: 3 } }, { sourceId: base }))

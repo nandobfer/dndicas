@@ -1,6 +1,6 @@
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import type { OneShotDto, OneShotEstimateDto, OneShotRunDto } from "../../oneshot/dto"
-import { currentStage, laterSteps, nextOneShotAction, oneShotStages, readiness, sessionRows, usable } from "../../oneshot/rules"
+import { currentStage, laterSteps, looksOneShot, nextOneShotAction, oneShotStages, readiness, sessionRows, usable } from "../../oneshot/rules"
 import type { OneShotScope } from "../../oneshot/schema"
 import { READY_KINDS, STEP_RESULTS } from "../../ready/constants"
 import { STRUCTURE_FAILURES } from "../../structure/constants"
@@ -8,6 +8,7 @@ import type { Master } from "../materials/access"
 import { estimateReading } from "../materials/queries"
 import { materials, versions } from "../../models/materials"
 import { estimateReady } from "../ready/queries"
+import { loadPlanning } from "../defaults"
 import { requireOneShot } from "./commands"
 import { markUsable } from "./milestone"
 import { requestOf } from "./requests"
@@ -46,7 +47,26 @@ async function runDto(run: NonNullable<OneShotLoaded["run"]>, ready: OneShotLoad
     }
 }
 
+/** A aventura one-shot da biblioteca (DND-182): o que está pronto, sem próximo passo nem rodada. Não consulta a IA nem marca nada. */
+async function readLibrary(master: Master): Promise<OneShotDto> {
+    const loaded = await loadOneShot(master)
+    const sessions = sessionRows(loaded.sources)
+    return {
+        campaignId: master.campaignId,
+        canEdit: master.status === "active",
+        ai: { available: false, reason: null },
+        needsStory: needsStory(loaded),
+        stages: stagesOf({ ...loaded, run: null }),
+        sessions,
+        chapters: loaded.sources.chaptersInPlan,
+        ...readiness(sessions),
+        next: null,
+        run: null,
+    }
+}
+
 export async function readOneShot(master: Master): Promise<OneShotDto> {
+    if (master.kind === "adventure" && looksOneShot(await loadPlanning(master.campaignId))) return readLibrary(master)
     await requireOneShot(master)
     const [loaded, ai] = await Promise.all([loadOneShot(master), loadCampaignStructurer().then(({ settings }) => structurerAvailability(settings))])
     const { run, sources } = loaded
