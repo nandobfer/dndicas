@@ -95,17 +95,37 @@ describe("janela de som", () => {
     })
     it("busca, filtra, limpa e toca uma faixa do acervo", async () => {
         const state = show("owner")
-        expect(screen.getByText("27 faixas")).toBeTruthy()
+        expect(screen.getByText("52 faixas")).toBeTruthy()
         fireEvent.change(screen.getByLabelText("Buscar no acervo"), { target: { value: "ruinas" } })
-        await waitFor(() => expect(screen.queryByText("27 faixas")).toBeNull())
+        await waitFor(() => expect(screen.queryByText("52 faixas")).toBeNull())
         const [first] = screen.getAllByRole("button", { name: /^Tocar .+ em Música$/ })
         fireEvent.click(first!)
         expect(state.command).toHaveBeenCalledWith({ action: "play", channel: "musica", trackId: expect.stringMatching(/^dnd-/) })
         // O SearchInput devolve o valor confirmado ao campo num efeito: digitar no mesmo instante seria sobrescrito.
         await act(async () => {})
         fireEvent.change(screen.getByLabelText("Buscar no acervo"), { target: { value: "nada assim" } })
+        expect(await screen.findByText("Nenhuma faixa encontrada")).toBeTruthy()
         fireEvent.click(await screen.findByRole("button", { name: "Limpar filtros" }))
-        await waitFor(() => expect(screen.getByText("27 faixas")).toBeTruthy())
+        await waitFor(() => expect(screen.getByText("52 faixas")).toBeTruthy())
+    })
+    it("combina os seletores e troca para os ambientes sem filtros ocultos nem comandos de reprodução", async () => {
+        const state = show("owner")
+        const choose = async (name: string, option: string) => {
+            fireEvent.click(screen.getByRole("combobox", { name }))
+            fireEvent.click(await screen.findByRole("option", { name: option }))
+        }
+        await choose("Categoria", "Horror gótico")
+        await choose("Situação", "Combate")
+        await choose("Emoção", "Medo")
+        await choose("Intensidade", "Alta")
+        expect(screen.getByText("1 faixa")).toBeTruthy()
+        expect(button("Tocar O Senhor da Noite em Música")).toBeTruthy()
+        fireEvent.click(screen.getByRole("radio", { name: "Ambiente" }))
+        expect(screen.getByText("12 faixas")).toBeTruthy()
+        expect(screen.queryByRole("combobox", { name: "Emoção" })).toBeNull()
+        fireEvent.click(button("Limpar filtros"))
+        expect(screen.getByText("52 faixas")).toBeTruthy()
+        expect(state.command).not.toHaveBeenCalled()
     })
     it("mostra falha e bloqueio no canal afetado, com a ação de cada um", () => {
         const heard = { ...silentHeard, channels: { musica: "falha", ambiente: "bloqueado" } } as const

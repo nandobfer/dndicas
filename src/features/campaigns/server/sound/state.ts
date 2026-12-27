@@ -26,7 +26,17 @@ const unavailable = () => new DomainError(404, "Faixa indisponível para este ca
 
 const channelsOf = (row: { channels?: unknown } | null): SoundChannels => {
     const saved = row?.channels as SoundChannels | undefined
-    return saved ? { musica: { ...saved.musica }, ambiente: { ...saved.ambiente } } : initialChannels()
+    if (!saved) return initialChannels()
+    const state = { musica: { ...saved.musica }, ambiente: { ...saved.ambiente } }
+    // Uma nova gravação pode ter outra duração. Não reative uma execução sem loop que já terminou.
+    for (const name of channels) {
+        const current = state[name]
+        const track = current.trackId ? libraryTrack(current.trackId) : undefined
+        if (!track || track.duracaoMs === current.durationMs) continue
+        const previous = settle(current, Date.now())
+        state[name] = { ...previous, durationMs: track.duracaoMs, positionMs: Math.min(previous.positionMs, track.duracaoMs - 1) }
+    }
+    return state
 }
 
 /** Estado por papel: o título de uma faixa da campanha só vai ao mestre, para não adiantar a trama. */
