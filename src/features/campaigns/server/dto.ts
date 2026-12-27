@@ -8,7 +8,7 @@ import { missing, requireCampaignMember } from "./access"
 import { conclusions } from "../models/conclusion"
 import { libraryInfo } from "./adventures/library"
 import { expectedPartySchema } from "../adventures/schema"
-import { withParty } from "../format/view"
+import { inheritedDefaults } from "../format/view"
 import { knownFormat, planningOf } from "./defaults"
 
 export async function userLabels(ids: string[]) {
@@ -28,7 +28,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
         .sort({ role: 1, joinedAt: 1, _id: 1 })
         .lean()
     const labels = await userLabels(rows.map((row) => row.userId))
-    const { info, origins } = await libraryInfo(campaigns, userId)
+    const { info, origins, pacings } = await libraryInfo(campaigns, userId)
     const concluded = new Set((await conclusions().find({ _id: { $in: ids }, ownerId: userId, status: "concluded" }, { projection: { _id: 1 } }).toArray()).map((row) => row._id))
     const groups = new Map<string, CampaignMember[]>()
     for (const row of rows) {
@@ -51,7 +51,7 @@ async function present(ids: string[], userId: string): Promise<Campaign[]> {
         const adventure = c.kind === "adventure"
         const planned = planningOf(c).defaults
         const format = knownFormat(c)
-        const defaults = adventure ? withParty(planned, expectedPartySchema.safeParse(c.expectedParty).data) : planned
+        const defaults = adventure ? inheritedDefaults(planned, expectedPartySchema.safeParse(c.expectedParty).data, pacings.get(id)) : planned
         const origin = me.role === "owner" ? origins.get(c.copiedFrom ?? "") : undefined
         return [
             {

@@ -95,11 +95,11 @@ describe("one-shot de duas sessões de 3 h", () => {
         const unknown = await copy(request({ ...campaign("Sem horário"), format: "one_shot", defaults: EMPTY_DEFAULTS }, { sourceId: base }))
         expect((await chaptersOf(unknown)).pacing).toEqual({ minutes: null, pace: "slow" })
         expect(await durations(unknown)).toEqual({ "Noite 1": null, "Noite 2": 240 })
-        // Um pedido de antes da DND-167 não diz a duração: vale a da origem.
+        // Um pedido de antes da DND-167 não diz a duração: vale a que a aventura mostra, que aqui só está no ritmo.
         const old = await copy(request(campaign("Antiga"), { sourceId: base }))
         expect((await chaptersOf(old)).pacing).toEqual({ minutes: 240, pace: "slow" })
         expect(await durations(old)).toEqual({ "Noite 1": 240, "Noite 2": 240 })
-        expect(await open(old)).toMatchObject({ format: "campaign", defaults: EMPTY_DEFAULTS })
+        expect(await open(old)).toMatchObject({ format: "campaign", defaults: { ...EMPTY_DEFAULTS, minutes: 240 } })
     })
 })
 

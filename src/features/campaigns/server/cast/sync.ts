@@ -295,19 +295,19 @@ export function currentCast(campaignId: string, session: ClientSession): Current
     }
 }
 
-/** Confere o elenco com o roteiro de agora. Campanha arquivada só lê: nada é gravado. */
 const linkedSheet = (doc: CastMemberDoc | undefined) => (doc?.sheet.choice?.kind === "linked" ? doc.sheet.choice.npcId : null)
 /** O participante passou a usar uma ficha que já existia na campanha. */
 export const reusesSheet = (before: CastMemberDoc | undefined, after: CastMemberDoc) => ![null, linkedSheet(before)].includes(linkedSheet(after))
 
-export async function syncCast(master: Master, sessionId: string): Promise<{ members: CastMemberDoc[]; content: PlanContent; stock: CastStock; scenes: Awaited<ReturnType<typeof readScript>>["scenes"] }> {
+/** Confere o elenco com o roteiro de agora. Sem `save`, como na campanha arquivada, só lê: nada é gravado. */
+export async function syncCast(master: Master, sessionId: string, save = true): Promise<{ members: CastMemberDoc[]; content: PlanContent; stock: CastStock; scenes: Awaited<ReturnType<typeof readScript>>["scenes"] }> {
     const { campaignId } = master
     const content = contentOf(await planDocOf(campaignId))
     requireSession(content, sessionId)
     const [{ scenes, blocks }, stock] = await Promise.all([readScript(campaignId, sessionId, content), castStock(campaignId)])
     const before = await castRows(campaignId, sessionId, blocks)
     const { next, gone } = await followScript(master, sessionId, blocks, before, stock)
-    if (master.status !== "active") return { members: next, content, stock, scenes }
+    if (!save || master.status !== "active") return { members: next, content, stock, scenes }
     const known = new Map(before.map((doc) => [doc._id, doc]))
     // Primeiro quem saiu: a chave dele pode ser de outro agora.
     if (gone.length) await castMembers().deleteMany({ campaignId, busy: false, $or: gone.map((doc) => ({ _id: doc._id, revision: doc.revision })) })

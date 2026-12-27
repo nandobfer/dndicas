@@ -171,6 +171,26 @@ describe("o formato e o previsto da aventura (DND-182)", () => {
         // A aventura guardada não muda.
         expect(await listed(base)).toMatchObject({ format: "one_shot", defaults: inherited })
     })
+
+    it.each([
+        ["prevista, mesmo com outra no ritmo do plano", 300, 300],
+        ["do ritmo do plano, sem uma prevista", null, 240],
+    ] as const)("o cartão, o assistente e a mesa nova usam a mesma duração: a %s", async (_name, minutes, expected) => {
+        await setPlan({ $set: { format: "one_shot", defaults: { ...planned, minutes } } })
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { pacing: { minutes: 240, pace: "slow" } } })
+        const base = await copy(request(adventure()))
+        const defaults = { ...planned, minutes: expected }
+        expect((await listed(base)).defaults).toEqual(defaults)
+        expect((await content(base)).minutes).toBe(expected)
+        // Sem o previsto no pedido, e com o que o assistente preenche.
+        for (const [name, over] of [["Sem dizer", {}], ["Pelo assistente", { format: "one_shot", defaults }]] as const) {
+            const id = await copy({ ...(await checked({ sourceId: base }, name)), target: { ...campaign(name), ...over } })
+            expect((await listed(id)).defaults, name).toEqual(defaults)
+            expect((await planOf(id)).pacing, name).toMatchObject({ minutes: expected, pace: "slow" })
+        }
+        // O ritmo da aventura guardada continua o dela.
+        expect((await planOf(base)).pacing).toMatchObject({ minutes: 240 })
+    })
 })
 
 describe("caminhos de duração", () => {

@@ -10,7 +10,7 @@ import { MATERIAL_LIMITS } from "../../materials/constants"
 import { CampaignModel } from "../../models"
 import { copies, type CopyDoc } from "../../models/adventures"
 import { JournalEntries } from "../../models/journal"
-import { effectivePacing } from "../../format/view"
+import { inheritedDefaults } from "../../format/view"
 import { missing } from "../access"
 import { knownFormat, planningOf } from "../defaults"
 import { loadMaster } from "../materials/access"
@@ -45,6 +45,7 @@ export async function readContent(userId: string, sourceId: string, version: Cop
     const used = without ? "prepared" : version
     const graph = buildGraph(source, used)
     const planning = planningOf(row)
+    const expected = expectedPartySchema.safeParse(row.expectedParty).data ?? null
     const from = row.kind === "adventure" && row.copiedFrom ? await CampaignModel.findOne({ _id: row.copiedFrom, ownerId: userId }).select("name").lean() : null
     return {
         source: present(row),
@@ -52,10 +53,10 @@ export async function readContent(userId: string, sourceId: string, version: Cop
         originalMissing: without,
         items: [...graph.items.values()].filter(isPickable).map((item) => ({ ...refOf(item), parentId: item.parentId ?? null, order: item.order ?? 0, levels: item.levels ?? null, bytes: item.bytes, change: item.change ?? "none", born: !!item.born, players: !!item.players })),
         level: firstLevel(graph.content.nodes),
-        minutes: effectivePacing(source.plan?.pacing, planning.defaults.minutes)?.minutes ?? null,
+        minutes: inheritedDefaults(planning.defaults, expected, source.plan?.pacing).minutes,
         format: knownFormat(row),
         defaults: planning.defaults,
-        expected: expectedPartySchema.safeParse(row.expectedParty).data ?? null,
+        expected,
         compare: compareVersions(source, (which) => (which === used ? graph : buildGraph(source, which))),
         origin: from && { id: String(from._id), name: from.name, version: z.enum(COPY_VERSIONS).safeParse((row.copiedVersion as { version?: unknown } | null | undefined)?.version).data ?? null },
     }

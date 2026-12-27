@@ -6,7 +6,7 @@ import type { PlanPacing } from "../../chapters/types"
 import { expectedPartySchema } from "../../adventures/schema"
 import type { CampaignFormat } from "../../format/constants"
 import type { CampaignDefaults } from "../../format/schema"
-import { withParty } from "../../format/view"
+import { inheritedDefaults } from "../../format/view"
 import { CampaignModel, MemberModel } from "../../models"
 import { copyGroups, copyOrigins, copyPieces, type CopyDoc, type CopyOriginDoc, type CopyPieceDoc, type PlanFill } from "../../models/adventures"
 import { castMembers } from "../../models/cast"
@@ -60,7 +60,7 @@ export async function finishStage(job: CopyJob) {
     else await finishNew(job)
 }
 
-/** A duração confirmada pelo mestre vale no lugar da que veio da origem, mesmo quando é "Não sei". Uma cópia de antes da DND-167 não a traz. */
+/** A duração da mesa nova, confirmada pelo mestre ou herdada, vale no lugar da do ritmo copiado, mesmo quando é "Não sei". */
 const confirmedPacing = (copied: PlanPacing | undefined, defaults: CampaignDefaults | undefined) => (copied && defaults ? { ...copied, minutes: defaults.minutes } : copied)
 
 /** A aventura guarda o formato, o previsto e o grupo esperado da campanha, para a próxima começar igual. Uma guardada antes da DND-179 não os diz, e nada é inventado. */
@@ -71,9 +71,9 @@ const keptPlanning = (source: Planned) => {
     return { ...(knownFormat(source) ? planningOf(source) : {}), ...(expectedParty ? { expectedParty } : {}) }
 }
 /** A mesa nova (DND-182): o que o pedido diz vence, e o que ele não diz vem da origem. Sem formato nos dois, ele continua ausente. */
-const newPlanning = ({ format, defaults }: { format?: CampaignFormat; defaults?: CampaignDefaults }, source: Planned) => ({
+const newPlanning = ({ format, defaults }: { format?: CampaignFormat; defaults?: CampaignDefaults }, source: Planned, pacing: PlanPacing | undefined) => ({
     format: format ?? knownFormat(source) ?? undefined,
-    defaults: defaults ?? (knownFormat(source) ? withParty(planningOf(source).defaults, partyOf(source)) : undefined),
+    defaults: defaults ?? (knownFormat(source) ? inheritedDefaults(planningOf(source).defaults, partyOf(source), pacing) : undefined),
 })
 
 /** Repetir soma o mesmo: numa campanha que já existia, o que ela sabia do grupo anterior continua. */
@@ -113,8 +113,9 @@ async function finishNew(job: CopyJob) {
         await commit(job, finished(copy), session)
         const source = await CampaignModel.findOne({ _id: sourceId, ownerId }).session(session).lean()
         if (!source || !master) throw new CopyError("access")
-        const planning = target.kind === "campaign" ? newPlanning(target, source) : keptPlanning(source)
-        created = planning.format
+        const copied = (plan.pacing as PlanPacing | null | undefined) ?? undefined
+        const table = target.kind === "campaign" ? newPlanning(target, source, copied) : null
+        created = table?.format
         // A descrição de uma campanha é lida pelo grupo dela: entre campanhas, não passa.
         const description = source.kind === "adventure" || target.kind === "adventure" ? source.description : ""
         await new CampaignModel({
@@ -127,14 +128,13 @@ async function finishNew(job: CopyJob) {
             copiedVersion: { version: request.version, revision: copy.from?.revision ?? 0, at: copy.from?.at ?? Date.now() },
             ...(cover ? { coverKey: cover.key, coverUrl: cover.url } : {}),
             ...(target.kind === "campaign" && target.party ? { expectedParty: target.party } : {}),
-            ...planning,
+            ...(table ?? keptPlanning(source)),
         }).save({ session })
         await recordGroup(copy, session)
         await new MemberModel({ _id: derive(copy._id, master), campaignId: targetId, userId: ownerId, role: "owner", primaryColor: CAMPAIGN_COLORS[0] }).save({ session })
-        const copied = (plan.pacing as PlanPacing | null | undefined) ?? undefined
-        const pacing = confirmedPacing(copied, target.kind === "campaign" ? target.defaults : undefined)
-        // `manual`: o roteiro escrito sem passar pela janela de preparar só herdou a duração, então segue a confirmada. Nos outros, ela foi escolha do mestre.
-        if (target.kind === "campaign" && target.defaults) await sessionPreps().updateMany({ campaignId: targetId, "config.manual": true }, { $set: { "config.minutes": target.defaults.minutes } }, { session })
+        const pacing = confirmedPacing(copied, table?.defaults)
+        // `manual`: o roteiro escrito sem passar pela janela de preparar só herdou a duração, então segue a da mesa nova. Nos outros, ela foi escolha do mestre.
+        if (table?.defaults) await sessionPreps().updateMany({ campaignId: targetId, "config.manual": true }, { $set: { "config.minutes": table.defaults.minutes } }, { session })
         await CampaignPlans.deleteOne({ campaignId: targetId }, { session })
         if (plan.content.nodes.length || plan.content.story || plan.houseRules) await CampaignPlans.create([{ campaignId: targetId, ...plan.content, pacing, houseRules: plan.houseRules, revision: 1, lastVersion: 0, originalVersion: null, lastOperation: copy._id, editedAt: new Date(), updatedBy: ownerId }], { session })
     })

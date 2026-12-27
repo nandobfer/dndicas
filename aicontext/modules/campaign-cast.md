@@ -53,7 +53,8 @@ ver, e quem um encontro reserva continua guardado. Quem vai para que cena, sozin
 ## Servidor (`server/cast/`)
 
 - `sync.ts` compara o elenco com o roteiro em toda leitura, sem IA e sem custo. Quem saiu do roteiro some, menos se já tem ficha: aí aparece
-  em "Fora do roteiro". O participante em preparo só acompanha o roteiro quando termina. Campanha arquivada não grava nada.
+  em "Fora do roteiro". O participante em preparo só acompanha o roteiro quando termina. Campanha arquivada não grava nada,
+  nem a Visão geral da [aventura one-shot](campaign-oneshot.md#na-biblioteca-dnd-182) (`save = false`).
 - `played.ts`: quem a versão do roteiro da partida aberta cita não some nem troca de ficha vinculada, mesmo que o roteiro de agora o
   remova ou passe a linha para outra pessoa. Fica em "Fora do roteiro", com `played` (partida e chave na versão), até a partida encerrar.
   É o que permite ao [encontro](campaign-encounters.md) em jogo continuar revelando e conduzindo essa criatura.

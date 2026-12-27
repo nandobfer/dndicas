@@ -79,7 +79,7 @@ A [aventura](campaign-adventures.md#aventura-one-shot-dnd-182) que veio de uma o
 
 - Visão geral: "Reaproveitar a preparação" no lugar do próximo passo, os selos **Roteiro pronto** e **Recursos prontos** e as sessões. Sem custo, etapas nem rodada.
 - **Mais recursos** não tem Histórico; o link antigo dele abre essa aba. Sem sessão no plano, a saída é a linha do tempo.
-- `GET` responde com `next: null` e `run: null` e **só lê**: não consulta a IA, não marca prontidão e não retoma rodada (`readLibrary`). `estimate`, `start`,
+- `GET` responde com `next: null` e `run: null` e **só lê**: não consulta a IA, não marca prontidão, não retoma rodada e calcula o elenco sem gravá-lo (`readLibrary`). `estimate`, `start`,
   `continue` e `budget` seguem com `409`.
 
 ## API e acesso

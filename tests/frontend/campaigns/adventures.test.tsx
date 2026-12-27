@@ -473,6 +473,22 @@ describe("nova mesa a partir de uma aventura (DND-182)", () => {
         expect(await create("campanha")).toMatchObject({ format: "campaign", defaults: { ...natal.defaults, players: 2 } })
     })
 
+    it("“Não sei” escolhido em Começar do zero não é trocado pela duração da origem", async () => {
+        renderWithQueryClient(<CampaignsPage />)
+        fireEvent.click((await screen.findAllByRole("button", { name: "Nova campanha" }))[0]!)
+        const dialog = within(await screen.findByRole("dialog"))
+        fireEvent.click(dialog.getByRole("button", { name: /Detalhes do jogo/ }))
+        const unknown = within(dialog.getByRole("radiogroup", { name: "Quanto dura uma sessão" })).getByRole("radio", { name: "Não sei" })
+        // Já vem marcado: escolher de novo é o que diz que o mestre quer assim.
+        expect(unknown).toBeChecked()
+        fireEvent.click(unknown)
+        fireEvent.click(dialog.getByRole("radio", { name: /Usar uma aventura/ }))
+        await choose("Natal")
+        await finish()
+        expect(within(screen.getByRole("radiogroup", { name: "Quanto dura uma sessão" })).getByRole("radio", { checked: true })).toHaveTextContent("Não sei")
+        expect(await create("one-shot")).toMatchObject({ format: "one_shot", defaults: { ...natal.defaults, minutes: null } })
+    })
+
     it("trocar a origem troca o que veio dela", async () => {
         open()
         await choose("Natal")
@@ -576,7 +592,7 @@ describe("andamento", () => {
     })
 
     it("numa campanha, mostra só as cópias dela", async () => {
-        state.copies = [copy(), copy({ id: "k2", source: { id: "outra", name: "Outra" }, target: { kind: "existing", id: "aqui", name: "Ravenloft" } })]
+        state.copies = [copy(), copy({ id: "k2", source: { id: "outra", name: "Outra" }, target: { kind: "existing", id: "aqui", name: "Ravenloft", format: null } })]
         renderWithQueryClient(<CopiesPanel campaignId="aqui" />)
         expect(await screen.findAllByTestId("copy-progress")).toHaveLength(1)
         expect(screen.getByText("De “Outra” para “Ravenloft”")).toBeTruthy()

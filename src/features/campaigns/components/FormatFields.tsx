@@ -138,7 +138,7 @@ export function FormatFields({ value, onChange, errors, note, expanded = false, 
             {/* Escondido, e não desmontado: a duração pela metade não se perde. */}
             <div ref={box} id={`${id}-details`} role="group" aria-label="Detalhes do jogo" hidden={!open} className="space-y-4">
                 <SessionsField value={value.sessions} error={errors?.sessions} onChange={(sessions) => set({ sessions })} />
-                <DurationField value={value.minutes} error={errors?.minutes} unknown={hint ? undefined : "Dá para definir depois, em Editar."} onChange={(minutes) => set({ minutes, pending: false })} onPending={(pending) => set({ pending })} />
+                <DurationField value={value.minutes} error={errors?.minutes} unknown={hint ? undefined : "Dá para definir depois, em Editar."} onChange={(minutes) => set({ minutes, pending: false })} onKeep={() => set({ minutes: value.minutes, pending: false })} onPending={(pending) => set({ pending })} />
                 {hint && <p className="text-xs text-white/60">{hint}</p>}
                 {time && <p className="text-sm text-white/80">{time}</p>}
                 <div className="grid gap-3 sm:grid-cols-2">
