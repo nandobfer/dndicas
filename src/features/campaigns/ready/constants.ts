@@ -4,14 +4,15 @@ export const READY_KINDS = ["script", "cast", "place", "document", "encounter"] 
 export type ReadyKind = (typeof READY_KINDS)[number]
 export const READY_KIND_LABELS: Record<ReadyKind, string> = { script: "Roteiro", cast: "Elenco", place: "Mapa e cena", document: "Documento", encounter: "Encontro" }
 
-export const READY_STATES = ["failed", "adjust", "blocked", "missing", "review", "running", "ready"] as const
+/** `decide`: só o mestre resolve. `blocked`: não há o que fazer nele, só no que o segura (`causes`). */
+export const READY_STATES = ["failed", "decide", "adjust", "missing", "blocked", "running", "ready"] as const
 export type ReadyState = (typeof READY_STATES)[number]
 export const READY_STATE_LABELS: Record<ReadyState, string> = {
     failed: "Falhou",
+    decide: "Precisa de decisão",
     adjust: "Ajustar",
-    blocked: "Bloqueado",
     missing: "Ausente",
-    review: "Aguardando conferência",
+    blocked: "Bloqueado",
     running: "Preparando",
     ready: "Pronto",
 }
@@ -33,5 +34,12 @@ export const STEP_STATES = ["pending", "sent", "waiting", "done", "skipped", "fa
 export type StepState = (typeof STEP_STATES)[number]
 export const STEP_STATE_LABELS: Record<StepState, string> = { pending: "Na fila", sent: "Em andamento", waiting: "Espera você", done: "Pronto", skipped: "Ficou de fora", failed: "Falhou" }
 
-export const READY_LIMITS = { maxUsd: 100, attempts: 5 } as const
+/** O que a etapa deixou. `none`: procurou e nada serviu. */
+export const STEP_RESULTS = ["made", "reused", "none", "skipped", "failed"] as const
+export type StepResult = (typeof STEP_RESULTS)[number]
+export const STEP_RESULT_LABELS: Record<StepResult, string> = { made: "Feito", reused: "Reutilizado", none: "Sem resultado", skipped: "Ficou de fora", failed: "Falhou" }
+/** O motivo gravado quando a busca não acha nada. As rodadas de antes da DND-181 só têm ele para contar o resultado. */
+export const NOTHING_FOUND = "Nada do que já existe serve para esta cena. Use o nível Completo ou escolha uma imagem."
+
+export const READY_LIMITS = { maxUsd: 100, attempts: 5, only: 50 } as const
 export const SCRIPT_KEY = "script"

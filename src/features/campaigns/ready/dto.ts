@@ -1,5 +1,5 @@
 import type { RouteKey } from "../session-routes/constants"
-import type { ReadyKind, ReadyLevel, ReadyState, RunState, StepState } from "./constants"
+import type { ReadyKind, ReadyLevel, ReadyState, RunState, StepResult, StepState } from "./constants"
 
 /** O que a conferência mostra (DND-138). Só o mestre lê. */
 export interface ReadyItemDto {
@@ -10,9 +10,13 @@ export interface ReadyItemDto {
     sceneIds: string[]
     state: ReadyState
     detail: string
+    /** Itens que seguram este, pela chave. Só em `blocked`, e nunca vazio nele. */
+    causes: string[]
+    /** Está pronto, e o mestre pode rever se quiser. Nunca é pendência. */
+    optional: string | null
     /** Impressão do que está na tela: conferir a devolve. */
     stamp: string
-    /** O mestre pode dar o aceite aqui. */
+    /** O roteiro mudou, e o mestre pode dizer que isto continua valendo. */
     canCheck: boolean
     /** "Preparar tudo" sabe fazer algo por este item. */
     canPrepare: boolean
@@ -28,6 +32,8 @@ export interface ReadyStepDto {
     name: string
     state: StepState
     note: string
+    /** Nulo: ainda não terminou. */
+    result: StepResult | null
 }
 export interface ReadyRunDto {
     id: string

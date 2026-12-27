@@ -37,6 +37,9 @@ import { expireDrafts, settleDrafts } from "@/features/campaigns/server/encounte
 import { encounterRoute } from "@/features/campaigns/server/encounters/route"
 import { transition } from "@/features/campaigns/server/floors/transitions"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { readyRoute } from "@/features/campaigns/server/ready/route"
+import type { ReadyDto } from "@/features/campaigns/ready/dto"
+import { scenePreps } from "@/features/campaigns/models/scene-prep"
 import { runSceneCommand } from "@/features/campaigns/server/scenes"
 import { scenePreviewRoute } from "@/features/campaigns/server/scene-preview"
 import { sessionPrepRoute } from "@/features/campaigns/server/session-prep/route"
@@ -61,7 +64,8 @@ vi.mock("@/features/auth/server/actor", async () => (await import("../world/mock
 vi.mock("@/lib/ai/stream", async () => (await import("../cast/mocks")).stream)
 vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("../session-prep/mocks")).structurer)
 vi.mock("@/features/ai/server/image-generator", async () => (await import("../cast/mocks")).generator)
-vi.mock("@/features/ai/server/settings", async () => (await import("../cast/mocks")).settings)
+vi.mock("@/features/ai/server/settings", async () => ({ ...(await import("../cast/mocks")).settings, availability: async () => ({ available: true, reason: null }) }))
+vi.mock("@/features/ai/server/battlemaps", () => ({ loadBattlemap: async () => ({ settings: { plan: { enabled: true, provider: "openai", model: "planta", maxOutputTokens: 2000 } } }) }))
 vi.mock("@/features/perfix/server/access", async () => (await import("../cast/mocks")).access)
 vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U), floorUsers: async () => Object.values(U), notifyScenes: vi.fn() }))
 
@@ -163,6 +167,24 @@ async function stage() {
     await edit({ type: "units", keys: [units[3]!.key], patch: { waveId: wave } })
     return { keys: units.map((unit) => unit.key), wave }
 }
+
+describe("a Conferência e o comando de iniciar (DND-181)", () => {
+    it("num lugar sem mapa, o combate só fica pronto com a cena que o início exige", async () => {
+        const ready = caller("ready", readyRoute as unknown as Handler)
+        const seen = async () => ((await read(ready(ONE))) as ReadyDto).items.find((item) => item.kind === "encounter")!
+        await scenePreps().deleteMany({})
+        await scenePreps().insertOne({ _id: P("Portão"), instance: randomUUID(), campaignId: world.id, createdBy: U.gm, sessionId: ONE, kind: "none", name: "Portão", revision: 1, updatedAt: 1, origin: { state: "ready", candidates: [] }, image: { state: "idle", turn: 0 }, review: { state: "idle", findings: [] }, inspection: null, scene: { state: "idle", turn: 0, sceneId: null }, source: null, edit: null, tasks: [], attempts: 0, next: 0 } as never)
+        await edit({ type: "scene", sceneId: null })
+        expect(await seen()).toMatchObject({ state: "decide", causes: [], detail: expect.stringContaining("precisa de uma cena da mesa") })
+        expect((await start({}, 400)).code).toBe("SCENE_MISSING")
+
+        await edit({ type: "scene", sceneId })
+        expect((await seen()).state).toBe("ready")
+        await start({ accept: true })
+        expect((await fight())?.status).toBe("preparing")
+        await scenePreps().deleteMany({})
+    })
+})
 
 describe("aceitar a sugestão", () => {
     it("muda a dificuldade e as criaturas juntas, ou nada", async () => {

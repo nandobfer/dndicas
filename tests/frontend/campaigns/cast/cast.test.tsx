@@ -44,12 +44,15 @@ const member = (name: string, over: Partial<CastMemberDto> = {}): CastMemberDto 
     sheets: [sheet(1, { state: "pending", npcId: null, hp: null })],
     trace: [],
     warnings: [],
+    issues: [],
+    fix: { available: false, tried: false },
     suggestion: [],
     review: false,
     spent: [],
     busy: false,
     ...over,
 })
+const LIFE = { kind: "life", field: "hitPointsFormula", label: null, written: 105, computed: 60 } as const
 const tobias = () => member("Tobias", { person: true, sheet: { ...member("x").sheet, choice: null, creature: null }, doubt: { entries: [{ id: "e1", name: "Tobias, o ferreiro" }, { id: "e2", name: "Tobias, o guarda" }], creatures: [] } })
 
 let dto: CastDto
@@ -71,7 +74,7 @@ const open = async (name: string) => {
 beforeEach(() => {
     vi.clearAllMocks()
     rejects = []
-    estimate = { participants: 2, sheets: 4, records: 1, writes: 1, usd: 0.02, images: 0, generator: true }
+    estimate = { participants: 2, sheets: 4, records: 1, writes: 1, fixes: 0, usd: 0.02, images: 0, generator: true }
     dto = {
         campaignId: "c1",
         sessionId: "s1",
@@ -183,6 +186,26 @@ describe("cada participante", () => {
         fireEvent.click(detail.getByRole("button", { name: "Criar de novo" }))
         await waitFor(() => expect(sent("goblin/renew")).toEqual([{ body: { slot: 2 }, seen: "2" }]))
     })
+    it("mostra os dois PV, deixa escolher um e só tenta corrigir de novo com um pedido (DND-181)", async () => {
+        const ai = { ...member("x").sheet, choice: { kind: "ai" as const }, state: "ready" as const }
+        dto = { ...dto, members: [member("Mira", { sheet: ai, sheets: [sheet(1, { hp: { current: 60, max: 60, temp: 0 } })], issues: [LIFE], fix: { available: false, tried: true } }), member("Goblin", { sheet: ai, sheets: [sheet(1)], review: true })] }
+        await show()
+        expect(within(screen.getByRole("region", { name: "Precisa de decisão" })).getAllByTestId("cast-card")).toHaveLength(1)
+        expect(within(card("Goblin")).getByText("Revisão opcional")).toBeTruthy()
+        const detail = within(await open("Mira"))
+        fireEvent.click(detail.getByRole("button", { name: "Usar 105 PV" }))
+        await waitFor(() => expect(sent("mira/life")).toEqual([{ body: { use: "written" }, seen: "2" }]))
+        await waitFor(() => expect(detail.getByRole("button", { name: "Usar 60 PV" })).toHaveProperty("disabled", false))
+        fireEvent.click(detail.getByRole("button", { name: "Usar 60 PV" }))
+        await waitFor(() => expect(sent("mira/life")[1]).toEqual({ body: { use: "current" }, seen: "2" }))
+        await waitFor(() => expect(detail.getByRole("button", { name: /Tentar corrigir de novo/ })).toHaveProperty("disabled", false))
+        fireEvent.click(detail.getByRole("button", { name: /Tentar corrigir de novo/ }))
+        expect(sent("prepare")).toHaveLength(0)
+        const dialog = within(await screen.findByTestId("cast-prepare"))
+        await dialog.findByText(/Custo estimado/)
+        fireEvent.click(dialog.getByRole("button", { name: "Preparar" }))
+        await waitFor(() => expect(sent("prepare")[0]?.body).toMatchObject({ items: [{ id: "mira", revision: 2 }], fix: true }))
+    })
     it("mostra avisos, origem e a versão nova do que o mestre mudou", async () => {
         dto = { ...dto, members: [member("Mira", { review: true, sheets: [sheet(1)], sheet: { ...member("x").sheet, choice: { kind: "ai" }, state: "ready" }, warnings: ["O bônus de PV não é o da Constituição."], suggestion: ["armorClass"], trace: [{ field: "armorClass", label: null, origin: "catalog", sources: [] }, { field: "actions", label: "Arco", origin: "ai", sources: [] }] })] }
         await show()
@@ -288,7 +311,9 @@ describe("situação e endereço", () => {
         expect(castStatus(member("a", { listed: false }))).toBe("gone")
         expect(castStatus(tobias())).toBe("choice")
         expect(castStatus(member("a", { sheets: [sheet(1)], image: { ...member("x").image, state: "failed" } }))).toBe("failed")
-        expect(castStatus(member("a", { sheets: [sheet(1)], review: true }))).toBe("review")
+        // Escrita pela IA ou com observações, a ficha está pronta. Só o conflito aberto pede o mestre.
+        expect(castStatus(member("a", { sheets: [sheet(1)], review: true, warnings: ["Uma conta."] }))).toBe("ready")
+        expect(castStatus(member("a", { sheets: [sheet(1)], issues: [LIFE] }))).toBe("decide")
         expect(castStatus(member("a", { sheets: [sheet(1)] }))).toBe("ready")
     })
     it("guarda o elenco aberto no endereço", () => {

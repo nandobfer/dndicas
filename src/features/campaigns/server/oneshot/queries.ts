@@ -2,6 +2,7 @@ import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/se
 import type { OneShotDto, OneShotEstimateDto, OneShotRunDto } from "../../oneshot/dto"
 import { currentStage, laterSteps, nextOneShotAction, oneShotStages, readiness, sessionRows, usable } from "../../oneshot/rules"
 import type { OneShotScope } from "../../oneshot/schema"
+import { READY_KINDS, STEP_RESULTS } from "../../ready/constants"
 import { STRUCTURE_FAILURES } from "../../structure/constants"
 import type { Master } from "../materials/access"
 import { estimateReading } from "../materials/queries"
@@ -10,12 +11,25 @@ import { estimateReady } from "../ready/queries"
 import { requireOneShot } from "./commands"
 import { markUsable } from "./milestone"
 import { requestOf } from "./requests"
-import { loadOneShot, needsStory, readingOf, stagesOf, type OneShotLoaded } from "./sources"
+import { leftBy, loadOneShot, needsStory, readingOf, stagesOf, type OneShotLoaded } from "./sources"
 import { spentOrUnknown } from "./spending"
 
 /** Leituras da one-shot (DND-174), só para o mestre. A posse, a ideia e o estado interno não saem do servidor. */
 
-async function runDto(run: NonNullable<OneShotLoaded["run"]>): Promise<OneShotRunDto> {
+/** Só as preparações que esta rodada pediu: a que o mestre abriu na Conferência aparece lá. */
+function resultsOf({ resources }: NonNullable<OneShotLoaded["run"]>, ready: OneShotLoaded["ready"]): OneShotRunDto["results"] {
+    const rows = Object.entries(resources).flatMap(([id, { operation, results }]) => {
+        return Object.entries({ ...results, ...leftBy(ready.get(id), operation) })
+    })
+    return READY_KINDS.flatMap((kind) =>
+        STEP_RESULTS.flatMap((result) => {
+            const count = rows.filter(([key, other]) => other === result && key.split(":")[0] === kind).length
+            return count ? [{ kind, result, count }] : []
+        }),
+    )
+}
+
+async function runDto(run: NonNullable<OneShotLoaded["run"]>, ready: OneShotLoaded["ready"]): Promise<OneShotRunDto> {
     const { usd, unknown } = await spentOrUnknown(run._id, run.startedAt)
     return {
         id: run.operation,
@@ -27,6 +41,7 @@ async function runDto(run: NonNullable<OneShotLoaded["run"]>): Promise<OneShotRu
         failure: run.failure,
         estimated: { usd: run.estimates.reduce((sum, row) => sum + (row.usd ?? 0), 0), partial: run.estimates.some((row) => row.usd === null || row.partial) },
         spent: { usd, unknown },
+        results: resultsOf(run, ready),
         startedAt: new Date(run.startedAt).toISOString(),
     }
 }
@@ -47,8 +62,8 @@ export async function readOneShot(master: Master): Promise<OneShotDto> {
         sessions,
         chapters: sources.chaptersInPlan,
         ...readiness(sessions),
-        next: nextOneShotAction(stages, sessions, run, sources.sessions.some((row) => row.resume.length > 0)),
-        run: run && (await runDto(run)),
+        next: nextOneShotAction(stages, sessions, run, { resumable: sources.sessions.some((row) => row.resume.length > 0), untried: sources.sessions.some((row) => row.todo) }),
+        run: run && (await runDto(run, loaded.ready)),
     }
 }
 
@@ -69,7 +84,7 @@ export async function estimateOneShot(master: Master, { level, story }: OneShotS
         return { step, usd, partial: usd === null, later }
     }
     if (step === "resources") {
-        const rows = await Promise.all(sources.sessions.filter((row) => !row.lived && row.blocks).map((row) => estimateReady(master, row.id, { level, scenes: null })))
+        const rows = await Promise.all(sources.sessions.filter((row) => !row.lived && row.blocks).map((row) => estimateReady(master, row.id, { level, scenes: null, coordinated: true })))
         return { step, usd: rows.reduce((sum, row) => sum + row.usd, 0), partial: rows.some((row) => row.partial), later }
     }
     const request = await requestOf(master, loaded, step, () => true, kept)

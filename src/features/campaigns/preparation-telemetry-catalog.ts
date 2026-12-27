@@ -207,6 +207,7 @@ export const preparationFailure = (code: string | null | undefined): { category:
  * O que cada área conta além do resultado. `created` e `reused`: recursos que a rodada criou ou aproveitou. `deduplicated`: repetição
  * evitada. `preserved`: item travado ou protegido que ficou como estava. `new`: divergência que a análise anterior não tinha.
  * `kept`: o que continuou como estava ao desfazer ou restaurar. `taken` e `left`: da versão escolhida ao jogar novamente, o que foi e o que ficou.
+ * `resolved`, `skipped` e `remaining`: numa rodada de "Preparar tudo", o que ela resolveu, o que não conseguiu e o que a sessão ainda pede.
  * `measured` e `unmeasured`: cenas jogadas, com e sem duração comparável, numa abertura da comparação de durações.
  */
 export const PREPARATION_ITEMS = {
@@ -224,6 +225,7 @@ export const PREPARATION_ITEMS = {
     adventure: ["created"],
     replay: ["taken", "left"],
     timing: ["measured", "unmeasured"],
+    ready: ["resolved", "skipped", "remaining"],
 } as const
 export type PreparationArea = keyof typeof PREPARATION_ITEMS
 export type PreparationItem<A extends PreparationArea = PreparationArea> = (typeof PREPARATION_ITEMS)[A][number]

@@ -1,6 +1,6 @@
 import mongoose from "mongoose"
 import type { Metered } from "../preparation-telemetry-catalog"
-import type { ReadyLevel, RunState, StepState } from "../ready/constants"
+import type { ReadyLevel, RunState, StepResult, StepState } from "../ready/constants"
 
 /**
  * Conferência da sessão (DND-138). Os estados saem das telas de cada recurso; aqui ficam só o aceite do mestre, com a impressão do que
@@ -24,6 +24,10 @@ export interface ReadyStep {
     name: string
     state: StepState
     note: string
+    /** Ausente: ainda não terminou, ou é de antes da DND-181. */
+    result?: StepResult
+    /** No elenco, a etapa só tenta acertar o PV de uma ficha pronta: quem diz se deu certo é `CastFix.done`. */
+    fix?: true
     /** Previsto ao começar. Ausente: sem custo; nulo: sem preço conhecido. */
     usd?: number | null
     /** Etapa do mapa em curso. */
@@ -55,6 +59,8 @@ export interface ReadyRunDoc {
     steps: ReadyStep[]
     /** Rascunhos de mapa abertos por rodadas anteriores, por cena. Só ficam conhecidos: quem pede algo neles é um passo desta rodada. */
     drafts?: Record<string, HeldDraft>
+    /** O que deixou a última rodada de "Preparar one-shot" que outra substituiu: o coordenador pode não ter lido a tempo. */
+    past?: { operation: string; results: Record<string, StepResult> }
     attempts: number
     next: number
     claim?: string

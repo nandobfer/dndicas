@@ -1,13 +1,13 @@
 import { castMembers } from "../../models/cast"
-import { markIdOf, markOf, readyMarks, type ReadyRunDoc } from "../../models/ready"
+import type { ReadyRunDoc } from "../../models/ready"
 import type { ReadyDto, ReadyEstimateDto, ReadyRunDto } from "../../ready/dto"
-import { unmarked } from "../../ready/rules"
+import { resultOf } from "../../ready/rules"
 import type { ReadyScope } from "../../ready/schema"
 import { estimateCast } from "../cast/queries"
 import type { Master } from "../materials/access"
 import { estimatePreps } from "../session-prep/queries"
 import { prepInput, selectSteps, type Scope } from "./plan"
-import { loadReady } from "./sources"
+import { loadReady, rememberReady } from "./sources"
 
 /** Leituras da conferência (DND-138), só para o mestre. */
 
@@ -18,17 +18,14 @@ const runDto = (run: ReadyRunDoc): ReadyRunDto => ({
     state: run.state,
     limitUsd: run.limitUsd,
     usd: total(run.steps.map((step) => step.usd)),
-    steps: run.steps.map(({ key, name, state, note }) => ({ key, name, state, note })),
+    steps: run.steps.map((step) => ({ key: step.key, name: step.name, state: step.state, note: step.note, result: resultOf(step, run.level) })),
     startedAt: new Date(run.startedAt).toISOString(),
 })
 
 export async function readReady(master: Master, sessionId: string): Promise<ReadyDto> {
-    const { sources, items, marks, linked, run } = await loadReady(master, sessionId)
-    const { prep } = sources
-    const fresh = prep.canEdit ? unmarked(items, marks) : []
-    // Guarda de que roteiro cada recurso pronto saiu, para reconhecer uma mudança depois. Não é um aceite do mestre.
-    if (fresh.length)
-        await readyMarks().bulkWrite(fresh.map(({ key, stamp }) => ({ updateOne: { filter: { _id: markIdOf(sessionId, key, linked.get(key)) }, update: { $setOnInsert: { ...markOf(master.campaignId, sessionId, key, linked.get(key)), stamp, auto: true } }, upsert: true } })), { ordered: false })
+    const state = await loadReady(master, sessionId)
+    const { sources: { prep }, items, run } = state
+    await rememberReady(master, sessionId, state)
     return {
         campaignId: master.campaignId,
         sessionId,
@@ -58,7 +55,7 @@ export async function estimateReady(master: Master, sessionId: string, scope: Re
     const maps = scope.level === "full" ? places.length + drawing : 0
     const parts: ReadyEstimateDto["parts"] = [
         ...(text ? [{ key: "script" as const, label: "Roteiro da sessão", count: 1, usd: text.usd }] : []),
-        ...(sheets ? [{ key: "sheets" as const, label: "Fichas escritas pela IA", count: sheets.writes, usd: sheets.writes ? sheets.usd : 0 }] : []),
+        ...(sheets ? [{ key: "sheets" as const, label: sheets.fixes ? "Fichas a escrever ou corrigir, no máximo" : "Fichas escritas pela IA, com correção se precisar", count: sheets.writes + sheets.fixes, usd: sheets.usd }] : []),
         ...(sheets?.images ? [{ key: "images" as const, label: "Retratos gerados", count: sheets.images, usd: null }] : []),
         ...(places.length && !maps ? [{ key: "search" as const, label: "Lugares a procurar no que já existe", count: places.length, usd: 0 }] : []),
         ...(maps ? [{ key: "maps" as const, label: "Mapas gerados, no máximo", count: maps, usd: null }] : []),

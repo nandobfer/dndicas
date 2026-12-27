@@ -22,6 +22,8 @@ const seenItems = (none: string, many: string) =>
 export const castPrepareSchema = z.strictObject({
     items: seenItems("Escolha quem preparar.", `Prepare até ${L.batch} participantes por vez.`),
     images: z.enum(PREPARE_IMAGES),
+    /** O mestre pediu outra tentativa de acertar as contas destas fichas. */
+    fix: z.literal(true).optional(),
 })
 export type CastPrepareInput = z.infer<typeof castPrepareSchema>
 
@@ -49,6 +51,9 @@ export type CastUpdateInput = z.infer<typeof castUpdateSchema>
 
 export const castRewriteSchema = z.strictObject({ guidance, sheet: z.discriminatedUnion("kind", [sheetChoiceSchema.options[1], sheetChoiceSchema.options[2]]).optional() })
 export const castRenewSchema = z.strictObject({ slot: z.number().int().min(1) })
+/** Com que PV ficar quando a ficha traz dois: o escrito nela ou o que já está na mesa. */
+export const castLifeSchema = z.strictObject({ use: z.enum(["written", "current"]) })
+export type CastLifeInput = z.infer<typeof castLifeSchema>
 export const castSuggestionSchema = z.strictObject({ accept: z.boolean() })
 /** `live`: o mestre viu que a cena está na mesa e que os tokens visíveis aparecem para o grupo na hora (DND-159). */
 export const castPlaceSchema = z.strictObject({ sceneId: objectId, live: z.boolean().default(false), items: seenItems("Escolha quem levar à cena.", `Leve até ${L.batch} participantes por vez.`) })
@@ -109,3 +114,6 @@ const sheetAnswer = z.object({
 })
 export const castSheetOutput = z.preprocess((input) => (input && typeof input === "object" ? { ...input, life: Number(lifeOf(input)?.[1] ?? NaN) || null } : input), sheetAnswer)
 export type CastSheetOutput = z.infer<typeof castSheetOutput>
+
+/** A correção só devolve a fórmula de PV: qualquer outro campo que a IA mande é descartado aqui. */
+export const castFixOutput = z.object({ hitPointsFormula: z.string().trim().min(1).max(60) }).transform(({ hitPointsFormula }) => ({ hitPointsFormula: (LIFE.exec(hitPointsFormula)?.[2] ?? hitPointsFormula).trim() }))

@@ -8,10 +8,11 @@ import { rarityColors } from "@/lib/config/colors"
 import { cn } from "@/lib/utils"
 import { SHEET_KIND_LABELS } from "../../../cast/constants"
 import type { CastMemberDto } from "../../../cast/dto"
-import { CAST_STATUS_LABELS, castStatus, type CastStatus } from "../../../cast/view"
+import { issueText } from "../../../cast/issues"
+import { CAST_STATUS_LABELS, castStatus, optionalReview, type CastStatus } from "../../../cast/view"
 import { plural } from "../materials/materials-ui"
 
-const COLORS: Record<CastStatus, string> = { choice: rarityColors.legendary, working: rarityColors.rare, failed: rarityColors.artifact, todo: rarityColors.common, review: rarityColors.legendary, ready: rarityColors.uncommon, gone: rarityColors.common }
+const COLORS: Record<CastStatus, string> = { choice: rarityColors.legendary, working: rarityColors.rare, failed: rarityColors.artifact, todo: rarityColors.common, decide: rarityColors.legendary, ready: rarityColors.uncommon, gone: rarityColors.common }
 export const StatusMark = ({ member }: { member: CastMemberDto }) => {
     const status = castStatus(member)
     return <RarityChip color={COLORS[status]}>{CAST_STATUS_LABELS[status]}</RarityChip>
@@ -73,11 +74,13 @@ export function CastCard({ member, editable, busy, picked, onPick, onOpen, onRet
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                     <CastTags member={member} />
+                    {status === "ready" && optionalReview(member) && <span className={tag}>Revisão opcional</span>}
                 </div>
+                {status === "decide" && <p className="break-words text-xs text-amber-200">{issueText(member.issues[0]!)}</p>}
                 {ready.length > 0 && (
                     <p className="text-xs text-white/60">
                         {ready.length === 1 && total === 1 && ready[0]!.hp ? `PV ${ready[0]!.hp.current} de ${ready[0]!.hp.max}` : `${ready.length} de ${plural(total, ["ficha pronta", "fichas prontas"])}`}
-                        {member.warnings.length > 0 && ` · ${plural(member.warnings.length, ["ponto a conferir", "pontos a conferir"])}`}
+                        {member.warnings.length > 0 && ` · ${plural(member.warnings.length, ["observação", "observações"])}`}
                     </p>
                 )}
                 {failure && !member.busy && <p className="text-xs text-red-200">{failure}</p>}
@@ -95,6 +98,11 @@ export function CastCard({ member, editable, busy, picked, onPick, onOpen, onRet
             {editable && status === "choice" && (
                 <Button size="sm" variant="outline" aria-label={`Escolher quem é ${member.name}`} onClick={onOpen}>
                     Escolher
+                </Button>
+            )}
+            {editable && status === "decide" && (
+                <Button size="sm" variant="outline" aria-label={`Resolver a ficha de ${member.name}`} onClick={onOpen}>
+                    Resolver
                 </Button>
             )}
             {editable && status === "failed" && (

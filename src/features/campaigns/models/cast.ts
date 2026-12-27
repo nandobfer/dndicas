@@ -1,5 +1,5 @@
 import mongoose from "mongoose"
-import type { CastAsked, CastControl, CastDoubt, CastImage, CastPlace, CastSheet, CastSlot, CastToken, CastTrace } from "../cast/types"
+import type { CastAsked, CastControl, CastDoubt, CastFix, CastImage, CastPlace, CastSheet, CastSlot, CastToken, CastTrace, SheetIssue } from "../cast/types"
 import type { PrepRef } from "../session-prep/schema"
 import type { Metered } from "../preparation-telemetry-catalog"
 
@@ -50,9 +50,14 @@ export type CastMemberDoc = {
     written: Record<string, unknown> | null
     trace: CastTrace[]
     warnings: string[]
+    /** As contas que não fecham, com os números (DND-181). Ausente nas fichas de antes: `warnings` diz as mesmas em texto. */
+    issues?: SheetIssue[]
+    /** Conflitos que o mestre decidiu, por `issueId`. */
+    resolved?: string[]
+    fix?: CastFix
     /** Versão nova do que o mestre tinha mudado. */
     suggestion: Record<string, unknown> | null
-    /** Escrita pela IA e ainda não conferida. */
+    /** Escrita pela IA e ainda não conferida. Conferir é opcional e não segura a sessão. */
     review: boolean
     /** Muda a cada ação do mestre e a cada fim de etapa. */
     revision: number

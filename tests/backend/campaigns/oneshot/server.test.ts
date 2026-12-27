@@ -127,13 +127,11 @@ const applyChapter = async (id: string) => {
     await read(chapters(`${id}/apply`, "POST", { planRevision: dto.planRevision, expected: dto.preview.changes }, { rev: dto.run.revision }))
 }
 const scripts = caller("session-prep", sessionPrepRoute as unknown as Handler)
-/** O roteiro escrito pela IA pede a leitura do mestre: ele resolve o que veio com aviso e confere. */
+/** O roteiro escrito pela IA já vale: o mestre só resolve o que veio citando algo desconhecido. */
 const checkScripts = async () => {
     for (const { id } of (await load()).sessions) {
         const { blocks } = (await read(scripts(id))) as SessionPrepDto
         for (const block of blocks.filter((row) => row.alerts.length)) await read(scripts(`${id}/blocks/${block.id}`, "POST", { type: "edit", content: { ...block.content, title: "Carta do duque" } }, { rev: block.revision }))
-        const { items } = (await read(ready(id))) as ReadyDto
-        await read(ready(`${id}/check`, "POST", { key: "script", stamp: items.find((item) => item.key === "script")!.stamp }))
     }
     return load()
 }
@@ -178,7 +176,7 @@ describe("critério 1: da ideia ou do PDF até a mesa", () => {
         expect(last.run).toMatchObject({ state: "done", failure: null })
         expect(last.sessions.length).toBeGreaterThan(0)
         expect(stages(last)).toMatchObject({ materials: "done", story: "done", chapters: "done", scripts: "done" })
-        // O que a IA escreveu só conta como pronto depois que ele lê.
+        // Um trecho cita o que ninguém reconhece: só ele pode dizer o que é.
         expect(last.scriptReady).toBe(false)
         const checked = await checkScripts()
         expect(checked.scriptReady).toBe(true)

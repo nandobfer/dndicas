@@ -1,8 +1,8 @@
 import type { CampaignFormat } from "../format/constants"
 import type { VersionState } from "../materials/constants"
-import type { ReadyKind, ReadyLevel, ReadyState } from "../ready/constants"
+import type { ReadyLevel, ReadyState, StepResult } from "../ready/constants"
 import type { ReadyItemDto } from "../ready/dto"
-import { wanted } from "../ready/rules"
+import { summaryOf, summaryText, wanted } from "../ready/rules"
 import type { StructureState } from "../structure/constants"
 import { ONE_SHOT_STEPS, type OneShotPause, type OneShotRunState, type OneShotStage, type OneShotStep } from "./constants"
 import type { OneShotAction, OneShotPart, OneShotPending, OneShotSessionDto, OneShotStageDto } from "./dto"
@@ -27,7 +27,7 @@ export interface OneShotSources {
     chapters: { id: string; title: string; sessions: number; run: WorkState | null; applied: boolean; /** O que aplicar agora mudaria. */ changes: number }[]
     chaptersInPlan: number
     /** As sessões do plano, na ordem. */
-    sessions: { id: string; title: string; chapterId: string; chapter: string; lived: boolean; blocks: number; run: WorkState | null; /** Só das que ainda vão ser jogadas. */ items: ReadyItemDto[]; ready: { state: "running" | "waiting" | "done" | "canceled" } | null; /** Recursos que Continuar ainda pediria ou voltaria a acompanhar. */ resume: readonly string[] }[]
+    sessions: { id: string; title: string; chapterId: string; chapter: string; lived: boolean; blocks: number; run: WorkState | null; /** Só das que ainda vão ser jogadas. */ items: ReadyItemDto[]; ready: { state: "running" | "waiting" | "done" | "canceled" } | null; /** Recursos que uma rodada ainda pediria ou voltaria a acompanhar. */ resume: readonly string[]; /** Há algo a pedir, e não só mapas à espera do mestre. */ todo: boolean; /** O que uma rodada não repetiria, com o resultado que já tem: a busca vazia, a arte que pode ter sido cobrada. */ left: Readonly<Record<string, StepResult>> }[]
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
@@ -94,28 +94,28 @@ function scriptsStage({ sessions }: OneShotSources): OneShotStageDto {
         if (failed(row.run) && row.run?.state === "failed") return part("failed", whyFailed(row.run))
         if (!row.blocks) return failed(row.run) ? part("failed", whyFailed(row.run)) : part("todo", "Ainda sem roteiro.")
         if (item?.state === "adjust") return part("adjust", item.detail)
-        return part("done", item?.state === "review" ? item.detail : "Roteiro escrito.")
+        return part("done", item?.state === "decide" ? item.detail : "Roteiro escrito.")
     })
     if (!sessions.length) return { step: "scripts", stage: "todo", detail: "Depende das sessões do plano.", parts }
     const done = parts.filter((part) => part.stage === "done" || part.stage === "adjust").length
     return { step: "scripts", stage: stageOf(parts), detail: parts.length ? `${done} de ${plural(parts.length, "sessão com roteiro.", "sessões com roteiro.")}` : "Tudo já foi jogado.", parts }
 }
 
-const RESOURCE: Partial<Record<ReadyState, OneShotStage>> = { failed: "failed", adjust: "adjust", review: "review", running: "running" }
-/** O que falta e nenhuma fila sabe fazer sozinha, no nível escolhido, é decisão do mestre. */
+const RESOURCE: Partial<Record<ReadyState, OneShotStage>> = { failed: "failed", adjust: "adjust", decide: "review", running: "running" }
+/** O que falta ou espera uma decisão, e nenhuma fila sabe fazer sozinha no nível escolhido, é do mestre. A ficha que ainda aceita correção vai para a fila. */
 function resourcesStage({ sessions }: OneShotSources, level: ReadyLevel): OneShotStageDto {
     const open = sessions.filter((row) => !row.lived)
     const parts = open.map((row): OneShotPart => {
         const items = row.items.filter((item) => item.kind !== "script" && item.state !== "ready")
         const asked = new Set(wanted(items, { level, scenes: null }).map((item) => item.key))
-        const stages = items.map((item) => (item.state === "missing" || item.state === "blocked" ? (asked.has(item.key) ? "todo" : "review") : RESOURCE[item.state]!))
+        const stages = items.map((item) => (asked.has(item.key) && item.state !== "failed" ? "todo" : (RESOURCE[item.state] ?? "review")))
         const stage: OneShotStage = !hasScript(row) ? "todo" : row.ready?.state === "running" ? "running" : (ORDER.find((value) => stages.includes(value)) ?? "done")
-        return { id: row.id, title: row.title, stage, detail: !hasScript(row) ? "Depende do roteiro." : items.length ? plural(items.length, "recurso com pendência.", "recursos com pendência.") : "Tudo pronto." }
+        return { id: row.id, title: row.title, stage, detail: !hasScript(row) ? "Depende do roteiro." : items.length ? `${summaryText(summaryOf(items))}.` : "Tudo pronto." }
     })
     if (!sessions.length) return { step: "resources", stage: "todo", detail: "Depende dos roteiros.", parts }
-    const left = open.reduce((sum, row) => sum + row.items.filter((item) => item.kind !== "script" && item.state !== "ready").length, 0)
+    const left = summaryText(summaryOf(open.flatMap((row) => row.items.filter((item) => item.kind !== "script"))))
     const waits = open.some((row) => !hasScript(row))
-    return { step: "resources", stage: stageOf(parts), detail: waits ? "Depende dos roteiros." : left ? plural(left, "pendência na Conferência.", "pendências na Conferência.") : "Fichas, lugares, encontros e documentos prontos.", parts }
+    return { step: "resources", stage: stageOf(parts), detail: waits ? "Depende dos roteiros." : left ? `${left}.` : "Fichas, lugares, encontros e documentos prontos.", parts }
 }
 
 export function oneShotStages(sources: OneShotSources, { level, ...reading }: { level: ReadyLevel } & OneShotReading): OneShotStageDto[] {
@@ -155,16 +155,16 @@ export function readiness(rows: readonly OneShotSessionDto[]): { scriptReady: bo
     return { scriptReady: rows.length > 0 && rows.every((row) => row.scriptReady), tableReady: rows.length > 0 && rows.every((row) => row.tableReady) }
 }
 
-/** Algum recurso ainda falta, falhou ou mudou. O que só espera a leitura do mestre já foi entregue. */
-export const undelivered = (rows: readonly OneShotSessionDto[]) => rows.some((row) => row.pending.some((item) => item.state !== "review"))
+/** Algum recurso ainda falta, falhou, mudou ou espera uma decisão. A revisão opcional não entra na conta. */
+export const undelivered = (rows: readonly OneShotSessionDto[]) => rows.some((row) => row.pending.length > 0)
 /** A Conferência ficou sem pendência antes de jogar: uma sessão que já aconteceu não prova que estava pronta. */
 export const usable = (rows: readonly OneShotSessionDto[]) => rows.some((row) => !row.lived) && readiness(rows).tableReady
 
-export function nextOneShotAction(stages: readonly OneShotStageDto[], rows: readonly OneShotSessionDto[], run: { state: OneShotRunState; pause: { kind: OneShotPause } | null } | null, resumable = false): OneShotAction | null {
+export function nextOneShotAction(stages: readonly OneShotStageDto[], rows: readonly OneShotSessionDto[], run: { state: OneShotRunState; pause: { kind: OneShotPause } | null } | null, { resumable = false, untried = false } = {}): OneShotAction | null {
     if (run?.state === "waiting" && run.pause && run.pause.kind !== "review") return "budget"
     const current = currentStage(stages)
     // Só as escolhas de lugar esperam alguém no meio da rodada. O resto se resolve na Conferência.
-    if (current?.step === "resources" && run?.state === "waiting" && rows.some((row) => !row.lived && row.pending.some((item) => item.kind === "place" && (item.state === "review" || item.state === "blocked")))) return "maps"
+    if (current?.step === "resources" && run?.state === "waiting" && rows.some((row) => !row.lived && row.pending.some((item) => item.kind === "place" && item.state === "decide"))) return "maps"
     const halted = run?.state === "failed" || run?.state === "canceled"
     // Parada nos recursos, a rodada volta enquanto houver o que pedir ou um mapa a acompanhar. O resto é da Conferência.
     if (halted && current?.step === "resources" && current.stage !== "running") return resumable ? "continue" : "check"
@@ -172,16 +172,12 @@ export function nextOneShotAction(stages: readonly OneShotStageDto[], rows: read
     if (run?.state === "running" || run?.state === "waiting" || current?.stage === "running") return current ? null : "check"
     if (halted && current) return "continue"
     if (!current) return rows.length ? "check" : "start"
-    // A rodada terminou, e o que sobrou nos recursos é da Conferência.
-    return current.step === "resources" && run?.state === "done" ? "check" : "start"
+    // O que já foi tentado nos recursos, por uma rodada ou pela Conferência, é da Conferência. O que ainda não foi pedido cabe em outra.
+    return current.step === "resources" && !untried && (run?.state === "done" || !resumable) ? "check" : "start"
 }
 
-/** Quantos recursos de um tipo ainda pedem algo, em todas as sessões por jogar. */
-export function pendingTotals(rows: readonly OneShotSessionDto[]): { kind: ReadyKind; count: number }[] {
-    const totals = new Map<ReadyKind, number>()
-    for (const row of rows) if (!row.lived) for (const { kind, count } of row.pending) totals.set(kind, (totals.get(kind) ?? 0) + count)
-    return [...totals].map(([kind, count]) => ({ kind, count }))
-}
+/** O que ainda falta em todas as sessões por jogar, na mesma conta da Conferência. */
+export const pendingSummary = (rows: readonly OneShotSessionDto[]) => summaryOf(rows.flatMap((row) => (row.lived ? [] : row.pending)))
 /** Com um capítulo só, o nome dele não diz nada que a one-shot já não diga. */
 export const showsChapter = (chapters: number) => chapters > 1
 /** A central própria da one-shot. Uma aventura da biblioteca não vai para a mesa, então fica com a convencional. */

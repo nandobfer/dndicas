@@ -1,11 +1,13 @@
 import type { ImageFailure, PrepareImages } from "../../cast/constants"
 import { castMembers, type CastMemberDoc } from "../../models/cast"
 import type { ReadyStep } from "../../models/ready"
-import { SCRIPT_KEY, type ReadyLevel } from "../../ready/constants"
+import { NOTHING_FOUND, SCRIPT_KEY, type ReadyLevel } from "../../ready/constants"
 import { asked, wanted } from "../../ready/rules"
+import { searchedInVain } from "../../scene-prep/view"
 import type { SessionPrepDto } from "../../session-prep/dto"
 import type { PrepStartInput } from "../../session-prep/schema"
 import { planOf } from "../cast/commands"
+import { fixesOf } from "../cast/fix"
 import type { Master } from "../materials/access"
 import { houseRulesOf } from "../plan/house-rules"
 import { draftsOf, type ReadyState } from "./sources"
@@ -34,10 +36,11 @@ export async function selectSteps({ campaignId }: Master, sessionId: string, { i
     const byId = new Map(sources.cast.members.map((member) => [`cast:${member.id}`, member]))
     // A ficha pronta ainda pode querer o retrato que o nível pede: quem diz é o próprio elenco.
     const docs = await castMembers().find({ campaignId, sessionId, listed: true, busy: false }).toArray()
+    const fixes = await fixesOf(docs)
     const cast = docs.flatMap((doc) => {
         const item = items.find((row) => row.key === `cast:${doc._id}`)
         if (!item || !asked(item, scope) || !byId.has(item.key)) return []
-        return planOf(doc, images) ? [{ ...step(item), ...(uncertain(doc) && !scope.only ? { state: "skipped" as const, note: "A imagem pode ter sido cobrada. Tente de novo neste participante se quiser gerar outra." } : {}) }] : []
+        return planOf(doc, images, fixes.get(doc._id)) ? [{ ...step(item), ...(uncertain(doc) && !scope.only ? { state: "skipped" as const, note: "A imagem pode ter sido cobrada. Tente de novo neste participante se quiser gerar outra." } : {}) }] : []
     })
     const of = (kind: string) => found.filter((item) => item.kind === kind).map(step)
     // O rascunho de uma rodada anterior só volta a andar se esta inclui a cena e pode gerar. Ligar um mapa já salvo não gera nada.
@@ -46,7 +49,14 @@ export async function selectSteps({ campaignId }: Master, sessionId: string, { i
         const phase = sources.drafts.get(item.target ?? "")?.phase
         return phase && (scope.level === "full" || phase === "saved") ? drafts.get(item.target!) : undefined
     }
-    const places = found.filter((item) => item.kind === "place").map((item) => ({ ...step(item), ...held(item), ...(scope.coordinated && sources.drafts.get(item.target ?? "")?.charged ? { state: "skipped" as const, note: CHARGED_ART } : {}) }))
+    // A one-shot não repete sozinha uma busca que já terminou vazia: só o nível Completo, ou um pedido na Conferência, muda o que ela acharia.
+    const emptied = new Set(scope.coordinated && scope.level !== "full" ? sources.places.places.filter(searchedInVain).map((place) => `place:${place.id}`) : [])
+    const place = (item: (typeof found)[number]): ReadyStep => {
+        const draft = held(item)
+        if (scope.coordinated && sources.drafts.get(item.target ?? "")?.charged) return { ...step(item), ...draft, state: "skipped", note: CHARGED_ART }
+        return !draft && emptied.has(item.key) ? { ...step(item), state: "skipped", note: NOTHING_FOUND, result: "none" } : { ...step(item), ...draft }
+    }
+    const places = found.filter((item) => item.kind === "place").map(place)
     // À espera do mestre ou em geração: nada a pedir agora, só continuar acompanhando.
     const waiting = items.flatMap((item): ReadyStep[] => {
         const open = item.kind === "place" && !item.canPrepare && !["ready", "adjust"].includes(item.state)

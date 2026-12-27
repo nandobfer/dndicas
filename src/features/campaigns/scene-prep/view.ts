@@ -65,5 +65,7 @@ export function summaryOf(place: PlaceDto): PlaceSummary {
     }
 }
 
+/** A última busca terminou e não achou nada. Parada ou com falha, ela não chegou ao fim. */
+export const searchedInVain = ({ run }: Pick<PlaceDto, "run">) => !!run && !run.source && !run.origin.candidates.length && (run.origin.state === "waiting" || run.origin.state === "done")
 /** Cenas que cabem num lote: as que ainda não aconteceram e não estão andando nem prontas. */
 export const batchable = (places: readonly PlaceDto[]) => places.filter((place) => !place.played && !place.run?.running && summaryOf(place).state !== "ready").slice(0, PLACE_LIMITS.batch)

@@ -5,10 +5,10 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { analyseSchema, autoSchema, distributeSchema, estimateSchema, occurrenceEditSchema } from "../../cast/distribution/schema"
-import { castPlaceSchema, castPrepareSchema, castRenewSchema, castRewriteSchema, castSuggestionSchema, castUpdateSchema } from "../../cast/schema"
+import { castLifeSchema, castPlaceSchema, castPrepareSchema, castRenewSchema, castRewriteSchema, castSuggestionSchema, castUpdateSchema } from "../../cast/schema"
 import { missing } from "../access"
 import { loadMaster, requireWritable, type Master } from "../materials/access"
-import { cancelCast, placeCast, prepareCast, renewSlot, reviewCast, rewriteCast, settleSuggestion, updateCast } from "./commands"
+import { cancelCast, decideLife, placeCast, prepareCast, renewSlot, reviewCast, rewriteCast, settleSuggestion, updateCast } from "./commands"
 import { estimateCast, readCast } from "./queries"
 
 /**
@@ -77,6 +77,7 @@ export const castRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         else if (third === "rewrite") await rewriteCast(master, sessionId, id, revision(), castRewriteSchema.parse(await body()))
         else if (third === "renew") await renewSlot(master, sessionId, id, revision(), castRenewSchema.parse(await body()).slot)
         else if (third === "suggestion") await settleSuggestion(master, sessionId, id, revision(), castSuggestionSchema.parse(await body()).accept)
+        else if (third === "life") await decideLife(master, sessionId, id, revision(), castLifeSchema.parse(await body()))
         else if (third === "review") await reviewCast(master, sessionId, id, revision())
         else throw missing()
         return reply(await readCast(master, sessionId))

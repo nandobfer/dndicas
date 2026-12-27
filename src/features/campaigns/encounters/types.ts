@@ -86,6 +86,8 @@ export interface EncounterPlan {
     terrain: Terrain
     initiative: InitiativeMode
     sceneId: string | null
+    /** O mestre escolheu a cena, ou escolheu nenhuma (DND-181). Ausente: segue a ligada ao roteiro enquanto não houver outra. */
+    sceneChosen?: boolean
     /** Mapa em que as posições foram conferidas. */
     mapKey: string | null
     units: UnitPlan[]

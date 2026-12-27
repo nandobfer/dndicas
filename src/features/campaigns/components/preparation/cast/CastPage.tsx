@@ -29,9 +29,10 @@ import { DistributionView } from "./distribution/DistributionView"
 
 const GROUPS: readonly { title: string; hint?: string; has: readonly CastStatus[] }[] = [
     { title: "Precisa de escolha", hint: "Há mais de uma pessoa ou criatura possível. Ficam fora do lote até você escolher.", has: ["choice"] },
+    { title: "Precisa de decisão", hint: "A ficha existe, mas traz dois números que não combinam.", has: ["decide"] },
     { title: "Falta preparar", has: ["working", "todo"] },
     { title: "Com falha", has: ["failed"] },
-    { title: "Prontos", has: ["review", "ready"] },
+    { title: "Prontos", has: ["ready"] },
     { title: "Fora do roteiro", hint: "Saíram do roteiro. As fichas continuam em NPCs.", has: ["gone"] },
 ]
 const NOBODY = new Map<string, never>()
@@ -87,7 +88,7 @@ export function CastPage({ campaign, navigation, sessionId, title, tabbed }: Pag
     )
 }
 
-type Dialog = { type: "prepare"; ids: readonly string[]; images?: PrepareImages } | { type: "place" | "adjust"; ids: readonly string[] }
+type Dialog = { type: "prepare"; ids: readonly string[]; images?: PrepareImages; fix?: true } | { type: "place" | "adjust"; ids: readonly string[] }
 
 function Cast({ campaign, navigation, dto, refreshing }: { campaign: Campaign; navigation: PreparationNavigation; dto: CastDto; refreshing: boolean }) {
     const { members, sessionId } = dto
@@ -103,7 +104,7 @@ function Cast({ campaign, navigation, dto, refreshing }: { campaign: Campaign; n
             if (!next.delete(id)) next.add(id)
             return next
         })
-    const pending = members.filter((member) => canPrepare(member) && ["todo", "failed"].includes(castStatus(member)))
+    const pending = members.filter((member) => canPrepare(member) && (["todo", "failed"].includes(castStatus(member)) || (castStatus(member) === "decide" && member.fix.available)))
     const scope = chosen.length ? chosen : null
     const toPrepare = scope ? scope.filter(canPrepare) : pending
     const toPlace = (scope ?? members).filter(canPlace)
@@ -176,8 +177,8 @@ function Cast({ campaign, navigation, dto, refreshing }: { campaign: Campaign; n
                     )
                 )
             })}
-            {detail && <CastDetail key={detail.id} campaign={campaign} dto={dto} member={detail} editable={editable} actions={actions} onPrepare={(images) => ask({ type: "prepare", ids: [detail.id], images })} onClose={() => open(null)} />}
-            {dialog?.type === "prepare" && <CastPrepareDialog campaignId={campaign.id} sessionId={sessionId} members={of(dialog.ids)} initial={dialog.images} actions={actions} onClose={() => ask(null)} />}
+            {detail && <CastDetail key={detail.id} campaign={campaign} dto={dto} member={detail} editable={editable} actions={actions} onPrepare={(images, fix) => ask({ type: "prepare", ids: [detail.id], images, fix })} onClose={() => open(null)} />}
+            {dialog?.type === "prepare" && <CastPrepareDialog campaignId={campaign.id} sessionId={sessionId} members={of(dialog.ids)} initial={dialog.images} fix={dialog.fix} actions={actions} onClose={() => ask(null)} />}
             {dialog?.type === "place" && <CastPlaceDialog scenes={dto.scenes} members={of(dialog.ids)} actions={actions} onClose={() => ask(null)} />}
             {dialog?.type === "adjust" && <CastAdjustDialog members={of(dialog.ids)} players={dto.players} actions={actions} onClose={() => ask(null)} />}
         </ProposalTextProvider>

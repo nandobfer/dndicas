@@ -1,4 +1,4 @@
-import type { ReadyKind, ReadyLevel, ReadyState } from "../ready/constants"
+import type { ReadyKind, ReadyLevel, ReadyState, StepResult } from "../ready/constants"
 import type { OneShotPause, OneShotRunState, OneShotStage, OneShotStep } from "./constants"
 
 /** O que a Visão geral da one-shot mostra (DND-174). Só o mestre lê. */
@@ -46,6 +46,8 @@ export interface OneShotRunDto {
     estimated: { usd: number; partial: boolean }
     /** Pago na campanha desde que a rodada começou. `unknown`: respostas sem preço informado. */
     spent: { usd: number; unknown: number }
+    /** O que as preparações das sessões, pedidas por esta rodada, deixaram. Não é o que falta agora. */
+    results: { kind: ReadyKind; result: StepResult; count: number }[]
     startedAt: string
 }
 /** O passo que a tela destaca. */

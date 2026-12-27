@@ -91,14 +91,17 @@ async function run(job: CastJob) {
 }
 
 async function stop(job: CastJob, code: SheetFailure) {
-    const { sheet, image } = job.doc
+    const { sheet, image, fix } = job.doc
+    // A ficha que se tentava acertar continua como estava: o conflito é que volta para o mestre.
+    const fixing = sheet.task === "fix" && pending(sheet.state)
     await commit(
         job,
         {
             busy: false,
-            sheet: pending(sheet.state) ? { ...sheet, state: "failed", failure: code } : sheet,
+            sheet: fixing ? { ...sheet, state: "ready", task: null, failure: null } : pending(sheet.state) ? { ...sheet, state: "failed", failure: code } : sheet,
             // O retrato espera a ficha: sem ela, volta ao que era.
             image: pending(image.state) ? { ...image, state: "idle", failure: null } : image,
+            ...(fixing ? { fix: { ...fix, allowed: true, tried: true } } : {}),
         },
         { bump: true },
     )

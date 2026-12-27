@@ -1,4 +1,5 @@
 import { centerOf } from "../../encounters/placement"
+import { encounterScene } from "../../encounters/lineup"
 import type { EncounterPlan } from "../../encounters/types"
 import type { CastMemberDoc } from "../../models/cast"
 import { needsMap, type PlaceKind } from "../../scene-prep/constants"
@@ -14,7 +15,7 @@ export interface ScriptScene {
     /** O que a preparação do lugar escolheu; nulo, nada ainda. */
     kind: PlaceKind | null
 }
-export type EncounterRow = Pick<EncounterPlan, "sceneId" | "mapKey" | "units" | "areas" | "waves"> & { id: string }
+export type EncounterRow = Pick<EncounterPlan, "sceneId" | "sceneChosen" | "mapKey" | "units" | "areas" | "waves"> & { id: string }
 export interface Sheet {
     name: string
     /** Lado da criatura, em casas. */
@@ -58,7 +59,9 @@ export function resolveOccurrences({ members, scenes, encounters, sheets, maps }
                     })
                 // Fora de um encontro, ainda pode estar no outro da mesma cena.
                 const fight = fights.find((row) => !row.unit?.out) ?? fights[0]
-                const sceneId = alive(fight?.plan ? fight.plan.sceneId : null) ?? alive(scene?.sceneId)
+                const linked = scene?.sceneId ?? null
+                // "Nenhuma cena" por escolha do mestre não volta à do roteiro.
+                const sceneId = fight?.plan?.sceneChosen && !fight.plan.sceneId ? null : (alive(encounterScene(fight?.plan ?? null, linked)) ?? alive(linked))
                 const wave = fight?.plan?.waves.find((row) => row.id === fight.unit?.waveId)
                 const entry = wave && fight?.plan?.areas.find((area) => area.id === wave.entryId)
                 const sheet = npcId ? sheets.get(npcId) : undefined

@@ -1,8 +1,7 @@
 import { DomainError } from "@/lib/api/route"
-import { castMembers } from "../../models/cast"
 import { markIdOf, markOf, readyMarks, type ReadyRunDoc, readyRuns } from "../../models/ready"
 import type { ReadyCheckInput, ReadyStartInput } from "../../ready/schema"
-import { reviewCast } from "../cast/commands"
+import { stepResults } from "../../ready/rules"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { countRequest, runsCancelled } from "../preparation-telemetry"
@@ -15,16 +14,11 @@ import { wakeReady } from "./wake"
 const changed = () => new DomainError(409, "Isto mudou depois que você abriu a conferência. Veja como está agora.", "REVISION_CONFLICT")
 const running = () => new DomainError(409, "Esta sessão já está sendo preparada. Espere terminar ou pare antes.", "READY_RUNNING")
 
-/** "Conferido" e "Continua valendo": o aceite fica preso ao que o mestre viu. */
+/** "Continua valendo": o roteiro mudou, e o recurso serve assim mesmo. Fica preso ao que o mestre viu. */
 export async function checkItem(master: Master, sessionId: string, { key, stamp }: ReadyCheckInput) {
     const { items, linked } = await loadReady(master, sessionId)
     const item = items.find((row) => row.key === key)
     if (!item || item.stamp !== stamp || !item.canCheck) throw changed()
-    if (item.kind === "cast" && item.state === "review") {
-        const doc = await castMembers().findOne({ _id: item.target!, campaignId: master.campaignId }, { projection: { revision: 1 } })
-        if (!doc) throw changed()
-        await reviewCast(master, sessionId, doc._id, doc.revision)
-    }
     await readyMarks().updateOne({ _id: markIdOf(sessionId, key, linked.get(key)) }, { $set: { ...markOf(master.campaignId, sessionId, key, linked.get(key)), stamp, auto: false } }, { upsert: true })
     await auditReady(master.userId, sessionId, { campaignId: master.campaignId, action: "conferir", kind: item.kind })
     await notifyReady(master.campaignId, master.userId)
@@ -34,7 +28,9 @@ export async function checkItem(master: Master, sessionId: string, { key, stamp 
  * Começa uma rodada. Repetir a mesma operação não começa outra. `coordinated`: quem pede é "Preparar one-shot" (DND-174), que também volta a
  * acompanhar os mapas à espera do mestre depois de uma parada. `after`: a rodada dela que esta continua, com o mesmo nível.
  */
-export async function startReady(master: Master, sessionId: string, operation: string, { level, scenes, only, limitUsd, repair }: ReadyStartInput, { coordinated = false, after }: { coordinated?: boolean; after?: string } = {}) {
+export async function startReady(master: Master, sessionId: string, operation: string, input: ReadyStartInput, options: { coordinated?: boolean; after?: string } = {}): Promise<void> {
+    const { level, scenes, only, limitUsd, repair } = input
+    const { coordinated = false, after } = options
     const { campaignId, userId } = master
     const state = await loadReady(master, sessionId)
     if (state.run?.operation === operation) return
@@ -55,19 +51,27 @@ export async function startReady(master: Master, sessionId: string, operation: s
     for (const step of carried) delete step.usd
     // Todo rascunho de mapa continua conhecido, para a cena não ganhar um segundo. Só os passos desta rodada pedem algo.
     const drafts = Object.fromEntries([...draftsOf(state.run)].filter(([sceneId]) => state.sources.drafts.has(sceneId)))
+    const past = state.run?.coordinated ? { operation: state.run.operation, results: stepResults(state.run) } : state.run?.past
     const now = Date.now()
     const run: ReadyRunDoc = {
         _id: sessionId, campaignId, ownerId: userId, instance: instance(), operation, level, scenes, only: only ?? null, limitUsd, ...(level === "full" && repair ? { repair } : {}), ...(coordinated ? { coordinated } : {}), state: "running",
-        expanded: !found.script, steps: found.script ? steps : [...steps, ...found.waiting, ...carried], drafts, attempts: 0, next: now, startedAt: now, updatedAt: now,
+        expanded: !found.script, steps: found.script ? steps : [...steps, ...found.waiting, ...carried], drafts, ...(past ? { past } : {}), attempts: 0, next: now, startedAt: now, updatedAt: now,
     }
     /** Como estava a rodada que esta substitui. */
     let replaced: ReadyRunDoc | null = null
-    const saving = state.run ? readyRuns().findOneAndReplace({ _id: sessionId, operation: state.run.operation, state: { $ne: "running" } }, run, { returnDocument: "before" }).then((before) => (replaced = before) !== null) : readyRuns().insertOne(run).then(() => true)
+    const saving = state.run ? readyRuns().findOneAndReplace({ _id: sessionId, operation: state.run.operation, updatedAt: state.run.updatedAt, state: { $ne: "running" } }, run, { returnDocument: "before" }).then((before) => (replaced = before) !== null) : readyRuns().insertOne(run).then(() => true)
     const saved = await saving.catch((error: { code?: number }) => {
         if (error.code === 11000) return false
         throw error
     })
-    if (!saved && (await readyRuns().findOne({ _id: sessionId }, { projection: { operation: 1 } }))?.operation !== operation) throw running()
+    if (!saved) {
+        const other = await readyRuns().findOne({ _id: sessionId }, { projection: { operation: 1, state: 1 } })
+        if (other?.operation !== operation) {
+            if (other?.state === "running") throw running()
+            // O coordenador gravou neste instante: parte do que ele deixou, para não perder nenhum resultado.
+            return startReady(master, sessionId, operation, input, options)
+        }
+    }
     // Quem ainda esperava o mestre acaba aqui; a que terminou ou foi parada já teve o desfecho dela.
     if ((replaced as ReadyRunDoc | null)?.state === "waiting") runsCancelled("ready.run")
     if (saved) countRequest("ready.run")

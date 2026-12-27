@@ -17,6 +17,11 @@ conferidas no mapa, reforços e condução. Tudo é privado do mestre até ele i
 O plano tem um documento por bloco (`_id` é o id do bloco), criado na primeira mudança, com revisão própria. Refazer o bloco com IA,
 restaurar uma versão ou diminuir a quantidade não apaga posições: a criatura sai da conta (`listed: false`) e volta se o roteiro voltar.
 
+**A cena do encontro** sai de uma função só, `encounterScene` (`lineup.ts`), usada aqui, na [Conferência](campaign-ready.md) e no
+[elenco nas cenas](campaign-cast-distribution.md): a do plano ou, enquanto ele não tiver uma, a ligada à cena do roteiro. Um plano gravado antes do
+mapa segue o mapa ligado depois. `sceneChosen` marca a escolha do mestre: "nenhuma cena" escolhida por ele fica assim. Encontro iniciado ou
+encerrado não muda (DND-181).
+
 A chave de uma criatura é `<participante do elenco>:<vaga>`: trocar a ficha não perde a posição. Criaturas que dividem a mesma ficha
 são um token e um combatente só, e contam uma vez na dificuldade, no primeiro momento em que entram (`formation`, em `lineup.ts`).
 

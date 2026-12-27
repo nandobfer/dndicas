@@ -1,18 +1,20 @@
-import { castStatus } from "../cast/view"
+import { castStatus, optionalReview } from "../cast/view"
+import { issueText } from "../cast/issues"
 import type { CastDto, CastMemberDto } from "../cast/dto"
+import { encounterScene } from "../encounters/lineup"
 import type { EncounterDoc } from "../models/encounters"
+import { needsMap } from "../scene-prep/constants"
 import type { PlacesDto } from "../scene-prep/dto"
-import { nextTab, summaryOf } from "../scene-prep/view"
+import { summaryOf as placeSummary } from "../scene-prep/view"
 import type { SessionPrepDto } from "../session-prep/dto"
 import type { PrepContentOf } from "../session-prep/schema"
-import { READY_STATES, SCRIPT_KEY, type ReadyLevel, type ReadyState } from "./constants"
-import type { ReadyItemDto } from "./dto"
+import type { PrepAlert } from "../session-prep/constants"
+import { NOTHING_FOUND, READY_STATES, SCRIPT_KEY, STEP_RESULTS, type ReadyKind, type ReadyLevel, type ReadyState, type StepResult } from "./constants"
+import type { ReadyItemDto, ReadyStepDto } from "./dto"
 
 /** Como cada recurso da sessão é lido na conferência (DND-138). Módulo puro: os estados saem das telas que já existem. */
 
 export interface DocumentState {
-    /** Impressão do rascunho da entrada. */
-    stamp: string
     empty: boolean
 }
 export interface DraftState {
@@ -27,7 +29,7 @@ export interface ReadySources {
     prep: SessionPrepDto
     cast: CastDto
     places: PlacesDto
-    encounters: ReadonlyMap<string, Pick<EncounterDoc, "sceneId" | "started" | "outcome">>
+    encounters: ReadonlyMap<string, Pick<EncounterDoc, "sceneId" | "sceneChosen" | "started" | "outcome">>
     /** Cenas da mesa que ainda existem, com o mapa delas. */
     scenes: ReadonlySet<string>
     /** O que o roteiro diz do lugar de cada cena, como a descrição do mapa o lê. */
@@ -42,12 +44,10 @@ export interface Mark {
     stamp: string
     auto: boolean
 }
-type Base = Omit<ReadyItemDto, "canCheck" | "canPrepare" | "detail" | "out"> & {
-    detail?: string
-    /** Foi escrito pela IA ou vai aos jogadores: "Pronto" só com o aceite. */
-    accept?: string
-    /** O aceite vale aqui mesmo com o recurso em "Aguardando conferência". */
-    approve?: boolean
+type Base = Omit<ReadyItemDto, "canCheck" | "canPrepare" | "causes" | "optional" | "out"> & {
+    causes?: string[]
+    /** O que o mestre pode rever se quiser. Some quando ele já conferiu esta versão. */
+    optional?: string | null
     prepare?: boolean
 }
 
@@ -64,23 +64,24 @@ function castBase(member: CastMemberDto, sources: ReadySources): Base {
         return row ? { name: row.name, count: row.count, role: row.role } : null
     })
     const status = castStatus(member)
-    const state = ({ choice: "blocked", working: "running", failed: "failed", todo: "missing", review: "review", ready: "ready", gone: "ready" } as const)[status]
+    const state = ({ choice: "decide", decide: "decide", working: "running", failed: "failed", todo: "missing", ready: "ready", gone: "ready" } as const)[status]
     const detail = {
         choice: member.doubt ? "Escolha quem é ou de onde vem a ficha." : "Escolha de onde vem a ficha.",
+        decide: member.issues.map(issueText).join(" "),
         working: "Preparando a ficha.",
         failed: member.sheet.failure ?? member.image.failure ?? "A preparação falhou.",
         todo: "Ainda sem ficha.",
-        review: "A IA escreveu a ficha. Confira.",
         ready: "Ficha pronta.",
         gone: "",
     }[status]
     const sceneIds = [...new Set(member.places.flatMap((place) => place.sceneId ?? []))]
-    return { key: `cast:${member.id}`, kind: "cast", name: member.name, sceneIds, state, detail, stamp: hash(asked), approve: status === "review", prepare: ["failed", "todo"].includes(status), target: member.id, draft: null }
+    const optional = !optionalReview(member) ? null : member.warnings.length ? `A ficha tem ${member.warnings.length === 1 ? "uma observação" : `${member.warnings.length} observações`}.` : member.review ? "A IA escreveu a ficha." : "Há uma sugestão para esta ficha."
+    return { key: `cast:${member.id}`, kind: "cast", name: member.name, sceneIds, state, detail, optional, stamp: hash(asked), prepare: ["failed", "todo"].includes(status) || (status === "decide" && member.fix.available), target: member.id, draft: null }
 }
 
 function placeBase(place: PlacesDto["places"][number], sources: ReadySources): Base {
     const { drafts, grounds } = sources
-    const summary = summaryOf(place)
+    const summary = placeSummary(place)
     const draft = place.linked ? undefined : drafts.get(place.id)
     const base = { key: `place:${place.id}`, kind: "place" as const, name: place.title, sceneIds: [place.id], stamp: grounds.get(place.id) ?? "", target: place.id, draft: draft?.id ?? null }
     if (place.sceneId && !place.linked) return { ...base, state: "missing", detail: "A cena da mesa ligada foi excluída.", prepare: true }
@@ -95,15 +96,15 @@ function placeBase(place: PlacesDto["places"][number], sources: ReadySources): B
             ...({
                 working: { state: "running", detail: draft.note },
                 failed: { state: "failed", detail: draft.note, prepare: true },
-                plan: { state: "review", detail: "A planta do mapa está pronta. Aprove-a para gerar a arte." },
-                approved: { state: "blocked", detail: "Planta aprovada, ainda sem a arte.", prepare: true },
-                art: { state: "review", detail: "A arte do mapa está pronta. Confira e salve o mapa." },
-                saved: { state: "blocked", detail: "Mapa salvo. Escolha-o como imagem deste lugar.", prepare: true },
+                plan: { state: "decide", detail: "A planta do mapa está pronta. Aprove-a para gerar a arte." },
+                approved: { state: "missing", detail: "Planta aprovada, ainda sem a arte.", prepare: true },
+                art: { state: "decide", detail: "A arte do mapa está pronta. Confira e salve o mapa." },
+                saved: { state: "missing", detail: "Mapa salvo. Escolha-o como imagem deste lugar.", prepare: true },
             } as const)[draft.phase],
         }
     if (empty) return { ...base, state: "missing", detail: place.run ? "Nenhuma imagem encontrada." : "Mapa ou imagem ainda não preparado.", prepare: true }
-    const tab = nextTab(place)
-    return { ...base, state: tab === "review" || tab === "check" ? "review" : "blocked", detail: `${summary.text}.` }
+    // Escolher a imagem, calibrar a grade e dizer o que os jogadores veem são decisões dele.
+    return { ...base, state: "decide", detail: `${summary.text}.` }
 }
 
 function encounterBase(block: SessionPrepDto["blocks"][number], content: PrepContentOf<"encounter">, sources: ReadySources): Base {
@@ -111,15 +112,17 @@ function encounterBase(block: SessionPrepDto["blocks"][number], content: PrepCon
     const base = { key: `encounter:${block.id}`, kind: "encounter" as const, name: content.title || "Encontro", sceneIds: block.sceneId ? [block.sceneId] : [], stamp: sources.hash(encounterText(content)), target: block.id, draft: null }
     if (plan?.outcome || plan?.started) return { ...base, state: "ready", detail: plan.outcome ? "O encontro já aconteceu." : "O encontro já começou." }
     const waiting = sources.cast.members.filter((member) => member.listed && member.places.some((place) => place.blockId === block.id) && !member.sheets.some((sheet) => sheet.state === "ready"))
-    if (waiting.length) return { ...base, state: "blocked", detail: `Falta a ficha de ${waiting.length > 2 ? `${waiting.length} participantes` : waiting.map((member) => member.name).join(" e ")}.` }
+    if (waiting.length) return { ...base, state: "blocked", causes: waiting.map((member) => `cast:${member.id}`), detail: `Falta a ficha de ${waiting.length > 2 ? `${waiting.length} participantes` : waiting.map((member) => member.name).join(" e ")}.` }
     if (content.type !== "combat") return { ...base, state: "ready", detail: "Participantes prontos." }
     if (!content.participants.length) return { ...base, state: "missing", detail: "O roteiro não diz quem está no combate." }
     const place = sources.places.places.find((row) => row.id === block.sceneId)
-    // O que o encontro guardou vale mais que a cena do roteiro, como na tela dele.
-    const sceneId = plan ? plan.sceneId : place?.sceneId
-    if (!sceneId) return { ...base, state: "blocked", detail: "Falta a cena da mesa em que ele acontece." }
-    if (!sources.scenes.has(sceneId)) return { ...base, state: "blocked", detail: "A cena da mesa deste encontro, ou o mapa dela, não existe mais. Escolha outra." }
-    return { ...base, state: "ready", detail: "Conferido.", accept: "Confira criaturas, dificuldade e posições." }
+    const sceneId = encounterScene(plan ?? null, place?.sceneId ?? null)
+    if (sceneId && sources.scenes.has(sceneId)) return { ...base, state: "ready", detail: "Participantes e mapa prontos.", optional: "Reveja a dificuldade e as posições." }
+    // Iniciar o encontro exige uma cena da mesa (`requireLive`), mesmo num lugar que o mestre marcou como sem mapa: só ele diz qual.
+    if (!sceneId && place?.run?.kind && !needsMap(place.run.kind)) return { ...base, state: "decide", detail: "O lugar não usa mapa, mas o combate precisa de uma cena da mesa. Escolha uma." }
+    // Sem cena por escolha dele, ou com outra que não é a do lugar: só ele resolve, e aqui mesmo.
+    if (!place || plan?.sceneChosen || sceneId !== (place.sceneId ?? null)) return { ...base, state: "decide", detail: sceneId ? "A cena da mesa deste encontro, ou o mapa dela, não existe mais. Escolha outra." : "Escolha a cena da mesa em que ele acontece." }
+    return { ...base, state: "blocked", causes: [`place:${place.id}`], detail: `Falta o mapa de “${place.title}”.` }
 }
 
 function documentBases(block: SessionPrepDto["blocks"][number], content: PrepContentOf<"reward">, sources: ReadySources): Base[] {
@@ -127,12 +130,16 @@ function documentBases(block: SessionPrepDto["blocks"][number], content: PrepCon
         if (item.type !== "document") return []
         const entry = item.ref?.type === "entry" ? item.ref.id : null
         const known = entry ? sources.documents.get(entry) : undefined
-        const base = { key: `document:${block.id}:${item.id}`, kind: "document" as const, name: item.name, sceneIds: block.sceneId ? [block.sceneId] : [], stamp: sources.hash([item.name, content.text, known?.stamp ?? null]), target: known ? entry : null, draft: null }
+        const base = { key: `document:${block.id}:${item.id}`, kind: "document" as const, name: item.name, sceneIds: block.sceneId ? [block.sceneId] : [], stamp: sources.hash([item.name, content.text]), target: known ? entry : null, draft: null }
         if (!known) return [{ ...base, state: "missing", detail: entry ? "O documento foi excluído do diário." : "Ainda não foi escrito.", prepare: !entry }]
         if (known.empty) return [{ ...base, state: "missing", detail: "O documento está em branco." }]
-        return [{ ...base, state: "ready", detail: "Conferido. Continua privado até você revelar.", accept: "Confira o que os jogadores vão ler." }]
+        return [{ ...base, state: "ready", detail: "Escrito. Continua privado até você revelar.", optional: "Reveja o que os jogadores vão ler." }]
     })
 }
+
+/** Avisos que deixam um trecho sem uso na mesa. Uma pista com um caminho só ainda funciona. */
+const BLOCKING: ReadonlySet<PrepAlert> = new Set(["reference", "ambiguous", "scene"])
+const passages = (count: number, one: string, many: string) => (count === 1 ? `Um trecho ${one}.` : `${count} trechos ${many}.`)
 
 function scriptBase({ prep, hash }: ReadySources): Base {
     const { run, blocks, session } = prep
@@ -140,19 +147,18 @@ function scriptBase({ prep, hash }: ReadySources): Base {
     if (run?.state === "running") return { ...base, state: "running", detail: "Preparando o roteiro." }
     if (run?.state === "failed") return { ...base, state: "failed", detail: run.failure ?? "A preparação parou.", prepare: true }
     if (!blocks.length) return { ...base, state: "missing", detail: "A sessão ainda não tem roteiro.", prepare: true }
-    const doubts = blocks.filter((block) => block.alerts.length || block.suggestion).length
-    if (doubts) return { ...base, state: "review", detail: doubts === 1 ? "Um trecho tem aviso ou sugestão." : `${doubts} trechos têm aviso ou sugestão.` }
-    return { ...base, state: "ready", detail: "Roteiro escrito.", ...(run && !run.manual ? { accept: "A IA escreveu o roteiro. Leia antes de jogar." } : {}) }
+    const broken = blocks.filter((block) => block.alerts.some((alert) => BLOCKING.has(alert))).length
+    if (broken) return { ...base, state: "decide", detail: passages(broken, "cita algo que não foi reconhecido", "citam algo que não foi reconhecido") }
+    const notes = blocks.filter((block) => block.alerts.length || block.suggestion).length
+    return { ...base, state: "ready", detail: "Roteiro escrito.", optional: notes ? passages(notes, "tem aviso ou sugestão", "têm aviso ou sugestão") : run && !run.manual ? "A IA escreveu o roteiro." : null }
 }
 
 /** O estado final, já com o que o mestre conferiu. */
-export function settle({ accept, approve, prepare, detail = "", ...item }: Base, mark: Mark | undefined, canEdit: boolean): Omit<ReadyItemDto, "out"> {
-    const done = { ...item, detail, canPrepare: canEdit && !!prepare }
-    if (item.state === "review") return { ...done, canCheck: canEdit && !!approve }
-    if (item.state !== "ready") return { ...done, canCheck: false }
+export function settle({ causes = [], optional = null, prepare, ...item }: Base, mark: Mark | undefined, canEdit: boolean): Omit<ReadyItemDto, "out"> {
+    const done = { ...item, causes, optional: null, canPrepare: canEdit && !!prepare, canCheck: false }
+    if (item.state !== "ready") return done
     if (mark && mark.stamp !== item.stamp) return { ...done, state: "adjust", detail: "O roteiro mudou depois que isto ficou pronto. Nada foi refeito.", canCheck: canEdit }
-    if (accept && (!mark || mark.auto)) return { ...done, state: "review", detail: accept, canCheck: canEdit }
-    return { ...done, canCheck: false }
+    return { ...done, optional: mark && !mark.auto ? null : optional }
 }
 
 export function readyItems(sources: ReadySources, marks: ReadonlyMap<string, Mark>): ReadyItemDto[] {
@@ -168,7 +174,14 @@ export function readyItems(sources: ReadySources, marks: ReadonlyMap<string, Mar
         ...prep.blocks.flatMap((block) => (block.content.kind === "encounter" ? [encounterBase(block, block.content, sources)] : block.content.kind === "reward" ? documentBases(block, block.content, sources) : [])),
     ]
     // O que só aparece em cenas já jogadas não precisa mais ficar pronto.
-    return bases.filter((item) => !item.sceneIds.length || item.sceneIds.some((id) => !played.has(id))).map((item) => ({ ...settle(item, marks.get(item.key), prep.canEdit), out: item.sceneIds.length > 0 && item.sceneIds.every((id) => skipped.has(id) || played.has(id)) }))
+    const items = bases.filter((item) => !item.sceneIds.length || item.sceneIds.some((id) => !played.has(id))).map((item) => ({ ...settle(item, marks.get(item.key), prep.canEdit), out: item.sceneIds.length > 0 && item.sceneIds.every((id) => skipped.has(id) || played.has(id)) }))
+    const open = new Set(items.filter((item) => item.state !== "ready").map((item) => item.key))
+    return items.map((item) => {
+        if (item.state !== "blocked") return item
+        const causes = item.causes.filter((key) => open.has(key))
+        // Nada na lista resolveria: a pendência é dele mesmo.
+        return causes.length ? { ...item, causes } : { ...item, causes, state: "decide" }
+    })
 }
 
 /** Prontos que ainda não têm marca: a primeira leitura guarda de que roteiro eles saíram. */
@@ -176,6 +189,65 @@ export const unmarked = (items: readonly ReadyItemDto[], marks: ReadonlyMap<stri
 
 export const countStates = (items: readonly ReadyItemDto[]) => READY_STATES.map((state) => ({ state, count: items.filter((item) => !item.out && item.state === state).length })).filter((row) => row.count > 0)
 export const pendingOf = (items: readonly ReadyItemDto[]) => items.filter((item) => !item.out && item.state !== "ready")
+
+type Counted = Pick<ReadyItemDto, "kind" | "state"> & { count?: number }
+export interface ReadySummary {
+    /** O que pede uma ação, por tipo. */
+    open: { kind: ReadyKind; count: number }[]
+    /** Total de `open`. */
+    solve: number
+    /** Só esperam os outros: resolvem-se com eles. */
+    blocked: number
+    running: number
+    /** Nada impede de jogar. */
+    ready: boolean
+}
+/** A conta única da Conferência, da one-shot e dos avisos: causa e efeito nunca se somam. */
+export function summaryOf(rows: readonly Counted[]): ReadySummary {
+    const open = new Map<ReadyKind, number>()
+    const total = { blocked: 0, running: 0 }
+    for (const { kind, state, count = 1 } of rows) {
+        if (state === "blocked" || state === "running") total[state] += count
+        else if (state !== "ready") open.set(kind, (open.get(kind) ?? 0) + count)
+    }
+    const solve = [...open.values()].reduce((sum, count) => sum + count, 0)
+    return { open: [...open].map(([kind, count]) => ({ kind, count })), solve, ...total, ready: !solve && !total.blocked && !total.running }
+}
+const NOUNS: Record<ReadyKind, readonly [string, string]> = { script: ["roteiro", "roteiros"], cast: ["ficha", "fichas"], place: ["mapa ou cena", "mapas ou cenas"], document: ["documento", "documentos"], encounter: ["encontro", "encontros"] }
+export const countText = (kind: ReadyKind, count: number) => `${count} ${NOUNS[kind][count === 1 ? 0 : 1]}`
+/** "9 mapas ou cenas e 3 fichas para resolver · 9 itens esperam por eles". Vazio: nada pendente. */
+export function summaryText({ open, solve, blocked, running }: ReadySummary): string {
+    const names = open.map(({ kind, count }) => countText(kind, count))
+    const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} e ${names.at(-1)}` : names[0]
+    return [list && `${list} para resolver`, blocked && `${blocked} ${blocked === 1 ? "item espera" : "itens esperam"} ${solve || running ? "por isso" : "outros"}`, running && `${running} em preparo`].filter(Boolean).join(" · ")
+}
+
+/** Lugares sem nada, que o nível Completo pode desenhar. Com rascunho aberto, a arte já pode ter sido cobrada. */
+export const drawable = (items: readonly ReadyItemDto[]) => items.filter((item) => !item.out && item.kind === "place" && item.state === "missing" && item.canPrepare && !item.draft)
+
+/** O que uma etapa deixou. As rodadas de antes da DND-181 só dizem o estado e o motivo. */
+export function resultOf({ key, state, note, result }: Pick<ReadyStepDto, "key" | "state" | "note"> & { result?: StepResult | null }, level: ReadyLevel): StepResult | null {
+    if (state !== "done" && state !== "skipped" && state !== "failed") return null
+    if (result) return result
+    if (state === "failed") return "failed"
+    if (state === "skipped") return note === NOTHING_FOUND ? "none" : "skipped"
+    return key.startsWith("place:") && level !== "full" ? "reused" : "made"
+}
+/** O resultado de cada etapa que já terminou, pela chave dela. */
+export const stepResults = ({ steps, level }: { steps: readonly (Pick<ReadyStepDto, "key" | "state" | "note"> & { result?: StepResult | null })[]; level: ReadyLevel }): Record<string, StepResult> =>
+    Object.fromEntries(
+        steps.flatMap((step) => {
+            const result = resultOf(step, level)
+            return result ? [[step.key, result] as const] : []
+        }),
+    )
+const RESULT_NOUNS: Record<StepResult, readonly [string, string]> = { made: ["feito", "feitos"], reused: ["reutilizado", "reutilizados"], none: ["sem resultado", "sem resultado"], skipped: ["ficou de fora", "ficaram de fora"], failed: ["falha", "falhas"] }
+/** "17 reutilizados · 9 sem resultado": o que uma rodada deixou, e não só que ela acabou. */
+export const resultsText = (results: readonly StepResult[]) =>
+    STEP_RESULTS.flatMap((result) => {
+        const count = results.filter((other) => other === result).length
+        return count ? [`${count} ${RESULT_NOUNS[result][count === 1 ? 0 : 1]}`] : []
+    }).join(" · ")
 export const inScenes = (item: Pick<ReadyItemDto, "sceneIds">, scenes: readonly string[] | null) => !scenes || !item.sceneIds.length || item.sceneIds.some((id) => scenes.includes(id))
 
 /** O que está fora do caminho em uso só é preparado quando o mestre pede por ele ou pela cena dele. */

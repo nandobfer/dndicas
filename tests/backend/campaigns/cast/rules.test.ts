@@ -5,7 +5,7 @@ import { castSheetOutput } from "@/features/campaigns/cast/schema"
 import { tokenSide } from "@/features/campaigns/cast/token-size"
 import { traceSheet } from "@/features/campaigns/cast/trace"
 import type { CastSlot } from "@/features/campaigns/cast/types"
-import { sheetWarnings } from "@/features/campaigns/cast/checks"
+import { issueText, sheetIssues } from "@/features/campaigns/cast/issues"
 import type { PrepContent } from "@/features/campaigns/session-prep/schema"
 import { emptyBlock } from "@/features/campaigns/session-prep/types"
 
@@ -59,6 +59,19 @@ describe("quem é e de onde vem a ficha", () => {
         expect(matchSeed(seed("goblin", { count: 3, person: false }), [], [goblin])?.choice).toEqual({ kind: "catalog", id: "g" })
         expect(matchSeed(seed("Goblin batedor", { person: false }), [], [goblin])?.choice).toEqual({ kind: "variant", id: "g" })
         expect(matchSeed(seed("Strahd"), [], [goblin])?.choice).toEqual({ kind: "ai" })
+    })
+    it("reconhece o plural, e só faz variante quando o nome traz o da criatura inteiro", () => {
+        const creature = (id: string, ...names: string[]) => ({ ...goblin, id, names })
+        const choice = (name: string, ...creatures: (typeof goblin)[]) => matchSeed(seed(name, { person: false }), [], creatures)
+        expect(choice("Goblins", goblin)?.choice).toEqual({ kind: "catalog", id: "g" })
+        expect(choice("Leões", creature("l", "Leão"))?.choice).toEqual({ kind: "catalog", id: "l" })
+        expect(choice("Wolves", creature("w", "Wolf"))?.choice).toEqual({ kind: "catalog", id: "w" })
+        expect(choice("Goblins batedores", goblin)?.choice).toEqual({ kind: "variant", id: "g" })
+        // O catálogo diz mais do que o roteiro: pode ser outra criatura, e quem escolhe é o mestre.
+        expect(choice("Duque", creature("d", "Duque infernal"))).toMatchObject({ choice: null, doubt: { creatures: ["d"] } })
+        // Duas possíveis: nenhuma escolha automática.
+        expect(choice("Goblin batedor", goblin, creature("b", "Batedor"))).toMatchObject({ choice: null })
+        expect(choice("Goblins", goblin, creature("g2", "Goblin"))).toMatchObject({ choice: null })
     })
     it("registro com quantidade maior que um vira grupo que só o cita, e nunca usa a ficha dele", () => {
         const match = matchSeed(seed("Goblins Cragmaw", { ref: { type: "entry", id: "e1" }, count: 4 }), [record("e1", ["Goblins Cragmaw"], { npcId: "n1" })], [])
@@ -118,7 +131,7 @@ describe("refazer, origem, avisos e escala", () => {
     it("avisa a conta que não fecha, sem recusar", () => {
         const checked = (input: object) => {
             const answer = castSheetOutput.parse({ sheet: input })
-            return { warnings: sheetWarnings(answer.sheet, answer.life), formula: answer.sheet.hitPointsFormula }
+            return { warnings: sheetIssues(answer.sheet, answer.life).map(issueText), formula: answer.sheet.hitPointsFormula }
         }
         expect(checked(sheet)).toEqual({ warnings: [], formula: "2d8 + 2" })
         const { warnings } = checked({ ...sheet, hitPointsFormula: "40 (2d8 + 6)", actions: [{ ...sheet.actions[0], attackRoll: 11 }] })

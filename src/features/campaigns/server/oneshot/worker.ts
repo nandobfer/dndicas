@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { oneShotRuns, type OneShotRunDoc } from "../../models/oneshot"
+import { readyRuns } from "../../models/ready"
 import { ONE_SHOT_LIMITS as L, type OneShotPause, type OneShotStep } from "../../oneshot/constants"
 import { currentStage, sessionRows, undelivered, usable } from "../../oneshot/rules"
 import { loadPlanning } from "../defaults"
@@ -16,7 +17,7 @@ import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
 import { markUsable } from "./milestone"
 import { notifyOneShot } from "./realtime"
 import { requestOf, stopAsked } from "./requests"
-import { loadOneShot, retryable, stagesOf, type OneShotLoaded } from "./sources"
+import { leftBy, loadOneShot, retryable, stagesOf, type OneShotLoaded } from "./sources"
 import { spentSince } from "./spending"
 import { wakeOneShots } from "./wake"
 
@@ -132,12 +133,28 @@ async function roomLeft(run: OneShotRunDoc): Promise<number | null> {
     return Math.max(0, run.limitUsd - (unknown ? Math.max(usd, planned) : usd))
 }
 
+/**
+ * Guarda o que cada preparação de sessão deixou, em toda passada e antes de concluir: Continuar e a Conferência a trocam por outra, e a da
+ * sessão já jogada deixa de ser lida.
+ */
+async function keepResults({ resources }: OneShotRunDoc, { ready }: OneShotLoaded) {
+    for (const [id, mine] of Object.entries(resources)) {
+        const doc = ready.get(id) ?? (await readyRuns().findOne({ _id: id }))
+        const left = leftBy(doc, mine.operation)
+        if (!left) continue
+        mine.results = { ...mine.results, ...left }
+        // O mestre já começou outra por cima dela: a fila a recebeu, e ela não é pedida de novo.
+        if (doc!.operation !== mine.operation) mine.seen = true
+    }
+}
+
 async function pass(job: Job) {
     const { run, master, signal } = job
     // Parada pelo teto: só o mestre a solta.
     if (run.state === "waiting" && run.pause && run.pause.kind !== "review") return commit(run, { next: Date.now() + REST })
     const loaded = await loadOneShot(master)
     if (signal.aborted) throw new LostLease()
+    await keepResults(run, loaded)
     const current = currentStage(stagesOf({ ...loaded, run }))
     if (!current) return finish(run, loaded)
     const { step, stage } = current
@@ -214,7 +231,7 @@ async function runResources(job: Job, loaded: OneShotLoaded) {
         if (!mine || mine.again) {
             const scope = { level: run.level, scenes: null, coordinated: true }
             const { usd, partial } = await estimateReady(master, session.id, scope)
-            run.resources = { ...run.resources, [session.id]: { operation: randomUUID(), seen: false, ...(mine ? { after: mine.operation } : {}) } }
+            run.resources = { ...run.resources, [session.id]: { operation: randomUUID(), seen: false, ...(mine ? { after: mine.operation, ...(mine.results ? { results: mine.results } : {}) } : {}) } }
             run.estimates = [...run.estimates, { step: "resources", usd, partial }]
         }
         await commit(run, { state: "running", step: "resources", pause: null })
@@ -226,7 +243,9 @@ async function runResources(job: Job, loaded: OneShotLoaded) {
             } catch (error) {
                 // O que falta nesta sessão só o mestre resolve, na Conferência.
                 if (!(error instanceof DomainError) || error.code !== "NOTHING_TO_DO") throw error
-                run.resources[session.id]!.seen = true
+                // Sem passos nela, só aqui fica o que a rodada decidiu não repetir.
+                const kept = run.resources[session.id]!
+                Object.assign(kept, { seen: true, results: { ...kept.results, ...session.left } })
             }
         })
         return follow(run, "resources")
