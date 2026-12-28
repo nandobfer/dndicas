@@ -43,7 +43,8 @@ const pick = ({ target }: PointerEvent) => {
     if (!root) return
     const group = root.dataset.windowGroup as WindowGroup
     const id = root.dataset.windowId
-    if (group === "preparation" && id && topOf(group)?.id !== id) lift(id)
+    // A última do grupo no DOM sobe só com o fim do destaque; qualquer outra precisa dele.
+    if (group === "preparation" && id && topOf(group)?.id !== id) lift(covered.filter((other) => other.group === group).at(-1)?.id === id ? null : id)
     raiseWindows(group)
 }
 const anyVisible = () => Object.values(visible).some(Boolean)

@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { useContext, useImperativeHandle, useState } from "react"
+import { useContext, useLayoutEffect, useState } from "react"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { WindowProvider, useWindows } from "@/core/context/window-context"
@@ -9,10 +9,17 @@ import { TableWindow } from "@/features/campaigns/components/window"
 
 /** Janela com rascunho: enquanto ele existe, fechar pede confirmação dentro dela. */
 function Draft() {
-    const guard = useContext(PreparationCloseGuard)
+    const guardRef = useContext(PreparationCloseGuard)
     const [text, write] = useState(""),
         [asking, ask] = useState<(() => void) | null>(null)
-    useImperativeHandle(guard, () => (text ? (close: () => void) => ask(() => close) : null), [text])
+    // Como o `useUnsavedGuard`: a guarda só existe enquanto há o que perder.
+    useLayoutEffect(() => {
+        if (!guardRef || !text) return
+        guardRef.current = (close) => ask(() => close)
+        return () => {
+            guardRef.current = null
+        }
+    }, [guardRef, text])
     return (
         <>
             <input aria-label="Nota" value={text} onChange={(e) => write(e.target.value)} />

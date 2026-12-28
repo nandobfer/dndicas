@@ -141,7 +141,9 @@ describe("DashboardLayout", () => {
             render(<DashboardLayout><p>Conteúdo</p></DashboardLayout>)
             expect(screen.getByTestId("glass-header")).toContainElement(screen.getByTestId("header-view-as"))
             const wrapper = screen.getByText("Conteúdo").closest("main")!.parentElement!
-            expect(wrapper.firstElementChild).toBe(screen.getByTestId("view-as-banner"))
+            // Os avisos globais têm um contêiner próprio, para a mesa de tela cheia os deixar por cima do mapa.
+            expect(wrapper.firstElementChild).toHaveAttribute("data-global-notices")
+            expect(wrapper.firstElementChild!.firstElementChild).toBe(screen.getByTestId("view-as-banner"))
         })
     })
 })

@@ -96,7 +96,7 @@ it.each([me,player])('entra sem cena e volta sem sair da campanha: $name',async(
  const view=renderWithQueryClient(<CampaignPage campaignId="c1" table/>)
  expect(await screen.findByText(member===me?'Nenhuma cena ativa':'Aguardando uma cena',{}, {timeout:10000})).toBeTruthy()
  expect(!!screen.queryByText('Criar cena')).toBe(member===me)
- expect(screen.getByText('Voltar ao lobby').closest('a')?.getAttribute('href')).toBe('/campanhas/c1')
+ expect(screen.getByRole('link',{name:'Voltar ao lobby'}).getAttribute('href')).toBe('/campanhas/c1')
  expect(api.post).not.toHaveBeenCalled();view.unmount()
 })
 it.each([me, player])("consulta rolagens após a exclusão da cena ativa: $name", async (member) => {
