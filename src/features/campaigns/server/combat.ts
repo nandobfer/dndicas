@@ -13,14 +13,17 @@ import { conflict, forbidden, notifySheet } from "./preparation"
 import { roster, snapshot } from "./combat-dto"
 import { updateState } from "./combat-state"
 import { recordFight } from "./combat-facts"
+import { closeInitiativeRequests } from "./initiative-requests"
 import { privateHeaders } from "./table"
 import { z } from "zod"
 import { requirePlayable } from "./adventures/playable"
 import { measureFightEnd } from "./encounters/measure"
 import { measureCampaign } from "./telemetry"
 
+/** Única escrita da luta: os pedidos de iniciativa que ela invalida são encerrados na mesma transação. */
 export async function saveFight(campaignId: string, fight: Fight, updatedBy: string, session: ClientSession) {
     await Combats.updateOne({ campaignId }, { $set: { fight, updatedBy } }, { upsert: true, session })
+    await closeInitiativeRequests(campaignId, fight, session)
 }
 export async function detach(campaignId: string, key: string, user: string, session: ClientSession) {
     const row = await Combats.findOne({ campaignId }).session(session).lean()

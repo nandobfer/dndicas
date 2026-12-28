@@ -1,5 +1,5 @@
 import { Schema, model, models, type Model } from "mongoose"
-import type { CheckKind, CheckStatus, Part } from "../checks/schema"
+import type { CheckRequestKind, CheckStatus, Part } from "../checks/schema"
 import type { DiceRollMode } from "@/features/dice-roller/types"
 import type { Visibility } from "../dice/schema"
 
@@ -10,7 +10,9 @@ export type RecordCheck = {
     signature: string
     actor: string
     realUserId: string
-    kind: CheckKind
+    kind: CheckRequestKind
+    /** Só no pedido de iniciativa: o encontro em que a resposta vale. */
+    encounter?: string
     choice: string
     mode: DiceRollMode
     modifierParts: Part[]
@@ -34,6 +36,7 @@ const schema = new Schema<RecordCheck>(
         actor: String,
         realUserId: String,
         kind: String,
+        encounter: String,
         choice: String,
         mode: String,
         modifierParts: Schema.Types.Mixed,

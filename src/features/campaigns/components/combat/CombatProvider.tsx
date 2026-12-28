@@ -21,7 +21,7 @@ import { closeDock, isWindow, offerDock, showDock, useDock } from "../../table/d
 import { useCampaignCombat } from "../../hooks/useCampaignCombat"
 import { campaignEncountersKey } from "../../hooks/useCampaignEncounters"
 import { ChecksContext } from "../../hooks/useCampaignChecks"
-import { CheckPanel, pendingTargets } from "../checks/CheckPanel"
+import { CheckPanel, checkCandidates, pendingTargets, type CheckPreset } from "../checks/CheckPanel"
 import { RollDestination } from "../dice/RollDestination"
 import { IconOptions, WindowError, WindowSection, type IconOption } from "../window"
 import { PreparationWindow } from "../table/PreparationWindow"
@@ -44,8 +44,18 @@ const RollChip = ({ name, children }: { name: string; children: ReactNode }) => 
         {children}
     </span>
 )
-const Menu = createContext<(id: string) => Action[]>(() => [])
+/** Ações de um token. `front` é o token sob o ponteiro, quando não é o próprio: rolagem, pedidos e PV valem para ele e dizem o nome. */
+const Menu = createContext<(id: string, front?: { id: string; name: string }) => Action[]>(() => [])
 export const useCombatMenu = () => useContext(Menu)
+/** Ajuste rápido de PV aberto no menu de um token. Quem desenha é a mesa, que conhece a posição dele. */
+export type HpAdjusting = {
+    target?: { token: string; actor: ActorView }
+    /** Outra alteração espera confirmação: nada é enviado agora. */
+    busy: boolean
+    apply: (change: Change) => void
+    close: () => void
+}
+export const HpAdjust = createContext<HpAdjusting | null>(null)
 export function CombatProvider({ campaign, children }: { campaign: Campaign; children: ReactNode }) {
     const { snapshot: view, suspended, send, busy } = useCampaignCombat(),
         dice = useContext(DiceContext),
@@ -58,10 +68,15 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         [mode, setMode] = useState<Linked["mode"]>("normal"),
         [attention, call] = useState(0)
     const [queue, batch] = useState<{ encounter: string; keys: string[] }>(),
-        [adjust, expand] = useState(false)
+        [adjust, expand] = useState(false),
+        [quick, adjustHp] = useState<{ token: string; key: string }>(),
+        [preset, choose] = useState<CheckPreset>()
     // Fichas e Combate também abrem pelo dock da tela pequena, então o estado delas fica com ele.
     const panel = isWindow(docked) ? docked : local
-    function show(next?: "fight" | "sheets" | "prepare" | "checks") {
+    const turns = useRef(0)
+    function show(next?: "fight" | "sheets" | "prepare" | "checks", character?: string) {
+        // Fechar a janela ou abri-la por outro caminho descarta o personagem escolhido no mapa.
+        choose(character ? { id: character, turn: ++turns.current } : undefined)
         setLocal(isWindow(next) ? undefined : next)
         if (isWindow(next)) showDock(next)
         else showDock()
@@ -134,6 +149,14 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     useEffect(() => {
         if (sheets && checks && pendingTargets(checks.items)) checks.refresh()
     }, [sheets]) // eslint-disable-line react-hooks/exhaustive-deps
+    // A sala avisa cada pedido de iniciativa que a luta encerra. Esta consulta cobre um aviso perdido, quando a ordem visível muda.
+    const order = view ? [view.encounter, ...view.actors.flatMap((a) => (a.initiative === undefined ? [] : `${a.id}:${a.initiative}`)).sort()].join() : ""
+    useEffect(() => {
+        if (order && checks?.items.some((c) => c.kind === "initiative" && c.targets.some((t) => t.status === "pending"))) checks.refresh()
+    }, [order]) // eslint-disable-line react-hooks/exhaustive-deps
+    const wounded = quick && !suspended ? view?.actors.find((a) => a.key === quick.key && a.edit && a.hp && a.tokens.includes(quick.token)) : undefined
+    // Sem alvo válido, o ajuste termina: se a permissão ou o token voltar, ele não reabre sozinho.
+    if (quick && !wounded) adjustHp(undefined)
     // O Escudo lembra o reforço pela rodada, sabe se o encontro ainda está em luta e estima o tempo por quem está na iniciativa.
     const moment = owner && view ? [view.encounter, view.status, view.round, ...view.actors.flatMap((a) => (a.initiative === undefined ? [] : (a.key ?? []))).sort()].join() : ""
     useEffect(() => {
@@ -143,31 +166,81 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     useEffect(() => {
         if (npcRevision) void client.invalidateQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, "npcs"] })
     }, [client, campaign.id, campaign.me.userId, npcRevision])
-    function menu(id: string) {
-        const a = view?.actors.find((x) => x.tokens.includes(id)),
-            items: Action[] = []
-        if (suspended || !a) return items
-        if (a.key) {
-            const run = () => open(a)
-            items.push({ label: a.kind === "character" ? "Abrir ficha" : "Abrir NPC", run })
-            const edit = () => {
-                expand(true)
-                run()
-            }
-            const combat: Action[] = a.edit ? [{ label: "Ajustar PV", run: edit }, { label: "Condições e concentração", run: edit }] : []
-            if (owner && view?.status !== "ended")
-                combat.push({
-                    label: a.initiative === undefined ? "Adicionar ao combate" : "Remover do combate",
-                    run: () => {
-                        void send({ action: a.initiative === undefined ? "add" : "remove", key: a.key! })
-                    },
-                })
-            if (combat.length) items.push({ label: "Combate", children: combat })
+    const cannotRoll = !dice?.enabled || !!queue ? "Aguarde a mesa confirmar a rolagem anterior" : undefined
+    /** Rola na hora, como no painel de Combate. O apoio diz quem vê e se o total entra na ordem. */
+    function rollAction(a: ActorView): Action {
+        const label = "Rolar iniciativa"
+        if (!rollable(a)) return { label, reason: owner ? "Sem token público. Para rolar, escolha Secreta no rolador" : "Sem token público" }
+        if (cannotRoll) return { label, reason: cannotRoll }
+        const enters = entersOrder(a, { roll: "initiative" }),
+            to = dice?.destination.suffix.trim() ?? ""
+        const effect = enters
+            ? to
+                ? "Pública, entra na ordem"
+                : "Entra na ordem"
+            : [to && to[0].toUpperCase() + to.slice(1), a.initiative == null ? "Só no histórico, fora da ordem" : "Só no histórico: já tem iniciativa"].filter(Boolean).join(". ")
+        return { label, hint: effect, run: () => launch(a, { roll: "initiative" }, "normal") }
+    }
+    function askAction(a: ActorView, character: string): Action {
+        const asked = checks?.items.some((c) => c.kind === "initiative" && c.targets.some((t) => t.status === "pending" && t.characterId === character))
+        const reason = !checks?.live
+            ? "Aguarde a conexão com a mesa"
+            : view?.status === "ended" || a.initiative === undefined
+              ? "Adicione ao combate primeiro"
+              : a.initiative !== null
+                ? "Já tem iniciativa"
+                : !a.public
+                  ? "Sem token público"
+                  : asked
+                    ? "Iniciativa já solicitada"
+                    : undefined
+        if (reason) return { label: "Solicitar iniciativa", reason }
+        return {
+            label: "Solicitar iniciativa",
+            run: () => void checks!.initiative(character, view!.encounter).then((sent) => sent && toast.success(`Iniciativa solicitada a ${a.name}.`)),
         }
+    }
+    const actorOf = (token: string) => (suspended ? undefined : view?.actors.find((x) => x.tokens.includes(token)))
+    /** Rolar e solicitar iniciativa, solicitar teste e ajustar PV. */
+    function quickActions(id: string): Action[] {
+        const a = actorOf(id)
+        if (!a?.key) return []
+        const items = [rollAction(a)],
+            candidate = owner && checks ? checkCandidates(campaign, [a])[0] : undefined
+        if (candidate) items.push(askAction(a, candidate.id), { label: "Solicitar teste", run: () => show("checks", candidate.id) })
+        if (a.edit) items.push({ label: "Ajustar PV", ...(a.hp ? { run: () => adjustHp({ token: id, key: a.key! }) } : { reason: "Defina os PV na ficha" }) })
+        return items
+    }
+    function menu(id: string, front?: { id: string; name: string }) {
+        const a = actorOf(id),
+            items: Action[] = [],
+            direct = front ? quickActions(front.id).map((action) => ({ ...action, label: `${action.label} · ${front.name}`, affects: [front.id] })) : quickActions(id)
+        if (!a?.key) return direct
+        const run = () => open(a)
+        items.push({ label: a.kind === "character" ? "Abrir ficha" : "Abrir NPC", run }, ...direct)
+        const edit = () => {
+            expand(true)
+            run()
+        }
+        const combat: Action[] = a.edit ? [{ label: "Condições e concentração", run: edit }] : []
+        if (owner && view?.status !== "ended")
+            combat.push({
+                label: a.initiative === undefined ? "Adicionar ao combate" : "Remover do combate",
+                run: () => {
+                    void send({ action: a.initiative === undefined ? "add" : "remove", key: a.key! })
+                },
+            })
+        if (combat.length) items.push({ label: "Combate", children: combat })
         return items
     }
     const change = (c: Change, revision?: number) =>
         send({ action: "state", key: key!, change: c }, revision ?? (current ? current.revision : undefined))
+    const hpAdjust: HpAdjusting = {
+        target: quick && wounded && { token: quick.token, actor: wounded },
+        busy,
+        apply: (change) => void (wounded && send({ action: "state", key: wounded.key!, change }, wounded.revision)),
+        close: () => adjustHp(undefined),
+    }
     const leave = () => {
         select(undefined)
         expand(false)
@@ -223,7 +296,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     )
     return (
         <Menu.Provider value={menu}>
-            {children}
+            <HpAdjust.Provider value={hpAdjust}>{children}</HpAdjust.Provider>
             {view && dice && (
                 <>
                     {createPortal(
@@ -259,7 +332,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                             {panel === "prepare" ? (
                                 <CampaignPreparation campaign={campaign} paused={busy} />
                             ) : panel === "checks" ? (
-                                checks && <CheckPanel campaign={campaign} checks={checks} actors={view.actors} />
+                                checks && <CheckPanel campaign={campaign} checks={checks} actors={view.actors} preset={preset} />
                             ) : (
                                 <CombatPanel
                                     campaign={campaign}

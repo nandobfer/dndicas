@@ -4,8 +4,9 @@ import { requirePermissionActor } from "@/features/auth/server/actor"
 import { recordAudit } from "@/lib/db"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
-import { checkCancel, checkDismiss, checkOpen, knownChecks, MAX_KNOWN, type CheckView } from "../checks/schema"
+import { checkCancel, checkDismiss, checkInitiative, checkOpen, knownChecks, MAX_KNOWN, type CheckView } from "../checks/schema"
 import { compose } from "../combat/rolls"
+import { step } from "../combat/rules"
 import { intent, type Answer } from "../dice/schema"
 import { MemberModel } from "../models"
 import { CheckRequests, type RecordCheck } from "../models/check-requests"
@@ -16,8 +17,11 @@ import { visible } from "../tokens/permissions"
 import type { Token } from "../tokens/schema"
 import { missing, requireCampaignMember } from "./access"
 import { requireFloor } from "./floors/access"
+import { saveFight } from "./combat"
+import { rollTarget, roster } from "./combat-dto"
 import { canReadRoll, type RollReader } from "./dice-access"
 import { publicRoll } from "./dice-dto"
+import { awaitsInitiative, initiativeBlock } from "./initiative-requests"
 import { forbidden, invalid } from "./preparation"
 import { privateHeaders } from "./table"
 import { requirePlayable } from "./adventures/playable"
@@ -50,6 +54,25 @@ function audit(actor: Actor, check: string, acao: "CRIAR" | "ATUALIZAR", depois:
 export async function openCheck(scope: Scope, actor: Actor, input: unknown): Promise<CheckChange> {
     const parsed = checkOpen.parse(input)
     const { operation, characters, ...fields } = parsed
+    return request(scope, actor, parsed, characters, { ...fields, showDc: fields.dc !== undefined && !!fields.showDc })
+}
+/** Pede a iniciativa a um jogador. Não rola nem mexe na ordem: a posição só é preenchida pela resposta. */
+export async function openInitiative(scope: Scope, actor: Actor, input: unknown): Promise<CheckChange> {
+    const parsed = checkInitiative.parse(input)
+    const { character, encounter } = parsed
+    return request(scope, actor, parsed, [character], {
+        kind: "initiative",
+        choice: "",
+        mode: "normal",
+        modifierParts: [],
+        visibility: "public",
+        showDc: false,
+        encounter,
+    })
+}
+type Fields = Pick<RecordCheck, "kind" | "choice" | "mode" | "modifierParts" | "visibility" | "reason" | "dc" | "showDc" | "encounter">
+async function request(scope: Scope, actor: Actor, parsed: { operation: string }, characters: string[], fields: Fields): Promise<CheckChange> {
+    const { operation } = parsed
     const signature = createHash("sha256")
         .update(JSON.stringify([actor.id, parsed]))
         .digest("hex")
@@ -68,6 +91,11 @@ export async function openCheck(scope: Scope, actor: Actor, input: unknown): Pro
             const members = [...new Set(chars.map((c) => c.memberId))]
             const joined = await MemberModel.countDocuments({ campaignId, _id: { $in: members }, status: "joined", role: "player" }).session(session)
             if (chars.length !== characters.length || joined !== members.length) throw invalid()
+            const { encounter } = fields
+            if (encounter) {
+                const reason = await initiativeBlock({ campaignId, sceneId: scope.sceneId }, { characterId: characters[0], memberId: members[0], encounter }, session)
+                if (reason) throw new DomainError(409, reason, "CHECK_CHANGED")
+            }
             const waiting = { campaignId, "targets.status": "pending" as const }
             let expired = 0
             if ((await CheckRequests.countDocuments(waiting).session(session)) >= MAX_OPEN) expired = await expireOrphans(campaignId, session)
@@ -75,7 +103,6 @@ export async function openCheck(scope: Scope, actor: Actor, input: unknown): Pro
                 throw new DomainError(409, "Há testes demais em aberto. Cancele os que não serão respondidos.")
             const row = await new CheckRequests({
                 ...fields,
-                showDc: fields.dc !== undefined && !!fields.showDc,
                 campaignId,
                 operation,
                 signature,
@@ -110,6 +137,7 @@ export async function openCheck(scope: Scope, actor: Actor, input: unknown): Pro
             operation,
             kind: fields.kind,
             choice: fields.choice,
+            encounter: fields.encounter,
             visibility: fields.visibility,
             targets: characters.length,
         })
@@ -202,17 +230,28 @@ export async function resolveAnswer(campaignId: string, sceneId: string, memberI
     const char = await Characters.findOne({ campaignId, _id: characterId, memberId, active: true }).session(session).lean()
     if (!char) throw conflict()
     const { label, formula } = formulaOf(row, input.operation, characterId, char)
+    // A ordem é relida aqui: a resposta não vale em outro encontro nem sobre um valor já informado.
+    const combat = row.kind === "initiative" ? await roster(campaignId, sceneId, session) : undefined
+    if (combat && !awaitsInitiative(combat.fight, row.encounter, characterId)) throw conflict()
+    // A mesma regra da rolagem direta: o token pode ter sido ocultado depois do pedido.
+    const combatant = combat && rollTarget(combat, memberId, false, `character:${characterId}`).token
+    if (combat && !combatant) throw conflict()
     const placed = await Tokens.find({ campaignId, sceneId, "live.kind": "character", "live.characterId": characterId }).session(session).lean()
     const token = placed.map((t) => t.live as Token | null).find((t) => t && visible(t) && t.name?.trim())
     return {
         label,
         formula,
-        author: token?.name.trim() || char.sheet.name?.trim() || target.name,
+        initiative: !!combat,
+        author: (combatant ?? token)?.name.trim() || char.sheet.name?.trim() || target.name,
         access: { visibility: row.visibility, ...(row.visibility === "private" ? { readers: [memberId] } : {}) },
-        async apply() {
+        async apply(total: number, user: string) {
             Object.assign(target, { status: "done", closedAt: new Date() })
             row.revision++
             await row.save({ session })
+            if (!combat) return
+            // Depois de concluir o alvo: `saveFight` encerra os pedidos pendentes de quem já tem valor.
+            if (!step(combat.fight, { action: "initiative", key: `character:${characterId}`, total }, combat.dex, "")) throw conflict()
+            await saveFight(campaignId, combat.fight, user, session)
         },
     }
 }
@@ -243,6 +282,7 @@ export async function checkViews(campaignId: string, filter: QueryFilter<RecordC
                 return {
                     operation: t.operation,
                     memberId: t.memberId,
+                    ...(owner ? { characterId: t.characterId } : {}),
                     name: t.name,
                     status: orphan ? ("cancelled" as const) : t.status,
                     ...(result ? { result } : {}),

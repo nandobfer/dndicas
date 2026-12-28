@@ -25,6 +25,7 @@ import { TOUCH_REACH } from "../table/touch"
 import { useTableCommands } from "./useTableCommands"
 import { useRoom } from "../table/realtime/session"
 
+const front = (refs: Ref[]) => refs.find((r) => r.type === "token")?.id
 export function useTableEditor(
     c: Campaign,
     version: number,
@@ -62,7 +63,8 @@ export function useTableEditor(
     },
 ) {
     // `turn` muda a cada reabertura: o menu do novo alvo começa do topo, com os submenus fechados.
-    const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[]; door?: string; turn?: number }>(),
+    // `target`: token da frente sob o ponteiro, alvo da rolagem, dos pedidos e do PV. A seleção mantida pode ser outro, atrás dele.
+    const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[]; target?: string; door?: string; turn?: number }>(),
         [affected, highlight] = useState<string[]>(),
         [confirm, ask] = useState<Group>(),
         [preview, show] = useState<Drawing[]>([])
@@ -185,7 +187,7 @@ export function useTableEditor(
         select(next)
         highlight(undefined)
         // O menu desta renderização: a confirmação do descarte pode já ter fechado o atual.
-        setMenu(menu && { ...menu, turn: (menu.turn ?? 0) + 1 })
+        setMenu(menu && { ...menu, target: front(next), turn: (menu.turn ?? 0) + 1 })
     }
     const options: Action[] = []
     const combatMenu = useCombatMenu()
@@ -224,6 +226,13 @@ export function useTableEditor(
                       }),
                   }
                 : undefined
+        /** Ficha e combate do token selecionado, com as ações rápidas do token clicado quando ele é outro. */
+        function sheet(selected: View) {
+            if (refs.length !== 1 || actions.draft) return []
+            const aim = items.find((x) => x.id === menu?.target && !x.missing),
+                id = selected.missing ? "" : selected.id
+            return aim?.id === selected.id ? combatMenu(id) : combatMenu(id, aim ?? { id: "", name: "" })
+        }
         if (!menu.hits.length) {
             if (!actions.draft) {
                 options.push({ label: "Apontar aqui", key: "P", run: () => actions.ping(at) })
@@ -254,7 +263,7 @@ export function useTableEditor(
                     drawings: ds.length,
                     owner,
                     under,
-                    sheet: refs.length === 1 && !t.missing && !actions.draft ? combatMenu(t.id) : [],
+                    sheet: sheet(t),
                     floors: actions.floors,
                     send: actions.token,
                     inspect: actions.inspect,
@@ -309,7 +318,7 @@ export function useTableEditor(
         if (door) setMenu({ at, hits: [], door: door.id, point })
         else {
             const hits = candidates(items, drawings.items, grid, at, zoom, touch ? TOUCH_REACH : undefined)
-            const show = () => setMenu({ at, hits, point })
+            const show = () => setMenu({ at, hits, target: front(hits), point })
             if (hits.some((hit) => refs.some((r) => matches(r, hit)))) show()
             else
                 actions.leave(() => {
@@ -331,7 +340,7 @@ export function useTableEditor(
             anchor = { x: b.left + Math.min(Math.max(p.x, 0), b.width), y: b.top + Math.min(Math.max(p.y, 0), b.height) }
         }
         control.cancel()
-        setMenu({ at: control.toWorldClient(middle.x, middle.y), hits: refs.slice(0, 1), point: anchor })
+        setMenu({ at: control.toWorldClient(middle.x, middle.y), hits: refs.slice(0, 1), target: front(refs), point: anchor })
         return true
     }
     return {

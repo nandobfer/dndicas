@@ -1,5 +1,5 @@
 import type { ClientSession } from "mongoose"
-import { roster, project } from "./combat-dto"
+import { rollTarget, roster } from "./combat-dto"
 import { compose } from "../combat/rolls"
 import type { Linked } from "../combat/schema"
 import { step } from "../combat/rules"
@@ -19,8 +19,7 @@ export async function resolveRoll(
     if (input.encounter && input.to) throw invalid()
     const data = await roster(campaignId, sceneId, session),
         { fight, dex } = data
-    const row = project(data, memberId, owner, 0).actors.find((a) => a.key === input.key)
-    const token = data.links.get(input.key)?.find((t) => t.visible && row?.tokens.includes(t.id))
+    const { row, token } = rollTarget(data, memberId, owner, input.key)
     // Em segredo, o mestre também rola pela criatura sem token público: só ele lê o registro.
     const hidden = owner && input.to?.visibility === "secret"
     if (!row || (!token && !hidden) || row.revision !== input.revision || (input.encounter && input.encounter !== fight.encounter)) throw invalid()

@@ -132,6 +132,11 @@ export function project(data: Awaited<ReturnType<typeof roster>>, memberId: stri
         actors: [...ordered, ...rows.values()],
     }
 }
+/** Combatente na visão de quem rola e o token público dele que essa pessoa enxerga. Sem token, não há rolagem pública. */
+export function rollTarget(data: Awaited<ReturnType<typeof roster>>, memberId: string, owner: boolean, key: string) {
+    const row = project(data, memberId, owner, 0).actors.find((a) => a.key === key)
+    return { row, token: data.links.get(key)?.find((t) => t.visible && row?.tokens.includes(t.id)) }
+}
 export async function snapshot(id: string, userId: string, sceneId?: string) {
     await requireCampaignMember(id, userId)
     return mongoose.connection.transaction(async (session) => {

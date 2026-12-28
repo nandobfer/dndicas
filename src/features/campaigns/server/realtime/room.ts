@@ -29,7 +29,7 @@ import { ZodError } from "zod"
 import { MOVE_BLOCKED } from "../../barriers/blocked"
 import { commitRoll, rollPosition } from "../dice-rolls"
 import { canReadRoll } from "../dice-access"
-import { cancelCheck, checkViews, dismissCheck, openCheck, type CheckChange } from "../checks"
+import { cancelCheck, checkViews, dismissCheck, openCheck, openInitiative, type CheckChange } from "../checks"
 import { resolveActing } from "../acting"
 import { listeners } from "../combat-refresh"
 import { presentations } from '../media/realtime'
@@ -963,7 +963,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (p.as && m.type !== "combat-watch") {
             if (m.type === "combat") link.send(id, { type: "combat-refused", operation: m.operation })
             if (m.type === "dice-roll" || m.type === "sheet-roll") link.send(id, { type: "dice-refused", operation: m.operation })
-            if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss")
+            if (m.type === "check-open" || m.type === "check-initiative" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss")
                 link.send(id, { type: "check-refused", operation: m.operation })
             if (m.type === "command") link.send(id, { type: "refused", operation: m.operation })
             return discard?.()
@@ -1036,7 +1036,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (!saved.repeated) shareTable({ campaignId: s.id, kind: "roll", saved }, relayed)
             return
         }
-        if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss") {
+        if (m.type === "check-open" || m.type === "check-initiative" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss") {
             const { type: kind, ...input } = m
             const { operation } = input
             let change: CheckChange | undefined, saved: Awaited<ReturnType<typeof commitRoll>> | undefined
@@ -1044,11 +1044,16 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 await verify(p)
                 if (closed || !valid(p) || peers.get(id) !== p) return
                 if (kind === "check-roll") saved = await commitRoll(s, p.actor, input)
-                else change = await { "check-open": openCheck, "check-cancel": cancelCheck, "check-dismiss": dismissCheck }[kind](s, p.actor, input)
+                else change = await { "check-open": openCheck, "check-initiative": openInitiative, "check-cancel": cancelCheck, "check-dismiss": dismissCheck }[kind](s, p.actor, input)
             } catch (error) {
                 if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "check-refused", operation })
                 else fail(error)
                 return
+            }
+            // A resposta de iniciativa preenche a ordem do combate, que a mesa inteira acompanha.
+            if (saved?.ordered) {
+                await distribute()
+                refreshElsewhere()
             }
             const informed = change ?? { campaignId: s.id, check: (m as { check: string }).check, members: [p.member] }
             if (saved) await announce(id, saved)

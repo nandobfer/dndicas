@@ -102,7 +102,7 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
                     author: { memberId: who.memberId, name, primaryColor: member.primaryColor },
                 }
                 await new DiceRolls(row).save({ session })
-                return saveOf(row, false)
+                return saveOf(row, false, test?.initiative)
             },
             { readConcern: { level: "snapshot" } },
         )
@@ -134,9 +134,9 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
     return saved
 }
 
-/** `visibility` e `readers` acompanham o resultado para a sala decidir cada entrega. */
-function saveOf(row: RecordRoll, repeated: boolean) {
-    return { entry: publicRoll(row), order: row.sequence, repeated, visibility: row.visibility ?? "public", readers: row.readers }
+/** `visibility` e `readers` acompanham o resultado para a sala decidir cada entrega. `ordered`: a resposta preencheu a ordem do combate. */
+function saveOf(row: RecordRoll, repeated: boolean, ordered = false) {
+    return { entry: publicRoll(row), order: row.sequence, repeated, visibility: row.visibility ?? "public", readers: row.readers, ordered }
 }
 
 /**

@@ -2,7 +2,7 @@ import { createContext, useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { api } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
-import { checkOpen, isBlind, isOpen, MAX_KNOWN, mergeChecks, type CheckMessage, type CheckOpen, type CheckView } from "../checks/schema"
+import { checkInitiative, checkOpen, isBlind, isOpen, MAX_KNOWN, mergeChecks, type CheckMessage, type CheckOpen, type CheckView } from "../checks/schema"
 import type { TableSession } from "../table/realtime/session"
 import type { Campaign } from "../types"
 import { denied } from "./useCampaignTable"
@@ -10,6 +10,7 @@ import { denied } from "./useCampaignTable"
 type Waiting = { message: CheckMessage; done: (accepted: boolean) => void }
 const refusals = {
     "check-open": "O pedido foi recusado. Confira os jogadores e os campos.",
+    "check-initiative": "A iniciativa não foi solicitada. Confira a ordem do combate e os pedidos em aberto.",
     "check-cancel": "Não foi possível cancelar o teste. Confira o estado atual.",
     "check-roll": "Este teste mudou. Confira o estado atual.",
     "check-dismiss": "Não foi possível fechar a confirmação. Tente de novo.",
@@ -126,6 +127,13 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
             const parsed = checkOpen.safeParse({ ...input, operation: randomId() })
             if (parsed.success) return send({ type: "check-open", ...parsed.data })
             toast.error("Confira os campos do pedido.")
+            return Promise.resolve(false)
+        },
+        /** Pede a iniciativa ao responsável pelo personagem, só para o encontro informado. */
+        initiative(character: string, encounter: string) {
+            const parsed = checkInitiative.safeParse({ operation: randomId(), character, encounter })
+            if (parsed.success) return send({ type: "check-initiative", ...parsed.data })
+            toast.error(refusals["check-initiative"])
             return Promise.resolve(false)
         },
         cancel: (check: string, target?: string) => send({ type: "check-cancel", operation: randomId(), check, ...(target ? { target } : {}) }),

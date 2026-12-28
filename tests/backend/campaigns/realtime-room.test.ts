@@ -61,7 +61,7 @@ import { requirePermissions } from "@/features/perfix/server/access"
 const commit = vi.hoisted(() => vi.fn())
 const rollPosition = vi.hoisted(() => vi.fn(async (_: string, __: { memberId: string; owner: boolean }, ___?: number) => 1))
 vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit, rollPosition }))
-const checks = vi.hoisted(() => ({ openCheck: vi.fn(), cancelCheck: vi.fn(), dismissCheck: vi.fn(), checkViews: vi.fn() }))
+const checks = vi.hoisted(() => ({ openCheck: vi.fn(), openInitiative: vi.fn(), cancelCheck: vi.fn(), dismissCheck: vi.fn(), checkViews: vi.fn() }))
 vi.mock("@/features/campaigns/server/checks", () => checks)
 const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string): Promise<string> => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
 const sound = vi.hoisted(() => ({ commitSound: vi.fn(), readSound: vi.fn() }))
@@ -906,6 +906,41 @@ it("entrega cada pedido de teste só ao mestre e aos jogadores chamados, cada um
     expect(JSON.stringify(send.mock.calls.filter(([id]) => id !== "1"))).not.toContain("987654321")
     expect(states()).toEqual([["1", "mestre"], ["2", "p"], ["4", "p"]])
     expect(send.mock.calls.some(([id]) => id === "3")).toBe(false)
+})
+it("o pedido de iniciativa chega só ao responsável, e a resposta atualiza o combate de toda a mesa", async () => {
+    await fullTable()
+    const check = "c".repeat(24)
+    checks.checkViews.mockResolvedValue((reader: { memberId: string; owner: boolean }) => [{ id: check, for: reader.owner ? "mestre" : reader.memberId }])
+    checks.openInitiative.mockResolvedValueOnce({ campaignId: "table", check, members: ["p"] })
+    const ask = { type: "check-initiative", operation: crypto.randomUUID(), character: "d".repeat(24), encounter: "e" }
+    message("1", ask)
+    await answered(ask.operation)
+    expect(checks.openInitiative).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ id: "gm" }), { operation: ask.operation, character: ask.character, encounter: "e" })
+    expect(received("check-state")).toEqual(["1", "2", "4"])
+    expect(send.mock.calls.some(([id]) => id === "3")).toBe(false)
+    for (const id of ["1", "2", "3", "4"]) message(id, { type: "combat-watch" })
+    await vi.waitFor(() => expect(received("combat-state")).toEqual(["1", "2", "3", "4"]))
+    for (const ordered of [true, false]) {
+        send.mockClear()
+        projection.sequence++
+        commit.mockResolvedValueOnce({ entry: { result: { rollId: `iniciativa-${ordered}` } }, repeated: false, visibility: "public", ordered })
+        const answer = { type: "check-roll", operation: crypto.randomUUID(), check }
+        message("2", answer)
+        await answered(answer.operation)
+        expect(received("combat-state")).toEqual(ordered ? ["1", "2", "3", "4"] : [])
+    }
+})
+it("o encerramento de um pedido chega ao responsável e ao mestre sem depender da ordem do combate", async () => {
+    await fullTable()
+    for (const id of ["1", "2", "3", "4"]) message(id, { type: "combat-watch" })
+    await vi.waitFor(() => expect(received("combat-state")).toEqual(["1", "2", "3", "4"]))
+    send.mockClear()
+    const check = "c".repeat(24)
+    checks.checkViews.mockResolvedValue((reader: { memberId: string; owner: boolean }) => [{ id: check, for: reader.owner ? "mestre" : reader.memberId }])
+    shareTable({ campaignId: "table", kind: "check", change: { campaignId: "table", check, members: ["p"] } })
+    await vi.waitFor(() => expect(received("check-state")).toEqual(["1", "2", "4"]))
+    // Nenhuma projeção do combate mudou, e quem não foi chamado não recebe nada.
+    expect(send.mock.calls.every(([id, m]) => m.type === "check-state" && id !== "3")).toBe(true)
 })
 it("a recusa de um teste volta só ao remetente e não derruba a sala", async () => {
     await fullTable()
