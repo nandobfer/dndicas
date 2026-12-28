@@ -12,7 +12,26 @@ O controlador envia a geometria final validada antes da fila de gravações. A c
 
 `TokenWorkspace` conserva a câmera e reinicia a sessão por versão da publicação. A preparação privada usa a barra de tokens e, em telas de toque, a faixa com **Múltipla** e **Ações**. `useTableToolCanvas` registra a interação depois dos tokens com `addTool`; `toolScope` encaminha movimento, fim e cancelamento ao responsável pela captura. A camada `tools` desenha vetores antes dos gestos e `selection` destaca a seleção. Preserve a sobreposição `dice` livre de eventos.
 
-Com o mapa em foco: V seleciona tokens e desenhos, H move a câmera, P aponta (clique breve para ping), R mede, D desenha, T insere texto, N cria anotação, E inspeciona desenhos. C é exclusivo do mestre. Espaço ou botão central movem o mapa. Shift suspende o encaixe. Esc interrompe o gesto e depois volta à seleção. Delete exclui tokens na hora e pede confirmação quando há desenho na seleção. Para trajetória e polígono, F fixa o ponto atual e Backspace remove o último vértice durante o arraste. Veja o [editor da mesa](campaign-table-editor.md).
+Com o mapa em foco: H joga em [Mover](#mover-e-ferramenta-estável-dnd-188), V seleciona por área e edita desenhos, P aponta (clique breve para ping), R mede, D desenha, T insere texto, N cria anotação, E inspeciona desenhos. C é exclusivo do mestre. Espaço ou botão central movem o mapa. Shift suspende o encaixe. Esc interrompe o gesto; sem gesto, limpa a seleção. A ferramenta não muda. Delete exclui tokens na hora e pede confirmação quando há desenho na seleção. Para trajetória e polígono, F fixa o ponto atual e Backspace remove o último vértice durante o arraste. Veja o [editor da mesa](campaign-table-editor.md).
+
+### Mover e ferramenta estável (DND-188)
+
+A mesa abre em **Mover (H)** para mestre e jogador. Só a barra ou um atalho troca a ferramenta depois disso.
+
+| Gesto em Mover | Efeito |
+|---|---|
+| Arrastar um token que a pessoa move | Seleciona e move, com as regras de Selecionar (grupo, encaixe, colisão, alças) |
+| Arrastar o fundo, um desenho ou um token travado ou alheio | Move a câmera e preserva a seleção |
+| Clicar em token | Seleciona; Ctrl/Cmd alterna |
+| Clicar no fundo ou em desenho | Limpa a seleção |
+
+- **`hand` e `pan` são diferentes** em `tokenTool`: `hand` é o Mover da mesa; `pan` é o Mover câmera da preparação, que abre em Selecionar e não pega tokens. Sem token móvel no início do gesto, `start` devolve `false` e a câmera fica com o arraste.
+- **Clique:** `attachMap` chama `TableTool.click` quando o botão esquerdo solta sem captura e sem passar de 3 px. Isso só vale quando alguma ferramenta responde `clicks()`, como a de tokens em Mover na mesa: até o limite a câmera fica parada, para o mesmo gesto não ser clique e arraste. No editor de mapas e na preparação a câmera acompanha o ponteiro desde o primeiro pixel. Ir longe e voltar não é clique. Botão do meio e Espaço nunca geram clique.
+- **Desenhos:** contam como fundo em Mover, para uma área grande não travar a câmera. Já selecionados com um token, acompanham o arraste dele.
+- **Entre H e V** a seleção continua; as outras ferramentas a limpam ao entrar.
+- **Não troque a ferramenta** ao abrir menu ou painel, confirmar, posicionar ou cancelar. As exceções são escolhas explícitas do menu: **Medir/Desenhar a partir daqui** e **Editar estilo**.
+- **Memória:** `CampaignTable` guarda a ferramenta e as opções em `ToolMemory`, porque trocar de cena ou reconectar recria a tela. Sair da mesa e voltar abre em Mover. Quem deixa de ser mestre não herda Chamar atenção.
+- **Desenhos em sequência:** um traço solto durante um salvamento entra na fila de `useCampaignDrawings`, visível, com autoria e encerramento da prévia congelados na soltura. Vai um pedido por vez. Uma falha segura a fila até **Tentar novamente** ou **Descartar**, que remove só o que falhou. Para criar, consulte `unavailable`; `blocked` inclui o salvamento e vale para editar e apagar: o inspetor fica desabilitado, e a confirmação de remover ou limpar continua aberta com o motivo até poder enviar. A fila é local: se a mesa mudar antes do envio, um aviso pede para conferir a cena.
 
 A barra vertical (`TableToolbar`) não rola (DND-121). `useToolbarGrid` mede a altura do mapa e abre outra coluna para os botões que não cabem. As medidas são em `rem`, as mesmas das classes da barra, para acompanhar a fonte padrão da pessoa. O espaço ocupado fica em `--toolbar-space`, no elemento pai: painel novo que abra ao lado da barra usa o `ToolPanel`, que já se posiciona por essa variável, nunca `left-16`.
 
@@ -30,7 +49,7 @@ Mouse e caneta seguem o caminho direto. As regras abaixo valem só para `pointer
 | Arrastar item já selecionado | Move |
 | Arrastar o vazio ou item não selecionado | Move a câmera |
 | Dois dedos | Move e amplia o mapa em qualquer ferramenta, sem acioná-la |
-| Segurar 500 ms em Selecionar ou Mover câmera | [Menu de contexto](campaign-tokens.md#menu-de-contexto-e-visibilidade-dnd-160); **Ações** na faixa de modo abre o mesmo menu. Vale também na preparação (DND-160) |
+| Segurar 500 ms em Selecionar ou Mover | [Menu de contexto](campaign-tokens.md#menu-de-contexto-e-visibilidade-dnd-160); **Ações** na faixa de modo abre o mesmo menu. Vale também na preparação (DND-160) |
 | Apontar | Tocar dá ping; segurar e arrastar aponta ao vivo |
 | Medir e desenhar | Arrastar. Trajetória, polígono e parede vão ponto a ponto até **Concluir** |
 
@@ -58,7 +77,7 @@ Base `/api/campaigns/[id]/table`. Exige `campaigns.play`, identidade efetiva, v�
 [Validação e evidências](../../docs/campaigns/validacao-dnd-89.md)
 ### Autoria de marcadores e cursores (DND-114)
 
-O token ativo do cliente (`TableSession.acting`, regra pura em `table/acting.ts`) é o único token selecionado; vários tokens ou a seleção limpa na ferramenta de seleção voltam ao padrão, e a limpeza causada pela troca para Apontar, desenho, medida, texto ou nota mantém o token. A ferramenta entra na chave de `useActingToken`: voltar à seleção com nada selecionado devolve o padrão. `reserve` e `cursor` levam `as`; a sala resolve o nome uma vez por token (cache por participante, limpo a cada reconstrução) e o envia em `reserved`, `frame`, `finishing` e `cursor`. Sem o nome do token em cache, o cursor espera a resolução e entrega só o pacote mais recente, nunca com o nome do token anterior; entrar ou sair de "Ver como" descarta os cursores à espera. O marcador local guarda o nome da própria reserva (`…` em toda reserva nova até o `reserved` do mesmo pedido, nunca o nome da conta nem o de uma reserva anterior) e não muda com a seleção seguinte.
+O token ativo do cliente (`TableSession.acting`, regra pura em `table/acting.ts`) é o único token selecionado; vários tokens ou a seleção limpa em Mover ou Selecionar voltam ao padrão, e a limpeza causada pela troca para Apontar, desenho, medida, texto ou nota mantém o token. A ferramenta entra na chave de `useActingToken`: voltar a Mover ou Selecionar com nada selecionado devolve o padrão, e Esc sem gesto nas demais também (`onClear`). `reserve` e `cursor` levam `as`; a sala resolve o nome uma vez por token (cache por participante, limpo a cada reconstrução) e o envia em `reserved`, `frame`, `finishing` e `cursor`. Sem o nome do token em cache, o cursor espera a resolução e entrega só o pacote mais recente, nunca com o nome do token anterior; entrar ou sair de "Ver como" descarta os cursores à espera. O marcador local guarda o nome da própria reserva (`…` em toda reserva nova até o `reserved` do mesmo pedido, nunca o nome da conta nem o de uma reserva anterior) e não muda com a seleção seguinte.
 
 ### Recuperação e entrega dos gestos
 

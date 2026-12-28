@@ -30,6 +30,7 @@ import { TableParticipants } from "./TableParticipants"
 import { TableQuality } from "./TableQuality"
 import { usePreparationStay } from "../../hooks/usePreparationTelemetry"
 import { useTableTelemetry } from "../../hooks/useTableTelemetry"
+import type { ToolMemory } from "../../hooks/useTableTools"
 import type { TableSignals } from "../../table/telemetry"
 import { useCampaignFloors } from "../../hooks/useCampaignFloors"
 import { EmptyTable } from "./EmptyTable"
@@ -95,6 +96,7 @@ export default function CampaignTable({
         floors.visit(at.id, { onError: () => (following.current = undefined) })
     }
     const { compact, side } = useTableShell()
+    const toolMemory = useRef<ToolMemory>(null)
     const reconnecting = disconnected || (!!room && !room.ready)
     return (
         // O mapa vai de borda a borda. Só os controles sobre ele recuam, pelas variáveis `--table-*` do `globals.css`.
@@ -172,6 +174,7 @@ export default function CampaignTable({
                         floors={floors}
                         observe={observe}
                         usable={usable}
+                        toolMemory={toolMemory}
                     />
                 </TableContext.Provider>
             ) : (

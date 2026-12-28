@@ -1,5 +1,5 @@
 import { beginSelection, type Editor } from "../table/editor/interaction"
-import { marquee } from "../table/editor/selection"
+import { marquee, selectHit, tokenRef } from "../table/editor/selection"
 import { add, type Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
 import type { TableTool } from "../table/extensions"
@@ -34,7 +34,10 @@ export type Actions = {
     grid: Grid
     owner: boolean
     blocked: boolean
+    /** Preparação em Mover câmera: os tokens ficam fora do gesto. */
     pan: boolean
+    /** Mover na mesa: o token que se move começa o gesto e todo o resto é da câmera. */
+    hand?: boolean
     inactive?: boolean
     placing?: Origin
     preview?: string
@@ -294,6 +297,11 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 move(p, e)
                 return true
             }
+            if (a.hand && e.intent === "tap") {
+                start = undefined
+                tool.click?.(p, e)
+                return true
+            }
             const s = a.grid.size,
                 first = a.selected[0]
             if (a.owner && a.selected.length === 1 && !first.locked && (!a.editor || a.editor.refs.length === 1)) {
@@ -313,7 +321,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             const drag = e.intent === "drag",
                 multiple = e.ctrlKey || e.metaKey
             if (a.editor) {
-                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), multiple && !drag, stamp, a.owner, e.intent, clear)
+                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), multiple && !drag, stamp, a.owner, e.intent, clear, a.hand)
                 if (mixed) return true
             }
             const reach = TOUCH_REACH / zoom()
@@ -323,7 +331,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                   ? touchToken(a.items, p, s, reach)
                   : hitTestToken(a.items, p, s)
             // Um dedo fora do que está selecionado move a câmera; com Múltipla, abre a caixa de seleção.
-            if (!hit && drag && !multiple) {
+            if (a.hand ? !hit?.canMove : !hit && drag && !multiple) {
                 start = undefined
                 return false
             }
@@ -351,6 +359,20 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 mode = "place"
                 move(p, e)
             }
+        },
+        clicks() {
+            const a = read()
+            return !!a.hand && !a.placing && !a.blocked && !a.inactive
+        },
+        click(p, e) {
+            const a = read()
+            if (!tool.clicks?.()) return
+            const hit = e.intent ? touchToken(a.items, p, a.grid.size, TOUCH_REACH / zoom()) : hitTestToken(a.items, p, a.grid.size),
+                multiple = e.ctrlKey || e.metaKey
+            if (!hit) {
+                if (!multiple) a.select([])
+            } else if (a.editor) a.editor.select(selectHit(a.editor.refs, tokenRef(hit), multiple))
+            else a.select(selectHit(a.selected.map(tokenRef), tokenRef(hit), multiple).map((r) => r.id))
         },
         finish(p, e) {
             const a = read()
@@ -414,6 +436,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         tool,
         state,
         reset,
+        /** Há um gesto de token em curso, e não um arraste da câmera. */
+        engaged: () => !!start,
         /** Gesto das alças em curso: a luz e a visão seguem a forma confirmada até soltar. */
         handles: () => !!start && (mode === "resize" || mode === "rotate"),
         /** Shift apertado ou solto no meio do gesto das alças recalcula o encaixe na hora. */

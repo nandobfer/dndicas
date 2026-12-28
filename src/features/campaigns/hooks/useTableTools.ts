@@ -1,6 +1,6 @@
 import { snapPoint, type Snap } from "../tools/snapping"
 import type { Point } from "../maps/geometry"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import type { Control } from "../components/maps/MapViewport"
 import type { Campaign } from "../types"
 import type { Preview } from "../scenes/schema"
@@ -18,8 +18,18 @@ import { useRoom } from "../table/realtime/session"
 import type { useCampaignDrawings } from "./useCampaignDrawings"
 
 const noModifiers: Modifiers = { free: false, multiple: false }
-export function useTableTools(owner: boolean, color: string) {
-    const [mode, setModeState] = useState<ToolMode>("select")
+/** Ferramenta e opções escolhidas na mesa. Quem guarda é a tela da mesa: a sessão renasce a cada cena ou reconexão. */
+export type ToolMemory = {
+    mode: ToolMode
+    drawKind: DrawKind
+    options: Options
+    pinned: boolean
+    style: ShapeStyle
+    snap: Snap
+}
+export function useTableTools(owner: boolean, color: string, initial: ToolMode = "select", memoryRef?: RefObject<ToolMemory | null>) {
+    const [saved] = useState(() => memoryRef?.current)
+    const [mode, setModeState] = useState<ToolMode>(saved && (owner || saved.mode !== "focus") ? saved.mode : initial)
     const [modifiers, setModifiers] = useState(noModifiers),
         [touchDraft, storeDraft] = useState<Draft>()
     // Livre e Múltipla valem para a ferramenta em que foram ligadas.
@@ -37,27 +47,42 @@ export function useTableTools(owner: boolean, color: string) {
             ),
         [],
     )
-    const [drawKind, setDrawKind] = useState<DrawKind>("pen")
-    const [options, setOptionsState] = useState<Options>({ ...initialOptions })
-    const [pinned, setPinned] = useState(false)
-    const [style, setStyleState] = useState<ShapeStyle>({
-        color,
-        stroke: 4,
-        opacity: 1,
-        fill: false,
-        font: 24,
-        rotation: 0,
-    })
-    const [snap, setSnap] = useState<Snap>("center"),
-        seed = useRef<Point | undefined>(undefined)
+    const [drawKind, setDrawKind] = useState<DrawKind>(saved?.drawKind ?? "pen")
+    const [options, setOptionsState] = useState<Options>({ ...(saved?.options ?? initialOptions) })
+    const [pinned, setPinned] = useState(saved?.pinned ?? false)
+    const [style, setStyleState] = useState<ShapeStyle>(
+        saved?.style ?? {
+            color,
+            stroke: 4,
+            opacity: 1,
+            fill: false,
+            font: 24,
+            rotation: 0,
+        },
+    )
+    const [snap, setSnap] = useState<Snap>(saved?.snap ?? "center"),
+        /** Um objeto novo por pedido: vale mesmo com a ferramenta já ativa e no mesmo ponto. */
+        [seed, setSeed] = useState<{ mode: ToolMode; at: Point }>()
     const [selection, select] = useState<import("../table/editor/schema").Ref[]>([])
     const selectedDrawingId = selection.length === 1 && selection[0].type === "drawing" ? selection[0].id : null
     const setSelectedDrawingId = (id: string | null) => select(id ? [{ type: "drawing", id, revision: 0 }] : [])
     const setMode = useCallback((next: ToolMode) => setModeState(next), [])
+    /** Medir ou desenhar a partir de um ponto já escolhido no menu. */
+    const startFrom = useCallback((next: ToolMode, at: Point) => {
+        setModeState(next)
+        setSeed({ mode: next, at })
+    }, [])
+    useLayoutEffect(() => {
+        if (memoryRef) memoryRef.current = { mode, drawKind, options, pinned, style, snap }
+    }, [memoryRef, mode, drawKind, options, pinned, style, snap])
     const setOptions = useCallback((patch: Partial<Options>) => setOptionsState((old) => ({ ...old, ...patch })), [])
     const setMeasureMode = useCallback((m: MeasureMode) => setOptionsState((old) => ({ ...old, mode: m })), [])
     const setStyle = useCallback((patch: Partial<ShapeStyle>) => setStyleState((old) => ({ ...old, ...patch })), [])
+    const applied = useRef(color)
     useEffect(() => {
+        // Só a troca da cor do participante mexe no estilo: ao renascer, vale o estilo guardado.
+        if (applied.current === color) return
+        applied.current = color
         setStyleState((old) => (old.color === color ? old : { ...old, color }))
     }, [color])
     return {
@@ -77,6 +102,7 @@ export function useTableTools(owner: boolean, color: string) {
         snap,
         setSnap,
         seed,
+        startFrom,
         selection,
         select,
         setSelectedDrawingId,
@@ -105,10 +131,13 @@ export function useTableToolCanvas({
     publication,
     draft,
     paused,
+    placing,
+    working,
     tools,
     drawings,
     realtime,
     onOpenEditor,
+    onClear,
     onFocusFail,
 }: {
     control: Control | null
@@ -117,14 +146,21 @@ export function useTableToolCanvas({
     publication: number
     draft: boolean
     paused: boolean
+    /** Posicionando um token: a ferramenta espera, sem capturar o clique. */
+    placing: boolean
+    /** Outro salvamento curto da mesa em curso. */
+    working: boolean
     tools: TableTools
     drawings: ReturnType<typeof useCampaignDrawings>
     realtime: ReturnType<typeof useToolRealtime>
     onOpenEditor: (kind: "text" | "note", at: { x: number; y: number }) => void
+    /** Esc sem gesto em curso. */
+    onClear: () => void
     onFocusFail?: () => void
 }) {
     const room = useRoom()
     const active = useRef<ReturnType<typeof createToolInteraction> | null>(null)
+    const planted = useRef<TableTools["seed"]>(undefined)
     const [editOverride, setEditOverride] = useState<{ id: string; shape: Shape } | undefined>()
     const latest = useRef({
         campaign,
@@ -132,6 +168,9 @@ export function useTableToolCanvas({
         publication,
         draft,
         paused,
+        placing,
+        working,
+        onClear,
         tools,
         drawings,
         realtime,
@@ -146,6 +185,9 @@ export function useTableToolCanvas({
         publication,
         draft,
         paused,
+        placing,
+        working,
+        onClear,
         tools,
         drawings,
         realtime,
@@ -172,7 +214,9 @@ export function useTableToolCanvas({
             },
             callback = (): ToolActions => {
                 const l = latest.current,
-                    mode = l.tools.mode
+                    mode = l.tools.mode,
+                    suspended = l.paused || l.placing,
+                    persists = ["draw", "edit", "text", "note"].includes(mode) || (mode === "measure" && l.tools.pinned)
                 return {
                     mode,
                     drawKind: l.tools.drawKind,
@@ -182,10 +226,9 @@ export function useTableToolCanvas({
                     style: l.tools.style,
                     grid: l.map.grid,
                     owner: l.tools.owner,
-                    blocked:
-                        l.paused ||
-                        ((["draw", "edit", "text", "note"].includes(mode) || (mode === "measure" && l.tools.pinned)) &&
-                            (l.drawings.blocked || !!l.drawings.failed)),
+                    suspended,
+                    blocked: suspended || (persists && (l.drawings.unavailable || (mode === "edit" && !!l.drawings.failed))),
+                    hold: persists && (l.working || (mode === "edit" && l.drawings.blocked)),
                     drawings: l.drawings.items,
                     selectedId: l.tools.selectedDrawingId,
                     zoom: () => control.camera().zoom,
@@ -209,13 +252,13 @@ export function useTableToolCanvas({
                             if (!ok) l.onFocusFail?.()
                         })
                     },
-                    setMode: l.tools.setMode,
+                    clear: l.onClear,
                 }
             },
             interaction = createToolInteraction(callback, (next) => latest.current.tools.setTouchDraft?.(next)),
             removeTool = control.addTool(interaction.tool),
             cancelOnBlock = () => {
-                if (latest.current.paused || latest.current.drawings.blocked) control.cancel()
+                if (latest.current.paused || latest.current.drawings.unavailable) control.cancel()
             }
         active.current = interaction
         let cursor: Point | undefined,
@@ -294,6 +337,7 @@ export function useTableToolCanvas({
                 )
                 if (
                     cursor &&
+                    !l.placing &&
                     ["measure", "text", "note", "draw"].includes(l.tools.mode) &&
                     !(l.tools.mode === "draw" && l.tools.drawKind === "pen")
                 ) {
@@ -311,15 +355,16 @@ export function useTableToolCanvas({
                 }
             }),
             selection = control.register("selection", (ctx, frame) => {
-                const l = latest.current
-                if (!["edit", "select"].includes(l.tools.mode)) return
+                const l = latest.current,
+                    // Nas demais ferramentas o contorno só mostra o que está selecionado: a alça não responderia.
+                    handles = ["edit", "select"].includes(l.tools.mode)
                 for (const item of l.drawings.items) {
                     if (!l.tools.selection.some((r) => r.type === "drawing" && r.id === item.id)) continue
                     drawDrawingSelection(
                         ctx,
                         editOverrideRef.current?.id === item.id ? editOverrideRef.current.shape : item.shape,
                         frame,
-                        l.tools.selection.length === 1 && (l.tools.owner || item.author === l.campaign.me.id),
+                        handles && l.tools.selection.length === 1 && (l.tools.owner || item.author === l.campaign.me.id),
                     )
                 }
             })
@@ -340,12 +385,12 @@ export function useTableToolCanvas({
         // Trocar de ferramenta encerra a captura anterior sem alterar o estado persistente.
         control.cancel()
         active.current?.tool.cancel()
-        if (tools.seed.current && !paused) {
-            active.current?.seed(tools.seed.current)
-            tools.seed.current = undefined
+        if (tools.seed && tools.seed !== planted.current && !paused) {
+            planted.current = tools.seed
+            if (tools.seed.mode === tools.mode) active.current?.seed(tools.seed.at)
         }
         control.invalidate()
-    }, [control, draft, tools.mode, tools.drawKind, tools.optionsMode, paused, publication])
+    }, [control, draft, tools.mode, tools.seed, tools.drawKind, tools.optionsMode, paused, publication])
 
     useEffect(() => {
         if (draft || !control || typeof control.element !== "function") return

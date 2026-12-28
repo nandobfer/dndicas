@@ -10,7 +10,7 @@ import { toggleDock, useDock } from "../../table/dock"
 
 const names: Record<ToolMode, string> = {
     select: "Selecionar",
-    pan: "Mover câmera",
+    pan: "Mover",
     pointer: "Apontar",
     measure: "Medir",
     draw: "Desenhar",
@@ -40,7 +40,9 @@ export function TableModeBar({ tools, walls, compact, draft: preparing, grid, se
     const menu = useRef<HTMLButtonElement>(null)
     const options = useDock().panel === "options"
     const detail = walls ? "" : mode === "measure" ? measureTitles[tools.options.mode] : mode === "draw" ? drawTitles[tools.drawKind] : ""
-    const selecting = !walls && mode === "select"
+    const selecting = !walls && mode === "select",
+        // Na preparação, `pan` é só a câmera: não há seleção nem arraste de token.
+        hand = !walls && !preparing && mode === "pan"
     const toggle = (key: keyof typeof modifiers, label: string, hint: string) => (
         <Button
             size="sm"
@@ -62,7 +64,7 @@ export function TableModeBar({ tools, walls, compact, draft: preparing, grid, se
         >
             <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto overscroll-contain rounded-xl [&>button]:shrink-0 border border-white/15 bg-slate-950/90 px-1.5 [scrollbar-width:none]">
                 <span role="status" className="max-w-36 shrink-0 truncate px-1 text-xs font-semibold">
-                    {walls ? "Paredes e portas" : compact && draft && detail ? detail : [names[mode], detail].filter(Boolean).join(" · ")}
+                    {walls ? "Paredes e portas" : compact && draft && detail ? detail : [preparing && mode === "pan" ? "Mover câmera" : names[mode], detail].filter(Boolean).join(" · ")}
                 </span>
                 {draft ? (
                     <>
@@ -92,7 +94,7 @@ export function TableModeBar({ tools, walls, compact, draft: preparing, grid, se
                             </Button>
                         )}
                         {selecting && toggle("multiple", "Múltipla", "Somar itens à seleção e abrir a caixa de seleção")}
-                        {selecting && actions && (
+                        {(selecting || hand) && actions && (
                             <Button
                                 ref={menu}
                                 size="sm"
@@ -110,7 +112,7 @@ export function TableModeBar({ tools, walls, compact, draft: preparing, grid, se
                         )}
                     </>
                 )}
-                {grid && (walls || mode === "select" || mode === "measure" || mode === "draw") && toggle("free", "Livre", "Suspender o encaixe na grade")}
+                {grid && (walls || hand || mode === "select" || mode === "measure" || mode === "draw") && toggle("free", "Livre", "Suspender o encaixe na grade")}
             </div>
         </div>
     )

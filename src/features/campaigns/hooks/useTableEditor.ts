@@ -26,6 +26,15 @@ import { useTableCommands } from "./useTableCommands"
 import { useRoom } from "../table/realtime/session"
 
 const front = (refs: Ref[]) => refs.find((r) => r.type === "token")?.id
+/** Devolve o foco ao mapa, sem tirá-lo de um campo, menu ou janela. */
+export const focusMap = (control: Control | null) =>
+    requestAnimationFrame(() => {
+        if (
+            !document.querySelector('[role="alertdialog"],[role="dialog"],[role="menu"]') &&
+            !document.activeElement?.matches("input,textarea,[contenteditable=true]")
+        )
+            control?.focus()
+    })
 export function useTableEditor(
     c: Campaign,
     version: number,
@@ -100,10 +109,7 @@ export function useTableEditor(
     const refs = [...tokens.map(tokenRef), ...ds.map(drawingRef)]
     const allowed = (d: Drawing) => canEdit(d, c.me.id, owner)
     const editable = !!refs.length && refs.length === selection.length && (owner || !tokens.length) && ds.every(allowed)
-    const mutation = useTableCommands(c, version, (refs) => {
-        tools.setMode("select")
-        select(refs)
-    })
+    const mutation = useTableCommands(c, version, select)
     // O quadro privado e o documento Yjs podem chegar em momentos diferentes.
     // Projete somente as revisões de origem, inclusive se o ACK chegar primeiro.
     const pending = (type: Ref["type"], item: View | Drawing) =>
@@ -148,14 +154,7 @@ export function useTableEditor(
             control?.cancel()
         }
     }, [blocked, refs.length, selection.length, select, control])
-    const focus = () =>
-        requestAnimationFrame(() => {
-            if (
-                !document.querySelector('[role="alertdialog"],[role="dialog"],[role="menu"]') &&
-                !document.activeElement?.matches("input,textarea,[contenteditable=true]")
-            )
-                control?.focus()
-        })
+    const focus = () => focusMap(control)
     /** Tokens saem na hora, num só comando que o desfazer recupera. Desenhos na seleção ainda pedem confirmação. */
     function remove() {
         if (actions.draft) return actions.token({ action: "delete", targets: references(tokens) })
@@ -240,10 +239,7 @@ export function useTableEditor(
                     options.push({
                         label: mode === "draw" ? "Desenhar a partir daqui" : "Medir a partir daqui",
                         key: mode === "draw" ? "D" : "R",
-                        run: () => {
-                            tools.seed.current = at
-                            tools.setMode(mode)
-                        },
+                        run: () => tools.startFrom(mode, at),
                     })
             }
             if (owner)
@@ -303,6 +299,11 @@ export function useTableEditor(
         e.preventDefault()
         openMenu({ x: e.clientX, y: e.clientY }, only)
     }
+    /** O menu encerra o gesto, o rascunho do toque e a medição iniciada por ele. A ferramenta continua. */
+    function dismiss(control: Control) {
+        control.cancel()
+        control.discard?.()
+    }
     /** Menu do botão direito e do toque longo, na posição da tela. Devolve se abriu. */
     function openMenu(point: Point, only?: "doors", touch = false) {
         if (!control || blocked) return false
@@ -313,8 +314,7 @@ export function useTableEditor(
             if (door) setMenu({ at, hits: [], door: door.id, point })
             return !!door
         }
-        control.cancel()
-        tools.setMode("select")
+        dismiss(control)
         if (door) setMenu({ at, hits: [], door: door.id, point })
         else {
             const hits = candidates(items, drawings.items, grid, at, zoom, touch ? TOUCH_REACH : undefined)
@@ -339,7 +339,7 @@ export function useTableEditor(
             // Seleção fora da tela: o menu abre na borda mais próxima do mapa.
             anchor = { x: b.left + Math.min(Math.max(p.x, 0), b.width), y: b.top + Math.min(Math.max(p.y, 0), b.height) }
         }
-        control.cancel()
+        dismiss(control)
         setMenu({ at: control.toWorldClient(middle.x, middle.y), hits: refs.slice(0, 1), target: front(refs), point: anchor })
         return true
     }

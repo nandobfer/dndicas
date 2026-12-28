@@ -13,12 +13,13 @@ import { offerDock, showDock } from "@/features/campaigns/table/dock"
 import { effectsOf, setQuality } from "@/features/campaigns/table/quality"
 import type { Campaign } from "@/features/campaigns/types"
 
-const workspace = vi.hoisted(() => ({ mounted: vi.fn(), unmounted: vi.fn() }))
+const workspace = vi.hoisted(() => ({ mounted: vi.fn(), unmounted: vi.fn(), scene: "s", memories: [] as unknown[] }))
 vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({
-    useCampaignResource: () => ({ data: { activeScene: { id: "s", name: "Torre" } } }),
+    useCampaignResource: () => ({ data: { activeScene: { id: workspace.scene, name: "Torre" } } }),
 }))
 vi.mock("@/features/campaigns/components/tokens/TokenWorkspace", () => ({
-    TokenWorkspace: function Workspace() {
+    TokenWorkspace: function Workspace(props: { toolMemory?: object }) {
+        workspace.memories.push(props.toolMemory)
         useEffect(() => {
             workspace.mounted()
             return workspace.unmounted
@@ -171,6 +172,22 @@ describe("dock e painéis", () => {
     })
 })
 
+it("a memória da ferramenta é a mesma depois da troca de cena", () => {
+    const table = () => <CampaignTable campaign={campaign} paused={false} presence={null} />
+    const { rerender } = renderWithQueryClient(table())
+    const first = workspace.memories.at(-1)
+    workspace.mounted.mockClear()
+    try {
+        workspace.scene = "outra"
+        rerender(table())
+        expect(workspace.mounted).toHaveBeenCalledOnce()
+        expect(first).toBeTruthy()
+        expect(workspace.memories.at(-1)).toBe(first)
+    } finally {
+        workspace.scene = "s"
+    }
+})
+
 describe("faixa de modo", () => {
     let tools: TableTools
     const actions = vi.fn()
@@ -189,6 +206,19 @@ describe("faixa de modo", () => {
         act(() => tools.setMode("measure"))
         expect(screen.getByRole("status").textContent).toMatch(/^Medir · /)
         expect(screen.queryByRole("button", { name: "Múltipla" })).toBeNull()
+    })
+    it("Mover oferece Ações e Livre, sem Múltipla; na preparação é só a câmera", () => {
+        const { rerender } = render(<Bar />)
+        act(() => tools.setMode("pan"))
+        expect(screen.getByRole("status").textContent).toBe("Mover")
+        expect(screen.queryByRole("button", { name: "Múltipla" })).toBeNull()
+        click("Livre")
+        expect(tools.modifiers.free).toBe(true)
+        click("Ações · 2")
+        expect(actions).toHaveBeenCalledOnce()
+        rerender(<TableModeBar tools={tools} walls={false} compact draft grid selected={0} disabled={false} actions={actions} />)
+        expect(screen.getByRole("status").textContent).toBe("Mover câmera")
+        expect(screen.queryByRole("button", { name: /Ações|Livre/ })).toBeNull()
     })
     it("Livre e Múltipla valem até trocar de ferramenta", () => {
         render(<Bar />)

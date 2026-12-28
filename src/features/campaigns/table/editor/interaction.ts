@@ -34,17 +34,20 @@ export function beginSelection(
     intent?: Intent,
     /** `false` quando uma parede conhecida corta o trecho entre os dois deslocamentos dos tokens. */
     clear: (tokens: View[], from: Point, to: Point) => boolean = () => true,
+    /** Ferramenta Mover: só um token que se move começa o gesto; desenhos e as alças deles contam como fundo. */
+    hand = false,
 ) {
     const path: Point[] = []
     const { refs, items, canEdit } = editor
     const selected = refs.length === 1 && refs[0].type === "drawing" ? items.find((d) => d.id === refs[0].id) : undefined
     const corner = (d: Drawing) =>
         intent ? touchAnchor(d.shape, start, zoom, intent, grid) : resizeAnchor(d.shape, start, 7 / zoom, grid)
-    const anchor = selected && canEdit(selected) ? corner(selected) : undefined
+    const anchor = !hand && selected && canEdit(selected) ? corner(selected) : undefined
     const under = candidates(tokens, items, grid, start, zoom, intent && TOUCH_REACH)
     // O dedo só arrasta o que já está selecionado, mesmo com outro item por cima.
     const hit = intent === "drag" ? under.find((c) => refs.some((r) => matches(r, c))) : under[0]
     if (!anchor && !hit) return
+    if (hand && !tokens.some((t) => t.id === hit?.id && t.canMove)) return
     const targets = anchor || !hit ? refs : selectHit(refs, hit, toggle)
     if (toggle && !anchor) {
         editor.select(targets)

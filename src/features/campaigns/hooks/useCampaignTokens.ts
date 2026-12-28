@@ -169,6 +169,7 @@ export function useCampaignTokens(
         board: query.data,
         realtime,
         blocked,
+        saving: mutation.isPending,
         moving: !!queue?.entries.length,
         outdated,
         error: query.isError,

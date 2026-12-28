@@ -20,7 +20,9 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
     const positions = useRef<(() => Actions["items"]) | null>(null)
     useLayoutEffect(() => {
         latest.current = { actions, frames }
-        if (actions.blocked || active.current?.stale()) control?.cancel()
+        // Um salvamento só interrompe quem usa os tokens: o traço de outra ferramenta e a câmera de Mover continuam.
+        const affected = actions.privateTool || (!actions.inactive && (!actions.hand || active.current?.engaged()))
+        if ((actions.blocked && affected) || active.current?.stale()) control?.cancel()
         if (!actions.placing && active.current?.state.local[0]?.id === "preview") active.current.reset()
         control?.invalidate()
     })
@@ -67,7 +69,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             }),
         )
         const selection = control.register("selection", (ctx, f) => {
-            const { selected, affected, owner, editor } = latest.current.actions
+            const { selected, affected, owner, editor, inactive } = latest.current.actions
             ctx.save()
             ctx.globalAlpha = 0.7
             ctx.setLineDash([5 / f.camera.zoom, 4 / f.camera.zoom])
@@ -82,7 +84,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                     drawGroupMember(ctx, t, f)
             for (const t of drawn)
                 if (selected.some((s) => s.id === t.id))
-                    drawSelection(ctx, t, f, owner && (editor?.refs.length ?? selected.length) === 1 && !t.locked)
+                    drawSelection(ctx, t, f, owner && !inactive && (editor?.refs.length ?? selected.length) === 1 && !t.locked)
             if (state.ruler)
                 drawVisual(
                     ctx,

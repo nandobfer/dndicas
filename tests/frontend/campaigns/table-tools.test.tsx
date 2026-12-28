@@ -4,9 +4,10 @@ import { act, render, fireEvent, screen } from "@testing-library/react"
 import { TableToolbar } from "@/features/campaigns/components/tools/TableToolbar"
 import { useTableTools } from "@/features/campaigns/hooks/useTableTools"
 import { shortcutMode } from "@/features/campaigns/tools/shortcuts"
+const chose = vi.fn()
 function Bar({ owner }: { owner: boolean }) {
-    const tools = useTableTools(owner, "#ffffff")
-    return <TableToolbar tools={tools} pan={false} mode={vi.fn()} open={vi.fn()} disabled={false} />
+    const tools = useTableTools(owner, "#ffffff", "pan")
+    return <TableToolbar tools={tools} onTool={chose} open={vi.fn()} disabled={false} />
 }
 it("destaca o modo ativo e reserva a câmera ao mestre", () => {
     const view = render(<Bar owner={false} />)
@@ -16,6 +17,18 @@ it("destaca o modo ativo e reserva a câmera ao mestre", () => {
     expect(screen.queryByLabelText("Chamar atenção")).toBeNull()
     view.rerender(<Bar owner />)
     expect(screen.getByLabelText("Chamar atenção")).toBeTruthy()
+})
+it("abre em Mover, e clicar na ferramenta ativa a mantém", () => {
+    render(<Bar owner />)
+    const pressed = () => screen.getAllByRole("button", { pressed: true }).map((b) => b.getAttribute("aria-label"))
+    expect(pressed()).toEqual(["Mover"])
+    for (const name of ["Mover", "Selecionar", "Medir", "Desenhar"]) {
+        fireEvent.click(screen.getByLabelText(name))
+        fireEvent.click(screen.getByLabelText(name))
+        expect(pressed()).toEqual([name])
+    }
+    // A escolha repetida também conta: encerra paredes, névoa e posicionamento.
+    expect(chose).toHaveBeenCalledTimes(8)
 })
 afterEach(() => {
     vi.unstubAllGlobals()

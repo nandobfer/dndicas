@@ -6,6 +6,8 @@ O grafo privado incorpora `ambient` opcional. Substituir a geometria preserva es
 
 ## Controles
 
+Na mesa, portas aparecem e respondem em **Mover** e **Selecionar**, e com o editor de paredes aberto sobre qualquer ferramenta. Abrir ou fechar o editor não troca a ferramenta (DND-188). Arrastar a partir do ícone de uma porta não move a câmera.
+
 Em **Cenas**, o editor de uma cena fora da mesa grava um rascunho. Na cena que [está na mesa](campaign-scenes.md) e na barra da mesa, as alterações entram em vigor após a confirmação do servidor. Use **Paredes e portas**:
 
 - **Parede**: clique em sequência. Volte ao primeiro ponto para fechar o ambiente. Enter ou duplo clique termina uma linha aberta. Backspace remove o último ponto; Esc cancela. Shift suspende o encaixe. Espaço permite arrastar a câmera.

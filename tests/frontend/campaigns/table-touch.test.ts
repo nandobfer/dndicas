@@ -234,7 +234,7 @@ describe("tokens no toque", () => {
         canMove: true,
         canFrame: true,
     }
-    function table(chosen = false) {
+    function table(chosen = false, hand = false) {
         const mesa = mount(),
             commit = vi.fn<(c: Command) => void>()
         const a = {
@@ -244,6 +244,7 @@ describe("tokens no toque", () => {
             owner: true,
             blocked: false,
             pan: false,
+            hand,
             select: vi.fn((ids: string[]) => {
                 a.selected = a.items.filter((t) => ids.includes(t.id))
             }),
@@ -260,8 +261,8 @@ describe("tokens no toque", () => {
         mesa.control.addTool(tool)
         return { ...mesa, a, commit, state }
     }
-    it("arrastar um token não selecionado move a câmera", () => {
-        const { control, finger, a, commit } = table()
+    it.each([false, true])("arrastar um token não selecionado move a câmera (Mover: %s)", (hand) => {
+        const { control, finger, a, commit } = table(false, hand)
         finger.down(175, 175)
         finger.move(245, 175)
         finger.up(245, 175)
@@ -269,8 +270,8 @@ describe("tokens no toque", () => {
         expect(commit).not.toHaveBeenCalled()
         expect(a.selected).toEqual([])
     })
-    it("um toque seleciona e o arraste seguinte move uma única vez", () => {
-        const { control, finger, a, commit } = table()
+    it.each([false, true])("um toque seleciona e o arraste seguinte move uma única vez (Mover: %s)", (hand) => {
+        const { control, finger, a, commit } = table(false, hand)
         finger.down(175, 175)
         finger.up(175, 175)
         expect(a.selected.map((t) => t.id)).toEqual(["a"])
@@ -282,8 +283,8 @@ describe("tokens no toque", () => {
         expect(commit).toHaveBeenCalledOnce()
         expect(commit.mock.calls[0][0]).toMatchObject({ action: "move", position: { x: 245, y: 175 }, free: false })
     })
-    it("tocar no vazio limpa a seleção; arrastar o vazio a mantém", () => {
-        const { finger, a } = table(true)
+    it.each([false, true])("tocar no vazio limpa a seleção; arrastar o vazio a mantém (Mover: %s)", (hand) => {
+        const { finger, a } = table(true, hand)
         finger.down(600, 500)
         finger.move(650, 500)
         finger.up(650, 500)
