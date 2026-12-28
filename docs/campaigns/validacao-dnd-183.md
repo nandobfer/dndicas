@@ -40,4 +40,4 @@ Como mestre e como jogador, em 1920×1080, 1366×768, tablet e celular em pé e 
 11. No celular, com Preparação, Som e Escudo abertos: ir de uma à outra pelo ícone **Mostrar ·** da barra de título, por toque e por teclado. Repetir com Som, Escudo e Gravação, e com Configurações da chamada.
 12. Conferir o lobby e outra página com janelas: nada mudou no leiaute.
 
-`node tests/scripts/dnd-183-browser.cjs [chromium|firefox|webkit]` mede os itens 2, 4, 6, 10 e 11 com componentes isolados. **Ainda não foi executado:** ele empacota e monta em happy-dom, mas o servidor não tem os navegadores do Playwright. Fica fora do CI, como o roteiro da DND-163.
+`node tests/scripts/dnd-183-browser.cjs [chromium|firefox|webkit]` mede os itens 2, 4, 6, 10 e 11 com componentes isolados. Nas telas de toque, a lista de pedidos é rolada por um gesto de toque, que só o Chromium simula; nos outros navegadores o roteiro avisa e usa a roda. **Ainda não foi executado:** ele empacota e monta em happy-dom, mas o servidor não tem os navegadores do Playwright. Fica fora do CI, como o roteiro da DND-163.

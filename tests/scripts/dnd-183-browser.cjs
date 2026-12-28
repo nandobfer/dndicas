@@ -92,7 +92,8 @@ async function run() {
     })
     const from = path.resolve("src/app/globals.css")
     const { css } = await postcss([tailwind()]).process(fs.readFileSync(from, "utf8"), { from })
-    const browser = await playwright[process.argv[2] ?? "chromium"].launch()
+    const engine = process.argv[2] ?? "chromium", gestures = engine === "chromium"
+    const browser = await playwright[engine].launch()
     try {
         for (const [width, height, touch] of [[1920, 1080], [1366, 768], [820, 1180, true], [390, 844, true], [844, 390, true]]) {
             const context = await browser.newContext({ viewport: { width, height }, hasTouch: !!touch })
@@ -171,11 +172,41 @@ async function run() {
                 await button[touch ? "tap" : "click"]()
             assert.deepEqual(await used(), ["zoom", "master", "refuse p"], `${at}: zoom, volta e pedido recebem o clique`)
 
-            // O último pedido, sem sair de "Ver como". O clique do Playwright rolaria até a mesa, que é recortada: aqui só a roda, como a pessoa faria.
-            const card = await first.boundingBox()
-            await page.mouse.move(card.x + card.width / 2, card.y + 20)
-            await page.mouse.wheel(0, 2000)
-            await page.waitForTimeout(400)
+            // O último pedido, sem sair de "Ver como". O clique do Playwright rolaria até a mesa, que é recortada: aqui só o dedo ou a roda, como a pessoa faria.
+            const list = first.locator("xpath=..")
+            const scroll = () => list.evaluate((list) => ({ top: list.scrollTop, rest: list.scrollHeight - list.clientHeight - list.scrollTop }))
+            const { rest: overflow } = await scroll()
+            if (height < 500) assert.ok(overflow > 1, `${at}: os dois pedidos não cabem, e a lista precisa rolar`)
+            const area = await list.boundingBox()
+            if (touch && gestures) {
+                // Gesto de toque do próprio navegador: ao contrário da roda, ele obedece a `touch-action`.
+                const cdp = await context.newCDPSession(page)
+                const swipe = () => cdp.send("Input.synthesizeScrollGesture", {
+                    x: Math.round(area.x + 30), y: Math.round(area.y + area.height - 10), yDistance: -Math.round(area.height - 20), gestureSourceType: "touch",
+                })
+                if (overflow > 1) {
+                    // Prova de que o gesto acusa o bloqueio: com ele, a lista não sai do lugar.
+                    await list.evaluate((list) => { list.style.touchAction = "none" })
+                    await swipe()
+                    await page.waitForTimeout(200)
+                    assert.equal((await scroll()).top, 0, `${at}: o gesto respeita touch-action`)
+                    await list.evaluate((list) => { list.style.touchAction = "" })
+                }
+                for (let i = 0; i < 6 && (await scroll()).rest > 1; i++) {
+                    await swipe()
+                    await page.waitForTimeout(200)
+                }
+                await cdp.detach()
+            } else {
+                if (touch) console.warn(`${at}: rolagem por toque não conferida, só o chromium a simula`)
+                await page.mouse.move(area.x + 30, area.y + 20)
+                await page.mouse.wheel(0, 2000)
+                await page.waitForTimeout(400)
+            }
+            const end = await scroll()
+            assert.ok(end.rest <= 1 && (overflow <= 1 || end.top > 0), `${at}: a lista rola até o último pedido`)
+            assert.deepEqual(await used(), [], `${at}: rolar a lista não aciona o mapa nem os botões`)
+            assert.deepEqual(await box("#map"), map, `${at}: rolar a lista não desloca o mapa`)
             for (const [name, action] of [["Recusar", "refuse q"], ["Liberar", "approve q"]]) {
                 const button = last.getByRole("button", { name })
                 const covered = await button.evaluate((button) => {
