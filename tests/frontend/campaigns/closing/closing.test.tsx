@@ -1,6 +1,8 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { useCampaignRealtime } from "@/features/campaigns/hooks/useCampaignRealtime"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { renderWithQueryClient } from "../../test-utils"
 import { ClosingDialog } from "@/features/campaigns/components/closing/ClosingDialog"
 import { RegisterPlayDialog } from "@/features/campaigns/components/closing/RegisterPlayDialog"
@@ -8,6 +10,9 @@ import type { ClosingDto } from "@/features/campaigns/play/dto"
 import { periodOf } from "@/features/campaigns/play/period"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn() }))
+const bind = vi.hoisted(() => vi.fn())
+vi.mock("next/navigation", () => ({ useRouter: () => ({}) }))
+vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => true, acquireChannel: () => ({ bind, unbind: vi.fn() }), releaseChannel: vi.fn() }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: http }))
@@ -49,6 +54,29 @@ const summary = () => screen.findByLabelText<HTMLTextAreaElement>("O que acontec
 const write = async (value: string) => fireEvent.change(await summary(), { target: { value } })
 
 describe("fontes da sessão", () => {
+    it("retira a nota compartilhada sem desmontar o resumo durante a releitura", async () => {
+        function LiveClosing() {
+            useCampaignRealtime("u-ana", "c1")
+            return <ClosingDialog campaignId="c1" playId="p1" onClose={vi.fn()} />
+        }
+        renderWithQueryClient(<LiveClosing />)
+        await write("Ainda estou escrevendo.")
+        expect(screen.getByText("Suspeita")).toBeInTheDocument()
+        const next = Promise.withResolvers<void>()
+        http.get.mockImplementation(async () => {
+            await next.promise
+            return ok(base({ journal: [{ id: "d2", title: "Outra nota", excerpt: "Texto", author: null }] }))
+        })
+        act(() => {
+            for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: "c1", noteRevoked: true })
+        })
+        await waitFor(() => expect(screen.queryByText("Suspeita")).toBeNull())
+        expect(screen.getByLabelText("O que aconteceu, nas suas palavras")).toHaveValue("Ainda estou escrevendo.")
+        next.resolve()
+        await screen.findByText("Outra nota")
+        expect(await summary()).toHaveValue("Ainda estou escrevendo.")
+    })
+
     const open = (onClose = vi.fn()) => {
         renderWithQueryClient(<ClosingDialog campaignId="c1" playId="p1" onClose={onClose} />)
         return onClose

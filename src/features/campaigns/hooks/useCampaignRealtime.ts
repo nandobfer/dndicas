@@ -15,6 +15,8 @@ import { campaignChronologyFilter, campaignJournalKey, resetJournalNotes } from 
 import { campaignPlanKey } from "./useCampaignPlan"
 import { campaignAtlasKey } from "./useCampaignAtlas"
 import { campaignPlaysKey } from "./useCampaignPlay"
+import type { ClosingDto } from "../play/dto"
+import { clearHistoryNoteSources } from "./useCampaignHistory"
 import { campaignArcsKey } from "./useCampaignArcs"
 import { campaignDivergencesKey } from "./useCampaignDivergences"
 import { campaignReconcileKey } from "./useReconciliation"
@@ -113,12 +115,14 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
                 if (event.revoked) for (const section of ["journal", "analysis", "atlas", "network"]) void client.resetQueries({ queryKey: ["campaigns", userId, event.campaignId, section] })
                 else if (event.noteRevoked) {
                     resetJournalNotes(client, userId, event.campaignId)
-                    // Fontes do histórico, evidências e fechamento também projetam notas compartilhadas.
-                    for (const section of ["history", "analysis"]) void client.resetQueries({ queryKey: ["campaigns", userId, event.campaignId, section] })
-                    void client.resetQueries({
+                    void client.resetQueries({ queryKey: ["campaigns", userId, event.campaignId, "analysis"] })
+                    // Os handlers de histórico e partidas já releem os dados. Retira as fontes
+                    // antes da releitura, sem apagar os DTOs que mantêm os formulários montados.
+                    clearHistoryNoteSources(client, userId, event.campaignId)
+                    client.setQueriesData<ClosingDto>({
                         queryKey: campaignPlaysKey(userId, event.campaignId),
                         predicate: ({ queryKey }) => String(queryKey.at(-1)).startsWith("closing:"),
-                    })
+                    }, dto => dto && { ...dto, journal: [] })
                 } else {
                     invalidate("journal")(event)
                     analysis(event)

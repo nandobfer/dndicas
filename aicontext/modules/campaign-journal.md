@@ -168,9 +168,11 @@ autor não vê.
 `GET search?q=…&limit=…&offset=…` aceita limite inteiro de 1 a 100 por grupo (padrão 8) e deslocamento
 não negativo (padrão 0) entre resultados legíveis. O FAB acumula páginas de 8 enquanto houver mais.
 Ao retirar o compartilhamento ou excluir uma nota compartilhada, o mestre recebe `noteRevoked`.
-O cliente descarta notas, buscas e derivados no histórico, análise e fechamento antes da releitura.
-O resumo conserva os dados da página e oculta a contagem de notas enquanto atualiza, preservando o editor
-e o texto não salvo. `GET notes/:id` reaplica `noteVisibilityFilter` e `noteDtos`; id inválido e
+O cliente descarta notas, buscas e análise e oculta as fontes do Encerramento e do Histórico sem desmontar
+os formulários. Se a rodada do Histórico usa notas, os textos das propostas ficam ocultos até a releitura:
+só o servidor conhece todas as dependências. As alterações locais do mestre permanecem nos formulários.
+O resumo oculta a contagem de notas enquanto atualiza. Listas e entradas abertas são relidas para que links
+revogados virem texto simples, sem recarregar os rascunhos. `GET notes/:id` reaplica `noteVisibilityFilter` e `noteDtos`; id inválido e
 nota inacessível (inclusive após retirar compartilhamento) devolvem o mesmo 404. Ambos exigem `campaigns.play`
 e vínculo ativo. A consulta pelo agente mantém permissões e limites próprios.
 

@@ -114,6 +114,33 @@ function LiveSearch() {
     return ui()
 }
 
+it("transforma o link de nota revogada em texto na entrada já aberta pelo FAB", async () => {
+    bind.mockClear()
+    let shared = true
+    const entry = { ...hit, kind: "npc" }
+    env.get.mockImplementation(async (url: string) => {
+        const ok = (data: unknown) => ({ data: { success: true, data } })
+        if (url.endsWith("/summary")) return ok({ campaignId: path.slice(-24), color: "#aaaaaa", canEdit: true })
+        if (url.endsWith("/entries/1")) return ok({
+            ...entry, body: shared ? `[Relato](#diario-nota:${"b".repeat(24)})` : "Relato",
+            aliases: [], relations: [], tags: [], attachments: [], sources: [], mentions: [], images: [],
+        })
+        if (url.endsWith("/search")) return ok({ ...result().data.data, entries: { items: [entry], hasMore: false } })
+        return ok([])
+    })
+    renderWithQueryClient(<LiveSearch />)
+    fireEvent.click(screen.getByLabelText("Pesquisar"))
+    type()
+    fireEvent.click(await screen.findByTestId("journal-search-hit"))
+    expect(await screen.findByTestId("journal-internal-link")).toHaveTextContent("Relato")
+    shared = false
+    act(() => {
+        for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: path.slice(-24), noteRevoked: true })
+    })
+    await waitFor(() => expect(screen.queryByTestId("journal-internal-link")).toBeNull())
+    expect(screen.getByText("Relato")).toBeInTheDocument()
+})
+
 it.each([false, true])("descarta busca e nota no evento de revogação com GET pendente, minimizada=%s", async minimized => {
     bind.mockClear()
     const next = Promise.withResolvers<ReturnType<typeof result>>()

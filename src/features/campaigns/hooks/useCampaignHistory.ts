@@ -1,18 +1,40 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { HistoryApplyDto, HistoryChoicesDto, HistoryDto, HistoryEstimateDto, HistoryWithdrawDto } from "../history/dto"
 import type { HistoryApproveInput, HistoryCommand, HistoryStartInput } from "../history/schema"
+import { EMPTY_CONTENT } from "../history/types"
 
 /** Reconstrução do histórico (DND-145), só do mestre. `campaigns.history.changed` invalida a chave inteira. */
 export const campaignHistoryKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "history"] as const
 export const historyPath = (campaignId: string) => `/campaigns/${campaignId}/history`
 
 const REFRESH_MS = 5000
+
+export function clearHistoryNoteSources(client: QueryClient, userId: string, campaignId: string) {
+    const key = campaignHistoryKey(userId, campaignId)
+    client.setQueryData<HistoryChoicesDto>([...key, "sources"], data => data && { ...data, notes: [] })
+    client.setQueryData<HistoryDto>([...key, "current"], data => {
+        if (!data) return data
+        const titles = Object.entries(data.sources.titles).filter(([key]) => !key.startsWith("note:"))
+        if (!data.run?.config.notes.length && titles.length === Object.keys(data.sources.titles).length) return data
+        // Só o servidor conhece as dependências sem citação. Até ele responder, preserva
+        // identidade e revisão para a edição local, ocultando texto e fontes das propostas.
+        return {
+            ...data,
+            sources: { ...data.sources, titles: Object.fromEntries(titles) },
+            items: data.items.map(item => ({
+                ...item, sources: [], update: null,
+                machine: { ...EMPTY_CONTENT, title: "Conferindo fontes…", entity: item.machine.entity },
+                edit: null, alerts: ["hidden" as const],
+            })),
+        }
+    })
+}
 
 /** Enquanto a IA trabalha, a tela também se atualiza sozinha: o tempo real pode estar fora do ar. */
 export function useCampaignHistory(campaignId: string, enabled = true) {

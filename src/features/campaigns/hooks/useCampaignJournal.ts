@@ -31,7 +31,11 @@ export function resetJournalNotes(client: QueryClient, userId: string, campaignI
     // O resumo só traz a contagem. Oculta o selo antigo até a resposta, mantendo o restante.
     client.setQueriesData<JournalSummaryDto>(summaries, summary => summary?.counts
         ? { ...summary, counts: { ...summary.counts, notes: 0 } } : summary)
-    void client.invalidateQueries(summaries)
+    // O servidor converte links para notas inacessíveis em texto simples. Preserva os rascunhos.
+    void client.invalidateQueries({
+        queryKey: key,
+        predicate: ({ queryKey }) => ["summary", "entry", "entries"].includes(String(section(queryKey))),
+    })
 }
 
 /** A linha do tempo de todas as visões guardadas (a própria e as de "Ver como jogador"). */

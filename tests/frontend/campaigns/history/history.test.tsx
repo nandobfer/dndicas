@@ -1,7 +1,9 @@
 /** @vitest-environment happy-dom */
 import { createRef, useLayoutEffect, useMemo, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
+import { useCampaignRealtime } from "@/features/campaigns/hooks/useCampaignRealtime"
 import { renderWithQueryClient } from "../../test-utils"
 import type { HistoryChoicesDto, HistoryDto, HistoryItemDto, HistoryRunDto } from "@/features/campaigns/history/dto"
 import type { HistoryCommand } from "@/features/campaigns/history/schema"
@@ -15,7 +17,8 @@ const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(
 vi.mock("sonner", () => ({ toast }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
-vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
+const bind = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => true, acquireChannel: () => ({ bind, unbind: vi.fn() }), releaseChannel: vi.fn() }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: http }))
 
 const { HistoryView } = await import("@/features/campaigns/components/preparation/history/HistoryView")
@@ -230,6 +233,33 @@ describe("revisão", () => {
         expect(location).toMatchObject({ area: "materiais", material: OLD, version: 2, fromHistory: true })
         const back = parsePreparation(new URLSearchParams(preparationQuery(location)))
         expect(back).toMatchObject({ fromHistory: true, history: "sessoes", proposal: NIGHT, section: null })
+    })
+
+    it("oculta a proposta derivada de nota sem perder o resumo que o mestre está editando", async () => {
+        function LiveHistory() {
+            useCampaignRealtime("u-ana", "c1")
+            return <Screen start={`area=historico&aba=sessoes&proposta=${NIGHT}`} as={campaign} />
+        }
+        patch(LATE, { sources: [{ kind: "note", id: NOTE, quote: "O resgate" }] })
+        server.sources.titles[`note:${NOTE}`] = "Nota compartilhada"
+        renderWithQueryClient(<LiveHistory />)
+        const box = await panel()
+        click(box, "Editar")
+        fireEvent.change(box.getByRole("textbox", { name: "Resumo" }), { target: { value: "Chegaram à noite." } })
+        expect(screen.getAllByText("O resgate").length).toBeGreaterThan(0)
+        const next = Promise.withResolvers<void>()
+        http.get.mockImplementation(async () => {
+            await next.promise
+            return ok({ ...server, sources: { titles: {}, labels: {} }, items: server.items.filter(row => row.id !== LATE) })
+        })
+        act(() => {
+            for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: "c1", noteRevoked: true })
+        })
+        await waitFor(() => expect(screen.queryByText("O resgate")).toBeNull())
+        expect(screen.getByRole("textbox", { name: "Resumo" })).toHaveValue("Chegaram à noite.")
+        next.resolve()
+        await waitFor(() => expect(screen.queryAllByText("Conferindo fontes…")).toHaveLength(0))
+        expect(screen.getByRole("textbox", { name: "Resumo" })).toHaveValue("Chegaram à noite.")
     })
 
     it("editar salva só o que mudou; se o item mudou por outra janela, avisa antes", async () => {

@@ -214,7 +214,7 @@ describe("mestre", () => {
         })
         await waitFor(() => expect(screen.queryByText("Nota compartilhada")).toBeNull())
         expect(screen.getByLabelText("Título")).toHaveValue("Edição não salva")
-        expect(http.get.mock.calls.map(([url]) => url)).toEqual(expect.arrayContaining(["/campaigns/c1/journal/notes", "/campaigns/c1/journal/summary"]))
+        expect(http.get.mock.calls.map(([url]) => url)).toEqual(expect.arrayContaining(["/campaigns/c1/journal/notes", "/campaigns/c1/journal/summary", "/campaigns/c1/journal/entries"]))
         expect(http.get.mock.calls.some(([url]) => url.endsWith("/draft"))).toBe(false)
         await act(async () => next.resolve())
         await screen.findByText("Sem notas")
