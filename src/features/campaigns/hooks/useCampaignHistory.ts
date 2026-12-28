@@ -17,6 +17,7 @@ const REFRESH_MS = 5000
 
 export function clearHistoryNoteSources(client: QueryClient, userId: string, campaignId: string) {
     const key = campaignHistoryKey(userId, campaignId)
+    void client.cancelQueries({ queryKey: key, predicate: ({ queryKey }) => ["current", "sources"].includes(String(queryKey[key.length])) })
     client.setQueryData<HistoryChoicesDto>([...key, "sources"], data => data && { ...data, notes: [] })
     client.setQueryData<HistoryDto>([...key, "current"], data => {
         if (!data) return data

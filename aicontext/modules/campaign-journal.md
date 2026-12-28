@@ -168,6 +168,10 @@ autor não vê.
 `GET search?q=…&limit=…&offset=…` aceita limite inteiro de 1 a 100 por grupo (padrão 8) e deslocamento
 não negativo (padrão 0) entre resultados legíveis. O FAB acumula páginas de 8 enquanto houver mais.
 Ao retirar o compartilhamento ou excluir uma nota compartilhada, o mestre recebe `noteRevoked`.
+Antes de atualizar o cache, o cliente cancela leituras pendentes do resumo, entradas, Histórico e
+Encerramento, inclusive o primeiro GET. Assim, uma resposta anterior ao aviso não repõe dados revogados.
+No Encerramento, só após a releitura bem-sucedida a seleção é reconciliada com as notas disponíveis,
+liberando as vagas das notas removidas e mantendo o resumo e os demais ajustes.
 O cliente descarta notas, buscas e análise e oculta as fontes do Encerramento e do Histórico sem desmontar
 os formulários. Se a rodada do Histórico usa notas, os textos das propostas ficam ocultos até a releitura:
 só o servidor conhece todas as dependências. As alterações locais do mestre permanecem nos formulários.

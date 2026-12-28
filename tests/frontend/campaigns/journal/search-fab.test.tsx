@@ -114,17 +114,21 @@ function LiveSearch() {
     return ui()
 }
 
-it("transforma o link de nota revogada em texto na entrada já aberta pelo FAB", async () => {
+it.each([false, true])("transforma o link revogado em texto no FAB, primeiro GET atrasado=%s", async delayed => {
     bind.mockClear()
     let shared = true
+    const first = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
     const entry = { ...hit, kind: "npc" }
     env.get.mockImplementation(async (url: string) => {
         const ok = (data: unknown) => ({ data: { success: true, data } })
         if (url.endsWith("/summary")) return ok({ campaignId: path.slice(-24), color: "#aaaaaa", canEdit: true })
-        if (url.endsWith("/entries/1")) return ok({
-            ...entry, body: shared ? `[Relato](#diario-nota:${"b".repeat(24)})` : "Relato",
-            aliases: [], relations: [], tags: [], attachments: [], sources: [], mentions: [], images: [],
-        })
+        if (url.endsWith("/entries/1")) {
+            const body = shared ? `[Relato](#diario-nota:${"b".repeat(24)})` : "Relato"
+            started.resolve()
+            if (shared && delayed) await first.promise
+            return ok({ ...entry, body, aliases: [], relations: [], tags: [], attachments: [], sources: [], mentions: [], images: [] })
+        }
         if (url.endsWith("/search")) return ok({ ...result().data.data, entries: { items: [entry], hasMore: false } })
         return ok([])
     })
@@ -132,12 +136,17 @@ it("transforma o link de nota revogada em texto na entrada já aberta pelo FAB",
     fireEvent.click(screen.getByLabelText("Pesquisar"))
     type()
     fireEvent.click(await screen.findByTestId("journal-search-hit"))
-    expect(await screen.findByTestId("journal-internal-link")).toHaveTextContent("Relato")
+    await started.promise
+    if (!delayed) expect(await screen.findByTestId("journal-internal-link")).toHaveTextContent("Relato")
     shared = false
     act(() => {
         for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: path.slice(-24), noteRevoked: true })
     })
+    await screen.findByText("Relato")
     await waitFor(() => expect(screen.queryByTestId("journal-internal-link")).toBeNull())
+    // A resposta nova precisa chegar sem depender da anterior e continuar valendo depois dela.
+    await act(async () => first.resolve())
+    expect(screen.queryByTestId("journal-internal-link")).toBeNull()
     expect(screen.getByText("Relato")).toBeInTheDocument()
 })
 

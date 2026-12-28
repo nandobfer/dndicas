@@ -95,7 +95,7 @@ export function ClosingDialog({ campaignId, playId, newTab, ending = false, onCl
         >
             {(close) =>
                 query.data ? (
-                    <ClosingForm campaignId={campaignId} dto={query.data} newTab={newTab} ending={ending} onGuard={setGuard} onClose={close} />
+                    <ClosingForm campaignId={campaignId} dto={query.data} notesReady={query.isSuccess && query.fetchStatus === "idle"} newTab={newTab} ending={ending} onGuard={setGuard} onClose={close} />
                 ) : query.isError ? (
                     <ErrorState title="Não foi possível abrir a partida" description={apiErrorMessage(query.error, "Tente de novo.")} onRetry={() => void query.refetch()} />
                 ) : (
@@ -112,11 +112,22 @@ const NO_PLAN = "none"
 
 const same = (a: ClosingInput, b: ClosingInput) => JSON.stringify(a) === JSON.stringify(b)
 
-function ClosingForm({ campaignId, dto, newTab, ending, onGuard, onClose }: { campaignId: string; dto: ClosingDto; newTab?: boolean; ending: boolean; /** O que a janela precisa saber antes de fechar. */ onGuard: (guard: { dirty: boolean; busy: boolean }) => void; onClose: () => void }) {
+function ClosingForm({ campaignId, dto, notesReady, newTab, ending, onGuard, onClose }: { campaignId: string; dto: ClosingDto; notesReady: boolean; newTab?: boolean; ending: boolean; /** O que a janela precisa saber antes de fechar. */ onGuard: (guard: { dirty: boolean; busy: boolean }) => void; onClose: () => void }) {
     const actions = useClosingActions(campaignId)
     const [base, setBase] = useState(() => baseOf(dto))
     const [value, setValue] = useState(() => inputOf(dto.closing, dto.elapsed))
     const [saved, setSaved] = useState(false)
+    useEffect(() => {
+        // Durante a releitura, journal fica vazio por segurança. Só a resposta confirma a seleção.
+        if (!notesReady) return
+        const visible = new Set(dto.journal.map(note => note.id))
+        const reconcile = <T extends { shared: string[] }>(current: T): T => {
+            const shared = current.shared.filter(id => visible.has(id))
+            return shared.length === current.shared.length ? current : { ...current, shared }
+        }
+        setValue(reconcile)
+        setBase(reconcile)
+    }, [notesReady, dto.journal])
     const { id } = dto.play
     const busy = actions.isPending
     const dirty = !saved && !same(value, inputOf(base, base.elapsed))

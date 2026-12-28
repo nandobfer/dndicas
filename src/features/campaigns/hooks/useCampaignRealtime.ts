@@ -1,6 +1,6 @@
 "use client"
 import { useEffect, useState, useCallback } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import { useRouter } from "next/navigation"
@@ -119,10 +119,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
                     // Os handlers de histórico e partidas já releem os dados. Retira as fontes
                     // antes da releitura, sem apagar os DTOs que mantêm os formulários montados.
                     clearHistoryNoteSources(client, userId, event.campaignId)
-                    client.setQueriesData<ClosingDto>({
+                    const closing: QueryFilters = {
                         queryKey: campaignPlaysKey(userId, event.campaignId),
                         predicate: ({ queryKey }) => String(queryKey.at(-1)).startsWith("closing:"),
-                    }, dto => dto && { ...dto, journal: [] })
+                    }
+                    void client.cancelQueries(closing)
+                    client.setQueriesData<ClosingDto>(closing, dto => dto && { ...dto, journal: [] })
                 } else {
                     invalidate("journal")(event)
                     analysis(event)

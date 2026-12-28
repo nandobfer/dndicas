@@ -27,15 +27,18 @@ export function resetJournalNotes(client: QueryClient, userId: string, campaignI
         queryKey: key,
         predicate: ({ queryKey }) => ["notes", "note", "search"].includes(String(section(queryKey))),
     })
+    const projections: QueryFilters = {
+        queryKey: key,
+        predicate: ({ queryKey }) => ["summary", "entry", "entries"].includes(String(section(queryKey))),
+    }
+    // Sem dados em cache, invalidar sozinho reutilizaria o primeiro GET anterior à revogação.
+    void client.cancelQueries(projections)
     const summaries: QueryFilters = { queryKey: key, predicate: ({ queryKey }) => section(queryKey) === "summary" }
     // O resumo só traz a contagem. Oculta o selo antigo até a resposta, mantendo o restante.
     client.setQueriesData<JournalSummaryDto>(summaries, summary => summary?.counts
         ? { ...summary, counts: { ...summary.counts, notes: 0 } } : summary)
     // O servidor converte links para notas inacessíveis em texto simples. Preserva os rascunhos.
-    void client.invalidateQueries({
-        queryKey: key,
-        predicate: ({ queryKey }) => ["summary", "entry", "entries"].includes(String(section(queryKey))),
-    })
+    void client.invalidateQueries(projections)
 }
 
 /** A linha do tempo de todas as visões guardadas (a própria e as de "Ver como jogador"). */

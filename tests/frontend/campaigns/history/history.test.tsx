@@ -145,6 +145,32 @@ describe("escolher as fontes", () => {
         server = { ...server, run: null, items: [], sessions: [] }
     })
 
+    it("descarta o primeiro GET de fontes do Histórico se uma nota foi revogada em trânsito", async () => {
+        function LiveSetup() {
+            useCampaignRealtime("u-ana", "c1")
+            return <Screen start="area=historico" as={campaign} />
+        }
+        const first = Promise.withResolvers<void>()
+        let reads = 0
+        http.get.mockImplementation(async (url: string) => {
+            if (!url.endsWith("/sources")) return ok(server)
+            if (++reads === 1) {
+                await first.promise
+                return ok(choices)
+            }
+            return ok({ ...choices, notes: [] })
+        })
+        renderWithQueryClient(<LiveSetup />)
+        await waitFor(() => expect(reads).toBe(1))
+        act(() => {
+            for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: "c1", noteRevoked: true })
+        })
+        await act(async () => first.resolve())
+        await screen.findByRole("checkbox", { name: "Resumos antigos" })
+        expect(reads).toBe(2)
+        expect(screen.queryByText(/Minhas notas|O duque mente/)).toBeNull()
+    })
+
     it("já vem com o que conta o passado; livro e notas são escolha do mestre, e o custo aparece antes de começar", async () => {
         show()
         const setup = within(await screen.findByTestId("history-setup"))
