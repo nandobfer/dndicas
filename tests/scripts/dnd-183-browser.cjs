@@ -35,8 +35,10 @@ function Desk(){
         </TableHeader>
         <SceneViewport map={{image:'/m',grid:{}}}/>
         <ReturnToMaster name="Aurélio Vasconcelos de Albuquerque" onReturn={()=>window.used.push('master')}/>
-        <FloorRequests campaign={{me:{role:'owner'},members:[{id:'p',name:'Ana'}]}} floors={{busy:false,send:({action})=>window.used.push(action),
-            state:{floors:[],requests:[{operation:'op',memberId:'p',tokens:['Herói'],from:'a',to:'b'}]}}}/>
+        {/* Dois pedidos de descrição longa: não cabem juntos no celular deitado. */}
+        <FloorRequests campaign={{me:{role:'owner'},members:[{id:'p',name:'Ana'},{id:'q',name:'Bia'}]}} floors={{busy:false,send:({action,target})=>window.used.push(action+' '+target),
+            state:{floors:[],requests:['p','q'].map(id=>({operation:id,memberId:id,tokens:['Aurélio Vasconcelos de Albuquerque','Lobo das montanhas geladas'],
+                passage:'Escadaria em caracol da torre norte do templo esquecido',from:'a',to:'b'}))}}}/>
         <div id="top-control" className="absolute right-2 top-[calc(var(--table-top)_+_0.5rem)] size-9"/>
         <div id="bottom-control" className="absolute bottom-[calc(var(--table-bottom)_+_0.5rem)] right-2 size-9"/>
         <PreparationWindow title="Escudo do Mestre" size="shield" close={()=>{}}><input aria-label="Nota"/></PreparationWindow>
@@ -164,8 +166,30 @@ async function run() {
             }
             // Em "Ver como" com um pedido pendente: o zoom, a volta e a resposta, os três à mão.
             await used()
-            for (const name of [/^Aproximar$/, /Voltar à visão do mestre/, /^Recusar$/]) await page.getByRole("button", { name })[touch ? "tap" : "click"]()
-            assert.deepEqual(await used(), ["zoom", "master", "refuse"], `${at}: zoom, volta e pedido recebem o clique`)
+            const first = page.getByRole("region", { name: "Pedido de Ana" }), last = page.getByRole("region", { name: "Pedido de Bia" })
+            for (const button of [page.getByRole("button", { name: /^Aproximar$/ }), page.getByRole("button", { name: /Voltar à visão do mestre/ }), first.getByRole("button", { name: "Recusar" })])
+                await button[touch ? "tap" : "click"]()
+            assert.deepEqual(await used(), ["zoom", "master", "refuse p"], `${at}: zoom, volta e pedido recebem o clique`)
+
+            // O último pedido, sem sair de "Ver como". O clique do Playwright rolaria até a mesa, que é recortada: aqui só a roda, como a pessoa faria.
+            const card = await first.boundingBox()
+            await page.mouse.move(card.x + card.width / 2, card.y + 20)
+            await page.mouse.wheel(0, 2000)
+            await page.waitForTimeout(400)
+            for (const [name, action] of [["Recusar", "refuse q"], ["Liberar", "approve q"]]) {
+                const button = last.getByRole("button", { name })
+                const covered = await button.evaluate((button) => {
+                    const { left, top, width, height } = button.getBoundingClientRect()
+                    return [[0.1, 0.5], [0.5, 0.1], [0.5, 0.5], [0.5, 0.9], [0.9, 0.5]].filter(([x, y]) => !button.contains(document.elementFromPoint(left + width * x, top + height * y)))
+                })
+                assert.deepEqual(covered, [], `${at}: ${name} do último pedido à vista`)
+                const { x, y, width: w, height: h } = await button.boundingBox()
+                if (touch) await page.touchscreen.tap(x + w / 2, y + h / 2)
+                else await page.mouse.click(x + w / 2, y + h / 2)
+                assert.deepEqual(await used(), [action], `${at}: ${name} responde ao último pedido`)
+            }
+            assert.equal(await page.locator("[data-campaign-table]").evaluate((table) => table.scrollTop), 0, `${at}: a mesa não rola`)
+            if (!touch) await page.mouse.move(width / 2, height * 0.6)
 
             // Som, Escudo e Gravação: ir e voltar pela barra de título, por clique e só com o teclado.
             await names[0].click()

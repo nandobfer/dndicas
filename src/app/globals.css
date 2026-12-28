@@ -401,6 +401,9 @@ button {
   --table-right: var(--safe-right);
   /* Coluna do zoom, à direita, com folga para "6400%". O que divide o canto superior com ele começa depois dela. */
   --table-zoom: 5.5rem;
+  /* Topo da linha dos botões globais, e o fim do que desce pela direita: acima dela, da barra de janelas e da faixa de modo. */
+  --table-fabs: calc(var(--safe-bottom) + 5.5rem);
+  --table-floor: max(var(--table-fabs), calc(var(--table-bottom) + var(--table-mode, 3.25rem)));
 }
 /* Altura do botão de sair do "Ver como" (até 2.75rem no toque) e a folga até o que vem abaixo dele. */
 [data-campaign-table]:has([data-table-watch]) { --table-watch: 3.25rem; }
@@ -432,7 +435,9 @@ html[data-table-compact=side] {
   --table-aside: calc(var(--safe-left) + var(--table-dock));
 }
 html[data-table-large]:not([data-table-compact]) { --table-mode: 3.25rem; }
-html[data-table-compact] [data-campaign-table] { --table-base: var(--table-below); --table-left: var(--table-aside); }
+html[data-table-compact] [data-campaign-table] {
+  --table-base: var(--table-below); --table-left: var(--table-aside); --table-fabs: calc(var(--table-below) + var(--table-mode) + 4.5rem);
+}
 /* Com um painel aberto a barra de janelas some, e o lugar dela também. */
 html[data-table-compact][data-table-panel] [data-campaign-table] { --table-bottom: var(--table-base); }
 html[data-table-compact] [data-testid=glass-windows-taskbar] {

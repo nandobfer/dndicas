@@ -36,7 +36,7 @@ Como mestre e como jogador, em 1920×1080, 1366×768, tablet e celular em pé e 
 7. Repetir com qualidade baixa, que não tem desfoque, e com movimento reduzido: o ícone para.
 8. No teclado: Tab até as ações, Esc para recolher.
 9. No toque: abrir a faixa, esperar alguns segundos e só então escolher Diário. Ela continua aberta até lá.
-10. Como mestre, em "Ver como" e com um pedido de travessia pendente: usar o zoom, voltar à visão do mestre e responder ao pedido. Repetir no celular em pé.
+10. Como mestre, em "Ver como" e com um pedido de travessia pendente: usar o zoom, voltar à visão do mestre e responder ao pedido. Repetir no celular em pé. No celular deitado (844×390), com dois pedidos de nomes longos: rolar a lista com o dedo e responder ao último sem sair de "Ver como".
 11. No celular, com Preparação, Som e Escudo abertos: ir de uma à outra pelo ícone **Mostrar ·** da barra de título, por toque e por teclado. Repetir com Som, Escudo e Gravação, e com Configurações da chamada.
 12. Conferir o lobby e outra página com janelas: nada mudou no leiaute.
 

@@ -187,6 +187,41 @@ it("o pedido desce para baixo do botão de voltar à visão do mestre", () => {
     const reserve = readFileSync("src/app/globals.css", "utf8").match(/:has\(\[data-table-watch\]\) \{ --table-watch: ([\d.]+)rem/)![1]
     expect(Number(reserve)).toBeGreaterThanOrEqual(2.75 + 0.5)
 })
+// O happy-dom não calcula leiaute: as contas do CSS são refeitas com as medidas de cada tela.
+it.each([
+    { tela: "celular deitado", height: 390, compact: "side", windows: 44 },
+    { tela: "celular em pé", height: 844, compact: "bottom", windows: 44 },
+    { tela: "desktop", height: 768, compact: "", windows: 40 },
+    { tela: "desktop com duas linhas de janelas", height: 768, compact: "", windows: 88 },
+])("em Ver como, a lista de pedidos termina acima dos controles da base e rola: $tela", ({ height, compact, windows }) => {
+    const css = readFileSync("src/app/globals.css", "utf8")
+    const requests = ["op1", "op2"].map((operation) => ({ operation, status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" }))
+    render(<FloorRequests campaign={master} floors={floorsOf(state({ requests }))} />)
+    const list = screen.getAllByRole("region", { name: "Pedido de Ana" })[1]!.parentElement!
+    expect(list).toHaveClass("overflow-y-auto", "pointer-events-auto")
+
+    const body = (selector: string) => css.split(`\n${selector} {`)[1]!.split("}")[0]!
+    const values: Record<string, string> = { "--safe-top": "0px", "--safe-bottom": "0px", "--safe-left": "0px", "--minimized-windows-height": `${windows}px` }
+    const rules = ["[data-campaign-table]", "[data-campaign-table]:has([data-table-watch])"]
+    if (compact) rules.unshift("html[data-table-compact]")
+    if (compact === "side") rules.splice(1, 0, "html[data-table-compact=side]")
+    if (compact) rules.push("html[data-table-compact] [data-campaign-table]")
+    for (const rule of rules) for (const [, name, value] of body(rule).matchAll(/(--[\w-]+): ([^;]+);/g)) values[name!] = value!
+    const px = (value: string): number => {
+        let text = value.replaceAll("_", " ").replaceAll("100%", `${height}px`)
+        while (text.includes("var(")) text = text.replace(/var\((--[\w-]+)(?:, ?([\d.]+(?:px|rem)))?\)/, (_, name: string, fallback: string) => `(${values[name] ?? fallback})`)
+        const sum = text.replaceAll("calc(", "(").replaceAll("max(", "Math.max(").replace(/([\d.]+)rem/g, "($1*16)").replace(/([\d.]+)px/g, "$1")
+        return Number(new Function(`return ${sum}`)())
+    }
+    const size = (name: string) => px(list.className.match(new RegExp(`(?:^| )${name}-\\[(\\S+)\\]`))![1]!)
+    const floating = body(compact ? "html[data-table-compact] .safe-floating" : ".safe-floating").match(/bottom: (.+?);/)![1]!
+    const end = size("top") + size("max-h")
+    // Botões globais: até 3.25rem de altura.
+    expect(end).toBeLessThanOrEqual(height - px(floating) - 52)
+    expect(end).toBeLessThanOrEqual(height - px("var(--table-bottom)") - px("var(--table-mode, 3.25rem)"))
+    // Sobra lugar para ler o pedido e alcançar os botões.
+    expect(size("max-h")).toBeGreaterThanOrEqual(128)
+})
 
 describe("cortina da troca", () => {
     it("aparece só na troca de andar, não ao publicar de novo", () => {
