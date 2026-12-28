@@ -150,7 +150,7 @@ describe("Busca e leitura pelo FAB", () => {
         expect((await search("dragao", U.B)).notes).toEqual({ items: [], hasMore: false })
         m.publish.mockClear()
         await data(call(path, "PATCH", input, { as: U.A, rev: 2 }))
-        expect(m.publish).toHaveBeenCalledWith([campaignsUserChannel(U.gm)], CAMPAIGN_EVENTS.journal, { campaignId: id, revoked: true })
+        expect(m.publish).toHaveBeenCalledWith([campaignsUserChannel(U.gm)], CAMPAIGN_EVENTS.journal, { campaignId: id, noteRevoked: true })
         expect(m.publish).toHaveBeenCalledWith([campaignsUserChannel(U.A)], CAMPAIGN_EVENTS.journal, { campaignId: id })
         expect((await read(U.gm)).status).toBe(404)
         expect((await call("notes/invalido")).status).toBe(404)

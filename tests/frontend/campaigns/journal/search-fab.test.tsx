@@ -134,7 +134,7 @@ it.each([false, true])("descarta busca e nota no evento de revogação com GET p
     expect(screen.getByText("Notas (1)")).toBeInTheDocument()
     env.get.mockClear().mockReturnValue(next.promise)
     act(() => {
-        for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: path.slice(-24), revoked: true })
+        for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: path.slice(-24), noteRevoked: true })
     })
     await waitFor(() => {
         expect(env.get.mock.calls.some(([url]) => url.endsWith("/search"))).toBe(true)

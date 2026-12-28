@@ -1,6 +1,6 @@
 "use client"
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query"
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type QueryFilters } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
 import { useDebounce } from "@/core/hooks/useDebounce"
@@ -18,6 +18,21 @@ import { useViewAs, viewAsKey, viewAsParams } from "./useViewAs"
  * o `campaigns.journal.changed` (só para os afetados) invalida tudo de uma vez pelo `useCampaignRealtime`.
  */
 export const campaignJournalKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "journal"] as const
+
+/** Descarta as notas em todas as visões sem desmontar os editores que dependem do resumo. */
+export function resetJournalNotes(client: QueryClient, userId: string, campaignId: string) {
+    const key = campaignJournalKey(userId, campaignId)
+    const section = (queryKey: readonly unknown[]) => queryKey[key.length + (queryKey[key.length] === "as" ? 2 : 0)]
+    void client.resetQueries({
+        queryKey: key,
+        predicate: ({ queryKey }) => ["notes", "note", "search"].includes(String(section(queryKey))),
+    })
+    const summaries: QueryFilters = { queryKey: key, predicate: ({ queryKey }) => section(queryKey) === "summary" }
+    // O resumo só traz a contagem. Oculta o selo antigo até a resposta, mantendo o restante.
+    client.setQueriesData<JournalSummaryDto>(summaries, summary => summary?.counts
+        ? { ...summary, counts: { ...summary.counts, notes: 0 } } : summary)
+    void client.invalidateQueries(summaries)
+}
 
 /** A linha do tempo de todas as visões guardadas (a própria e as de "Ver como jogador"). */
 export const campaignChronologyFilter = (userId: string | null | undefined, campaignId: string): QueryFilters => ({ queryKey: campaignJournalKey(userId, campaignId), predicate: ({ queryKey }) => queryKey.at(-1) === "chronology" })

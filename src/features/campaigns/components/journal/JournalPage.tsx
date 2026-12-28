@@ -12,6 +12,7 @@ import { journalErrorStatus } from "@/features/campaign-shared/journal/JournalWi
 import { campaignRoutes } from "../../routes"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
 import { useCampaignRealtime } from "../../hooks/useCampaignRealtime"
+import { lostAccess } from "../../hooks/useCampaignWorld"
 import type { JournalSummaryDto } from "../../journal/types"
 import { CampaignJournalNavigationProvider, useUrlCampaignJournalNavigation } from "./journal-navigation"
 import { JournalView } from "./JournalView"
@@ -34,7 +35,8 @@ export function CampaignJournalPage({ campaignId }: { campaignId: string }) {
             </div>
         )
     }
-    if (summary.isError || !summary.data) {
+    // Uma falha transitória ao atualizar a contagem de notas não pode desmontar o editor do mestre.
+    if (!summary.data || (summary.isError && (!summary.data.canEdit || lostAccess(summary.error)))) {
         return (
             <div className="space-y-6">
                 {back}
