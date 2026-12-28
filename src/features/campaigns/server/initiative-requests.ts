@@ -4,6 +4,8 @@ import { CheckRequests, type RecordCheck } from "../models/check-requests"
 import { Combats } from "../models/combats"
 import { Tokens } from "../models/tokens"
 import { visible } from "../tokens/permissions"
+import type { CheckChange } from "./checks"
+import { shareTable } from "./floors/hub"
 
 /** O pedido só vale para o encontro em que foi feito e enquanto a posição na ordem espera um valor. */
 export function awaitsInitiative(fight: Fight | undefined, encounter: string | undefined, characterId: string) {
@@ -30,20 +32,30 @@ export async function initiativeBlock(
     if (open.some((row) => row.encounter === encounter && row.targets.some((t) => t.status === "pending" && t.memberId === memberId)))
         return "A iniciativa deste personagem já foi solicitada."
     // O que sobrou era de outro responsável, que não pode mais responder.
-    for (const row of open) await close(row, () => true, session)
+    await closeAll(open, () => true, session)
 }
 
 type Open = Awaited<ReturnType<typeof CheckRequests.find>>[number]
-async function close(row: Open, stale: (target: RecordCheck["targets"][number]) => boolean, session: ClientSession) {
-    const targets = row.targets.filter((t) => t.status === "pending" && stale(t))
-    if (!targets.length) return
-    for (const t of targets) Object.assign(t, { status: "cancelled", closedAt: new Date() })
-    row.revision++
-    await row.save({ session })
+/** Cancela os alvos vencidos e avisa a mesa depois da transação: quem não enxerga a ordem do combate não saberia por ela. */
+async function closeAll(rows: Open[], stale: (target: RecordCheck["targets"][number], row: Open) => boolean, session: ClientSession) {
+    const changes: CheckChange[] = []
+    for (const row of rows) {
+        const targets = row.targets.filter((t) => t.status === "pending" && stale(t, row))
+        if (!targets.length) continue
+        for (const t of targets) Object.assign(t, { status: "cancelled", closedAt: new Date() })
+        row.revision++
+        await row.save({ session })
+        changes.push({ campaignId: row.campaignId, check: String(row._id), members: targets.map((t) => t.memberId) })
+    }
+    // A sessão termina logo após o commit. As salas releem o pedido, então o aviso de uma tentativa desfeita não altera nada.
+    if (changes.length)
+        session.once("ended", () => {
+            for (const change of changes) shareTable({ campaignId: change.campaignId, kind: "check", change })
+        })
 }
 
 /** Encerra os pedidos que a luta gravada deixou sem sentido: outro encontro, fora da ordem ou com valor informado. */
 export async function closeInitiativeRequests(campaignId: string, fight: Fight, session: ClientSession) {
     const rows = await CheckRequests.find({ campaignId, kind: "initiative", "targets.status": "pending" }).session(session)
-    for (const row of rows) await close(row, (t) => !awaitsInitiative(fight, row.encounter, t.characterId), session)
+    await closeAll(rows, (t, row) => !awaitsInitiative(fight, row.encounter, t.characterId), session)
 }

@@ -19,7 +19,9 @@ Caminhos a partir de `tests/`.
 | Rolar iniciativa entra na ordem só quando está pendente | `frontend/campaigns/combat-batch.test.tsx` |
 | Solicitar iniciativa: só o mestre, só personagem de jogador, só o responsável recebe | `backend/campaigns/initiative-requests.test.ts`, `backend/campaigns/realtime-room.test.ts` |
 | O pedido não rola nem altera a ordem; a resposta grava uma única vez | `backend/campaigns/initiative-requests.test.ts` |
-| O pedido é encerrado quando a luta o invalida | O mesmo arquivo |
+| O pedido é encerrado quando a luta o invalida, e o aviso chega sem depender da ordem visível | O mesmo arquivo e `backend/campaigns/realtime-room.test.ts` |
+| Token ocultado depois do pedido: a resposta é recusada | `backend/campaigns/initiative-requests.test.ts` |
+| Tokens sobrepostos: a ação vale para o da frente | `frontend/campaigns/token-workspace.test.tsx` |
 | Solicitar teste chega com o personagem marcado | `frontend/campaigns/checks.test.tsx` |
 | Sinal obrigatório no ajuste de PV | `backend/campaigns/hp-delta.test.ts` |
 | 12/20 com 3 temporários: -2, -5, +5 e +15 | `backend/campaigns/combat-state.test.ts` |
@@ -36,6 +38,7 @@ Com o mestre em uma janela e dois jogadores em outras:
 5. **Solicitar teste**: a janela Testes abre em **Novo teste** com o personagem marcado. Repetir com outro token e com a janela já aberta.
 6. **Ajustar PV** em um personagem com 12/20 e 3 temporários, voltando ao estado inicial a cada caso: `-2` → 12/20 e 1; `-5` → 10/20 e 0; `+5` → 17/20 e 3; `+15` → 20/20 e 3. Digitar `5`: o campo pede o sinal.
 7. Com o campo aberto, mudar o zoom, mover a câmera e mover o token por outra janela: o campo acompanha e não muda de tamanho. Repetir com o token junto a cada borda e com uma janela da mesa aberta por cima.
-8. Esc e Enter devolvem o foco ao mapa: os atalhos do mapa voltam a funcionar.
+8. Esc e Enter devolvem o foco ao mapa: os atalhos do mapa voltam a funcionar. Repetir com a ficha aberta ao lado.
 9. No celular: toque longo, **Ajustar PV**. O teclado oferece "+" e "-" e não cobre o campo.
-10. Como jogador: ajustar os próprios PV. Em um token sem permissão, a ação não aparece.
+10. Com um token selecionado, parar outro na frente dele e clicar com o botão direito na área comum: as ações levam o nome do token da frente.
+11. Como jogador: ajustar os próprios PV. Em um token sem permissão, a ação não aparece.

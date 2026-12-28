@@ -148,7 +148,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     useEffect(() => {
         if (sheets && checks && pendingTargets(checks.items)) checks.refresh()
     }, [sheets]) // eslint-disable-line react-hooks/exhaustive-deps
-    // A luta encerra os pedidos de iniciativa que ela invalida, sem avisar: confira os abertos quando a ordem mudar.
+    // A sala avisa cada pedido de iniciativa que a luta encerra. Esta consulta cobre um aviso perdido, quando a ordem visível muda.
     const order = view ? [view.encounter, ...view.actors.flatMap((a) => (a.initiative === undefined ? [] : `${a.id}:${a.initiative}`)).sort()].join() : ""
     useEffect(() => {
         if (order && checks?.items.some((c) => c.kind === "initiative" && c.targets.some((t) => t.status === "pending"))) checks.refresh()

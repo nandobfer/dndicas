@@ -12,7 +12,9 @@ import { Characters } from "@/features/campaigns/models/preparation"
 import { Tokens } from "@/features/campaigns/models/tokens"
 import { cancelCheck, checksRoute, openCheck, openInitiative } from "@/features/campaigns/server/checks"
 import { commitCombat } from "@/features/campaigns/server/combat"
+import { snapshot } from "@/features/campaigns/server/combat-dto"
 import { commitRoll } from "@/features/campaigns/server/dice-rolls"
+import { tableListeners, type TableNotice } from "@/features/campaigns/server/floors/hub"
 import { tableFixture, uuid, who } from "./table-fixture"
 
 const m = vi.hoisted(() => ({ audit: vi.fn(), actor: vi.fn() }))
@@ -44,6 +46,19 @@ async function list(user: string): Promise<CheckView[]> {
     return (await res.json()).data.items
 }
 const answerOf = async (user: string, check: string) => ({ operation: (await list(user)).find((c) => c.id === check)!.targets[0].operation, check })
+/** O que as salas recebem enquanto `run` grava, com a situação do pedido lida no instante do aviso. */
+async function noticesOf(run: () => Promise<unknown>) {
+    const seen: Promise<{ notice: TableNotice; status?: string }>[] = []
+    const listen = (notice: TableNotice) => void seen.push((async () => ({ notice, status: notice.kind === "check" ? await statusOf(notice.change.check) : undefined }))())
+    tableListeners.add(listen)
+    try {
+        await run()
+    } finally {
+        tableListeners.delete(listen)
+    }
+    return Promise.all(seen)
+}
+const hide = (hidden: boolean) => Tokens.updateOne({ campaignId: t.scope.id, "live.characterId": t.heroes.ana }, { "live.hidden": hidden })
 const statusOf = async (check: string) => (await CheckRequests.findById(check).lean())!.targets[0].status
 beforeEach(async () => {
     vi.restoreAllMocks()
@@ -153,13 +168,40 @@ describe("responder", () => {
     ])("encerra o pedido e recusa a resposta quando %s", async (_, change) => {
         const check = await ask()
         const input = await answerOf("ana", check)
-        await change()
+        // O aviso sai depois do commit: quem o recebe já lê o pedido encerrado.
+        const notices = await noticesOf(change)
+        expect(notices).toContainEqual({ notice: { campaignId: t.scope.id, kind: "check", change: { campaignId: t.scope.id, check, members: [t.members.ana] } }, status: "cancelled" })
         const [before, rolls] = [await fight(), await DiceRolls.countDocuments({ campaignId: t.scope.id })]
         expect(await statusOf(check)).toBe("cancelled")
         expect((await list("ana"))[0]).toMatchObject({ revision: 2, targets: [{ status: "cancelled" }] })
         await expect(commitRoll(t.scope, who("ana"), input)).rejects.toMatchObject({ status: 409 })
         expect(await fight()).toEqual(before)
         expect(await DiceRolls.countDocuments({ campaignId: t.scope.id })).toBe(rolls)
+    })
+    it("avisa o encerramento mesmo quando nada muda na visão do jogador", async () => {
+        const check = await ask()
+        await Tokens.updateMany({ campaignId: t.scope.id }, { "live.hidden": true })
+        const seen = async () => ({ ...(await snapshot(t.scope.id, "ana")), sequence: 0 })
+        const before = await seen()
+        expect(before.encounter).toBe("")
+        const notices = await noticesOf(() => command({ action: "end" }))
+        expect(await seen()).toEqual(before)
+        expect(notices).toEqual([{ notice: expect.objectContaining({ kind: "check", change: { campaignId: t.scope.id, check, members: [t.members.ana] } }), status: "cancelled" }])
+    })
+    it("com o token ocultado depois do pedido, recusa a resposta sem rolar nem mexer na ordem", async () => {
+        const check = await ask()
+        const input = await answerOf("ana", check)
+        const before = await fight()
+        await hide(true)
+        await expect(commitRoll(t.scope, who("ana"), input)).rejects.toMatchObject({ status: 409 })
+        expect(await fight()).toEqual(before)
+        expect(await DiceRolls.countDocuments({ campaignId: t.scope.id })).toBe(0)
+        expect(await statusOf(check)).toBe("pending")
+        // De volta à mesa, o mesmo pedido pode ser respondido.
+        await hide(false)
+        const { entry } = await commitRoll(t.scope, who("ana"), input)
+        expect(entry.author.name).toBe("Lia")
+        expect((await totals())[ana]).toBe(entry.result.total)
     })
     it("confere a ordem na hora da resposta, mesmo que o pedido continue aberto", async () => {
         const check = await ask()

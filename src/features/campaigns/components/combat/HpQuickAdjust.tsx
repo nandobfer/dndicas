@@ -14,8 +14,6 @@ type Props = {
     items: View[]
     /** Tokens como estão desenhados agora, com os arrastes em curso. */
     drawn: () => View[] | undefined
-    /** Devolve o foco ao mapa. */
-    focus: () => void
 }
 
 /** Ajuste rápido de PV sobre o token, aberto pelo menu dele. */
@@ -29,7 +27,7 @@ export function HpQuickAdjust(props: Props) {
     if (!adjust || !target || !here) return null
     return <Quick key={`${target.token}:${target.actor.id}`} {...props} adjust={adjust} target={target} />
 }
-function Quick({ control, size, items, drawn, focus, adjust, target }: Props & { adjust: HpAdjusting; target: NonNullable<HpAdjusting["target"]> }) {
+function Quick({ control, size, items, drawn, adjust, target }: Props & { adjust: HpAdjusting; target: NonNullable<HpAdjusting["target"]> }) {
     const { actor, token } = target,
         hint = useId()
     const [text, write] = useState(""),
@@ -88,7 +86,9 @@ function Quick({ control, size, items, drawn, focus, adjust, target }: Props & {
                 }}
                 onCloseAutoFocus={(e) => {
                     e.preventDefault()
-                    if (!outside.current) focus()
+                    // Uma janela da mesa pode continuar aberta: o mapa só não recebe o foco se outro controle já o tomou.
+                    const held = document.activeElement
+                    if (!outside.current && (!held || held === document.body)) control.focus()
                 }}
             >
                 <div className="space-y-1.5 text-xs">

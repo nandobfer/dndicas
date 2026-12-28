@@ -18,7 +18,7 @@ import type { Token } from "../tokens/schema"
 import { missing, requireCampaignMember } from "./access"
 import { requireFloor } from "./floors/access"
 import { saveFight } from "./combat"
-import { roster } from "./combat-dto"
+import { rollTarget, roster } from "./combat-dto"
 import { canReadRoll, type RollReader } from "./dice-access"
 import { publicRoll } from "./dice-dto"
 import { awaitsInitiative, initiativeBlock } from "./initiative-requests"
@@ -233,13 +233,16 @@ export async function resolveAnswer(campaignId: string, sceneId: string, memberI
     // A ordem é relida aqui: a resposta não vale em outro encontro nem sobre um valor já informado.
     const combat = row.kind === "initiative" ? await roster(campaignId, sceneId, session) : undefined
     if (combat && !awaitsInitiative(combat.fight, row.encounter, characterId)) throw conflict()
+    // A mesma regra da rolagem direta: o token pode ter sido ocultado depois do pedido.
+    const combatant = combat && rollTarget(combat, memberId, false, `character:${characterId}`).token
+    if (combat && !combatant) throw conflict()
     const placed = await Tokens.find({ campaignId, sceneId, "live.kind": "character", "live.characterId": characterId }).session(session).lean()
     const token = placed.map((t) => t.live as Token | null).find((t) => t && visible(t) && t.name?.trim())
     return {
         label,
         formula,
         initiative: !!combat,
-        author: token?.name.trim() || char.sheet.name?.trim() || target.name,
+        author: (combatant ?? token)?.name.trim() || char.sheet.name?.trim() || target.name,
         access: { visibility: row.visibility, ...(row.visibility === "private" ? { readers: [memberId] } : {}) },
         async apply(total: number, user: string) {
             Object.assign(target, { status: "done", closedAt: new Date() })

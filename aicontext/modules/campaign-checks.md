@@ -28,9 +28,9 @@ O mestre pede pelo menu do token (**Solicitar iniciativa**). O pedido não rola 
 
 - **Quem pode receber:** personagem ativo de jogador participante, na ordem do encontro atual com iniciativa pendente, com token público na cena e sem outro pedido igual em aberto. `initiativeBlock` (`server/initiative-requests.ts`) confere tudo dentro da transação e disputa a escrita com a luta. Criatura não recebe.
 - **Sempre** pública, em modo normal, sem CD nem modificadores.
-- **Resposta:** o mesmo `check-roll`. `resolveAnswer` relê a ordem, calcula com a ficha atual e grava rolagem, alvo e total juntos. O alvo é concluído **antes** de `saveFight`; na ordem inversa, a limpeza cancelaria o pedido que está sendo respondido.
+- **Resposta:** o mesmo `check-roll`. `resolveAnswer` relê a ordem e exige o token público que o jogador enxerga (`rollTarget`, a mesma regra da rolagem direta): se o mestre o ocultou depois do pedido, a resposta é recusada e o pedido continua aberto. Depois calcula com a ficha atual e grava rolagem, alvo e total juntos. O alvo é concluído **antes** de `saveFight`; na ordem inversa, a limpeza cancelaria o pedido que está sendo respondido.
 - **Encerramento:** `saveFight` é a única escrita da luta e chama `closeInitiativeRequests`. Fim ou troca do encontro, saída da ordem e valor informado por outro caminho cancelam o pedido. Não grave `fight` por fora dela.
-- **Tela:** esse cancelamento não gera `check-state`. `CombatProvider` consulta de novo os pedidos quando a ordem muda e há iniciativa em aberto.
+- **Aviso:** depois da transação, `closeAll` entrega o encerramento às salas (`shareTable`), e o responsável e o mestre recebem `check-state`. Não dependa da ordem para isso: o jogador pode não enxergar nenhum combatente. `CombatProvider` ainda consulta os pedidos quando a ordem visível muda, para cobrir um aviso perdido.
 
 ## Tempo real
 

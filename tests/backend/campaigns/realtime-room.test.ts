@@ -930,6 +930,18 @@ it("o pedido de iniciativa chega só ao responsável, e a resposta atualiza o co
         expect(received("combat-state")).toEqual(ordered ? ["1", "2", "3", "4"] : [])
     }
 })
+it("o encerramento de um pedido chega ao responsável e ao mestre sem depender da ordem do combate", async () => {
+    await fullTable()
+    for (const id of ["1", "2", "3", "4"]) message(id, { type: "combat-watch" })
+    await vi.waitFor(() => expect(received("combat-state")).toEqual(["1", "2", "3", "4"]))
+    send.mockClear()
+    const check = "c".repeat(24)
+    checks.checkViews.mockResolvedValue((reader: { memberId: string; owner: boolean }) => [{ id: check, for: reader.owner ? "mestre" : reader.memberId }])
+    shareTable({ campaignId: "table", kind: "check", change: { campaignId: "table", check, members: ["p"] } })
+    await vi.waitFor(() => expect(received("check-state")).toEqual(["1", "2", "4"]))
+    // Nenhuma projeção do combate mudou, e quem não foi chamado não recebe nada.
+    expect(send.mock.calls.every(([id, m]) => m.type === "check-state" && id !== "3")).toBe(true)
+})
 it("a recusa de um teste volta só ao remetente e não derruba a sala", async () => {
     await fullTable()
     const { DomainError } = await import("@/lib/api/route")

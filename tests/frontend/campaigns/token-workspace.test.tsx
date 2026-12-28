@@ -69,6 +69,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
             const still = document.createElement("img")
             cameras.push(camera)
             const element = document.createElement("canvas")
+            element.tabIndex = 0
             elements.push(element)
             onControl({
                 element: () => element,
@@ -76,7 +77,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
                 camera: () => ({ zoom: 1 }),
                 toScreen: () => ({ x: 10, y: 10 }),
                 toWorldClient: () => ({ x: 0, y: 0 }),
-                focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(),
+                focus: () => element.focus(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(),
                 source: () => still, still: () => still,
             })
         }, [camera, onControl])
@@ -305,6 +306,102 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
             expect(screen.queryByRole("dialog")).toBeNull()
             view.unmount()
         } finally {
+            env.context.mockRestore()
+            env.room.disconnect()
+            env.client.clear()
+        }
+    })
+    /** Mesa do mestre com Lia e, na frente dela, Bia: as duas com PV e na mesma posição. */
+    function pair() {
+        const env = mount("owner")
+        const sent = vi.spyOn(env.room, "send").mockImplementation(() => undefined as never)
+        const bia = { ...lia(), id: "b".repeat(24), name: "Bia", order: 2 }
+        const actors = [lia(), bia].map((t, i) => ({ id: t.id, key: `character:${t.id}`, revision: 4 + i, name: t.name, kind: "character", tokens: [t.id], public: true, edit: true, hp: { current: 12, max: 20, temp: 0 }, conditions: [], focus: false, active: false }))
+        return {
+            ...env,
+            bia,
+            combat: () => act(() => env.room.receive({ type: "combat-state", snapshot: { sequence: 1, revision: 1, encounter: "", status: "ended", round: 0, actors } } as never)),
+            adjustments: () => sent.mock.calls.map(([m]) => m as { type: string; cmd?: object; revision?: number }).filter((m) => m.type === "combat"),
+        }
+    }
+    it("com tokens sobrepostos, age no da frente, e não no que já estava selecionado atrás dele (DND-184)", async () => {
+        const env = pair()
+        try {
+            env.publish(undefined, [lia()])
+            const { view, right } = show(env)
+            env.combat()
+            // Seleciona Lia, e só depois Bia para na frente dela.
+            right()
+            fireEvent.keyDown(await screen.findByRole("menu"), { key: "Escape" })
+            await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+            env.publish(undefined, [lia(), env.bia])
+            await waitFor(() => expect(vi.mocked(useTokenInteraction).mock.lastCall![1].items).toHaveLength(2))
+            right()
+            // A seleção continua em Lia, e as ações dizem que são de Bia.
+            expect((await screen.findByRole("menu")).textContent).toContain("Lia · Visível")
+            for (const label of ["Abrir ficha", "Rolar iniciativa", "Ajustar PV"]) expect(screen.queryByRole("menuitem", { name: label })).toBeNull()
+            fireEvent.click(screen.getByRole("menuitem", { name: "Ajustar PV · Bia" }))
+            const field = await screen.findByRole("textbox", { name: "Ajuste de PV de Bia" })
+            fireEvent.change(field, { target: { value: "-5" } })
+            fireEvent.keyDown(field, { key: "Enter" })
+            expect(env.adjustments()).toEqual([expect.objectContaining({ revision: 5, cmd: { action: "state", key: `character:${env.bia.id}`, change: { action: "damage", amount: 5 } } })])
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            // Escolher Lia sob o ponteiro passa a ação para ela.
+            right()
+            fireEvent.click(await screen.findByRole("menuitem", { name: "Selecionar sob o ponteiro" }))
+            fireEvent.click(await screen.findByRole("menuitem", { name: /Token · Lia/ }))
+            fireEvent.click(await screen.findByRole("menuitem", { name: "Ajustar PV" }))
+            expect(await screen.findByRole("textbox", { name: "Ajuste de PV de Lia" })).toBeTruthy()
+            view.unmount()
+        } finally {
+            env.context.mockRestore()
+            env.room.disconnect()
+            env.client.clear()
+        }
+    })
+    it("ao fechar o ajuste de PV, devolve o foco ao mapa mesmo com uma janela aberta, sem tomá-lo de outro controle (DND-184)", async () => {
+        const env = pair()
+        const other = document.createElement("input")
+        // Janela da mesa com o papel de diálogo, aberta enquanto o mapa é usado.
+        const table = document.createElement("div")
+        table.setAttribute("role", "dialog")
+        table.append(other)
+        document.body.append(table)
+        try {
+            env.publish(undefined, [lia()])
+            const { view, right } = show(env)
+            env.combat()
+            const canvas = elements.at(-1)!
+            const open = async () => {
+                right()
+                fireEvent.click(await screen.findByRole("menuitem", { name: "Ajustar PV" }))
+                const field = await screen.findByRole("textbox", { name: "Ajuste de PV de Lia" })
+                await waitFor(() => expect(document.activeElement).toBe(field))
+                return field
+            }
+            const closed = () => waitFor(() => expect(screen.queryByRole("textbox", { name: /Ajuste de PV/ })).toBeNull())
+            fireEvent.keyDown(await open(), { key: "Escape" })
+            await closed()
+            await waitFor(() => expect(document.activeElement).toBe(canvas))
+            const field = await open()
+            fireEvent.change(field, { target: { value: "+5" } })
+            fireEvent.keyDown(field, { key: "Enter" })
+            await closed()
+            await waitFor(() => expect(document.activeElement).toBe(canvas))
+            expect(env.adjustments()).toHaveLength(1)
+            // Outro controle tomou o foco no fechamento: ele fica lá.
+            const focus = vi.spyOn(canvas, "focus")
+            const last = await open()
+            focus.mockClear()
+            fireEvent.keyDown(last, { key: "Escape" })
+            other.focus()
+            await closed()
+            await act(() => new Promise((done) => setTimeout(done)))
+            expect(focus).not.toHaveBeenCalled()
+            expect(document.activeElement).toBe(other)
+            view.unmount()
+        } finally {
+            table.remove()
             env.context.mockRestore()
             env.room.disconnect()
             env.client.clear()

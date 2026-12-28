@@ -626,7 +626,7 @@ function Session({
             }}
         >
             {!draft && control && (
-                <HpQuickAdjust control={control} size={map.grid.size} items={items} drawn={() => positions?.current?.()} focus={table.focus} />
+                <HpQuickAdjust control={control} size={map.grid.size} items={items} drawn={() => positions?.current?.()} />
             )}
             {table.menu && (
                 <TableContextMenu
