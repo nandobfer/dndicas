@@ -159,6 +159,8 @@ it("o pedido chega só ao mestre, com origem e destino, e pode ser liberado ou r
     view.rerender(<FloorRequests campaign={master} floors={floors} />)
     const card = screen.getByRole("region", { name: "Pedido de Ana" })
     expect(card.textContent).toContain("Ana quer levar hero, pet por Escada: Térreo → Torre")
+    // Ao lado da coluna do zoom, e não por cima dela.
+    expect(card.parentElement!.className).toContain("right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)]")
     fireEvent.click(within(card).getByRole("button", { name: "Liberar" }))
     fireEvent.click(within(card).getByRole("button", { name: "Recusar" }))
     expect(floors.send.mock.calls.map(([a]) => a.action)).toEqual(["approve", "refuse"])

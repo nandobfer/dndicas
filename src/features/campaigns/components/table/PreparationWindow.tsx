@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/opex/button"
 import { useMinimizedWindow } from "@/core/context/minimized-windows"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { useOpenerFocus } from "../window/TableWindow"
+import { CoveredWindows } from "./CoveredWindows"
 import { reveal, showWindow, useCoverable, useCovered, useWindowLayer, type WindowGroup } from "./window-layer"
 
 const positions = { editor: { x: 72, y: WINDOW_OPEN_TOP }, preparation: { x: 8, y: WINDOW_OPEN_TOP }, shield: { x: 24, y: WINDOW_OPEN_TOP } }
@@ -71,8 +72,8 @@ export function PreparationWindow({
     const guard = useRef<CloseGuard | null>(null)
     const root = useRef<HTMLDivElement>(null)
     const id = useId()
-    const { behind, layer } = useWindowLayer(group, id)
-    const covered = useCovered(),
+    const { layer } = useWindowLayer(group, id)
+    const covered = useCovered(group).find((other) => other.group === "preparation"),
         docked = useCompactWindows()
     const answered = useRef(attention),
         restored = useRef(false)
@@ -85,7 +86,7 @@ export function PreparationWindow({
         return showWindow(group, again ? id : null)
     }, [visible, group, attention, id])
     useOpenerFocus(root, leaving)
-    useCoverable(root, title, visible && group === "preparation")
+    useCoverable(root, title, visible, group)
     const leave = () => (guard.current ? guard.current(close) : close())
     const restore = () => {
         restored.current = true
@@ -110,7 +111,12 @@ export function PreparationWindow({
                 id={wide ? "battlemap-editor" : editor ? "scene-editor" : group}
                 layout={layout}
                 onLayoutChange={onLayoutChange}
-                actions={actions}
+                actions={
+                    <>
+                        {actions}
+                        <CoveredWindows group={group} />
+                    </>
+                }
                 title={title}
                 onClose={leave}
                 onMinimize={() => minimize(true)}
@@ -126,7 +132,7 @@ export function PreparationWindow({
                             <div>
                                 {children}
                                 {/* Em tela estreita o som encobre a outra janela e o botão dela no cabeçalho. */}
-                                {covered && !behind && (
+                                {covered && (
                                     <div className="sticky -bottom-4 z-10 bg-background px-3 py-2">
                                         <Button variant="outline" className="w-full" onClick={covered.show}>
                                             <span className="truncate">Mostrar · {covered.title}</span>

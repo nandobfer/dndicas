@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { createPortal } from "react-dom"
 import * as React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { GlobalFabGroup } from "@/features/dice-roller/components/global-fab-group"
+import { readFileSync } from "node:fs"
+import { FAB_GROUP_WIDTH_VAR, GlobalFabGroup } from "@/features/dice-roller/components/global-fab-group"
 import { registerTableDice } from "@/features/dice-roller/components/table-dice-fab"
 import { FAB_ORDER_STORAGE_KEY } from "@/features/dice-roller/components/fab-order"
 import { OWLBEAR_CATALOG_EMBED_STORAGE_KEY } from "@/features/owlbear/hooks/use-is-owlbear-catalog-embed"
@@ -39,8 +40,8 @@ vi.mock("@/features/opex-agent/components/OpexFab", () => ({
 }))
 
 vi.mock("@/components/ui/global-search-fab", () => ({
-    GlobalSearchFAB: ({ embedded }: { embedded?: boolean }) => (
-        <div data-testid="global-search-fab" data-embedded={String(embedded)}>
+    GlobalSearchFAB: ({ embedded, onOpenChange }: { embedded?: boolean; onOpenChange?: (open: boolean) => void }) => (
+        <div data-testid="global-search-fab" data-embedded={String(embedded)} onDoubleClick={() => onOpenChange?.(true)}>
             Search FAB
         </div>
     ),
@@ -240,5 +241,46 @@ describe("GlobalFabGroup › arraste", () => {
         expect(savedOrder()).toBeNull()
         const opex = screen.getByTestId("global-fab-group").querySelector('[data-fab-id="opex"]') as HTMLElement
         expect(opex.style.transform).toBe("")
+    })
+})
+
+describe("lugar reservado na barra de janelas", () => {
+    const published = () => document.documentElement.style.getPropertyValue(FAB_GROUP_WIDTH_VAR)
+    it("publica a largura do grupo, sem mudá-la com a busca aberta, e a retira ao sair", async () => {
+        let width = 325
+        const size = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(() => width)
+        const { unmount } = render(<GlobalFabGroup />)
+        const search = await screen.findByTestId("global-search-fab")
+        expect(published()).toBe("325px")
+        width = 560
+        fireEvent.doubleClick(search)
+        expect(published()).toBe("325px")
+        unmount()
+        expect(published()).toBe("")
+        size.mockRestore()
+    })
+    // O happy-dom não calcula leiaute: aqui as contas do CSS são refeitas com as medidas de cada tela.
+    it.each([
+        { tela: "paisagem", compact: true, screen: 844, aside: 84, fabs: 325 },
+        { tela: "retrato", compact: true, screen: 390, aside: 0, fabs: 64 },
+        { tela: "desktop", compact: false, screen: 1366, aside: 0, fabs: 325 },
+    ])("a barra termina antes dos botões: $tela", ({ compact, screen, aside, fabs }) => {
+        const css = readFileSync("src/app/globals.css", "utf8")
+        const prefix = compact ? "html[data-table-compact] " : ""
+        const rule = (selector: string) => css.split("\n").join(" ").split(`${prefix}${selector} {`).slice(1).map((rest) => rest.split("}")[0]!).find((body) => body.includes("right:") || body.includes("max-width:"))!
+        const values: Record<string, number> = { "--fab-group-width": fabs, "--safe-width": screen, "--safe-right": 0, "--table-aside": aside }
+        const px = (body: string, property: string) => {
+            const value = body.match(new RegExp(`(?:^|[;/ ])${property}: calc\\((.+?)\\);`))![1]!
+            const terms = value.replace(/var\((--[\w-]+)(?:, 0px)?\)/g, (_, name: string) => `${values[name]}px`).replace("100vw", `${screen}px`)
+            return terms.split(/ (?=[+-] )/).reduce((sum, term) => {
+                const [, sign, number, unit] = term.match(/^([+-])? ?([\d.]+)(px|rem)$/)!
+                return sum + (sign === "-" ? -1 : 1) * Number(number) * (unit === "rem" ? 16 : 1)
+            }, 0)
+        }
+        // No desktop estreito a barra ainda começa 8 px para dentro (`left-2`).
+        const end = (compact ? aside : 8) + px(rule("[data-testid=glass-windows-taskbar]"), "max-width")
+        const start = screen - px(rule(".safe-floating"), "right") - fabs
+        expect(end).toBeLessThanOrEqual(start)
+        expect(end).toBeGreaterThan(screen / 3)
     })
 })

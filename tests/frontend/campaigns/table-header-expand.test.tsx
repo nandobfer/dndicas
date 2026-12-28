@@ -47,11 +47,14 @@ const mouse = { pointerType: "mouse", buttons: 0 }
 const over = (element: Element, init = {}) => fireEvent.pointerOver(element, { ...mouse, ...init })
 const leave = () => fireEvent.pointerOut(strip(), { ...mouse, relatedTarget: screen.getByTestId("map") })
 const wait = (ms = HEADER_CLOSE_MS) => act(() => void vi.advanceTimersByTime(ms))
-/** Um toque: o navegador manda o ponteiro e, só depois de soltar, o clique. */
-const tap = (element: Element) => {
-    fireEvent.pointerDown(element, { pointerType: "touch", buttons: 1 })
-    fireEvent.click(element, { detail: 1 })
-}
+/** Um toque: o ponteiro some ao soltar e só depois vem o clique. Assíncrono para o observador de atributos responder. */
+const tap = (element: Element) =>
+    act(async () => {
+        fireEvent.pointerDown(element, { pointerType: "touch", buttons: 1 })
+        fireEvent.pointerUp(element, { pointerType: "touch" })
+        fireEvent.pointerOut(element, { pointerType: "touch", relatedTarget: null })
+        fireEvent.click(element, { detail: 1 })
+    })
 /** O happy-dom não distingue foco de teclado: aqui ele é declarado. */
 const tabTo = (element: HTMLElement) => {
     const matches = element.matches.bind(element)
@@ -164,27 +167,43 @@ describe("com o teclado", () => {
 })
 
 describe("com o toque", () => {
-    it.each([false, true])("abre no toque na faixa e recolhe no toque fora (tela pequena: %s)", (compact) => {
+    it.each([false, true])("abre no toque na faixa e recolhe no toque fora (tela pequena: %s)", async (compact) => {
         render(tree(compact))
-        tap(screen.getByRole("heading"))
+        await tap(screen.getByRole("heading"))
+        wait(HEADER_CLOSE_MS * 4)
+        expect(isOpen()).toBe(true)
+        // Abrir e fechar um menu das ações também não a recolhe.
+        await tap(screen.getByText("Qualidade"))
+        await tap(screen.getByText("Qualidade"))
+        wait(HEADER_CLOSE_MS * 4)
         expect(isOpen()).toBe(true)
         fireEvent.pointerDown(screen.getByTestId("map"), { pointerType: "touch" })
         expect(isOpen()).toBe(false)
     })
-    it("Voltar é ação direta: não abre a faixa", () => {
+    it("aberta por toque e recolhida, volta a seguir o mouse", async () => {
+        render(tree())
+        await tap(screen.getByRole("heading"))
+        fireEvent.pointerDown(screen.getByTestId("map"), { pointerType: "touch" })
+        over(strip())
+        expect(isOpen()).toBe(true)
+        leave()
+        wait()
+        expect(isOpen()).toBe(false)
+    })
+    it("Voltar é ação direta: não abre a faixa", async () => {
         render(tree())
         const link = screen.getByRole("link", { name: "Voltar ao lobby" })
         link.addEventListener("click", (e) => e.preventDefault())
-        tap(link)
+        await tap(link)
         expect(isOpen()).toBe(false)
     })
-    it("em tela pequena ocupa a vez dos outros painéis do dock", () => {
+    it("em tela pequena ocupa a vez dos outros painéis do dock", async () => {
         render(tree(true))
         act(() => showDock("people"))
         expect(isOpen()).toBe(false)
-        tap(toggle())
+        await tap(toggle())
         expect(isOpen()).toBe(true)
-        tap(toggle())
+        await tap(toggle())
         expect(isOpen()).toBe(false)
     })
 })

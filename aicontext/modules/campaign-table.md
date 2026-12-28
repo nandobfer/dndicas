@@ -26,7 +26,8 @@ Cada cena mantém suas [paredes e portas](campaign-barriers.md) mesmo quando com
 ### Cabeçalho (`TableHeader`, DND-183)
 
 - Recolhido, é uma faixa com voltar, título, participantes e um ícone animado. As ações ficam logo abaixo e **nunca desmontam**: montam janelas e recebem portais.
-- `useTableHeader` abre com o mouse em qualquer ponto da faixa (menos com botão pressionado, que é um arraste), com foco de teclado numa ação ou com toque. Recolhe 250 ms depois de o ponteiro sair, com Esc ou com toque fora. Menu aberto e foco de teclado a mantêm aberta; janela aberta, não.
+- `useTableHeader` abre com o mouse em qualquer ponto da faixa (menos com botão pressionado, que é um arraste), com foco de teclado numa ação ou com toque. Recolhe 250 ms depois de o ponteiro sair, com Esc ou com toque fora. Menu aberto e foco de teclado a mantêm aberta; janela aberta, não. Aberta por toque, ela não recolhe sozinha: espera um toque fora ou no ícone, Esc ou, em tela pequena, a escolha de uma ação.
+- `--table-zoom` é a largura da coluna do zoom. O que divide o canto superior direito com ela, como os pedidos de travessia, começa depois dessa coluna.
 - Os eventos são nativos do DOM. Os do React atravessam portais: mexer no Escudo abriria o cabeçalho.
 - Fica em portal no `body`, em `z-40` recolhido e `z-[49]` aberto, acima das janelas e abaixo dos menus.
 - O que precisa ser visto com a faixa recolhida usa `useHeaderAlert(id, texto, live)`: vira um ponto no ícone e texto para leitor de tela. Hoje: gravação (`live`, vem antes dos outros), som bloqueado ou com falha, novidade no Escudo e testes pendentes.

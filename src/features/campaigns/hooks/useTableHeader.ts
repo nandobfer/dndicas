@@ -3,7 +3,7 @@ import { closeDock, showDock, useDock } from "../table/dock"
 
 /** Tempo para o ponteiro atravessar uma folga ou voltar antes de recolher. */
 export const HEADER_CLOSE_MS = 250
-const MENU = '[aria-haspopup="menu"][aria-expanded="true"]'
+const MENU = '[aria-haspopup="menu"]'
 /** Menus saem em portal: tocar neles não é tocar fora. */
 const FLOATING = "[role=menu], [data-radix-popper-content-wrapper]"
 
@@ -33,26 +33,30 @@ export function useTableHeader(root: RefObject<HTMLElement | null>, compact: boo
             { signal } = abort
         let hovered = false,
             focused = false,
+            /** Aberto por toque: sem ponteiro parado nem foco, só um toque fora ou no ícone, Esc ou uma escolha no painel o recolhe. */
+            tapped = false,
             /** Recolhido com Esc: o ponteiro parado sobre a faixa não a reabre. */
             dismissed = false,
             pointer = "",
             timer: ReturnType<typeof setTimeout> | undefined
         const inside = (target: EventTarget | null) => target instanceof Node && header.contains(target)
         const actions = (target: EventTarget | null) => target instanceof Element && !!target.closest("[data-table-actions]")
-        const held = () => hovered || focused || !!header.querySelector(MENU)
+        const held = () => hovered || focused || tapped || !!header.querySelector(`${MENU}[aria-expanded="true"]`)
         const settle = () => {
             clearTimeout(timer)
             timer = setTimeout(() => {
                 if (!held()) change(false)
             }, HEADER_CLOSE_MS)
         }
-        const show = () => {
+        const show = (touch = false) => {
             clearTimeout(timer)
+            tapped = touch || (tapped && latest.current.open)
             dismissed = false
             change(true)
         }
         const hide = () => {
             clearTimeout(timer)
+            tapped = false
             change(false)
         }
         const hover = (e: PointerEvent) => {
@@ -102,7 +106,7 @@ export function useTableHeader(root: RefObject<HTMLElement | null>, compact: boo
                 if (actions(target) || (!toggle && target.closest("a, button"))) return
                 // Com o mouse a faixa já abriu ao passar por ela: o clique não a recolhe. `detail` 0 é o teclado.
                 if ((pointer === "touch" || !e.detail) && latest.current.open) hide()
-                else show()
+                else show(pointer === "touch")
             },
             { signal },
         )
@@ -128,7 +132,10 @@ export function useTableHeader(root: RefObject<HTMLElement | null>, compact: boo
             { signal },
         )
         // Fechar o menu com o ponteiro longe da faixa não gera nenhum outro evento nela.
-        const menus = new MutationObserver(settle)
+        const menus = new MutationObserver((changes) => {
+            // O próprio ícone também muda de `aria-expanded` quando a faixa abre.
+            if (changes.some(({ target }) => target instanceof Element && target.matches(MENU))) settle()
+        })
         menus.observe(header, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] })
         return () => {
             clearTimeout(timer)

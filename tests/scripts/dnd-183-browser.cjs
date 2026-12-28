@@ -14,17 +14,22 @@ import {WindowProvider, useWindows} from '@/core/context/window-context'
 import {TableHeader} from '@/features/campaigns/components/table/TableHeader'
 import {TableDock} from '@/features/campaigns/components/table/TableDock'
 import {PreparationWindow} from '@/features/campaigns/components/table/PreparationWindow'
+import {FloorRequests} from '@/features/campaigns/components/floors/FloorRequests'
+import {SceneViewport} from '@/features/campaigns/components/maps/SceneViewport'
+import {GlobalFabGroup} from '@/features/dice-roller/components/global-fab-group'
 import {useTableShell} from '@/features/campaigns/hooks/useTableShell'
 function Desk(){
     const {addWindow}=useWindows(), {compact,side}=useTableShell()
-    window.openEntity=()=>addWindow({id:'ladino',title:'Ladino',content:'Classe'})
+    window.openEntity=(title='Ladino')=>addWindow({id:title,title,content:'Classe'})
     return <section data-campaign-table className="fixed inset-0 flex flex-col overflow-hidden">
         <TableHeader back="/" campaign="A maldição da ilha de Santo Expedito do Norte" title="Na mesa: Salão submerso do templo esquecido" compact={compact} call={null}
             participants={<span id="who" className="shrink-0">Ana · Na mesa</span>}>
             {['Som','Gravação','Ocultar cursores','Escudo','Preparação','Cenas','Biblioteca','Diário','Fichas','Combate','Testes','Histórico','Qualidade']
                 .map(name=><button key={name} className="h-9 shrink-0 px-3" onClick={()=>window.used.push(name)}>{name}</button>)}
         </TableHeader>
-        <canvas id="map" className="size-full" onPointerDown={()=>window.used.push('mapa')}/>
+        <SceneViewport map={{image:'/m',grid:{}}}/>
+        <FloorRequests campaign={{me:{role:'owner'},members:[{id:'p',name:'Ana'}]}} floors={{busy:false,send:({action})=>window.used.push(action),
+            state:{floors:[],requests:[{operation:'op',memberId:'p',tokens:['Herói'],from:'a',to:'b'}]}}}/>
         <div id="top-control" className="absolute right-2 top-[calc(var(--table-top)_+_0.5rem)] size-9"/>
         <div id="bottom-control" className="absolute bottom-[calc(var(--table-bottom)_+_0.5rem)] right-2 size-9"/>
         <PreparationWindow title="Escudo do Mestre" size="shield" close={()=>{}}><input aria-label="Nota"/></PreparationWindow>
@@ -33,12 +38,22 @@ function Desk(){
 }
 document.documentElement.className='dark'
 createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}>
-    <WindowProvider><div className="p-4 lg:p-6"><Desk/></div></WindowProvider>
+    <WindowProvider><div className="p-4 lg:p-6"><Desk/></div><GlobalFabGroup/></WindowProvider>
 </QueryClientProvider>)`
 
 const mocks = {
     "next/link": `import {forwardRef} from 'react'
         export default forwardRef(function Link({prefetch,...props},ref){return <a ref={ref} {...props} onClick={e=>{e.preventDefault();window.used.push('voltar')}}/>})`,
+    "./MapViewport": `import {useEffect} from 'react'
+        export function MapViewport({control}){
+            useEffect(()=>{control.current={zoom:()=>window.used.push('zoom'),fit(){}}},[control])
+            return <canvas id="map" className="size-full" onPointerDown={()=>window.used.push('mapa')}/>
+        }`,
+    "@/features/owlbear/hooks/use-is-owlbear-available": "export const useIsOwlbearAvailable=()=>false",
+    "@/features/owlbear/hooks/use-is-owlbear-catalog-embed": "export const useIsOwlbearCatalogEmbed=()=>false",
+    // O botão do Opex depende da sessão: aqui ele tem as mesmas classes de tamanho.
+    "@/features/opex-agent/components/OpexFab": `export const useOpexFabEnabled=()=>true
+        export const OpexFab=()=><button aria-label="Agente Opex" className="rounded-full p-[1.5px]"><span className="flex rounded-full p-3.5"><i className="size-5"/></span></button>`,
     "next/image": "export default function Image(){return null}",
     "next/navigation": `export const usePathname=()=>'/',useRouter=()=>({}),useParams=()=>({}),useSearchParams=()=>new URLSearchParams()`,
 }
@@ -137,6 +152,23 @@ async function run() {
                 await page.mouse.move(width / 2, height * 0.6)
                 await page.mouse.up()
             }
+            // O pedido de travessia e o zoom, os dois à mão.
+            await used()
+            for (const name of ["Aproximar", "Recusar"]) await page.getByRole("button", { name, exact: true })[touch ? "tap" : "click"]()
+            assert.deepEqual(await used(), ["zoom", "refuse"], `${at}: zoom e pedido recebem o clique`)
+
+            // Com a barra cheia, os botões globais continuam recebendo o clique.
+            for (let i = 0; i < 6; i++) {
+                await page.evaluate((title) => window.openEntity(title), `Entidade ${i}`)
+                await page.getByRole("button", { name: `Minimizar janela Entidade ${i}` }).click()
+            }
+            await page.waitForTimeout(600)
+            const blocked = await page.locator("[data-testid=global-fab-group] button").evaluateAll((buttons) =>
+                buttons.filter((button) => button.offsetWidth).flatMap((button) => {
+                    const { left, top, width, height } = button.getBoundingClientRect()
+                    return [0.1, 0.5, 0.9].filter((part) => !button.contains(document.elementFromPoint(left + width * part, top + height / 2))).map(() => button.textContent)
+                }))
+            assert.deepEqual(blocked, [], `${at}: a barra de janelas não cobre os botões globais`)
             assert.deepEqual(errors, [], at)
             await context.close()
             console.log(`ok ${at}`)

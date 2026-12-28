@@ -56,10 +56,12 @@ it("Som e Preparação trazem a própria janela à frente e mantêm a outra aber
     // Clicar na janela encoberta também a traz.
     fireEvent.pointerDown(screen.getByText("Volume da mesa · todos ouvem"))
     expect(inFront()).toEqual([true, false])
-    // Encoberta, a janela não deixa botão solto sobre o mapa: volta pelo cabeçalho ou pela parte visível.
+    // Encoberta, a janela não deixa botão solto sobre o mapa: volta pelo cabeçalho, pela parte visível ou pela barra de título da outra.
     click("Preparação")
-    expect(screen.queryByRole("button", { name: /^(Mostrar|Restaurar) ·/ })).toBeNull()
-    click("Som")
+    const shortcuts = screen.getAllByRole("button", { name: /^(Mostrar|Restaurar) ·/ })
+    expect(shortcuts.map((button) => button.getAttribute("aria-label"))).toEqual(["Mostrar · Som da mesa"])
+    expect(layer(/^Preparação ·/).querySelector("[data-window-actions]")!.contains(shortcuts[0]!)).toBe(true)
+    fireEvent.click(shortcuts[0]!)
     expect(inFront()).toEqual([true, false])
     // No celular o som cobre a Preparação e o botão dela: a volta fica dentro da própria janela do som.
     const back = () => screen.queryByRole("button", { name: /^Mostrar · Preparação ·/ })

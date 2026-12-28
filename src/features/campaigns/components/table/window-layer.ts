@@ -13,7 +13,7 @@ const lift = (id: string | null) => {
     lifted = id
     notify()
 }
-type Covered = { root: HTMLElement; title: string; show: () => void }
+type Covered = { group: WindowGroup; root: HTMLElement; title: string; show: () => void }
 let covered: Covered[] = []
 const listeners = new Set<() => void>()
 const notify = () => {
@@ -53,7 +53,7 @@ export function showWindow(group: WindowGroup, called: string | null = null) {
     }
 }
 export const coveredWindows = {
-    /** Janela da preparação aberta, que o som pode encobrir. A minimizada volta pela barra de janelas. */
+    /** Janela aberta, que outra pode encobrir. A minimizada volta pela barra de janelas. */
     offer(entry: Covered) {
         // Na mesma camada, quem vem depois no DOM fica por cima, em qualquer ordem de registro.
         covered = [...covered, entry].sort((a, b) =>
@@ -90,8 +90,11 @@ export function useWindowLayer(group: WindowGroup = "preparation", id?: string) 
     return { behind, layer: LAYERS[LAYERS.length - 1 - depth]! }
 }
 const none: Covered[] = []
-/** A janela a que o som oferece a volta: a de cima, porque as da preparação vêm à frente juntas. */
-export function useCovered() {
+/**
+ * As janelas abertas atrás deste grupo, da mais ao fundo para a mais próxima. De cada grupo vem só a de cima, porque as dele vêm à
+ * frente juntas. Quem não está à frente não oferece nenhuma.
+ */
+export function useCovered(own: WindowGroup) {
     const all = useSyncExternalStore(
         subscribe,
         () => covered,
@@ -102,7 +105,16 @@ export function useCovered() {
         () => lifted,
         () => null,
     )
-    return all.find(({ root }) => root.dataset.windowId === called) ?? all.at(-1)
+    const stack = useSyncExternalStore(
+        subscribe,
+        () => order,
+        () => order,
+    )
+    if (stack.at(-1) !== own) return none
+    return stack.slice(0, -1).flatMap((group) => {
+        const windows = all.filter((other) => other.group === group)
+        return windows.find(({ root }) => root.dataset.windowId === called) ?? windows.at(-1) ?? []
+    })
 }
 /** Traz a janela e leva o foco ao título dela: o botão acionado some, e o próximo Tab segue nos controles da janela. */
 export function reveal(root: HTMLElement | null, change: () => void) {
@@ -112,11 +124,11 @@ export function reveal(root: HTMLElement | null, change: () => void) {
     title.tabIndex = -1
     title.focus({ preventScroll: true })
 }
-/** Registra uma janela da preparação à vista para o som oferecer a volta a ela. */
-export function useCoverable(root: RefObject<HTMLElement | null>, title: string, visible: boolean) {
+/** Registra uma janela à vista, para a que ficar na frente oferecer a volta a ela. */
+export function useCoverable(root: RefObject<HTMLElement | null>, title: string, visible: boolean, group: WindowGroup = "preparation") {
     useEffect(() => {
         const el = root.current
         if (!visible || !el) return
-        return coveredWindows.offer({ root: el, title, show: () => reveal(el, () => raiseWindows("preparation")) })
-    }, [root, title, visible])
+        return coveredWindows.offer({ group, root: el, title, show: () => reveal(el, () => raiseWindows(group)) })
+    }, [root, title, visible, group])
 }

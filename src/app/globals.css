@@ -210,11 +210,8 @@ button {
 [data-testid=glass-windows-layer], .safe-window-layer { left: var(--safe-left); right: var(--safe-right); }
 [data-testid=glass-windows-taskbar] {
   margin: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
-  /* O canto dos botões globais fica livre: em coluna no celular, em linha nas demais telas. */
-  max-width: calc(var(--safe-width) - 6rem);
-}
-@media (min-width: 40rem) {
-  [data-testid=glass-windows-taskbar] { max-width: calc(var(--safe-width) - 15rem); }
+  /* O canto dos botões globais fica livre, com a largura que `GlobalFabGroup` mede: ela muda com a tela e com os botões à vista. */
+  max-width: calc(var(--safe-width) - var(--fab-group-width, 0px) - 2.5rem);
 }
 
 /* ===========================
@@ -402,6 +399,8 @@ button {
   --table-bottom: calc(var(--table-base) + var(--minimized-windows-height, 0px));
   --table-left: var(--safe-left);
   --table-right: var(--safe-right);
+  /* Coluna do zoom, à direita, com folga para "6400%". O que divide o canto superior com ele começa depois dela. */
+  --table-zoom: 5.5rem;
 }
 [data-table-header] { top: calc(var(--safe-top) + var(--view-as-banner-height, 0px) + var(--legal-notice-height, 0px)); }
 /* As faixas globais ficam no fluxo da página, atrás do mapa. Aqui passam à frente dele, com fundo próprio. */
@@ -436,7 +435,7 @@ html[data-table-compact] [data-campaign-table] { --table-base: var(--table-below
 html[data-table-compact][data-table-panel] [data-campaign-table] { --table-bottom: var(--table-base); }
 html[data-table-compact] [data-testid=glass-windows-taskbar] {
   left: var(--table-aside); bottom: calc(var(--table-below) + var(--table-mode)); margin: 0; padding: .25rem .5rem;
-  max-width: calc(100vw - var(--table-aside) - var(--safe-right) - 4.5rem);
+  max-width: calc(100vw - var(--table-aside) - var(--safe-right) - var(--fab-group-width, 0px) - 1rem);
 }
 /* Um painel por vez, acima do dock e da faixa de modo. O de opções (`ToolPanel`) se esconde sozinho, com transição. */
 html[data-table-compact] [data-table-panel-of] {

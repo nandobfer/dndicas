@@ -18,6 +18,7 @@ import { MapVideoControls } from "./MapVideoControls"
 import { useLocalPlayback } from "../../hooks/useMapPlayback"
 import { GridSettings } from "./GridSettings"
 import { useCompactWindows } from "../../hooks/useTableShell"
+import { CoveredWindows } from "../table/CoveredWindows"
 import { reveal, showWindow, useCoverable, useWindowLayer } from "../table/window-layer"
 
 export type { Control } from "./MapViewport"
@@ -196,6 +197,7 @@ export default function MapEditorWindow({
                     docked={docked}
                     id={map.id}
                     title={`Mapa · ${name}`}
+                    actions={<CoveredWindows group="preparation" />}
                     onClose={leave}
                     onFocus={() => {}}
                     onMinimize={() => minimize(true)}

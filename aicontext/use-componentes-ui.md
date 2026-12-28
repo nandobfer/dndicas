@@ -683,6 +683,8 @@ breadcrumb no header.
 - A ordem fica no `localStorage` (`dndicas:fab-order`, ids `dice`, `opex`, `search`), vale para visitante e
   em todas as telas. Só uma permutação exata dos ids é aceita; qualquer outro valor volta ao padrão
   (`normalizeFabOrder` em `fab-order.ts`).
+- O grupo publica a própria largura em `--fab-group-width`, no `<html>`, e a barra de janelas minimizadas termina antes dele. A busca
+  aberta não muda essa medida. Não reserve um número fixo: a largura muda com a tela e com os botões à vista.
 - Botões ocultos não ocupam espaço e os demais mantêm a ordem salva entre si (`moveFab`): a **Busca** não
   aparece no Início, **Dados** não aparece no Owlbear (SDK disponível ou catálogo embutido) e o **Agente Opex**
   some quando não está liberado (`useOpexFabEnabled`). Um botão que reaparece volta à posição salva.
