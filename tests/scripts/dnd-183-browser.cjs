@@ -175,7 +175,9 @@ async function run() {
             // O último pedido, sem sair de "Ver como". O clique do Playwright rolaria até a mesa, que é recortada: aqui só o dedo ou a roda, como a pessoa faria.
             const list = first.locator("xpath=..")
             const scroll = () => list.evaluate((list) => ({ top: list.scrollTop, rest: list.scrollHeight - list.clientHeight - list.scrollTop }))
-            const { rest: overflow } = await scroll()
+            // Tocar em Recusar pode ter rolado a lista: ela volta ao topo, para sobrar o que rolar, e cada conferência parte da posição medida.
+            await list.evaluate((list) => { list.scrollTop = 0 })
+            const start = await scroll(), overflow = start.rest
             if (height < 500) assert.ok(overflow > 1, `${at}: os dois pedidos não cabem, e a lista precisa rolar`)
             const area = await list.boundingBox()
             if (touch && gestures) {
@@ -187,14 +189,18 @@ async function run() {
                 if (overflow > 1) {
                     // Prova de que o gesto acusa o bloqueio: com ele, a lista não sai do lugar.
                     await list.evaluate((list) => { list.style.touchAction = "none" })
+                    const before = await scroll()
                     await swipe()
                     await page.waitForTimeout(200)
-                    assert.equal((await scroll()).top, 0, `${at}: o gesto respeita touch-action`)
+                    assert.equal((await scroll()).top, before.top, `${at}: o gesto respeita touch-action`)
                     await list.evaluate((list) => { list.style.touchAction = "" })
                 }
-                for (let i = 0; i < 6 && (await scroll()).rest > 1; i++) {
+                for (let i = 0; i < 6; i++) {
+                    const before = await scroll()
+                    if (before.rest <= 1) break
                     await swipe()
                     await page.waitForTimeout(200)
+                    assert.ok((await scroll()).top > before.top, `${at}: o gesto avança a lista`)
                 }
                 await cdp.detach()
             } else {
@@ -204,7 +210,7 @@ async function run() {
                 await page.waitForTimeout(400)
             }
             const end = await scroll()
-            assert.ok(end.rest <= 1 && (overflow <= 1 || end.top > 0), `${at}: a lista rola até o último pedido`)
+            assert.ok(end.rest <= 1 && (overflow <= 1 || end.top > start.top), `${at}: a lista rola até o último pedido`)
             assert.deepEqual(await used(), [], `${at}: rolar a lista não aciona o mapa nem os botões`)
             assert.deepEqual(await box("#map"), map, `${at}: rolar a lista não desloca o mapa`)
             for (const [name, action] of [["Recusar", "refuse q"], ["Liberar", "approve q"]]) {
