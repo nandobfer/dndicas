@@ -11,7 +11,7 @@ const none: CheckRow[] = []
 
 /** Pedidos do jogador, um por vez, e os desfechos que ele acompanhou. Fica fora da cena: sobrevive às pausas da mesa. */
 export function useCheckQueue(campaign: Campaign, checks: TableChecks) {
-    const shown = useContext(DiceContext)?.shown
+    const dice = useContext(DiceContext)
     const owner = campaign.me.role === "owner"
     const rows = useMemo(() => (owner ? none : checkRows(checks.items)), [owner, checks.items])
     const [stored, set] = useState(emptyQueue),
@@ -25,7 +25,8 @@ export function useCheckQueue(campaign: Campaign, checks: TableChecks) {
 
     const { presenting, dropped } = queue
     const operation = presenting?.operation
-    const onTable = !!presenting?.roll && !!shown?.some((r) => r.result.rollId === presenting.roll)
+    const onTable = !!presenting?.roll && !!dice?.shown.some((r) => r.result.rollId === presenting.roll)
+    const awaited = !!presenting?.roll && !onTable && !!dice?.awaited(presenting.roll)
     const presented = useRef<string>(undefined)
     useEffect(() => {
         if (!operation) return
@@ -33,15 +34,18 @@ export function useCheckQueue(campaign: Campaign, checks: TableChecks) {
             presented.current = operation
             return
         }
-        // O cartão já apareceu e saiu: nada mais a esperar. Sem ele, uma pausa curta, que o cartão ainda pode interromper.
+        // O evento dos dados pode chegar bem depois da confirmação: quem espera por ele é só o limite abaixo.
+        if (awaited) return
+        // O cartão já apareceu e saiu: nada mais a esperar. Sem cartão previsto, uma pausa curta.
         const timer = setTimeout(() => set((prev) => release(prev, operation)), presented.current === operation ? 0 : QUIET_MS)
         return () => clearTimeout(timer)
-    }, [operation, onTable])
+    }, [operation, onTable, awaited])
     useEffect(() => {
         if (!operation) return
         const timer = setTimeout(() => set((prev) => release(prev, operation)), PRESENTATION_LIMIT_MS)
         return () => clearTimeout(timer)
-    }, [operation])
+        // A chegada do cartão recomeça o prazo: o que chega no fim dele também fica visível até sair.
+    }, [operation, onTable])
 
     const ended = dropped?.target.operation
     const initiative = dropped?.check.kind === "initiative"
@@ -50,6 +54,8 @@ export function useCheckQueue(campaign: Campaign, checks: TableChecks) {
     }, [ended, initiative])
 
     return {
+        /** O jogador entrou e ainda não se sabe se há pedido para ele: a mesa espera pela primeira consulta. */
+        checking: !owner && checks.live && !checks.loaded,
         current: queue.current ? rows.find((r) => r.target.operation === queue.current) : undefined,
         ...position(queue, rows),
         // O desfecho só aparece para quem acompanhou o pedido. Ao entrar de novo, os encerrados ficam no histórico,

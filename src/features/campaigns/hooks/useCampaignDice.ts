@@ -184,6 +184,12 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         rolling,
         shown,
         show,
+        /** A rolagem ainda vai ganhar cartão: o palco não a recebeu, e ela não é anterior à entrada na sala (essas não são animadas). */
+        awaited(rollId: string) {
+            if (animated.current.has(rollId)) return false
+            const entry = history.items.find((r) => r.result.rollId === rollId)
+            return !entry || entry.sequence > (room?.diceSince ?? 0)
+        },
         error,
         pending: !!pending,
         submitting: pending?.draft === draft,

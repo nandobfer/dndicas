@@ -26,9 +26,12 @@ export function CheckRequestDialog({ control }: { control: Pick<Control, "interr
     useLayoutEffect(() => {
         map.current = control
     }, [control])
-    // O conteúdo continua o mesmo enquanto o diálogo some.
-    const [kept, keep] = useState<Shown>()
-    if (row && queue && (kept?.row !== row || kept.index !== queue.index || kept.total !== queue.total)) keep({ row, index: queue.index, total: queue.total })
+    // O conteúdo continua o mesmo enquanto o diálogo some. `null` é a conferência da entrada, ainda sem pedido.
+    const [kept, keep] = useState<Shown | null>()
+    if (row && queue) {
+        if (kept?.row !== row || kept.index !== queue.index || kept.total !== queue.total) keep({ row, index: queue.index, total: queue.total })
+    } else if (queue?.checking && kept !== null) keep(null)
+    const open = !!row || !!queue?.checking
 
     const opened = useRef(false)
     // Ao abrir, quem recebe o foco é `onOpenAutoFocus`. Aqui, só o pedido seguinte com o diálogo ainda na tela.
@@ -36,7 +39,7 @@ export function CheckRequestDialog({ control }: { control: Pick<Control, "interr
         if (operation && opened.current) panel.current?.focus({ preventScroll: true })
     }, [operation])
     useEffect(() => {
-        if (!operation) return
+        if (!open) return
         // Um clique no fundo pode tirar o foco do diálogo. Os atalhos da página continuam parados e o foco volta.
         const guard = (e: KeyboardEvent) => {
             if (!panel.current || panel.current.contains(e.target as Node)) return
@@ -45,18 +48,21 @@ export function CheckRequestDialog({ control }: { control: Pick<Control, "interr
         }
         window.addEventListener("keydown", guard, true)
         return () => window.removeEventListener("keydown", guard, true)
-    }, [operation])
+    }, [open])
 
-    if (!checks || !kept) return null
+    if (!checks || kept === undefined) return null
     return (
         // Sem `onOpenChange`: Esc não tem o que fechar. Só a fila abre e fecha.
-        <GlassAlertDialog open={!!row}>
+        <GlassAlertDialog open={open}>
             <GlassAlertDialogContent
                 ref={panel}
                 tabIndex={-1}
                 data-touch-targets
-                overlayClassName={cn("z-[10010] motion-reduce:duration-0", !effects.blur && "backdrop-blur-none")}
-                className="z-[10010] max-w-[min(28rem,calc(100vw-1.5rem))] rounded-2xl border-amber-300/40 bg-slate-950/85 p-0 text-white outline-none motion-reduce:duration-0 sm:rounded-2xl"
+                overlayClassName={cn("z-[10010] motion-reduce:duration-0", !effects.blur && "backdrop-blur-none", !kept && "check-gate")}
+                className={cn(
+                    "z-[10010] max-w-[min(28rem,calc(100vw-1.5rem))] rounded-2xl border-amber-300/40 bg-slate-950/85 p-0 text-white outline-none motion-reduce:duration-0 sm:rounded-2xl",
+                    !kept && "check-gate",
+                )}
                 // Só a descida da tecla: a subida precisa chegar à mesa, para nenhuma ficar presa.
                 onKeyDown={(e) => e.stopPropagation()}
                 onOpenAutoFocus={(e) => {
@@ -74,7 +80,7 @@ export function CheckRequestDialog({ control }: { control: Pick<Control, "interr
                     if (target === document.body || document.activeElement !== target) map.current?.focus()
                 }}
             >
-                <Request key={kept.row.target.operation} {...kept} checks={checks} open={!!row} />
+                {kept ? <Request key={kept.row.target.operation} {...kept} checks={checks} open={open} /> : <Checking checks={checks} />}
             </GlassAlertDialogContent>
         </GlassAlertDialog>
     )
@@ -83,6 +89,7 @@ export function CheckRequestDialog({ control }: { control: Pick<Control, "interr
 const messages = {
     late: "A confirmação está demorando. Pode tentar novamente: se a rolagem já valeu, ela não se repete.",
     failed: "Não foi possível conferir o pedido. Verifique a conexão e tente novamente.",
+    entry: "Não foi possível conferir se há pedidos para você. Verifique a conexão e tente novamente.",
     refused: "A mesa não aceitou a rolagem. Peça ao mestre para conferir ou cancelar o pedido.",
 }
 type Action = { label: string; run?: () => void; again?: boolean; message?: string }
@@ -91,24 +98,19 @@ const closing: Action = { label: "Aguardando confirmação…" }
 function actionOf({ check, target }: CheckRow, checks: TableChecks): Action {
     const { operation } = target
     if (!checks.live) return { label: "Reconectando à mesa…" }
-    if (checks.busy.includes(operation))
-        return checks.late.includes(operation)
-            ? { label: "Tentar novamente", again: true, run: () => checks.retry(operation), message: messages.late }
-            : closing
     if (checks.reviewed === "failed") return { label: "Tentar novamente", again: true, run: checks.recheck, message: messages.failed }
     const message = checks.refused.includes(operation) ? messages.refused : undefined
     if (checks.reviewed === "pending") return { label: "Conferindo o pedido…", message }
+    if (checks.busy.includes(operation))
+        return checks.late.includes(operation) ? { label: "Tentar novamente", again: true, run: checks.recheck, message: messages.late } : closing
     return { label: "Rolar dados", run: () => void checks.roll(check.id, operation), message }
 }
 
 function Request({ row, index, total, checks, open }: Shown & { checks: TableChecks; open: boolean }) {
     const { check, target } = row
-    const { label, run, again, message } = open ? actionOf(row, checks) : closing
-    const press = useDeliberatePress(() => run?.())
     const ability = requestAbility(check),
         parts = checkParts(target.parts ?? check.modifierParts)
     const Audience = { public: Users, private: Lock, secret: EyeOff }[check.visibility]
-    const Icon = !run ? Loader2 : again ? RotateCw : Dices
     return (
         <div className="flex max-h-[calc(var(--safe-height,100dvh)_-_2rem)] flex-col">
             <header className="shrink-0 px-6 pt-6 text-center">
@@ -149,33 +151,59 @@ function Request({ row, index, total, checks, open }: Shown & { checks: TableChe
                     </p>
                 </div>
             </GlassAlertDialogDescription>
-            <footer className="shrink-0 space-y-3 px-6 pb-6 pt-2">
-                {message && (
-                    <p role="alert" className="flex items-start gap-2 rounded-xl border border-amber-300/40 bg-amber-500/10 p-3 text-sm text-amber-100">
-                        <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {message}
-                    </p>
-                )}
-                {/* `aria-disabled` no lugar de `disabled`: o botão travado mantém o foco, e as teclas não escapam para a mesa. */}
-                <button
-                    type="button"
-                    aria-disabled={!run}
-                    aria-busy={!run}
-                    className={cn(
-                        "block w-full overflow-hidden rounded-2xl bg-gradient-to-r from-amber-500 via-blue-500 to-emerald-500 bg-[length:200%_auto] p-[2px] shadow-2xl outline-none transition-transform focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950",
-                        run ? "animate-gradient motion-reduce:animate-none motion-safe:hover:scale-[1.02] motion-safe:active:scale-[0.98]" : "cursor-default opacity-70",
-                    )}
-                    {...press}
-                >
-                    <span className="flex min-h-14 items-center justify-center gap-3 rounded-[14px] bg-slate-950/85 px-4 py-3 text-lg font-bold">
-                        <Icon
-                            data-roll-icon={run && !again ? "" : undefined}
-                            className={cn("size-6 shrink-0 text-amber-300", !run && "motion-safe:animate-spin")}
-                            aria-hidden
-                        />
-                        <span aria-live="polite">{label}</span>
-                    </span>
-                </button>
-            </footer>
+            <ActionFooter {...(open ? actionOf(row, checks) : closing)} />
         </div>
+    )
+}
+
+/** Entrada na mesa: até a primeira consulta terminar bem, não se sabe se há pedido, e a mesa espera. */
+function Checking({ checks }: { checks: TableChecks }) {
+    const failed = checks.reviewed === "failed"
+    return (
+        <div className="flex max-h-[calc(var(--safe-height,100dvh)_-_2rem)] flex-col">
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-6 py-6 text-center">
+                <GlassAlertDialogTitle className="text-2xl">Pedidos do mestre</GlassAlertDialogTitle>
+                <GlassAlertDialogDescription className="text-base text-white/80">Antes de entrar, a mesa confere se há um teste para você.</GlassAlertDialogDescription>
+            </div>
+            <ActionFooter
+                {...(failed
+                    ? { label: "Tentar novamente", again: true, run: checks.recheck, message: messages.entry }
+                    : { label: "Conferindo os pedidos…" })}
+            />
+        </div>
+    )
+}
+
+function ActionFooter({ label, run, again, message }: Action) {
+    const press = useDeliberatePress(run && label, () => run?.())
+    const Icon = !run ? Loader2 : again ? RotateCw : Dices
+    return (
+        <footer className="shrink-0 space-y-3 px-6 pb-6 pt-2">
+            {message && (
+                <p role="alert" className="flex items-start gap-2 rounded-xl border border-amber-300/40 bg-amber-500/10 p-3 text-sm text-amber-100">
+                    <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {message}
+                </p>
+            )}
+            {/* `aria-disabled` no lugar de `disabled`: o botão travado mantém o foco, e as teclas não escapam para a mesa. */}
+            <button
+                type="button"
+                aria-disabled={!run}
+                aria-busy={!run}
+                className={cn(
+                    "block w-full overflow-hidden rounded-2xl bg-gradient-to-r from-amber-500 via-blue-500 to-emerald-500 bg-[length:200%_auto] p-[2px] shadow-2xl outline-none transition-transform focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950",
+                    run ? "animate-gradient motion-reduce:animate-none motion-safe:hover:scale-[1.02] motion-safe:active:scale-[0.98]" : "cursor-default opacity-70",
+                )}
+                {...press}
+            >
+                <span className="flex min-h-14 items-center justify-center gap-3 rounded-[14px] bg-slate-950/85 px-4 py-3 text-lg font-bold">
+                    <Icon
+                        data-roll-icon={run && !again ? "" : undefined}
+                        className={cn("size-6 shrink-0 text-amber-300", !run && "motion-safe:animate-spin")}
+                        aria-hidden
+                    />
+                    <span aria-live="polite">{label}</span>
+                </span>
+            </button>
+        </footer>
     )
 }

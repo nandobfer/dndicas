@@ -416,6 +416,10 @@ body:has([data-campaign-table]) [data-global-notices] { position: relative; z-in
 @media (prefers-reduced-motion: no-preference) {
   [data-roll-icon] { animation: roll-icon 2.4s ease-in-out infinite; }
 }
+/* Conferência na entrada da mesa: bloqueia desde o início, mas só aparece se demorar, para não piscar em toda abertura. */
+.check-gate[data-state="open"] { animation: check-gate .15s .4s both; }
+.check-gate[data-state="closed"] { animation: none; }
+@keyframes check-gate { from { opacity: 0; } }
 @keyframes roll-icon {
   0%, 100% { rotate: -8deg; }
   50% { rotate: 8deg; }

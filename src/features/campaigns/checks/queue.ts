@@ -16,9 +16,9 @@ export type CheckQueue = {
 }
 export const emptyQueue: CheckQueue = { answered: 0 }
 
-/** Sem cartão de dados na mesa (rolagem secreta ou recuperada após uma queda), a pausa até o próximo pedido. */
+/** Sem cartão de dados previsto (rolagem secreta ou recuperada após uma queda), a pausa até o próximo pedido. */
 export const QUIET_MS = 2500
-/** Teto da apresentação: se o cartão não sair da mesa, a fila segue assim mesmo. */
+/** Teto da espera pelo cartão e, depois, da permanência dele: passado o prazo, a fila segue assim mesmo. */
 export const PRESENTATION_LIMIT_MS = 15_000
 
 /** Alvos do jogador, do pedido mais antigo ao mais novo. */

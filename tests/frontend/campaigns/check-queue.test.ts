@@ -108,12 +108,12 @@ it("título, atributo e fórmula do pedido, sem inventar o que falta", () => {
 })
 
 describe("avanço depois da rolagem", () => {
-    let items: CheckView[], shown: string[]
+    let items: CheckView[], shown: string[], late: string[]
     const campaign = { id: "c", me: { id: "lia", role: "player" } } as Campaign
     const mount = () => {
         const wrapper = ({ children }: { children: ReactNode }) =>
-            createElement(DiceContext.Provider, { value: { shown: shown.map((rollId) => ({ result: { rollId } })) } as TableDice }, children)
-        return renderHook(() => useCheckQueue(campaign, { items } as TableChecks), { wrapper })
+            createElement(DiceContext.Provider, { value: { shown: shown.map((rollId) => ({ result: { rollId } })), awaited: (id: string) => late.includes(id) } as unknown as TableDice }, children)
+        return renderHook(() => useCheckQueue(campaign, { items, live: true, loaded: true } as TableChecks), { wrapper })
     }
     const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
     beforeEach(() => {
@@ -121,6 +121,7 @@ describe("avanço depois da rolagem", () => {
         vi.clearAllMocks()
         items = [first, initiative]
         shown = []
+        late = []
     })
     afterEach(() => {
         cleanup()
@@ -152,6 +153,31 @@ describe("avanço depois da rolagem", () => {
         shown = []
         rerender()
         await wait(0)
+        expect(result.current.current?.target.operation).toBe("b")
+    })
+    it("o cartão previsto segura o próximo além da pausa curta, e o prazo dele só começa quando chega", async () => {
+        const { result, rerender } = mount()
+        late = ["r-a"]
+        items = [done(first), initiative]
+        rerender()
+        await wait(PRESENTATION_LIMIT_MS - 1)
+        expect(result.current.current).toBeUndefined()
+        late = []
+        shown = ["r-a"]
+        rerender()
+        await wait(PRESENTATION_LIMIT_MS - 1)
+        expect(result.current.current).toBeUndefined()
+        shown = []
+        rerender()
+        await wait(0)
+        expect(result.current.current?.target.operation).toBe("b")
+    })
+    it("se o evento dos dados nunca chega, a fila segue no limite", async () => {
+        const { result, rerender } = mount()
+        late = ["r-a"]
+        items = [done(first), initiative]
+        rerender()
+        await wait(PRESENTATION_LIMIT_MS)
         expect(result.current.current?.target.operation).toBe("b")
     })
     it("em segredo, sem resultado nem cartão, segue após a pausa curta", async () => {

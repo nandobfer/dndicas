@@ -205,6 +205,7 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
     afterEach(() => vi.restoreAllMocks())
     it("fecha o menu e some com a porta quando o mestre desliga a operação, e volta ao religar, na mesma conexão", async () => {
         const env = mount("player")
+        get.mockResolvedValue({ data: { data: { items: [], more: false } } })
         try {
             env.publish({ stamp: "s1", enabled: true, doors: [{ ...door, reach: ["a".repeat(24)] }] })
             const { view, right } = show(env)

@@ -16,9 +16,14 @@ const refusals: Partial<Record<CheckMessage["type"], string>> = {
     "check-dismiss": "Não foi possível fechar a confirmação. Tente de novo.",
 }
 const RETRY_MS = 9000
+/** Consulta sem resposta conta como falha: o jogador espera por ela e precisa poder tentar de novo. */
+const READ_LIMIT_MS = 15_000
 export const ChecksContext = createContext<ReturnType<typeof useCampaignChecks> | null>(null)
 
 const without = (id: string) => (prev: string[]) => (prev.includes(id) ? prev.filter((other) => other !== id) : prev)
+
+const pendingIn = (items: readonly CheckView[], operation: string) =>
+    items.some((c) => c.targets.some((t) => t.operation === operation && t.status === "pending"))
 
 /** Pedidos de teste visíveis para quem está na mesa. */
 export function useCampaignChecks(c: Campaign, room: TableSession | null) {
@@ -54,6 +59,7 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
         if (type === "check-roll") refuse((prev) => [...prev, operation])
         else toast.error(refusals[type])
     }, [])
+    const alarm = useCallback((operation: string) => setTimeout(() => delay((prev) => [...prev, operation]), RETRY_MS), [])
     const refresh = useCallback(() => again((n) => n + 1), [])
     const recheck = useCallback(() => claim((n) => n + 1), [])
     useEffect(() => {
@@ -65,8 +71,7 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
             }
             settle(event.operation, event.type === "check-ack")
             // Confirmação sem o estado novo, ou recusa: o que está na tela não vale mais.
-            const open = latest.current.some((c) => c.targets.some((t) => t.operation === event.operation && t.status === "pending"))
-            if (open) recheck()
+            if (pendingIn(latest.current, event.operation)) recheck()
             else if (event.type === "check-refused") refresh()
         }
         return () => {
@@ -84,18 +89,26 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
                 // Outra aba pode ter fechado a confirmação às cegas durante a queda.
                 const unseen = latest.current.filter((c) => c.targets.some((t) => isBlind(c, t) && !t.dismissed)).map((c) => c.id)
                 const params = known.length ? { known: known.slice(0, MAX_KNOWN).join() } : {}
-                const { data } = await api.get(base, { params, signal: abort.signal })
+                const { data } = await api.get(base, { params, signal: abort.signal, timeout: READ_LIMIT_MS })
                 if (abort.signal.aborted) return
                 const found: CheckView[] = data.data.items
                 // Todo pedido aberto e toda confirmação não fechada voltam na resposta: o que faltou já foi encerrado ou não é legível para esta pessoa.
                 const gone = new Set([...known, ...unseen].filter((id) => !found.some((c) => c.id === id)))
-                set((prev) => mergeChecks(prev.filter((c) => !gone.has(c.id)), found))
+                const merge = (prev: CheckView[]) => mergeChecks(prev.filter((c) => !gone.has(c.id)), found)
+                latest.current = merge(latest.current)
+                set(merge)
+                // A rolagem sem confirmação cujo pedido já terminou não volta a ser enviada.
+                for (const { message } of [...waiting.current.values()])
+                    if (message.type === "check-roll" && !pendingIn(latest.current, message.operation)) settle(message.operation, true)
                 fail(false)
                 load(true)
                 conclude({ key: reading, ok: true })
             } catch (error) {
                 if (abort.signal.aborted) return
-                if (denied(error)) return set([])
+                if (denied(error)) {
+                    set([])
+                    return conclude({ key: reading, ok: false })
+                }
                 fail(true)
                 // Uma consulta de rotina que falha não desfaz a conferência já concluída nesta conexão.
                 conclude((prev) => (prev?.key === reading && prev.ok ? prev : { key: reading, ok: false }))
@@ -107,17 +120,36 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
             abort.abort()
             clearTimeout(timer)
         }
-    }, [base, connection, reading, attempt, refresh])
+    }, [base, connection, reading, attempt, refresh, settle])
+    // Conexão ou sala nova: a conferência anterior não vale mais.
+    useEffect(() => () => conclude(undefined), [connection, room])
+    const reviewed = !connection || read?.key !== reading ? "pending" : read.ok ? "ok" : "failed"
     // Toda operação é idempotente no servidor: sem confirmação, reenvie a mesma, inclusive depois de reconectar.
     useEffect(() => {
         if (!connection || !room) return
         const resend = () => {
-            for (const { message } of waiting.current.values()) room.send(message)
+            for (const { message } of waiting.current.values()) if (message.type !== "check-roll") room.send(message)
         }
         resend()
         const timer = setInterval(resend, RETRY_MS)
         return () => clearInterval(timer)
     }, [connection, room])
+    // A rolagem só é reenviada depois que a consulta desta conexão confirma que o pedido continua aberto.
+    useEffect(() => {
+        if (reviewed !== "ok" || !room) return
+        const resend = () => {
+            for (const { message } of waiting.current.values()) if (message.type === "check-roll") room.send(message)
+        }
+        for (const [operation, entry] of waiting.current) {
+            if (entry.message.type !== "check-roll") continue
+            clearTimeout(entry.timer)
+            waiting.current.set(operation, { ...entry, timer: alarm(operation) })
+            delay(without(operation))
+        }
+        resend()
+        const timer = setInterval(resend, RETRY_MS)
+        return () => clearInterval(timer)
+    }, [reviewed, reading, room, alarm])
     useEffect(() => {
         const entries = waiting.current
         return () => {
@@ -128,7 +160,6 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
             entries.clear()
         }
     }, [])
-    const alarm = (operation: string) => setTimeout(() => delay((prev) => [...prev, operation]), RETRY_MS)
     function send(message: CheckMessage) {
         if (!live || !room) {
             toast.warning("Aguarde a conexão com a mesa.")
@@ -155,8 +186,11 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
         late,
         /** Rolagens que o servidor recusou. Um novo envio limpa a marca. */
         refused,
+        /** Alguma consulta já terminou bem. Antes disso, não se sabe se há pedido em aberto. */
+        loaded,
         /** O estado do servidor nesta conexão: só `ok` libera a rolagem. */
-        reviewed: !connection || read?.key !== reading ? ("pending" as const) : read.ok ? ("ok" as const) : ("failed" as const),
+        reviewed: reviewed as "pending" | "ok" | "failed",
+        /** Confere os pedidos. A rolagem ainda sem confirmação é reenviada, com a mesma operação, se o pedido continuar aberto. */
         recheck,
         open(input: Omit<CheckOpen, "operation">) {
             const parsed = checkOpen.safeParse({ ...input, operation: randomId() })
@@ -173,16 +207,6 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
         },
         cancel: (check: string, target?: string) => send({ type: "check-cancel", operation: randomId(), check, ...(target ? { target } : {}) }),
         roll: (check: string, operation: string) => send({ type: "check-roll", operation, check }),
-        /** Confere o pedido e reenvia a mesma operação, que o servidor grava uma única vez. */
-        retry(operation: string) {
-            const entry = waiting.current.get(operation)
-            if (!live || !room || !entry) return
-            clearTimeout(entry.timer)
-            entry.timer = alarm(operation)
-            delay(without(operation))
-            recheck()
-            room.send(entry.message)
-        },
         dismiss: (check: string, target: string) => send({ type: "check-dismiss", operation: randomId(), check, target }),
     }
 }

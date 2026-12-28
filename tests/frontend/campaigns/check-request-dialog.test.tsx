@@ -1,5 +1,7 @@
 /** @vitest-environment happy-dom */
+import { readFileSync } from "node:fs"
 import { useContext, type ReactNode } from "react"
+import { compile } from "tailwindcss"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -65,7 +67,9 @@ const send = vi.fn()
 const control = { interrupt: vi.fn(), focus: vi.fn(() => document.getElementById("map")?.focus()) }
 let room: TableSession, update: (extra?: ReactNode) => void
 /** O que o servidor responde à consulta de pedidos. */
-let stored: CheckView[] | Error | Promise<never>
+let stored: CheckView[] | Error | Promise<CheckView[]>
+/** Rolagens que o histórico devolve. */
+let rolls: ReturnType<typeof entry>[]
 let reads: number
 const page = vi.fn()
 
@@ -123,13 +127,39 @@ const dialog = () => screen.queryByRole("alertdialog")
 const title = () => dialog() && within(dialog()!).getByRole("heading").textContent
 const button = () => within(dialog()!).getByRole("button")
 const press = () => fireEvent.click(button())
-const reconnect = async () => {
+/** Segura a próxima consulta até o teste responder. */
+function hold() {
+    let answer!: (items: CheckView[]) => Promise<void>, fail!: () => Promise<void>
+    stored = new Promise<CheckView[]>((resolve, reject) => {
+        answer = (items) => (resolve(items), wait())
+        fail = () => (reject(new Error("rede")), wait())
+    })
+    return { answer, fail }
+}
+const reconnect = async (after = 0) => {
     room.ready = false
     update()
-    await wait()
+    await wait(after)
     room.ready = true
     room.admission++
     update()
+}
+
+/** O CSS da página para estas classes, sem camadas nem aninhamento, que o happy-dom não lê. */
+async function compiled(classes: string[]) {
+    const { build } = await compile(readFileSync("src/app/globals.css", "utf8"), {
+        loadStylesheet: async (id, base) => ({ path: id, base, content: id === "tailwindcss" ? readFileSync("node_modules/tailwindcss/index.css", "utf8") : "" }),
+    })
+    const open: string[] = [],
+        rules: string[] = []
+    for (const [, text, mark] of build(classes).replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{};]*)([{};])/g)) {
+        if (mark === "{") open.push(text.trim())
+        const selector = open.findLast((part) => !part.startsWith("@"))
+        if (mark !== "{" && text.includes(":") && selector && !open.some((part) => part.startsWith("@keyframes")))
+            rules.push(open.filter((part) => part.startsWith("@media")).reduce((rule, media) => `${media} { ${rule} }`, `${selector} { ${text.trim()}; }`))
+        if (mark === "}") open.pop()
+    }
+    return rules.filter((rule) => /animat/.test(rule)).join("\n")
 }
 
 beforeEach(() => {
@@ -137,8 +167,9 @@ beforeEach(() => {
     vi.clearAllMocks()
     reads = 0
     stored = []
+    rolls = []
     vi.mocked(api.get).mockImplementation(async (url: string) => {
-        if (!url.endsWith("/checks")) return { data: { data: { items: [], more: false } } }
+        if (!url.endsWith("/checks")) return { data: { data: { items: rolls, more: false } } }
         reads++
         const answer = await stored
         if (answer instanceof Error) throw answer
@@ -188,12 +219,69 @@ describe("conteúdo", () => {
         expect(body.contains(button())).toBe(false)
         expect(button().closest("footer")!.className).toContain("shrink-0")
     })
-    it("o botão só se move quando a pessoa aceita movimento", async () => {
+    it("a borda e o ícone só se movem quando a pessoa aceita movimento, com o CSS real", async () => {
         await open(check(1))
-        expect(button().className).toContain("animate-gradient")
-        expect(button().className).toContain("motion-reduce:animate-none")
-        // O balanço do ícone fica em `globals.css`, dentro de `prefers-reduced-motion: no-preference`.
-        expect(button().querySelector("[data-roll-icon]")).toBeTruthy()
+        const icon = button().querySelector("svg")!
+        const style = document.head.appendChild(document.createElement("style"))
+        const { device } = (window as unknown as { happyDOM: { settings: { device: { prefersReducedMotion: string } } } }).happyDOM.settings
+        const moving = (el: Element) => getComputedStyle(el).animation
+        try {
+            style.textContent = await compiled([...button().classList, ...icon.classList])
+            expect(moving(button())).toContain("gradient")
+            expect(moving(icon)).toContain("roll-icon")
+            device.prefersReducedMotion = "reduce"
+            style.textContent += " "
+            for (const el of [button(), icon]) expect(["", "none"]).toContain(moving(el))
+        } finally {
+            device.prefersReducedMotion = "no-preference"
+            style.remove()
+        }
+    })
+})
+
+describe("entrada na mesa", () => {
+    it("com a sala pronta, a mesa espera pela primeira consulta e abre o pedido que ela trouxer", async () => {
+        const read = hold()
+        setup()
+        await wait(SETTLE_MS)
+        expect(title()).toBe("Pedidos do mestre")
+        expect(button()).toHaveTextContent("Conferindo os pedidos…")
+        expect(control.interrupt).toHaveBeenCalled()
+        for (const el of [document.activeElement!, document.body]) fireEvent.keyDown(el, { key: "k", ctrlKey: true })
+        fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+        expect(page).not.toHaveBeenCalled()
+        expect(title()).toBe("Pedidos do mestre")
+        await read.fail()
+        expect(within(dialog()!).getByRole("alert")).toHaveTextContent("Não foi possível conferir se há pedidos")
+        const again = hold()
+        press()
+        await wait()
+        expect(button()).toHaveTextContent("Conferindo os pedidos…")
+        await again.answer([check(1)])
+        expect(title()).toBe("Teste de Percepção")
+        expect(document.activeElement).toBe(dialog())
+        expect(send).not.toHaveBeenCalled()
+    })
+    it("a falha se resolve sozinha na nova tentativa; sem pedido, a mesa é liberada", async () => {
+        stored = new Error("rede")
+        setup()
+        await wait()
+        expect(button()).toHaveTextContent("Tentar novamente")
+        stored = []
+        await wait(RETRY_MS)
+        expect(dialog()).toBeNull()
+        await wait()
+        expect(document.activeElement).toBe(document.getElementById("map"))
+    })
+    it("a consulta tem prazo, para nunca prender o jogador sem saída", async () => {
+        await open()
+        expect(vi.mocked(api.get).mock.calls.find(([url]) => url.endsWith("/checks"))![1]!.timeout).toBeGreaterThan(0)
+    })
+    it("o mestre não espera por ela", async () => {
+        hold()
+        setup("owner")
+        await wait(SETTLE_MS)
+        expect(dialog()).toBeNull()
     })
 })
 
@@ -296,6 +384,50 @@ describe("acionamento", () => {
         fireEvent.click(button(), { detail: 1 })
         expect(send).toHaveBeenCalledOnce()
     })
+    it.each(["Espaço", "ponteiro"])("%s pressionado com o botão travado não rola ao ser solto depois da liberação", async (how) => {
+        await open(check(1))
+        const down = () => (how === "Espaço" ? fireEvent.keyDown(button(), { key: " " }) : fireEvent.pointerDown(button()))
+        const up = () => {
+            if (how === "Espaço") fireEvent.keyUp(button(), { key: " " })
+            fireEvent.click(button(), { detail: how === "Espaço" ? 0 : 1 })
+        }
+        const read = hold()
+        await reconnect()
+        await wait()
+        button().focus()
+        expect(button()).toHaveTextContent("Conferindo o pedido…")
+        down()
+        await read.answer([check(1)])
+        expect(button()).toHaveTextContent("Rolar dados")
+        up()
+        await wait()
+        expect(send).not.toHaveBeenCalled()
+        // Começou disponível, travou e voltou no meio do gesto: também não vale.
+        down()
+        const other = hold()
+        await reconnect()
+        await wait()
+        await other.answer([check(1)])
+        expect(button()).toHaveTextContent("Rolar dados")
+        up()
+        await wait()
+        expect(send).not.toHaveBeenCalled()
+        down()
+        up()
+        expect(send).toHaveBeenCalledOnce()
+    })
+    it("um gesto abandonado não atrapalha o clique do leitor de tela", async () => {
+        await open(check(1))
+        const read = hold()
+        await reconnect()
+        await wait()
+        fireEvent.pointerDown(button())
+        fireEvent.keyDown(button(), { key: " " })
+        fireEvent.keyUp(button(), { key: " " })
+        await read.answer([check(1)])
+        press()
+        expect(send).toHaveBeenCalledOnce()
+    })
     it("a proteção recomeça no pedido seguinte", async () => {
         await open(check(1), check(2, { choice: "Furtividade" }))
         await receive(state(check(1, { revision: 2 }, { status: "cancelled" })))
@@ -363,6 +495,22 @@ describe("fila", () => {
         await wait(QUIET_MS)
         expect(title()).toBe("Teste de Furtividade")
     })
+    it("os dados que chegam bem depois da confirmação aparecem antes do próximo pedido", async () => {
+        await open(initiative(1), check(2))
+        press()
+        const roll = entry()
+        // A ordem do combate muda antes: a consulta já traz a iniciativa concluída.
+        await receive(state(initiative(1, { revision: 2 }, { status: "done", result: roll })), { type: "check-ack", operation: op(1) })
+        await wait(QUIET_MS * 2)
+        expect(dialog()).toBeNull()
+        await receive({ type: "dice-result", entry: roll })
+        expect(document.querySelectorAll("[data-launch]")).toHaveLength(1)
+        await wait(dwellMs - 1)
+        expect(dialog()).toBeNull()
+        await wait(1)
+        await wait()
+        expect(title()).toBe("Teste de Percepção")
+    })
     it("com movimento reduzido, avança do mesmo jeito", async () => {
         vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }))
         await open(check(1), check(2, { choice: "Furtividade" }))
@@ -385,8 +533,12 @@ describe("falhas e reconexão", () => {
         const [first] = send.mock.calls[0],
             before = reads
         send.mockClear()
+        const read = hold()
         press()
-        await wait()
+        await wait(RETRY_MS)
+        expect(button()).toHaveTextContent("Conferindo o pedido…")
+        expect(send).not.toHaveBeenCalled()
+        await read.answer([check(1)])
         expect(button()).toHaveTextContent("Aguardando confirmação…")
         expect(reads).toBe(before + 1)
         expect(send).toHaveBeenCalledExactlyOnceWith(first)
@@ -452,14 +604,48 @@ describe("falhas e reconexão", () => {
         const next = check(2, { choice: "Furtividade" })
         await open(check(1), next)
         press()
-        stored = [check(1, { revision: 2 }, { status: "done", result: entry() }), next]
+        const roll = entry()
+        stored = [check(1, { revision: 2 }, { status: "done", result: roll }), next]
+        // Gravada antes da nova entrada na sala: o histórico a traz, e a mesa não a anima.
+        rolls = [roll]
+        room.diceSince = roll.sequence
         await reconnect()
         await wait()
         expect(dialog()).toBeNull()
-        expect(new Set(send.mock.calls.map(([m]) => m.operation))).toEqual(new Set([op(1)]))
+        expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operation: op(1) }))
         await receive({ type: "check-ack", operation: op(1) })
         await wait(QUIET_MS)
         expect(title()).toBe("Teste de Furtividade")
+    })
+    it.each(["pendente", "resolvido", "cancelado"])("ao voltar de uma queda longa, nada é enviado antes da consulta: pedido %s", async (outcome) => {
+        await open(check(1))
+        press()
+        const [sent] = send.mock.calls[0]
+        send.mockClear()
+        const failed = hold()
+        await reconnect(RETRY_MS + 1000)
+        await wait(RETRY_MS * 2)
+        expect(button()).toHaveTextContent("Conferindo o pedido…")
+        press()
+        await failed.fail()
+        expect(button()).toHaveTextContent("Tentar novamente")
+        const read = hold()
+        press()
+        await wait(RETRY_MS * 2)
+        expect(send).not.toHaveBeenCalled()
+        await read.answer([
+            outcome === "pendente"
+                ? check(1)
+                : check(1, { revision: 2 }, outcome === "resolvido" ? { status: "done", result: entry() } : { status: "cancelled" }),
+        ])
+        if (outcome === "pendente") {
+            expect(button()).toHaveTextContent("Aguardando confirmação…")
+            expect(send).toHaveBeenCalledExactlyOnceWith(sent)
+            return
+        }
+        expect(dialog()).toBeNull()
+        await wait(RETRY_MS * 3)
+        expect(send).not.toHaveBeenCalled()
     })
     it("recarregar reabre o pendente e não reabre o resolvido", async () => {
         const answered = check(1, { revision: 2 }, { status: "done", result: entry() })
