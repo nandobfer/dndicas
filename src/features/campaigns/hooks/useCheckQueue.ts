@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { advance, checkRows, emptyQueue, pendingRows, position, PRESENTATION_LIMIT_MS, QUIET_MS, release, type CheckRow } from "../checks/queue"
 import { isBlind } from "../checks/schema"
@@ -28,6 +28,11 @@ export function useCheckQueue(campaign: Campaign, checks: TableChecks) {
     const onTable = !!presenting?.roll && !!dice?.shown.some((r) => r.result.rollId === presenting.roll)
     const awaited = !!presenting?.roll && !onTable && !!dice?.awaited(presenting.roll)
     const presented = useRef<string>(undefined)
+    const expire = useEffectEvent((operation: string) => {
+        // O evento dos dados não veio, mas a consulta trouxe o resultado: ele ganha o cartão agora, antes do próximo pedido.
+        const result = awaited && rows.find((r) => r.target.operation === operation)?.target.result
+        if (!result || !dice?.present(result)) set((prev) => release(prev, operation))
+    })
     useEffect(() => {
         if (!operation) return
         if (onTable) {
@@ -42,7 +47,7 @@ export function useCheckQueue(campaign: Campaign, checks: TableChecks) {
     }, [operation, onTable, awaited])
     useEffect(() => {
         if (!operation) return
-        const timer = setTimeout(() => set((prev) => release(prev, operation)), PRESENTATION_LIMIT_MS)
+        const timer = setTimeout(() => expire(operation), PRESENTATION_LIMIT_MS)
         return () => clearTimeout(timer)
         // A chegada do cartão recomeça o prazo: o que chega no fim dele também fica visível até sair.
     }, [operation, onTable])

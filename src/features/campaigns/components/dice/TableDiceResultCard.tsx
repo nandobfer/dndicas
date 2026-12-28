@@ -3,11 +3,11 @@ import { CRITICAL_STAGE_CONFIG, CriticalHighlight, criticalBoxShadow } from "@/f
 import { DiceResultTooltip } from "@/features/dice-roller/components/dice-result-tooltip"
 import { diceFormula } from "@/features/dice-roller/dice-breakdown"
 import { resultPresentation } from "../../dice/result-presentation"
-import type { Entry } from "../../dice/schema"
+import type { Roll } from "../../dice/schema"
 import { authorStyle } from "./author-style"
 import { SecrecyBadge } from "./RollDestination"
 
-type Props = { entry: Entry; rolling: boolean; reduced: boolean; secrecy?: string }
+type Props = { entry: Roll; rolling: boolean; reduced: boolean; secrecy?: string }
 
 export function TableDiceResultCard({ entry, rolling, reduced, secrecy }: Props) {
     const { author, label, result } = entry

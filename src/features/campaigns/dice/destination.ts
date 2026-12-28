@@ -1,5 +1,5 @@
 import type { Campaign } from "../types"
-import type { Destination, Entry, Visibility } from "./schema"
+import type { Destination, Roll, Visibility } from "./schema"
 
 /** Escolha feita na tela. `member` só vale na privada do mestre e pode faltar enquanto ele não escolhe. */
 export type RollChoice = { visibility: Visibility; member?: string }
@@ -20,7 +20,7 @@ export function describeChoice(choice: RollChoice, table: Table): { value?: Dest
     return { value: { visibility: "private", member: target.id }, suffix: ` só para ${target.name}` }
 }
 /** Selo do resultado restrito. As públicas não têm selo. */
-export function secrecyLabel({ visibility, with: other, author }: Entry, table: Table) {
+export function secrecyLabel({ visibility, with: other, author }: Roll, table: Table) {
     if (visibility === "secret") return "Secreta"
     if (visibility !== "private") return
     if (!isMaster(table)) return "Privada com o mestre"

@@ -109,10 +109,11 @@ it("título, atributo e fórmula do pedido, sem inventar o que falta", () => {
 
 describe("avanço depois da rolagem", () => {
     let items: CheckView[], shown: string[], late: string[]
+    const present = vi.fn()
     const campaign = { id: "c", me: { id: "lia", role: "player" } } as Campaign
     const mount = () => {
         const wrapper = ({ children }: { children: ReactNode }) =>
-            createElement(DiceContext.Provider, { value: { shown: shown.map((rollId) => ({ result: { rollId } })), awaited: (id: string) => late.includes(id) } as unknown as TableDice }, children)
+            createElement(DiceContext.Provider, { value: { shown: shown.map((rollId) => ({ result: { rollId } })), awaited: (id: string) => late.includes(id), present } as unknown as TableDice }, children)
         return renderHook(() => useCheckQueue(campaign, { items, live: true, loaded: true } as TableChecks), { wrapper })
     }
     const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
@@ -172,7 +173,7 @@ describe("avanço depois da rolagem", () => {
         await wait(0)
         expect(result.current.current?.target.operation).toBe("b")
     })
-    it("se o evento dos dados nunca chega, a fila segue no limite", async () => {
+    it("se o evento dos dados nunca chega e não há palco para o resultado, a fila segue no limite", async () => {
         const { result, rerender } = mount()
         late = ["r-a"]
         items = [done(first), initiative]

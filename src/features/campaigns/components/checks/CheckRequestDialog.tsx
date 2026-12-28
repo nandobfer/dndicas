@@ -1,6 +1,8 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
-import { Dices, EyeOff, Loader2, Lock, RotateCw, TriangleAlert, Users } from "lucide-react"
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import Link from "next/link"
+import { ArrowLeft, Dices, EyeOff, Loader2, Lock, RotateCw, TriangleAlert, Users } from "lucide-react"
 import { GlassAlertDialog, GlassAlertDialogContent, GlassAlertDialogDescription, GlassAlertDialogTitle } from "@/components/ui/glass-alert-dialog"
+import { Button } from "@/components/ui/opex/button"
 import { cn } from "@/core/utils"
 import { CheckModifierChips } from "@/features/campaign-shared/components/check-modifiers"
 import { audience, checkParts, modeLabels, requestAbility, requestFormula, requestTitle } from "../../checks/presentation"
@@ -8,13 +10,14 @@ import type { CheckRow } from "../../checks/queue"
 import { ChecksContext, type TableChecks } from "../../hooks/useCampaignChecks"
 import { CheckQueueContext } from "../../hooks/useCheckQueue"
 import { useDeliberatePress } from "../../hooks/useDeliberatePress"
+import { campaignRoutes } from "../../routes"
 import { useQuality } from "../../table/quality"
 import type { Control } from "../maps/MapViewport"
 
 type Shown = { row: CheckRow; index: number; total: number }
 
 /** Pedido do mestre ao jogador. Só sai da frente quando ele rola ou quando o pedido é encerrado. */
-export function CheckRequestDialog({ control }: { control: Pick<Control, "interrupt" | "focus"> | null }) {
+export function CheckRequestDialog({ campaignId, control }: { campaignId: string; control: Pick<Control, "interrupt" | "focus"> | null }) {
     const checks = useContext(ChecksContext),
         queue = useContext(CheckQueueContext),
         { effects } = useQuality()
@@ -80,7 +83,7 @@ export function CheckRequestDialog({ control }: { control: Pick<Control, "interr
                     if (target === document.body || document.activeElement !== target) map.current?.focus()
                 }}
             >
-                {kept ? <Request key={kept.row.target.operation} {...kept} checks={checks} open={open} /> : <Checking checks={checks} />}
+                {kept ? <Request key={kept.row.target.operation} {...kept} checks={checks} open={open} /> : <Checking checks={checks} back={campaignRoutes.detail(campaignId)} />}
             </GlassAlertDialogContent>
         </GlassAlertDialog>
     )
@@ -156,8 +159,8 @@ function Request({ row, index, total, checks, open }: Shown & { checks: TableChe
     )
 }
 
-/** Entrada na mesa: até a primeira consulta terminar bem, não se sabe se há pedido, e a mesa espera. */
-function Checking({ checks }: { checks: TableChecks }) {
+/** Entrada na mesa: até a primeira consulta terminar bem, não se sabe se há pedido, e a mesa espera. Sair dela continua possível. */
+function Checking({ checks, back }: { checks: TableChecks; back: string }) {
     const failed = checks.reviewed === "failed"
     return (
         <div className="flex max-h-[calc(var(--safe-height,100dvh)_-_2rem)] flex-col">
@@ -169,12 +172,19 @@ function Checking({ checks }: { checks: TableChecks }) {
                 {...(failed
                     ? { label: "Tentar novamente", again: true, run: checks.recheck, message: messages.entry }
                     : { label: "Conferindo os pedidos…" })}
-            />
+            >
+                {/* Também durante a consulta: cada tentativa pode levar o prazo inteiro. */}
+                <Button asChild variant="ghost" className="w-full">
+                    <Link data-touch-link href={back}>
+                        <ArrowLeft aria-hidden /> Voltar à campanha
+                    </Link>
+                </Button>
+            </ActionFooter>
         </div>
     )
 }
 
-function ActionFooter({ label, run, again, message }: Action) {
+function ActionFooter({ label, run, again, message, children }: Action & { children?: ReactNode }) {
     const press = useDeliberatePress(run && label, () => run?.())
     const Icon = !run ? Loader2 : again ? RotateCw : Dices
     return (
@@ -204,6 +214,7 @@ function ActionFooter({ label, run, again, message }: Action) {
                     <span aria-live="polite">{label}</span>
                 </span>
             </button>
+            {children}
         </footer>
     )
 }

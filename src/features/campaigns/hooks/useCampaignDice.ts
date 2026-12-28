@@ -1,11 +1,11 @@
-import { createContext, useEffect, useRef, useState } from "react"
+import { createContext, useCallback, useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import type { DiceRollMode } from "@/features/dice-roller/types"
 import type { Unit } from "../dice/preview"
 import { randomId } from "@/lib/random-id"
 import { trackCampaignAction } from "@/lib/observability/umami"
 import { groupDice, singleD20 } from "../dice/composition"
-import { intent, type Entry, type Intent } from "../dice/schema"
+import { intent, type Entry, type Intent, type Roll } from "../dice/schema"
 import { describeChoice, isMaster, playersOf, publicChoice, secrecyLabel, type RollChoice } from "../dice/destination"
 import { useCampaignDiceHistory } from "./useCampaignDiceHistory"
 import { lookupRoll, sendRoll } from "../table/realtime/dice"
@@ -25,11 +25,11 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         [error, warn] = useState(""),
         [retry, again] = useState(0)
     const current = useRef<Pending | undefined>(undefined)
-    const play = useRef<((row: Entry) => void) | null>(null),
+    const play = useRef<((row: Roll) => void) | null>(null),
         animated = useRef(new Set<string>())
     const [rolling, mark] = useState<string[]>([]),
         /** Rolagens com cartão na mesa. Quem as põe e retira é o palco. */
-        [shown, show] = useState<Entry[]>([])
+        [shown, show] = useState<Roll[]>([])
     const ready = !!room?.ready
     // Durante o "Ver como" o mestre não recebe as rolagens restritas: a volta à própria visão recupera o intervalo.
     const watching = !!room?.observing || !!room?.switching
@@ -82,6 +82,14 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
                     : "Confira a ficha e a visibilidade. Para fórmulas incompatíveis, use a barra manual.",
             )
     }
+    const animate = useCallback((roll: Roll) => {
+        const id = roll.result.rollId
+        animated.current.add(id)
+        if (!play.current) return false
+        mark((prev) => [...prev, id])
+        play.current(roll)
+        return true
+    }, [])
     useEffect(() => {
         if (lost) {
             current.current = undefined
@@ -97,20 +105,16 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
                 if (event.as) return
                 const id = event.entry.result.rollId
                 // O HTTP pode ler o commit antes da entrega stateless. Só o palco consome a animação.
-                if (event.entry.sequence <= room.diceSince || animated.current.has(id)) return
+                if (event.entry.sequence <= room.diceSince) return
                 add(event.entry)
-                if (play.current) {
-                    animated.current.add(id)
-                    mark((prev) => [...prev, id])
-                    play.current(event.entry)
-                }
+                if (play.current && !animated.current.has(id)) animate(event.entry)
             } else if (current.current?.input.operation === event.operation)
                 finish(current.current, event.type === "dice-ack" ? event.entry : undefined, event.type === "dice-ack")
         }
         return () => {
             room.dice = undefined
         }
-    }, [room, lost])
+    }, [room, lost, add, animate])
     useEffect(() => {
         if (!pending || lost) return
         const request = pending
@@ -177,7 +181,7 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         master: isMaster(c),
         players: playersOf(c),
         destination,
-        secrecy: (entry: Entry) => secrecyLabel(entry, c),
+        secrecy: (entry: Roll) => secrecyLabel(entry, c),
         history,
         play,
         mark,
@@ -190,6 +194,8 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
             const entry = history.items.find((r) => r.result.rollId === rollId)
             return !entry || entry.sequence > (room?.diceSince ?? 0)
         },
+        /** Põe na mesa um resultado já conhecido, sem esperar mais pelo evento dele, que deixa de animar. Falso sem palco montado. */
+        present: (roll: Roll) => !animated.current.has(roll.result.rollId) && animate(roll),
         error,
         pending: !!pending,
         submitting: pending?.draft === draft,

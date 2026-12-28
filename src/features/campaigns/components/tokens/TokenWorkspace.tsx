@@ -680,7 +680,7 @@ function Session({
                 }
             />
             {/* Sem conexão com a página, a mesa mostra a própria reconexão: o diálogo sai da frente e volta depois. */}
-            {!draft && !paused && <CheckRequestDialog control={control} />}
+            {!draft && !paused && <CheckRequestDialog campaignId={campaign.id} control={control} />}
             {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !view?.scene)))) && (
                 <div className="absolute inset-0 z-20 bg-black" />
             )}

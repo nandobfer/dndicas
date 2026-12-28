@@ -1,10 +1,10 @@
 import { ChevronDown, ChevronUp } from "lucide-react"
 import { useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { Button } from "@/components/ui/opex/button"
-import type { Entry } from "../../dice/schema"
+import type { Roll } from "../../dice/schema"
 import { TableDiceResultCard } from "./TableDiceResultCard"
 
-type Props = { stage: RefObject<HTMLElement | null>; rows: Entry[]; rolling: string[]; reduced: boolean; secrecy?: (entry: Entry) => string | undefined }
+type Props = { stage: RefObject<HTMLElement | null>; rows: Roll[]; rolling: string[]; reduced: boolean; secrecy?: (entry: Roll) => string | undefined }
 
 function containsPoint(element: Element, { clientX, clientY }: WheelEvent) {
     const { left, right, top, bottom } = element.getBoundingClientRect()

@@ -10,7 +10,7 @@ import { CheckProvider } from "@/features/campaigns/components/checks/CheckPromp
 import { CheckRequestDialog } from "@/features/campaigns/components/checks/CheckRequestDialog"
 import { CheckResults } from "@/features/campaigns/components/checks/CheckResults"
 import { TableDiceOverlay } from "@/features/campaigns/components/dice/TableDiceOverlay"
-import { QUIET_MS } from "@/features/campaigns/checks/queue"
+import { PRESENTATION_LIMIT_MS, QUIET_MS } from "@/features/campaigns/checks/queue"
 import type { CheckTargetView, CheckView } from "@/features/campaigns/checks/schema"
 import { ChecksContext } from "@/features/campaigns/hooks/useCampaignChecks"
 import { DiceContext, useCampaignDice } from "@/features/campaigns/hooks/useCampaignDice"
@@ -92,7 +92,7 @@ function setup(role: "owner" | "player" = "player", extra?: ReactNode) {
                         <button>Ficha</button>
                         <TableDiceOverlay />
                         <CheckResults />
-                        <CheckRequestDialog control={control} />
+                        <CheckRequestDialog campaignId="c" control={control} />
                         <Failed />
                         {more}
                     </CheckProvider>
@@ -272,6 +272,29 @@ describe("entrada na mesa", () => {
         expect(dialog()).toBeNull()
         await wait()
         expect(document.activeElement).toBe(document.getElementById("map"))
+    })
+    it("com a consulta falhando sempre, dá para voltar à campanha; a mesa continua bloqueada", async () => {
+        stored = new Error("rede")
+        setup()
+        await wait()
+        const back = () => within(dialog()!).getByRole("link", { name: "Voltar à campanha" })
+        expect(back()).toHaveAttribute("href", "/campanhas/c")
+        // A saída continua à mão enquanto a nova tentativa não responde.
+        const retry = hold()
+        await wait(SETTLE_MS)
+        press()
+        await wait()
+        expect(button()).toHaveTextContent("Conferindo os pedidos…")
+        expect(back()).toBeVisible()
+        await retry.fail()
+        expect(title()).toBe("Pedidos do mestre")
+        fireEvent.keyDown(back(), { key: "k", ctrlKey: true })
+        expect(page).not.toHaveBeenCalled()
+        stored = [check(1)]
+        await wait(RETRY_MS)
+        expect(title()).toBe("Teste de Percepção")
+        // O pedido confirmado não tem saída.
+        expect(within(dialog()!).queryByRole("link")).toBeNull()
     })
     it("a consulta tem prazo, para nunca prender o jogador sem saída", async () => {
         await open()
@@ -510,6 +533,33 @@ describe("fila", () => {
         await wait(1)
         await wait()
         expect(title()).toBe("Teste de Percepção")
+    })
+    it("os dados que só chegam depois do limite: a consulta põe o cartão na mesa uma vez, antes do próximo pedido", async () => {
+        await open(initiative(1), check(2))
+        press()
+        const roll = entry()
+        await receive(state(initiative(1, { revision: 2 }, { status: "done", result: roll })), { type: "check-ack", operation: op(1) })
+        await wait(PRESENTATION_LIMIT_MS - 1)
+        expect(document.querySelector("[data-launch]")).toBeNull()
+        await wait(1)
+        const cards = () => document.querySelectorAll("[data-launch]")
+        expect(cards()).toHaveLength(1)
+        expect(dialog()).toBeNull()
+        // O evento atrasado, com o cartão ainda na mesa e de novo com o próximo pedido aberto, não o repete.
+        await wait(1000)
+        const History = () => <data data-testid="historico" value={useContext(DiceContext)!.history.items.length} />
+        update(<History />)
+        expect(screen.getByTestId("historico")).toHaveAttribute("value", "0")
+        await receive({ type: "dice-result", entry: roll })
+        expect(screen.getByTestId("historico")).toHaveAttribute("value", "1")
+        expect(cards()).toHaveLength(1)
+        await wait(dwellMs - 1001)
+        expect(dialog()).toBeNull()
+        await wait(1)
+        await wait()
+        expect(title()).toBe("Teste de Percepção")
+        await receive({ type: "dice-result", entry: roll })
+        expect(cards()).toHaveLength(0)
     })
     it("com movimento reduzido, avança do mesmo jeito", async () => {
         vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }))

@@ -39,7 +39,7 @@ Com o mestre em uma janela e dois jogadores em outras:
 7. Pedir a iniciativa, ocultar o token e tentar rolar. O diálogo orienta a falar com o mestre. Mostrar o token e rolar de novo; repetir cancelando em **Testes**.
 8. Pedir a iniciativa e encerrar o encontro. O diálogo sai.
 9. Enquanto o jogador arrasta um token ou a câmera, enviar um pedido. O token volta à origem e nada rola. Repetir no toque, com o dedo na tela, e com Enter ou Espaço pressionado.
-10. Desligar a rede antes e logo depois de rolar, por mais de 9 s. Ao voltar, há uma única rolagem no histórico. Com um pedido aberto, bloquear `/table/checks` no navegador e recarregar: a mesa mostra **Tentar novamente** e só libera depois da consulta. Em uma entrada normal, nenhum diálogo pisca.
+10. Desligar a rede antes e logo depois de rolar, por mais de 9 s. Ao voltar, há uma única rolagem no histórico. Com um pedido aberto, bloquear `/table/checks` no navegador e recarregar: a mesa mostra **Tentar novamente** e **Voltar à campanha**, que funciona, e só libera depois da consulta. Em uma entrada normal, nenhum diálogo pisca.
 11. Só com o teclado: Tab chega a **Rolar dados**, Enter ou Espaço acionam e o foco volta ao lugar anterior.
 12. Com o chat do Opex, uma ficha, um material e um menu abertos: o diálogo fica acima de todos.
 13. No celular, em pé e deitado, e em janela baixa no computador: o corpo rola e o botão fica sempre visível.
