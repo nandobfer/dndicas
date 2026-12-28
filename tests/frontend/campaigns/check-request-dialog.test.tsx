@@ -103,7 +103,10 @@ function setup(role: "owner" | "player" = "player", extra?: ReactNode) {
     const { rerender } = render(ui(extra))
     update = (more) => rerender(ui(more))
 }
-const wait = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
+const wait = (ms = 0) =>
+    act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+    })
 /** Abre a mesa e espera o botão aceitar acionamento. */
 async function open(...items: CheckView[]) {
     stored = items
