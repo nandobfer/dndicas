@@ -1,4 +1,4 @@
-import { useId, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { ChevronsDown, ChevronsUp, Dices, Dumbbell, Eye, EyeOff, Loader2, Lock, Minus, Plus, ShieldCheck, SlidersHorizontal, Sparkles, Users, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
@@ -50,13 +50,16 @@ export function CheckRequestForm({
     candidates,
     disabled,
     submit,
+    preset,
 }: {
     candidates: CheckCandidate[]
     disabled: boolean
+    /** Personagem que chega marcado, no lugar dos anteriores. Os outros campos continuam como estão. */
+    preset?: { id: string; turn: number }
     submit: (input: Omit<CheckOpen, "operation">) => Promise<boolean>
 }) {
     const id = useId()
-    const [picked, pick] = useState<string[]>([]),
+    const [picked, pick] = useState<string[]>(preset ? [preset.id] : []),
         [kind, setKind] = useState<CheckKind>("skill"),
         [choice, choose] = useState("Percepção"),
         [mode, setMode] = useState<DiceRollMode>("normal"),
@@ -67,6 +70,16 @@ export function CheckRequestForm({
         [reason, explain] = useState(""),
         [sending, wait] = useState(false),
         [refused, refuse] = useState(false)
+    const [shown, remember] = useState(preset?.turn)
+    if (preset && shown !== preset.turn) {
+        remember(preset.turn)
+        pick([preset.id])
+        refuse(false)
+    }
+    const turn = useRef(preset?.turn)
+    useEffect(() => {
+        turn.current = preset?.turn ?? turn.current
+    })
     // Uma ficha pode sair da lista com o formulário aberto.
     const characters = picked.filter((p) => candidates.some((c) => c.id === p))
     const modifierParts = parts.map((p, i) => ({ label: p.label.trim() || `Modificador ${i + 1}`, value: whole(p.value, -100, 100) || 0 }))
@@ -85,6 +98,7 @@ export function CheckRequestForm({
         if (error || sending) return
         wait(true)
         refuse(false)
+        const sent = turn.current
         const accepted = await submit({
             characters,
             kind,
@@ -96,6 +110,8 @@ export function CheckRequestForm({
             ...(reason.trim() ? { reason: reason.trim() } : {}),
         })
         wait(false)
+        // O formulário já é de outro pedido: a resposta deste não mexe nele.
+        if (sent !== turn.current) return
         refuse(!accepted)
         if (!accepted) return
         pick([])

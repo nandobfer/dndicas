@@ -10,6 +10,20 @@ export function tokenBounds(t: Shape, s: number) {
     const d = { x: Math.abs(a.x) + Math.abs(b.x), y: Math.abs(a.y) + Math.abs(b.y) }
     return { min: add(t.position, d, -1), max: add(t.position, d) }
 }
+/** Altura reservada para um painel acima ou abaixo do token. */
+const ANCHOR_ROOM = 140
+/**
+ * Token na tela como âncora de um painel, recortado pela área do mapa. Sem espaço acima nem abaixo, com o mapa muito
+ * ampliado, a âncora vira a linha do topo: o painel cobre o token em vez de sair da tela.
+ */
+export function anchorBox(min: Point, max: Point, area: { left: number; top: number; width: number; height: number }) {
+    const x = (v: number) => area.left + Math.min(Math.max(v, 0), area.width),
+        y = (v: number) => area.top + Math.min(Math.max(v, 0), area.height)
+    const top = y(min.y),
+        bottom = y(max.y),
+        tight = top - area.top < ANCHOR_ROOM && area.top + area.height - bottom < ANCHOR_ROOM
+    return { x: x(min.x), y: top, width: x(max.x) - x(min.x), height: tight ? 0 : bottom - top }
+}
 export function hitTestToken<T extends Shape>(items: T[], p: Point, s: number) {
     return [...items]
         .sort(resolveTokenOrder)

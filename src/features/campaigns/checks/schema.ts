@@ -12,6 +12,8 @@ export const MAX_REASON = 200
 const id = z.string().regex(/^[a-f\d]{24}$/)
 export const checkKinds = { skill: "Perícia", ability: "Atributo", save: "Salvaguarda" } as const
 export type CheckKind = keyof typeof checkKinds
+/** Além dos testes do formulário, o pedido de iniciativa, que sai do menu do token e pertence a um encontro. */
+export type CheckRequestKind = CheckKind | "initiative"
 
 export const checkOpen = z
     .strictObject({
@@ -29,6 +31,8 @@ export const checkOpen = z
     })
     .refine((c) => new Set(c.characters).size === c.characters.length)
     .refine((c) => Object.hasOwn(c.kind === "skill" ? SKILL_ATTRIBUTE_MAP : abilities, c.choice))
+/** Sempre público, em modo normal e sem modificadores: o servidor calcula com a ficha e o total entra na ordem. */
+export const checkInitiative = z.strictObject({ operation: z.uuid(), character: id, encounter: z.string().min(1).max(40) })
 export const checkCancel = z.strictObject({
     operation: z.uuid(),
     check: id,
@@ -46,9 +50,11 @@ export const knownChecks = z
     .pipe(z.array(id).max(MAX_KNOWN))
     .default([])
 export type CheckOpen = z.infer<typeof checkOpen>
+export type CheckInitiative = z.infer<typeof checkInitiative>
 export type CheckCancel = z.infer<typeof checkCancel>
 export type CheckMessage =
     | ({ type: "check-open" } & CheckOpen)
+    | ({ type: "check-initiative" } & CheckInitiative)
     | ({ type: "check-cancel" } & CheckCancel)
     | ({ type: "check-roll" } & z.infer<typeof checkRoll>)
     | ({ type: "check-dismiss" } & z.infer<typeof checkDismiss>)
@@ -59,6 +65,8 @@ export type CheckTargetView = {
     /** UUID da resposta, criado pelo servidor: todas as abas do jogador respondem com ele. */
     operation: string
     memberId: string
+    /** Só para o mestre: a ficha do alvo. */
+    characterId?: string
     name: string
     status: CheckStatus
     /** Só para quem pode ler a rolagem. No teste às cegas, o jogador não o recebe. */
@@ -73,7 +81,7 @@ export type CheckView = {
     id: string
     revision: number
     createdAt: string
-    kind: CheckKind
+    kind: CheckRequestKind
     choice: string
     mode: DiceRollMode
     modifierParts: Part[]
@@ -88,6 +96,7 @@ export type CheckView = {
 export type CheckEvent = { type: "check-state"; check: CheckView } | { type: "check-ack" | "check-refused"; operation: string }
 
 export function checkTitle({ kind, choice }: Pick<CheckView, "kind" | "choice">) {
+    if (kind === "initiative") return "Iniciativa"
     if (kind === "skill") return choice
     const name = abilities[choice as keyof typeof abilities] ?? choice
     return kind === "save" ? `Salvaguarda de ${name}` : `Teste de ${name}`

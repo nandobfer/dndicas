@@ -5,7 +5,7 @@ import { intent } from "../../dice/schema"
 import { request, linked } from "../../combat/schema"
 import { playbackRequest } from "../../maps/playback"
 import { soundRequest } from "../../sound/schema"
-import { checkCancel, checkDismiss, checkOpen, checkRoll } from "../../checks/schema"
+import { checkCancel, checkDismiss, checkInitiative, checkOpen, checkRoll } from "../../checks/schema"
 
 const common = { session: z.uuid(), sequence: z.int().positive() }
 /** Token selecionado por quem age. Só indica a autoria; o nome sai do servidor. */
@@ -28,6 +28,7 @@ export const packet = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("combat-watch"), requestId: z.uuid().optional() }),
     z.strictObject({ type: z.literal("dice-roll"), ...intent.shape }),
     z.strictObject({ type: z.literal("check-open"), ...checkOpen.shape }),
+    z.strictObject({ type: z.literal("check-initiative"), ...checkInitiative.shape }),
     z.strictObject({ type: z.literal("check-cancel"), ...checkCancel.shape }),
     z.strictObject({ type: z.literal("check-roll"), ...checkRoll.shape }),
     z.strictObject({ type: z.literal("check-dismiss"), ...checkDismiss.shape }),

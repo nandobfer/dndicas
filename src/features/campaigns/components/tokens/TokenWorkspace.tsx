@@ -31,6 +31,7 @@ import { SceneViewport } from "../maps/SceneViewport"
 import { ReturnToMaster } from "../table/ReturnToMaster"
 import { DiceProvider, TableDiceOverlay } from "../dice/TableDiceOverlay"
 import { CombatProvider } from "../combat/CombatProvider"
+import { HpQuickAdjust } from "../combat/HpQuickAdjust"
 import { CheckPrompt, CheckProvider } from "../checks/CheckPrompt"
 import type { Control } from "../maps/MapViewport"
 import type { Preview } from "../../scenes/schema"
@@ -624,6 +625,9 @@ function Session({
                 }
             }}
         >
+            {!draft && control && (
+                <HpQuickAdjust control={control} size={map.grid.size} items={items} drawn={() => positions?.current?.()} focus={table.focus} />
+            )}
             {table.menu && (
                 <TableContextMenu
                     key={table.menu.turn ?? 0}

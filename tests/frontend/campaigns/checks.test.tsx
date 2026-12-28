@@ -5,7 +5,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { useContext } from "react"
 import { ChecksContext } from "@/features/campaigns/hooks/useCampaignChecks"
 import { CheckPrompt, CheckProvider } from "@/features/campaigns/components/checks/CheckPrompt"
-import { CheckPanel } from "@/features/campaigns/components/checks/CheckPanel"
+import { CheckPanel, type CheckPreset } from "@/features/campaigns/components/checks/CheckPanel"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import { mergeChecks, type CheckTargetView, type CheckView } from "@/features/campaigns/checks/schema"
 import type { ActorView } from "@/features/campaigns/combat/schema"
@@ -63,14 +63,15 @@ const send = vi.fn()
 let room: TableSession
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }))
 const items = (rows: CheckView[]) => vi.mocked(api.get).mockResolvedValue({ data: { data: { items: rows } } })
-function setup(role: "owner" | "player") {
+function setup(role: "owner" | "player", first?: CheckPreset) {
+    let preset = first
     const c = campaign(role)
     room = new TableSession(c, "s", 1, new QueryClient(), vi.fn())
     room.send = send
     room.ready = true
     function Panel() {
         const checks = useContext(ChecksContext)!
-        return role === "owner" ? <CheckPanel campaign={c} checks={checks} actors={actors} /> : <CheckPrompt campaign={c} />
+        return role === "owner" ? <CheckPanel campaign={c} checks={checks} actors={actors} preset={preset} /> : <CheckPrompt campaign={c} />
     }
     const ui = () => (
         <TableContext.Provider value={room}>
@@ -81,7 +82,10 @@ function setup(role: "owner" | "player") {
         </TableContext.Provider>
     )
     const { rerender } = render(ui())
-    return () => rerender(ui())
+    return (next = preset) => {
+        preset = next
+        rerender(ui())
+    }
 }
 const event = (m: object) => act(() => room.receive(m as never))
 beforeEach(() => {
@@ -208,6 +212,21 @@ describe("jogador", () => {
         await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
         expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
     })
+    it("a iniciativa pedida mostra a ficha, avisa que entra na ordem e some da espera quando é encerrada", async () => {
+        const asked = (extra: object = {}, revision = 1) =>
+            check({ kind: "initiative", choice: "", mode: "normal", visibility: "public", reason: undefined, revision, targets: [target({ parts: [{ label: "Destreza", value: 3 }], ...extra })] })
+        items([asked()])
+        setup("player")
+        const card = await screen.findByRole("article", { name: "Iniciativa de Aria" })
+        expect(screen.getByRole("status").textContent).toBe("Iniciativa pedida")
+        for (const text of ["Destreza +3", /entra na ordem do combate/]) expect(within(card).getByText(text)).toBeTruthy()
+        click("Rolar Iniciativa")
+        expect(send).toHaveBeenCalledExactlyOnceWith({ type: "check-roll", operation: target().operation, check: hex("c") })
+        event({ type: "check-refused", operation: target().operation })
+        event({ type: "check-state", check: asked({ status: "cancelled" }, 2) })
+        expect(screen.getByText("Pedido encerrado.")).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Rolar Iniciativa" })).toBeNull()
+    })
     it("recusa libera o botão, avisa e busca o estado atual", async () => {
         items([check()])
         setup("player")
@@ -273,6 +292,35 @@ describe("mestre", () => {
         expect(screen.getByRole("checkbox", { name: /Aria/ })).toBeChecked()
         expect(screen.getByLabelText("CD (opcional)")).toHaveProperty("value", "15")
         expect(screen.getByLabelText("Motivo (opcional)")).toHaveProperty("value", "Ruído")
+    })
+    it("chega com o personagem do token marcado, mesmo com testes pendentes, e troca só ele no pedido seguinte", async () => {
+        items([check()])
+        const update = setup("owner", { id: hex("a"), turn: 1 })
+        const box = (name: RegExp) => screen.getByRole("checkbox", { name })
+        await screen.findByRole("tab", { name: "Em andamento 1" })
+        expect(box(/Aria/)).toBeChecked()
+        expect(box(/Bruno/)).not.toBeChecked()
+        fireEvent.change(screen.getByLabelText("Motivo (opcional)"), { target: { value: "Ruído" } })
+        fireEvent.click(screen.getByRole("tab", { name: "Em andamento 1" }))
+        update({ id: hex("b"), turn: 2 })
+        expect(screen.getByRole("tab", { name: "Novo teste" })).toHaveAttribute("aria-selected", "true")
+        expect(box(/Aria/)).not.toBeChecked()
+        expect(box(/Bruno/)).toBeChecked()
+        expect(screen.getByLabelText("Motivo (opcional)")).toHaveValue("Ruído")
+        // O mesmo personagem, pedido de novo, volta a ser marcado.
+        fireEvent.click(box(/Bruno/))
+        update({ id: hex("b"), turn: 3 })
+        expect(box(/Bruno/)).toBeChecked()
+    })
+    it("a confirmação do envio anterior não apaga o personagem escolhido depois", async () => {
+        const update = setup("owner", { id: hex("a"), turn: 1 })
+        click("Pedir teste")
+        update({ id: hex("b"), turn: 2 })
+        // Assíncrono: a confirmação só chega ao formulário depois das promises do envio.
+        await act(async () => room.receive({ type: "check-ack", operation: send.mock.lastCall![0].operation } as never))
+        expect(screen.getByRole("button", { name: "Pedir teste" })).toHaveAttribute("aria-busy", "false")
+        expect(screen.getByRole("checkbox", { name: /Bruno/ })).toBeChecked()
+        expect(screen.getByRole("tab", { name: "Novo teste" })).toHaveAttribute("aria-selected", "true")
     })
     it("mostra o erro no próprio campo e não deixa enviar", () => {
         setup("owner")

@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { toast } from "sonner"
 import { useLayoutEffect, type RefObject } from "react"
 import { readFileSync } from 'node:fs'
 import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
@@ -233,6 +234,75 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
             expect(await screen.findByText("Agrupados, movem-se juntos: Lia, Tocha")).toBeTruthy()
             env.publish(undefined, [lia(), tocha].map((t) => ({ ...t, revision: 2 })))
             await waitFor(() => expect(screen.queryByText(/Agrupados/)).toBeNull())
+            view.unmount()
+        } finally {
+            env.context.mockRestore()
+            env.room.disconnect()
+            env.client.clear()
+        }
+    })
+    it("ajusta os PV pelo menu: campo focado, sinal obrigatório, Enter aplica uma vez e fecha (DND-184)", async () => {
+        const env = mount("owner")
+        const sent = vi.spyOn(env.room, "send").mockImplementation(() => undefined as never)
+        const adjustments = () => sent.mock.calls.map(([m]) => m as { type: string; cmd?: object; revision?: number }).filter((m) => m.type === "combat")
+        const key = `character:${"a".repeat(24)}`
+        const actor = { id: key, key, revision: 4, name: "Lia", kind: "character", tokens: [lia().id], public: true, edit: true, hp: { current: 12, max: 20, temp: 3 }, conditions: [], focus: false, active: false }
+        const combat = (sequence: number, extra: object = {}) =>
+            act(() => env.room.receive({ type: "combat-state", snapshot: { sequence, revision: 1, encounter: "", status: "ended", round: 0, actors: [{ ...actor, ...extra }] } } as never))
+        try {
+            env.publish(undefined)
+            const { view, right } = show(env)
+            combat(1)
+            const open = async () => {
+                right()
+                fireEvent.click(await screen.findByRole("menuitem", { name: "Ajustar PV" }))
+                return screen.findByRole("textbox", { name: "Ajuste de PV de Lia" })
+            }
+            let field = await open()
+            await waitFor(() => expect(document.activeElement).toBe(field))
+            const popover = screen.getByRole("dialog", { name: "Ajustar PV de Lia" })
+            expect(popover.textContent).toContain("12/20 · 3 temp.")
+            // Fora da mesa: o `transform` das janelas e o recorte do mapa não o alcançam.
+            expect(view.container.contains(popover)).toBe(false)
+            const type = (value: string) => fireEvent.change(field, { target: { value } })
+            const enter = (extra: object = {}) => fireEvent.keyDown(field, { key: "Enter", ...extra })
+            for (const value of ["", "5", "+", "0", "-0", "1.5"]) {
+                type(value)
+                enter()
+                expect(field).toHaveValue(value)
+                expect(screen.getByRole("alert").textContent).toContain("Use o sinal")
+            }
+            type("-5")
+            expect(screen.queryByRole("alert")).toBeNull()
+            enter({ repeat: true })
+            expect(adjustments()).toEqual([])
+            const warned = vi.spyOn(toast, "warning")
+            act(() => {
+                enter()
+                enter()
+            })
+            // O segundo Enter é ignorado: nem repete o ajuste, nem avisa que ele não foi enviado.
+            expect(warned).not.toHaveBeenCalled()
+            warned.mockRestore()
+            expect(adjustments()).toEqual([expect.objectContaining({ revision: 4, cmd: { action: "state", key, change: { action: "damage", amount: 5 } } })])
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            // A anterior ainda espera confirmação: nada é enviado e o texto fica.
+            field = await open()
+            type("+3")
+            enter()
+            expect(adjustments()).toHaveLength(1)
+            expect(field).toHaveValue("+3")
+            act(() => env.room.receive({ type: "combat-ack", operation: (adjustments()[0] as unknown as { operation: string }).operation, revision: 5 } as never))
+            fireEvent.keyDown(field, { key: "Escape" })
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            expect(adjustments()).toHaveLength(1)
+            // Sem permissão, o campo aberto some.
+            field = await open()
+            combat(2, { edit: false })
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            // Com a permissão de volta, ele não reabre sozinho.
+            combat(3)
+            expect(screen.queryByRole("dialog")).toBeNull()
             view.unmount()
         } finally {
             env.context.mockRestore()

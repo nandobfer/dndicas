@@ -32,6 +32,9 @@ Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** a
 
 - `CombatTurnBar` fica fixa no topo da janela: rodada, vez atual e os comandos do encontro. Para o jogador, a vez de um combatente que ele não vê aparece só como a rodada, sem nome, aviso ou "a seguir".
 - `CombatantRow` mostra iniciativa, retrato, PV, CA e estado. **Rolar iniciativa** aparece quando está pendente; o resto fica no menu **Ações de {nome}**. Clicar no nome abre a ficha.
+- O menu do token tem **Rolar iniciativa**, **Solicitar iniciativa**, **Solicitar teste** e **Ajustar PV** (DND-184). Rolar usa o mesmo `launch` do painel: entra na ordem só com a iniciativa pendente; fora disso vai para o histórico, e o menu avisa. Veja o [pedido de iniciativa](campaign-checks.md#pedido-de-iniciativa-dnd-184).
+- **Ajustar PV** (`HpQuickAdjust`) é um campo sobre o token. `parseHpDelta` (`combat/hp-delta.ts`) exige o sinal: `-5` é dano, `+5` é cura, `5` é recusado. Envia o comando `state` com `damage` ou `heal`; temporários, zero e máximo continuam no servidor. O Enter fecha na hora; se a mesa recusar, sai o aviso comum. Com outra alteração esperando confirmação, nada é enviado e o texto fica.
+- O campo é `type="text"`: `number` descarta o "+", e o teclado numérico do iPhone não tem os sinais.
 - Durante o envio, só os comandos esperam (`CommandButton`). Não volte a envolver a janela num `<fieldset disabled>`: a busca perdia o foco a cada comando.
 - Fichas usa a mesma linha. Na ficha aberta pela mesa, `CombatantStateEditor` agrupa pontos de vida, condições, concentração e rolagens.
 

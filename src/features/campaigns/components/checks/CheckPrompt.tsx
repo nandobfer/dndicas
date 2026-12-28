@@ -25,6 +25,7 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
         [closed, setClosed] = useState<string[]>([])
     const rows = campaign.me.role === "owner" ? [] : (checks?.items ?? []).flatMap((check) => check.targets.map((target) => ({ check, target })))
     const pending = rows.filter((r) => r.target.status === "pending")
+    const initiatives = pending.every((r) => r.check.kind === "initiative")
     const open = pending.map((r) => r.target.operation).join()
     useEffect(() => {
         if (!open) return
@@ -58,7 +59,7 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
             >
                 <Dices className="size-4 shrink-0 text-amber-300" aria-hidden />
                 <span role="status" className="grow">
-                    {pending.length ? `${pending.length === 1 ? "1 teste pedido" : `${pending.length} testes pedidos`}` : "Testes"}
+                    {!pending.length ? "Testes" : initiatives ? "Iniciativa pedida" : pending.length === 1 ? "1 teste pedido" : `${pending.length} testes pedidos`}
                 </span>
                 <span className="sr-only">{folded ? "Mostrar testes" : "Recolher testes"}</span>
                 {folded ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
@@ -120,7 +121,7 @@ function CheckCard({ check, target, busy, disabled, roll, close }: CardProps) {
                     </div>
                     <p className="flex items-center gap-1 text-xs text-white/70">
                         {check.visibility !== "public" && <Audience className="size-3.5 shrink-0" aria-hidden />}
-                        {audience[check.visibility]}
+                        {check.kind === "initiative" ? "A mesa inteira verá o resultado, que entra na ordem do combate." : audience[check.visibility]}
                     </p>
                     <Button className="w-full" aria-label={`Rolar ${title}`} disabled={disabled || busy} onClick={roll}>
                         <Dices />
@@ -130,7 +131,7 @@ function CheckCard({ check, target, busy, disabled, roll, close }: CardProps) {
             )}
             {status === "cancelled" && (
                 <p className="flex items-center gap-1 text-xs text-white/70">
-                    <Ban className="size-3.5" aria-hidden /> Teste cancelado.
+                    <Ban className="size-3.5" aria-hidden /> {check.kind === "initiative" ? "Pedido encerrado." : "Teste cancelado."}
                 </p>
             )}
             {status === "done" && (result ? <CheckOutcome target={target} rolling={rolling} /> : <p className="flex items-center gap-1 text-xs"><Check className="size-3.5 text-emerald-300" aria-hidden /> Resultado enviado ao mestre.</p>)}
