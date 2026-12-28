@@ -27,7 +27,9 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
     const current = useRef<Pending | undefined>(undefined)
     const play = useRef<((row: Entry) => void) | null>(null),
         animated = useRef(new Set<string>())
-    const [rolling, mark] = useState<string[]>([])
+    const [rolling, mark] = useState<string[]>([]),
+        /** Rolagens com cartão na mesa. Quem as põe e retira é o palco. */
+        [shown, show] = useState<Entry[]>([])
     const ready = !!room?.ready
     // Durante o "Ver como" o mestre não recebe as rolagens restritas: a volta à própria visão recupera o intervalo.
     const watching = !!room?.observing || !!room?.switching
@@ -180,6 +182,8 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         play,
         mark,
         rolling,
+        shown,
+        show,
         error,
         pending: !!pending,
         submitting: pending?.draft === draft,

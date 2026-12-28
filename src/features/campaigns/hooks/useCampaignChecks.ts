@@ -7,23 +7,30 @@ import type { TableSession } from "../table/realtime/session"
 import type { Campaign } from "../types"
 import { denied } from "./useCampaignTable"
 
-type Waiting = { message: CheckMessage; done: (accepted: boolean) => void }
-const refusals = {
+type Waiting = { message: CheckMessage; done: (accepted: boolean) => void; timer: ReturnType<typeof setTimeout> }
+/** A recusa de `check-roll` não está aqui: o jogador a vê no próprio diálogo (`refused`). */
+const refusals: Partial<Record<CheckMessage["type"], string>> = {
     "check-open": "O pedido foi recusado. Confira os jogadores e os campos.",
     "check-initiative": "A iniciativa não foi solicitada. Confira a ordem do combate e os pedidos em aberto.",
     "check-cancel": "Não foi possível cancelar o teste. Confira o estado atual.",
-    "check-roll": "Este teste mudou. Confira o estado atual.",
     "check-dismiss": "Não foi possível fechar a confirmação. Tente de novo.",
 }
 const RETRY_MS = 9000
 export const ChecksContext = createContext<ReturnType<typeof useCampaignChecks> | null>(null)
 
-/** Pedidos de teste visíveis para quem está na mesa. Nada aqui bloqueia as outras ações. */
+const without = (id: string) => (prev: string[]) => (prev.includes(id) ? prev.filter((other) => other !== id) : prev)
+
+/** Pedidos de teste visíveis para quem está na mesa. */
 export function useCampaignChecks(c: Campaign, room: TableSession | null) {
     const [items, set] = useState<CheckView[]>([]),
         [failed, fail] = useState(false),
         [loaded, load] = useState(false),
-        [attempt, again] = useState(0)
+        [attempt, again] = useState(0),
+        /** Conferências obrigatórias: até a consulta terminar, o jogador não pode rolar. */
+        [demand, claim] = useState(0),
+        [read, conclude] = useState<{ key: string; ok: boolean }>(),
+        [late, delay] = useState<string[]>([]),
+        [refused, refuse] = useState<string[]>([])
     const latest = useRef(items)
     useEffect(() => {
         latest.current = items
@@ -32,27 +39,40 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
     const [busy, mark] = useState<string[]>([])
     const live = !!room?.ready && !room.observing && !room.switching
     const connection = live ? `${room.sceneId}:${room.version}:${room.admission}` : ""
+    const reading = `${connection}#${demand}`
     const base = `/campaigns/${c.id}/table/checks`
     const settle = useCallback((operation: string, accepted: boolean) => {
         const entry = waiting.current.get(operation)
         if (!entry) return
         waiting.current.delete(operation)
+        clearTimeout(entry.timer)
         mark([...waiting.current.keys()])
+        delay(without(operation))
         entry.done(accepted)
-        if (!accepted) toast.error(refusals[entry.message.type])
+        if (accepted) return
+        const { type } = entry.message
+        if (type === "check-roll") refuse((prev) => [...prev, operation])
+        else toast.error(refusals[type])
     }, [])
     const refresh = useCallback(() => again((n) => n + 1), [])
+    const recheck = useCallback(() => claim((n) => n + 1), [])
     useEffect(() => {
         if (!room) return
         room.checks = (event) => {
-            if (event.type === "check-state") return set((prev) => mergeChecks(prev, [event.check]))
+            if (event.type === "check-state") {
+                latest.current = mergeChecks(latest.current, [event.check])
+                return set((prev) => mergeChecks(prev, [event.check]))
+            }
             settle(event.operation, event.type === "check-ack")
-            if (event.type === "check-refused") refresh()
+            // Confirmação sem o estado novo, ou recusa: o que está na tela não vale mais.
+            const open = latest.current.some((c) => c.targets.some((t) => t.operation === event.operation && t.status === "pending"))
+            if (open) recheck()
+            else if (event.type === "check-refused") refresh()
         }
         return () => {
             room.checks = undefined
         }
-    }, [room, settle, refresh])
+    }, [room, settle, refresh, recheck])
     useEffect(() => {
         if (!connection) return
         const abort = new AbortController()
@@ -72,10 +92,13 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
                 set((prev) => mergeChecks(prev.filter((c) => !gone.has(c.id)), found))
                 fail(false)
                 load(true)
+                conclude({ key: reading, ok: true })
             } catch (error) {
                 if (abort.signal.aborted) return
                 if (denied(error)) return set([])
                 fail(true)
+                // Uma consulta de rotina que falha não desfaz a conferência já concluída nesta conexão.
+                conclude((prev) => (prev?.key === reading && prev.ok ? prev : { key: reading, ok: false }))
                 timer = setTimeout(refresh, RETRY_MS)
             }
         }
@@ -84,7 +107,7 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
             abort.abort()
             clearTimeout(timer)
         }
-    }, [base, connection, attempt, refresh])
+    }, [base, connection, reading, attempt, refresh])
     // Toda operação é idempotente no servidor: sem confirmação, reenvie a mesma, inclusive depois de reconectar.
     useEffect(() => {
         if (!connection || !room) return
@@ -98,10 +121,14 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
     useEffect(() => {
         const entries = waiting.current
         return () => {
-            for (const { done } of entries.values()) done(false)
+            for (const { done, timer } of entries.values()) {
+                clearTimeout(timer)
+                done(false)
+            }
             entries.clear()
         }
     }, [])
+    const alarm = (operation: string) => setTimeout(() => delay((prev) => [...prev, operation]), RETRY_MS)
     function send(message: CheckMessage) {
         if (!live || !room) {
             toast.warning("Aguarde a conexão com a mesa.")
@@ -109,8 +136,9 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
         }
         if (waiting.current.has(message.operation)) return Promise.resolve(false)
         return new Promise<boolean>((done) => {
-            waiting.current.set(message.operation, { message, done })
+            waiting.current.set(message.operation, { message, done, timer: alarm(message.operation) })
             mark([...waiting.current.keys()])
+            refuse(without(message.operation))
             room.send(message)
         })
     }
@@ -123,6 +151,13 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
         refresh,
         /** Operações sem confirmação. A resposta usa o UUID do próprio alvo. */
         busy,
+        /** Operações sem confirmação há mais de `RETRY_MS`. */
+        late,
+        /** Rolagens que o servidor recusou. Um novo envio limpa a marca. */
+        refused,
+        /** O estado do servidor nesta conexão: só `ok` libera a rolagem. */
+        reviewed: !connection || read?.key !== reading ? ("pending" as const) : read.ok ? ("ok" as const) : ("failed" as const),
+        recheck,
         open(input: Omit<CheckOpen, "operation">) {
             const parsed = checkOpen.safeParse({ ...input, operation: randomId() })
             if (parsed.success) return send({ type: "check-open", ...parsed.data })
@@ -138,6 +173,16 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
         },
         cancel: (check: string, target?: string) => send({ type: "check-cancel", operation: randomId(), check, ...(target ? { target } : {}) }),
         roll: (check: string, operation: string) => send({ type: "check-roll", operation, check }),
+        /** Confere o pedido e reenvia a mesma operação, que o servidor grava uma única vez. */
+        retry(operation: string) {
+            const entry = waiting.current.get(operation)
+            if (!live || !room || !entry) return
+            clearTimeout(entry.timer)
+            entry.timer = alarm(operation)
+            delay(without(operation))
+            recheck()
+            room.send(entry.message)
+        },
         dismiss: (check: string, target: string) => send({ type: "check-dismiss", operation: randomId(), check, target }),
     }
 }

@@ -413,6 +413,13 @@ body:has([data-campaign-table]) [data-global-notices] { position: relative; z-in
 @media (prefers-reduced-motion: no-preference) {
   [data-table-hint] { animation: table-hint 2.4s ease-in-out infinite; transition: rotate .2s ease-out; }
 }
+@media (prefers-reduced-motion: no-preference) {
+  [data-roll-icon] { animation: roll-icon 2.4s ease-in-out infinite; }
+}
+@keyframes roll-icon {
+  0%, 100% { rotate: -8deg; }
+  50% { rotate: 8deg; }
+}
 @keyframes table-hint {
   0%, 100% { translate: 0 -1px; opacity: .7; }
   50% { translate: 0 2px; opacity: 1; }

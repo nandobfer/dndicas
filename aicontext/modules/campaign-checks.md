@@ -20,7 +20,7 @@ Limites: 12 personagens e 6 modificadores por pedido, motivo de 200 caracteres, 
 - O jogador recebe apenas os próprios alvos, e a `revision` dele conta só as mudanças deles: não revela que outras pessoas responderam.
 - O motivo e o nome dos modificadores são visíveis ao jogador. O formulário avisa.
 - Se o jogador sai, ou a ficha é desativada ou troca de responsável, o alvo aparece como cancelado e a resposta é recusada.
-- O pedido sobrevive à troca de cena e nada na mesa espera por ele.
+- O pedido sobrevive à troca de cena. Só a tela de quem foi chamado espera por ele: o resto da mesa segue.
 
 ## Pedido de iniciativa (DND-184)
 
@@ -41,7 +41,20 @@ Entrada: `check-open`, `check-initiative`, `check-cancel`, `check-roll`, `check-
 ## Interface
 
 - `CheckPanel`: botão **Testes** ao lado de Fichas e Combate, só para o mestre, com o total de pendentes. Duas abas (DND-148): **Novo teste** (`CheckRequestForm`) e **Em andamento** (`CheckProgress`). **Solicitar teste**, no menu do token, abre **Novo teste** com só aquele personagem marcado e preserva os outros campos (`preset`); fechar a janela descarta a escolha, e a confirmação de um envio anterior não a apaga. O formulário fica montado ao trocar de aba; pedido aceito leva a **Em andamento**, pedido recusado mantém tudo preenchido. O cancelamento em lote informa quantos testes serão cancelados e quantos resultados serão mantidos.
-- `CheckPrompt`: cards do jogador no canto do mapa, recolhíveis. Pedidos encerrados antes da entrada não reaparecem; o resultado fica no histórico. A exceção é o teste às cegas respondido: como não aparece no histórico do jogador, "Resultado enviado ao mestre" volta após recarregar, até a pessoa fechar. O fechamento (`dismissCheck`) grava `dismissedAt` no alvo, no servidor: vale para todas as abas e aparelhos, e fechar cartões diferentes ao mesmo tempo não desfaz nenhum. Só o jogador do alvo recebe `dismissed`.
+- `CheckRequestDialog` (DND-187): o pedido em aberto do jogador, em diálogo Glass central e obrigatório, um por vez. Veja a seção seguinte.
+- `CheckResults`: desfechos do jogador no canto do mapa, recolhíveis. Nunca mostra pedido em aberto nem cancelado. Pedidos encerrados antes da entrada não reaparecem; o resultado fica no histórico. A exceção é o teste às cegas respondido: como não aparece no histórico do jogador, "Resultado enviado ao mestre" volta após recarregar, até a pessoa fechar. O fechamento (`dismissCheck`) grava `dismissedAt` no alvo, no servidor: vale para todas as abas e aparelhos, e fechar cartões diferentes ao mesmo tempo não desfaz nenhum. Só o jogador do alvo recebe `dismissed`. O sucesso ou a falha só aparece aqui: o cartão dos dados não o mostra.
 - `CheckModifierChips` (`campaign-shared/components/check-modifiers.tsx`) é compartilhado com o `GameCheckCard` do [Maddox](maddox.md).
 
-Roteiros de validação: [DND-104](../../docs/campaigns/validacao-dnd-104.md) e [DND-184](../../docs/campaigns/validacao-dnd-184.md).
+## Diálogo do jogador (DND-187)
+
+O pedido só sai da frente quando o jogador rola ou quando é encerrado. Não há fechar, adiar nem recusar.
+
+- **Fila** (`checks/queue.ts`, regras puras; `useCheckQueue`, no `CheckProvider`, para sobreviver às pausas da mesa): ordem por `createdAt`. O pedido em exibição fica fixo e os novos entram no fim. "1 de 3" conta os respondidos desta sequência e os pendentes; cancelados saem da conta.
+- **Avanço:** o próximo abre quando o cartão da rolagem sai da mesa (`shown`, em `useCampaignDice`, mantido por `TableDiceOverlay`). Sem cartão, como na rolagem secreta, espera `QUIET_MS` (2,5 s). `PRESENTATION_LIMIT_MS` (15 s) impede a fila de parar.
+- **Botão único:** só libera com `reviewed === "ok"`, isto é, com o estado conferido na conexão atual. Recusa, ou confirmação que chega sem o novo estado, exige nova conferência (`recheck`). Passados 9 s sem confirmação, `retry` confere e reenvia a **mesma** operação. A recusa de rolagem aparece no diálogo, não em toast.
+- **Token ocultado depois do pedido de iniciativa:** o servidor recusa e mantém o pedido. O diálogo orienta a falar com o mestre, que mostra o token ou cancela em **Testes**.
+- **Acionamento acidental** (`useDeliberatePress`): ignora os primeiros 500 ms, teclas repetidas e o que já estava pressionado. Recomeça a cada pedido.
+- **Teclado e foco:** a descida das teclas não chega aos atalhos da página; a subida chega, para nenhuma ficar presa. O botão travado usa `aria-disabled`, porque `disabled` perderia o foco. Ao abrir, `control.interrupt()` encerra o gesto do mapa sem gravar. Ao fechar, o foco volta ao elemento anterior ou ao mapa.
+- **Camada:** `z-[10010]`, acima de janelas, menus (`z-[10001]`) e chat. Um controle novo acima disso encobriria o pedido. Durante a pausa da conexão da página, o diálogo não é montado, para não cobrir a reconexão da mesa.
+
+Roteiros de validação: [DND-104](../../docs/campaigns/validacao-dnd-104.md), [DND-184](../../docs/campaigns/validacao-dnd-184.md) e [DND-187](../../docs/campaigns/validacao-dnd-187.md).

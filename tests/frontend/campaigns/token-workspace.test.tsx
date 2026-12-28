@@ -64,6 +64,7 @@ vi.mock("@/features/campaigns/hooks/useTokenInteraction", () => ({ useTokenInter
 const cameras: RefObject<unknown>[] = []
 const elements: HTMLCanvasElement[] = []
 const tools = toolScope()
+const interrupt = vi.fn()
 vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ camera, onControl, map }: { camera: RefObject<unknown>; onControl: (c: object) => void; map: typeof scene }) => {
         useLayoutEffect(() => {
@@ -78,7 +79,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
                 camera: () => ({ zoom: 1 }),
                 toScreen: () => ({ x: 10, y: 10 }),
                 toWorldClient: () => ({ x: 0, y: 0 }),
-                focus: () => element.focus(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(),
+                focus: () => element.focus(), cancel: vi.fn(), interrupt, invalidate: vi.fn(), register: () => vi.fn(),
                 source: () => still, still: () => still,
             })
         }, [camera, onControl])
@@ -439,6 +440,48 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
             view.unmount()
         } finally {
             table.remove()
+            env.context.mockRestore()
+            env.room.disconnect()
+            env.client.clear()
+        }
+    })
+    it("o pedido de teste abre sobre a mesa, sai durante a pausa da conexão e volta depois dela (DND-187)", async () => {
+        const env = mount("player")
+        const check = {
+            id: "c".repeat(24),
+            revision: 1,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            kind: "skill",
+            choice: "Percepção",
+            mode: "normal",
+            modifierParts: [],
+            visibility: "public",
+            targets: [{ operation: "11111111-1111-4111-8111-111111111111", memberId: "m", name: "Lia", status: "pending" }],
+        }
+        get.mockImplementation(async (url: string) => ({ data: { data: { items: url.endsWith("/checks") ? [check] : [], more: false } } }))
+        try {
+            env.publish(undefined)
+            const ui = (paused: boolean) => (
+                <QueryClientProvider client={env.client}>
+                    <TableContext.Provider value={env.room}>
+                        <TokenWorkspace campaign={env.who} map={scene} publication={1} paused={paused} />
+                    </TableContext.Provider>
+                </QueryClientProvider>
+            )
+            interrupt.mockClear()
+            const view = render(ui(false))
+            const dialog = await screen.findByRole("alertdialog", { name: "Teste de Percepção" })
+            // Fora do mapa e acima de janelas, menus e chat.
+            expect(view.container.contains(dialog)).toBe(false)
+            expect(dialog.className).toContain("z-[10010]")
+            expect(interrupt).toHaveBeenCalled()
+            view.rerender(ui(true))
+            await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+            view.rerender(ui(false))
+            expect(await screen.findByRole("alertdialog", { name: "Teste de Percepção" })).toBeTruthy()
+            view.unmount()
+        } finally {
+            get.mockReset()
             env.context.mockRestore()
             env.room.disconnect()
             env.client.clear()

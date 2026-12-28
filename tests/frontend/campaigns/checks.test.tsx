@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient } from "@tanstack/react-query"
 import { useContext } from "react"
 import { ChecksContext } from "@/features/campaigns/hooks/useCampaignChecks"
-import { CheckPrompt, CheckProvider } from "@/features/campaigns/components/checks/CheckPrompt"
+import { CheckProvider } from "@/features/campaigns/components/checks/CheckPrompt"
+import { CheckResults } from "@/features/campaigns/components/checks/CheckResults"
 import { CheckPanel, type CheckPreset } from "@/features/campaigns/components/checks/CheckPanel"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import { mergeChecks, type CheckTargetView, type CheckView } from "@/features/campaigns/checks/schema"
@@ -13,7 +14,7 @@ import type { Entry } from "@/features/campaigns/dice/schema"
 import type { Campaign } from "@/features/campaigns/types"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import { api } from "@/lib/api"
-const toast = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn() }))
+const toast = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), info: vi.fn() }))
 vi.mock("sonner", () => ({ toast }))
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
 
@@ -71,7 +72,7 @@ function setup(role: "owner" | "player", first?: CheckPreset) {
     room.ready = true
     function Panel() {
         const checks = useContext(ChecksContext)!
-        return role === "owner" ? <CheckPanel campaign={c} checks={checks} actors={actors} preset={preset} /> : <CheckPrompt campaign={c} />
+        return role === "owner" ? <CheckPanel campaign={c} checks={checks} actors={actors} preset={preset} /> : <CheckResults />
     }
     const ui = () => (
         <TableContext.Provider value={room}>
@@ -98,41 +99,54 @@ afterEach(() => {
     localStorage.clear()
 })
 
-describe("jogador", () => {
-    it("mostra motivo, parcelas, modo e quem vê o resultado, e responde uma vez só no clique duplo", async () => {
+/** O pedido em aberto fica no diálogo (`check-request-dialog.test.tsx`). Aqui, só os desfechos no canto. */
+describe("resultados do jogador", () => {
+    it("o canto não mostra o pedido em aberto; respondido, mostra o resultado com sucesso até a pessoa fechar", async () => {
         items([check()])
         setup("player")
+        await act(async () => {})
+        expect(screen.queryByRole("region")).toBeNull()
+        event({ type: "check-state", check: check({ revision: 2, targets: [target({ status: "done", result, success: true })] }) })
         const card = await screen.findByRole("article", { name: "Percepção de Aria" })
-        for (const text of ["Algo se move no escuro", "Sabedoria +2", "Vantagem", "Só você e o mestre verão o resultado."]) expect(within(card).getByText(text)).toBeTruthy()
-        expect(card.textContent).not.toContain("CD")
-        click("Rolar Percepção")
-        fireEvent.click(screen.getByRole("button", { name: "Rolar Percepção" }))
-        expect(send).toHaveBeenCalledOnce()
-        expect(send).toHaveBeenCalledWith({ type: "check-roll", operation: target().operation, check: hex("c") })
-        event({ type: "check-state", check: check({ revision: 2, targets: [target({ status: "done", result })] }) })
-        event({ type: "check-ack", operation: target().operation })
-        expect(screen.getByText("7")).toBeTruthy()
-        expect(screen.queryByText(/Sucesso|Falha/)).toBeNull()
+        expect(within(card).getByText("7")).toBeTruthy()
+        expect(within(card).getByText("Sucesso")).toBeTruthy()
         click("Fechar Percepção")
         await waitFor(() => expect(screen.queryByRole("article")).toBeNull())
     })
-    it("às cegas, avisa que o resultado foi para o mestre", async () => {
-        items([check({ visibility: "secret" })])
+    it("sem CD liberada, o resultado aparece sem sucesso nem falha", async () => {
+        items([check()])
         setup("player")
-        await screen.findByText("Só o mestre verá o resultado.")
-        event({ type: "check-state", check: check({ visibility: "secret", revision: 2, targets: [target({ status: "done" })] }) })
-        expect(screen.getByText("Resultado enviado ao mestre.")).toBeTruthy()
+        await act(async () => {})
+        event({ type: "check-state", check: check({ revision: 2, targets: [target({ status: "done", result })] }) })
+        expect((await screen.findByRole("article")).textContent).not.toMatch(/Sucesso|Falha|CD/)
     })
-    it("pode ser recolhido, mostra o cancelamento e não exibe pedidos encerrados antes da entrada", async () => {
+    it("pode ser recolhido e não exibe cancelados nem pedidos encerrados antes da entrada", async () => {
         items([check(), check({ id: hex("e"), choice: "Furtividade", targets: [target({ operation: "22222222-2222-4222-8222-222222222222", status: "done", result })] })])
         setup("player")
+        await act(async () => {})
+        expect(screen.queryByRole("article")).toBeNull()
+        event({ type: "check-state", check: check({ revision: 2, targets: [target({ status: "done", result })] }) })
         await screen.findByRole("article", { name: "Percepção de Aria" })
         expect(screen.queryByRole("article", { name: /Furtividade/ })).toBeNull()
-        click(/Recolher testes/)
+        click(/Recolher resultados/)
         expect(screen.queryByRole("article")).toBeNull()
-        click(/Mostrar testes/)
-        event({ type: "check-state", check: check({ revision: 2, targets: [target({ status: "cancelled" })] }) })
-        expect(screen.getByText("Teste cancelado.")).toBeTruthy()
+        click(/Mostrar resultados/)
+        expect(screen.getByRole("article")).toBeTruthy()
+        event({ type: "check-state", check: check({ revision: 3, targets: [target({ status: "cancelled" })] }) })
+        await waitFor(() => expect(screen.queryByRole("article")).toBeNull())
+    })
+    it("ao reconectar, pergunta pelos pedidos em aberto e remove o que deixou de existir para o jogador", async () => {
+        const other = check({ id: hex("e"), choice: "Furtividade", targets: [target({ operation: "22222222-2222-4222-8222-222222222222" })] })
+        items([check(), other])
+        const update = setup("player")
+        await act(async () => {})
+        expect(vi.mocked(api.get).mock.calls[0][1]).toMatchObject({ params: {} })
+        items([check({ revision: 2, targets: [target({ status: "done", result })] })])
+        room.admission++
+        update()
+        expect(await screen.findByRole("article", { name: "Percepção de Aria" })).toBeTruthy()
+        expect(vi.mocked(api.get).mock.lastCall![1]).toMatchObject({ params: { known: [hex("c"), hex("e")].join() } })
+        expect(screen.queryByRole("article", { name: /Furtividade/ })).toBeNull()
     })
     it("às cegas já respondido: a confirmação volta ao recarregar, sem resultado", async () => {
         const blind = check({ visibility: "secret", revision: 2, targets: [target({ status: "done" })] })
@@ -187,56 +201,6 @@ describe("jogador", () => {
         update()
         await waitFor(() => expect(screen.queryByRole("article", { name: "Percepção de Aria" })).toBeNull())
         expect(screen.getByRole("article", { name: "Furtividade de Aria" })).toBeTruthy()
-    })
-    it("ao reconectar, pergunta pelos pedidos em aberto e remove o que deixou de existir para o jogador", async () => {
-        const other = check({ id: hex("e"), choice: "Furtividade", targets: [target({ operation: "22222222-2222-4222-8222-222222222222" })] })
-        items([check(), other])
-        const update = setup("player")
-        await screen.findByRole("article", { name: "Percepção de Aria" })
-        expect(vi.mocked(api.get).mock.calls[0][1]).toMatchObject({ params: {} })
-        items([check({ revision: 2, targets: [target({ status: "cancelled" })] })])
-        room.admission++
-        update()
-        expect(await screen.findByText("Teste cancelado.")).toBeTruthy()
-        expect(vi.mocked(api.get).mock.lastCall![1]).toMatchObject({ params: { known: [hex("c"), hex("e")].join() } })
-        await waitFor(() => expect(screen.queryByRole("article", { name: /Furtividade/ })).toBeNull())
-        expect(screen.queryByRole("button", { name: /^Rolar/ })).toBeNull()
-    })
-    it("reenvia a mesma operação depois de reconectar", async () => {
-        items([check()])
-        const update = setup("player")
-        await screen.findByRole("article")
-        click("Rolar Percepção")
-        room.admission++
-        update()
-        await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
-        expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
-    })
-    it("a iniciativa pedida mostra a ficha, avisa que entra na ordem e some da espera quando é encerrada", async () => {
-        const asked = (extra: object = {}, revision = 1) =>
-            check({ kind: "initiative", choice: "", mode: "normal", visibility: "public", reason: undefined, revision, targets: [target({ parts: [{ label: "Destreza", value: 3 }], ...extra })] })
-        items([asked()])
-        setup("player")
-        const card = await screen.findByRole("article", { name: "Iniciativa de Aria" })
-        expect(screen.getByRole("status").textContent).toBe("Iniciativa pedida")
-        for (const text of ["Destreza +3", /entra na ordem do combate/]) expect(within(card).getByText(text)).toBeTruthy()
-        click("Rolar Iniciativa")
-        expect(send).toHaveBeenCalledExactlyOnceWith({ type: "check-roll", operation: target().operation, check: hex("c") })
-        event({ type: "check-refused", operation: target().operation })
-        event({ type: "check-state", check: asked({ status: "cancelled" }, 2) })
-        expect(screen.getByText("Pedido encerrado.")).toBeTruthy()
-        expect(screen.queryByRole("button", { name: "Rolar Iniciativa" })).toBeNull()
-    })
-    it("recusa libera o botão, avisa e busca o estado atual", async () => {
-        items([check()])
-        setup("player")
-        await screen.findByRole("article")
-        click("Rolar Percepção")
-        expect(screen.getByRole("button", { name: "Rolar Percepção" })).toBeDisabled()
-        event({ type: "check-refused", operation: target().operation })
-        expect(screen.getByRole("button", { name: "Rolar Percepção" })).toBeEnabled()
-        expect(toast.error).toHaveBeenCalledOnce()
-        await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
     })
 })
 describe("mestre", () => {
