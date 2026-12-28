@@ -65,10 +65,10 @@ export function ToolPanel({
                 data-table-annotation={dock === "annotation" ? "" : undefined}
                 data-returns-focus={returnsFocus ? "" : undefined}
                 className={cn(
-                    "pointer-events-auto absolute top-2 z-20 flex max-h-[calc(100%-1rem)] flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/90 text-sm text-white shadow-xl backdrop-blur-xl",
+                    "pointer-events-auto absolute top-[calc(var(--table-top,0px)_+_0.5rem)] z-20 flex max-h-[calc(100%_-_var(--table-top,0px)_-_var(--table-bottom,0px)_-_1rem)] flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/90 text-sm text-white shadow-xl backdrop-blur-xl",
                     side === "left"
                         ? "left-[var(--toolbar-space,4rem)] w-[min(22rem,calc(100%_-_var(--toolbar-space,4rem)_-_1rem))]"
-                        : "right-2 w-[min(22rem,calc(100%_-_1rem))]",
+                        : "right-[calc(var(--table-right,0px)_+_0.5rem)] w-[min(22rem,calc(100%_-_1rem))]",
                     className,
                 )}
                 onKeyDown={onKeyDown}

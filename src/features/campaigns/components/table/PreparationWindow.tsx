@@ -4,9 +4,10 @@ import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { WINDOW_OPEN_TOP, type WindowLayout } from "@/components/ui/glass-window-bounds"
 import { Button } from "@/components/ui/opex/button"
+import { useMinimizedWindow } from "@/core/context/minimized-windows"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { useOpenerFocus } from "../window/TableWindow"
-import { raiseWindows, reveal, showWindow, useCoverable, useCovered, useWindowLayer, type WindowGroup } from "./window-layer"
+import { reveal, showWindow, useCoverable, useCovered, useWindowLayer, type WindowGroup } from "./window-layer"
 
 const positions = { editor: { x: 72, y: WINDOW_OPEN_TOP }, preparation: { x: 8, y: WINDOW_OPEN_TOP }, shield: { x: 24, y: WINDOW_OPEN_TOP } }
 const sizes = {
@@ -21,8 +22,6 @@ const sizes = {
     sound: { width: "min(460px,92vw)", min: 320 },
     shield: { width: "min(480px,92vw)", min: 320 },
 }
-/** Cada botão de voltar tem o seu lugar: com várias janelas recolhidas, nenhum fica embaixo do outro. */
-const RESTORE = { preparation: "bottom-4", editor: "bottom-16", sound: "bottom-28", shield: "bottom-40" }
 type CloseGuard = (close: () => void) => void
 export const PreparationCloseGuard = createContext<RefObject<CloseGuard | null> | null>(null)
 export const PreparationVisible = createContext(true)
@@ -50,7 +49,7 @@ export function PreparationWindow({
     compact?: boolean
     size?: keyof typeof sizes
     hidden?: boolean
-    /** Muda quando alguém pede a janela de novo: ela volta à frente de todas e, minimizada, reabre com tudo o que estava aberto. */
+    /** Muda quando alguém pede a janela de novo: ela volta à frente de todas e, minimizada, sai da barra com tudo o que estava aberto. */
     attention?: number
     /** Onde a janela estava da última vez, lido só ao abrir. */
     layout?: WindowLayout
@@ -75,66 +74,73 @@ export function PreparationWindow({
     const { behind, layer } = useWindowLayer(group, id)
     const covered = useCovered(),
         docked = useCompactWindows()
-    const answered = useRef(attention)
+    const answered = useRef(attention),
+        restored = useRef(false)
     useEffect(() => {
         if (!visible) return
-        const again = answered.current !== attention
+        // Voltar da barra também é pedir a janela pelo nome: ela não pode reaparecer atrás de outra do grupo.
+        const again = answered.current !== attention || restored.current
+        restored.current = false
         answered.current = attention
         return showWindow(group, again ? id : null)
     }, [visible, group, attention, id])
     useOpenerFocus(root, leaving)
-    useCoverable(root, title, present && group === "preparation", mini, () => minimize(false))
+    useCoverable(root, title, visible && group === "preparation")
+    const leave = () => (guard.current ? guard.current(close) : close())
+    const restore = () => {
+        restored.current = true
+        reveal(root.current, () => minimize(false))
+    }
+    useMinimizedWindow({
+        id,
+        title,
+        minimized: mini && !leaving,
+        hidden,
+        restore,
+        // Com algo por salvar, a janela volta antes: é nela que a confirmação aparece.
+        close: () => {
+            if (guard.current) restore()
+            leave()
+        },
+    })
     return createPortal(
-        <>
-            <div ref={root} inert={leaving} data-window-group={group} data-window-id={id} data-touch-targets hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
-                <GlassWindow
-                    docked={docked}
-                    id={wide ? "battlemap-editor" : editor ? "scene-editor" : group}
-                    layout={layout}
-                    onLayoutChange={onLayoutChange}
-                    actions={actions}
-                    title={title}
-                    onClose={() => (guard.current ? guard.current(close) : close())}
-                    onMinimize={() => minimize(true)}
-                    onFocus={() => {}}
-                    zIndex={1}
-                    initialPosition={editor ? positions.editor : group === "shield" ? positions.shield : positions.preparation}
-                    initialSize={{ width: sizes[size].width, height: wide ? "90dvh" : "min(780px, calc(100dvh - 6rem))" }}
-                    minSize={{ width: sizes[size].min, height: 300 }}
-                >
-                    <PreparationVisible.Provider value={visible}>
-                        <PreparationCloseGuard.Provider value={guard}>
-                            {compact ? (
-                                <div>
-                                    {children}
-                                    {/* Em tela estreita o som encobre a outra janela e o botão dela no cabeçalho. */}
-                                    {covered && !behind && (
-                                        <div className="sticky -bottom-4 z-10 bg-background px-3 py-2">
-                                            <Button variant="outline" className="w-full" onClick={covered.show}>
-                                                <span className="truncate">Mostrar · {covered.title}</span>
-                                            </Button>
-                                        </div>
-                                    )}
-                                </div>
-                            ) : (
-                                children
-                            )}
-                        </PreparationCloseGuard.Provider>
-                    </PreparationVisible.Provider>
-                </GlassWindow>
-            </div>
-            {/* A preparação pode encobrir até o botão do cabeçalho: os do som e do escudo ficam sempre por cima. */}
-            {!leaving && (mini || (group !== "preparation" && behind)) && (
-                <div hidden={hidden} className={`safe-window-layer pointer-events-none fixed inset-0 ${group === "preparation" ? "z-[48]" : "z-[49]"}`}>
-                    <Button
-                        className={`pointer-events-auto absolute left-3 max-w-[85vw] truncate ${RESTORE[editor ? "editor" : group]}`}
-                        onClick={() => reveal(root.current, () => (mini ? minimize(false) : raiseWindows(group)))}
-                    >
-                        {mini ? "Restaurar" : "Mostrar"} · {title}
-                    </Button>
-                </div>
-            )}
-        </>,
+        <div ref={root} inert={leaving} data-window-group={group} data-window-id={id} data-touch-targets hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
+            <GlassWindow
+                docked={docked}
+                id={wide ? "battlemap-editor" : editor ? "scene-editor" : group}
+                layout={layout}
+                onLayoutChange={onLayoutChange}
+                actions={actions}
+                title={title}
+                onClose={leave}
+                onMinimize={() => minimize(true)}
+                onFocus={() => {}}
+                zIndex={1}
+                initialPosition={editor ? positions.editor : group === "shield" ? positions.shield : positions.preparation}
+                initialSize={{ width: sizes[size].width, height: wide ? "90dvh" : "min(780px, calc(100dvh - 6rem))" }}
+                minSize={{ width: sizes[size].min, height: 300 }}
+            >
+                <PreparationVisible.Provider value={visible}>
+                    <PreparationCloseGuard.Provider value={guard}>
+                        {compact ? (
+                            <div>
+                                {children}
+                                {/* Em tela estreita o som encobre a outra janela e o botão dela no cabeçalho. */}
+                                {covered && !behind && (
+                                    <div className="sticky -bottom-4 z-10 bg-background px-3 py-2">
+                                        <Button variant="outline" className="w-full" onClick={covered.show}>
+                                            <span className="truncate">Mostrar · {covered.title}</span>
+                                        </Button>
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                            children
+                        )}
+                    </PreparationCloseGuard.Provider>
+                </PreparationVisible.Provider>
+            </GlassWindow>
+        </div>,
         document.body,
     )
 }

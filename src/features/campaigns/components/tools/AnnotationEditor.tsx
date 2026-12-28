@@ -42,7 +42,7 @@ export function AnnotationEditor({
             title={note ? "Editar anotação" : "Inserir texto no mapa"}
             Icon={note ? StickyNote : Type}
             dock="annotation"
-            className="bottom-4 left-1/2 top-auto z-30 w-[min(22rem,calc(100%-1rem))] -translate-x-1/2"
+            className="bottom-[calc(var(--table-bottom,0px)_+_1rem)] left-1/2 top-auto z-30 w-[min(22rem,calc(100%-1rem))] -translate-x-1/2"
             onKeyDown={key}
             footer={
                 <WindowFooter start={<span className="text-xs tabular-nums text-muted-foreground">{`${text.length} de ${limit}`}</span>}>

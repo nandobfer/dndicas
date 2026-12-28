@@ -691,8 +691,9 @@ breadcrumb no header.
 
 ### Janelas glass (`GlassWindow` + `WindowProvider`, DND-68)
 
-- **Camadas:** header `z-40` < FABs (`global-fab-group`, `global-search-fab`) `z-[45]` < janelas e barra de
-  minimizadas `z-[48]` (`WINDOWS_LAYER_Z` em `src/components/ui/glass-window-bounds.ts`) < popovers, selects,
+- **Camadas:** header `z-40` < FABs (`global-fab-group`, `global-search-fab`) `z-[45]` < janelas
+  `z-[48]` (`WINDOWS_LAYER_Z` em `src/components/ui/glass-window-bounds.ts`) < barra de minimizadas `z-[49]`, para uma
+  janela maximizada não a cobrir (DND-183) < popovers, selects,
   dropdowns, tooltips e modais (`z-50` ou mais, via portal). Assim a janela fica por cima do header e dos FABs (o X
   e o minimizar sempre clicáveis) e o que abre de dentro dela continua por cima. Não suba a camada das janelas
   para `z-50` ou mais: os overlays abertos de dentro da janela passariam a ficar atrás dela. Também não suba os
@@ -715,6 +716,13 @@ breadcrumb no header.
   não é cortada nas bordas); a janela tem `pointer-events: auto`. A barra de minimizadas
   (`data-testid="glass-windows-taskbar"`) começa na borda esquerda também no desktop (o recuo da antiga sidebar
   saiu).
+- **Barra única de minimizadas (DND-183):** uma janela que não é do `WindowProvider` entra na mesma barra com
+  `useMinimizedWindow({ id, title, minimized, hidden, restore, close })`, de `src/core/context/minimized-windows.ts`. Ela
+  continua montada, com `hidden`, e guarda conteúdo, rolagem e rascunho. Não crie outra barra nem botão "Restaurar"
+  próprio. As entradas seguem a ordem em que foram minimizadas. `close` consulta a guarda da janela: com algo por salvar,
+  restaure antes, porque é nela que a confirmação aparece. A altura ocupada sai em `--minimized-windows-height`, no
+  `<html>`, só enquanto há janelas na barra.
+- **`onMinimize` é opcional:** sem ele não há botão. Use assim em confirmações e listas abertas por cima de outra janela.
 - **Movimento livre (DND-150, DND-163):** a janela anda nos dois eixos e fica inteira dentro da área útil
   (`measureWindowArea`), que é a tela inteira, descontadas `--safe-top` e `--safe-bottom`. O header não reduz essa área:
   arrastada ou redimensionada até o topo, a janela o cobre e recebe os cliques na sobreposição; o resto dele segue

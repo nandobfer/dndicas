@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor, cleanup, within } from "@testing-library/react"
 import { renderWithQueryClient as render } from "../test-utils"
+import { WindowProvider } from "@/core/context/window-context"
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 import Library from "@/features/campaigns/components/media/CampaignMediaLibrary"
 import { ImageSourcePicker } from "@/features/campaigns/components/media/ImageSourcePicker"
@@ -319,7 +320,8 @@ it("revoga o acesso só depois de confirmar no diálogo, com a falha dentro dele
 })
 it("deduplica entrega dirigida, ignora abertura por aviso e fecha ao revogar inclusive minimizada", async () => {
     const room = {} as TableSession
-    render(<MediaWindow room={room} presence={null} campaign={{ ...campaign, me: player }} />)
+    render(<WindowProvider><MediaWindow room={room} presence={null} campaign={{ ...campaign, me: player }} /></WindowProvider>)
+    const restore = () => screen.queryByRole("button", { name: /^Restaurar janela Castelo/ })
     const emit = (revoked: boolean) =>
         window.dispatchEvent(new CustomEvent("campaign-media", { detail: { campaignId: "c", shareId: "share", revoked, shared: !revoked } }))
     act(() => {
@@ -332,12 +334,12 @@ it("deduplica entrega dirigida, ignora abertura por aviso e fecha ao revogar inc
     act(() => room.media!(presentation))
     expect(screen.getAllByText("Carta secreta")).toHaveLength(1)
     fireEvent.click(document.querySelector("svg.lucide-minus")!.closest("button")!)
-    expect(screen.getByText(/Restaurar · Castelo/)).toBeVisible()
+    await waitFor(() => expect(restore()).toBeVisible())
     act(() => {
         emit(true)
     })
     expect(screen.queryByText("Carta secreta")).toBeNull()
-    expect(screen.queryByText(/Restaurar · Castelo/)).toBeNull()
+    await waitFor(() => expect(restore()).toBeNull())
     act(() => room.media!(presentation))
     expect(screen.queryByText(/Ajustar à janela/)).toBeNull()
 })

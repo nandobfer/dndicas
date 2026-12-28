@@ -78,7 +78,7 @@ export function TableToolbar({
                 const button = e.target instanceof Element && e.target.closest("button")
                 if (compact && button && !button.hasAttribute("data-keep")) closeDock("tools")
             }}
-            className="absolute left-2 top-2 z-20 grid grid-flow-col gap-1 rounded-2xl border border-white/15 bg-slate-950/80 p-1.5 text-white shadow-xl backdrop-blur-xl [&>button]:size-9 [&>button]:shrink-0 [&>button]:rounded-xl [&>button]:p-0"
+            className="absolute left-[calc(var(--table-left,0px)_+_0.5rem)] top-[calc(var(--table-top,0px)_+_0.5rem)] z-20 grid grid-flow-col gap-1 rounded-2xl border border-white/15 bg-slate-950/80 p-1.5 text-white shadow-xl backdrop-blur-xl [&>button]:size-9 [&>button]:shrink-0 [&>button]:rounded-xl [&>button]:p-0"
         >
             {items
                 .filter((item) => !item.ownerOnly || tools.owner)

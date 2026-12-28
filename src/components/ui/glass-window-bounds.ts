@@ -8,7 +8,7 @@
 /** Topo em que as janelas abrem. É só a posição inicial: não limita o movimento. */
 export const WINDOW_OPEN_TOP = 64
 
-/** Camada das janelas e da barra de minimizadas: acima do header (z-40) e dos FABs (z-[45]), abaixo dos overlays (z-50+). */
+/** Camada das janelas: acima do header (z-40) e dos FABs (z-[45]), abaixo da barra de minimizadas (z-[49]) e dos overlays (z-50+). */
 export const WINDOWS_LAYER_Z = 48
 
 export type WindowPosition = { x: number, y: number }

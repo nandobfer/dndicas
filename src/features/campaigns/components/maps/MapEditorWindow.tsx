@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react"
+import { useState, useRef, useEffect, useCallback, useId } from "react"
 import { createPortal } from "react-dom"
 import { Hand, MousePointer2, Scan, Grid2X2, Magnet, SlidersHorizontal, Undo2, Redo2 } from "lucide-react"
 import { GlassWindow } from "@/components/ui/glass-window"
@@ -6,6 +6,7 @@ import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { useMinimizedWindow } from "@/core/context/minimized-windows"
 import { randomId } from "@/lib/random-id"
 import { MapConflict, type SaveMap } from "../../hooks/useCampaignMaps"
 import { Checkbox } from "@/core/ui/checkbox"
@@ -17,7 +18,7 @@ import { MapVideoControls } from "./MapVideoControls"
 import { useLocalPlayback } from "../../hooks/useMapPlayback"
 import { GridSettings } from "./GridSettings"
 import { useCompactWindows } from "../../hooks/useTableShell"
-import { showWindow, useCoverable, useWindowLayer } from "../table/window-layer"
+import { reveal, showWindow, useCoverable, useWindowLayer } from "../table/window-layer"
 
 export type { Control } from "./MapViewport"
 const tools = [
@@ -57,7 +58,7 @@ export default function MapEditorWindow({
         grid = history.items[history.index]
     const root = useRef<HTMLDivElement>(null)
     useEffect(() => (mini ? undefined : showWindow("preparation")), [mini])
-    useCoverable(root, `Mapa · ${name}`, true, mini, () => minimize(false))
+    useCoverable(root, `Mapa · ${name}`, !mini)
     const [position] = useState(() => ({ x: window.innerWidth * 0.05, y: WINDOW_OPEN_TOP }))
     const camera = useRef<Camera | null>(null),
         control = useRef<Control | null>(null),
@@ -177,17 +178,27 @@ export default function MapEditorWindow({
         }
     }
     const docked = useCompactWindows()
+    const restore = () => reveal(root.current, () => minimize(false))
+    useMinimizedWindow({
+        id: useId(),
+        title: `Mapa · ${name}`,
+        minimized: mini,
+        restore,
+        close: () => {
+            if (busy || dirty) restore()
+            leave()
+        },
+    })
     return createPortal(
         <>
-            <div ref={root} data-window-group="preparation" data-touch-targets className={mini ? "fixed bottom-3 left-3 z-[48]" : `pointer-events-none fixed inset-0 ${layer} ${docked ? "safe-window-layer" : ""}`}>
+            <div ref={root} data-window-group="preparation" data-touch-targets hidden={mini} className={`pointer-events-none fixed inset-0 ${layer} ${docked ? "safe-window-layer" : ""}`}>
                 <GlassWindow
-                    docked={docked && !mini}
+                    docked={docked}
                     id={map.id}
                     title={`Mapa · ${name}`}
                     onClose={leave}
                     onFocus={() => {}}
-                    isMinimized={mini}
-                    onMinimize={() => minimize(!mini)}
+                    onMinimize={() => minimize(true)}
                     zIndex={1}
                     initialPosition={position}
                     initialSize={{ width: "90vw", height: "calc(100dvh - 5rem - var(--view-as-banner-height, 0px))" }}

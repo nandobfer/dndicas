@@ -80,8 +80,7 @@ describe("formato da mesa", () => {
         expect(root.hasAttribute("data-table-compact")).toBe(false)
         expect(root.hasAttribute("data-table-large")).toBe(false)
         expect(screen.queryByRole("navigation", { name: "Acesso rápido da mesa" })).toBeNull()
-        expect(screen.queryByRole("button", { name: "Mais opções da mesa" })).toBeNull()
-        expect(screen.getByRole("link", { name: "Voltar ao lobby" }).textContent).toBe("Voltar ao lobby")
+        expect(screen.getByRole("link", { name: "Voltar ao lobby" }).textContent).toBe("Voltar")
     })
     it.each([
         [390, 844, "bottom"],
@@ -117,7 +116,7 @@ describe("formato da mesa", () => {
         size = { width: 390, height: 844 }
         coarse = true
         const { unmount } = mount()
-        click("Mais opções da mesa")
+        click("Ações da mesa")
         unmount()
         expect([...root.attributes].filter((a) => a.name.startsWith("data-table"))).toEqual([])
     })
@@ -127,14 +126,14 @@ describe("dock e painéis", () => {
     beforeEach(() => void (size = { width: 390, height: 844 }))
     it("abre um painel por vez, e tocar no mapa ou Esc recolhe", () => {
         mount()
-        click("Mais opções da mesa")
+        click("Ações da mesa")
         expect(root.getAttribute("data-table-panel")).toBe("more")
         click("Participantes · 2")
         expect(root.getAttribute("data-table-panel")).toBe("people")
-        expect(button("Mais opções da mesa").getAttribute("aria-expanded")).toBe("false")
+        expect(button("Ações da mesa").getAttribute("aria-expanded")).toBe("false")
         fireEvent.pointerDown(screen.getByLabelText("Mapa"))
         expect(root.hasAttribute("data-table-panel")).toBe(false)
-        click("Mais opções da mesa")
+        click("Ações da mesa")
         fireEvent.keyDown(document, { key: "Escape" })
         expect(root.hasAttribute("data-table-panel")).toBe(false)
     })
@@ -159,7 +158,7 @@ describe("dock e painéis", () => {
     })
     it("escolher uma ação em Mais fecha o painel e abre a janela na área acima do dock", () => {
         mount()
-        click("Mais opções da mesa")
+        click("Ações da mesa")
         click("Preparação")
         expect(root.hasAttribute("data-table-panel")).toBe(false)
         // A medida real (acima do dock, dentro da área segura) vem de `.safe-window-layer` e é conferida no navegador.

@@ -36,7 +36,7 @@ export function TableDock({ side }: { side: boolean }) {
     return (
         <nav
             aria-label="Acesso rápido da mesa"
-            className={`absolute z-30 flex gap-0.5 bg-slate-950/90 p-1 text-white ${side ? "inset-y-0 left-0 w-[var(--table-dock)] flex-col border-r border-white/15" : "inset-x-0 bottom-0 h-[var(--table-dock)] border-t border-white/15"}`}
+            className={`absolute z-30 flex gap-0.5 bg-slate-950/75 text-white backdrop-blur-xl ${side ? "inset-y-0 left-0 w-[var(--table-left)] flex-col border-r border-white/15 pb-[calc(var(--safe-bottom)_+_0.25rem)] pl-[calc(var(--safe-left)_+_0.25rem)] pr-1 pt-[calc(var(--table-top)_+_0.25rem)]" : "inset-x-0 bottom-0 h-[var(--table-base)] border-t border-white/15 pb-[calc(var(--safe-bottom)_+_0.25rem)] pl-[calc(var(--safe-left)_+_0.25rem)] pr-[calc(var(--safe-right)_+_0.25rem)] pt-1"}`}
         >
             <Tab {...offered("tools")} label="Ferramentas">
                 <Shapes />

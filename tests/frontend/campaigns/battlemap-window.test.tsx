@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { it, expect, vi, beforeEach, afterEach, describe } from "vitest"
 import { render, screen, fireEvent, cleanup, within, waitFor } from "@testing-library/react"
+import { WindowProvider } from "@/core/context/window-context"
 import { append } from "@/features/campaigns/battlemaps/geometry"
 import type { ReactNode } from "react"
 import BattlemapWindow from "@/features/campaigns/components/battlemaps/BattlemapWindow"
@@ -34,10 +35,10 @@ const m = vi.hoisted(() => ({
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignBattlemaps", () => ({ useCampaignBattlemaps: () => m }))
 vi.mock("@/components/ui/glass-window", () => ({
-    GlassWindow: ({ children, onMinimize, onClose }: { children: ReactNode; onMinimize: () => void; onClose: () => void }) => (
+    GlassWindow: ({ children, isMinimized, onMinimize, onClose }: { children: ReactNode; isMinimized: boolean; onMinimize: () => void; onClose: () => void }) => (
         <>
-            <button onClick={onMinimize}>Minimizar</button>
-            <button onClick={onClose}>Fechar janela</button>
+            <button onClick={onMinimize}>{isMinimized ? "Restaurar" : "Minimizar"}</button>
+            {!isMinimized && <button onClick={onClose}>Fechar janela</button>}
             {children}
         </>
     ),
@@ -88,7 +89,11 @@ const settings = { name: "Castelo de strahd", description: "Três câmaras", sty
 const plan = { rooms: [{ x: 0, y: 0, w: 8, h: 8, name: "Salão" }], openings: [], lights: [] }
 const on = (): Availability => ({ plan: { available: true }, vision: { available: true }, image: { available: true }, configurable: true })
 const close = vi.fn()
-const view = () => <BattlemapWindow campaign={{ id: "c" } as Campaign} close={close} />
+const view = () => (
+    <WindowProvider>
+        <BattlemapWindow campaign={{ id: "c" } as Campaign} close={close} />
+    </WindowProvider>
+)
 const click = (label: string | RegExp) => fireEvent.click(screen.getByRole("button", { name: label }))
 const dialog = () => screen.getByRole("alertdialog")
 const confirmIn = (label: string | RegExp) => fireEvent.click(within(dialog()).getByRole("button", { name: label }))

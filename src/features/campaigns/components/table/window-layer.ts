@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react"
+import { useEffect, useSyncExternalStore, type RefObject } from "react"
 import { flushSync } from "react-dom"
 
 /** Quem se sobrepõe na mesa: as janelas da preparação, a do som e o Escudo do Mestre. */
@@ -13,7 +13,7 @@ const lift = (id: string | null) => {
     lifted = id
     notify()
 }
-type Covered = { root: HTMLElement; title: string; visible: boolean; show: () => void }
+type Covered = { root: HTMLElement; title: string; show: () => void }
 let covered: Covered[] = []
 const listeners = new Set<() => void>()
 const notify = () => {
@@ -53,7 +53,7 @@ export function showWindow(group: WindowGroup, called: string | null = null) {
     }
 }
 export const coveredWindows = {
-    /** Janela da preparação, aberta ou minimizada, que o som pode encobrir junto com o próprio botão dela. */
+    /** Janela da preparação aberta, que o som pode encobrir. A minimizada volta pela barra de janelas. */
     offer(entry: Covered) {
         // Na mesma camada, quem vem depois no DOM fica por cima, em qualquer ordem de registro.
         covered = [...covered, entry].sort((a, b) =>
@@ -102,8 +102,7 @@ export function useCovered() {
         () => lifted,
         () => null,
     )
-    const shown = all.filter(({ visible }) => visible)
-    return shown.find(({ root }) => root.dataset.windowId === called) ?? shown.at(-1) ?? all.at(-1)
+    return all.find(({ root }) => root.dataset.windowId === called) ?? all.at(-1)
 }
 /** Traz a janela e leva o foco ao título dela: o botão acionado some, e o próximo Tab segue nos controles da janela. */
 export function reveal(root: HTMLElement | null, change: () => void) {
@@ -113,24 +112,11 @@ export function reveal(root: HTMLElement | null, change: () => void) {
     title.tabIndex = -1
     title.focus({ preventScroll: true })
 }
-/** Registra uma janela da preparação para o som oferecer a volta a ela. */
-export function useCoverable(root: RefObject<HTMLElement | null>, title: string, present: boolean, mini: boolean, restore: () => void) {
-    const latest = useRef(restore)
-    useEffect(() => {
-        latest.current = restore
-    })
+/** Registra uma janela da preparação à vista para o som oferecer a volta a ela. */
+export function useCoverable(root: RefObject<HTMLElement | null>, title: string, visible: boolean) {
     useEffect(() => {
         const el = root.current
-        if (!present || !el) return
-        return coveredWindows.offer({
-            root: el,
-            title,
-            visible: !mini,
-            show: () =>
-                reveal(el, () => {
-                    latest.current()
-                    raiseWindows("preparation")
-                }),
-        })
-    }, [root, title, present, mini])
+        if (!visible || !el) return
+        return coveredWindows.offer({ root: el, title, show: () => reveal(el, () => raiseWindows("preparation")) })
+    }, [root, title, visible])
 }

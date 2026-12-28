@@ -58,7 +58,7 @@ export function TableDiceResults({ stage, rows, rolling, reduced, secrecy }: Pro
         <div
             ref={strip}
             aria-live="polite"
-            className={`pointer-events-none absolute inset-x-14 top-0 z-10 max-h-[max(8rem,36%)] text-white ${overflow ? "overflow-y-auto overscroll-contain [scrollbar-width:none]" : "overflow-visible"}`}
+            className={`pointer-events-none absolute inset-x-14 top-[var(--table-top,0px)] z-10 max-h-[max(8rem,36%)] text-white ${overflow ? "overflow-y-auto overscroll-contain [scrollbar-width:none]" : "overflow-visible"}`}
         >
             {overflow && (
                 <div className="sticky top-0 z-10 flex justify-end">

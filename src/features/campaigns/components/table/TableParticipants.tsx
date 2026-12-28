@@ -43,7 +43,7 @@ export function TableParticipants({
                     {members.length > 3 && <span className="ml-1 text-xs">+{members.length - 3}</span>}
                 </Button>
             )}
-            <div aria-label="Participantes" data-table-panel-of="people" className="flex max-w-full gap-2 overflow-auto">
+            <div aria-label="Participantes" data-table-panel-of="people" className="flex min-w-0 gap-3 overflow-x-auto overscroll-contain [scrollbar-width:none]">
                 {members.map((m) => (
                     <div key={m.id} className="flex shrink-0 items-center gap-1 text-xs">
                         <StaticMemberAvatar name={m.name} color={m.primaryColor} imageUrl={m.avatarUrl} className="size-8" />

@@ -40,8 +40,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               no fluxo acima do conteúdo (a faixa da simulação "Visualizar como" só aparece enquanto simula).
             */}
             <div className={cn("relative z-10 flex flex-1 flex-col min-w-0", showSiteNavigation && "pt-16 [--site-header-height:4rem] [--site-header-bottom:calc(var(--safe-top)_+_4rem)]")}>
-                <ViewAsBanner />
-                {!isOwlbearCatalogEmbed && <LegalAcceptanceNotice />}
+                <div data-global-notices>
+                    <ViewAsBanner />
+                    {!isOwlbearCatalogEmbed && <LegalAcceptanceNotice />}
+                </div>
                 {/* Page Content */}
                 <motion.main
                     data-dashboard-content

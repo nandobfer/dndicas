@@ -58,7 +58,7 @@ export function TableModeBar({ tools, walls, compact, draft: preparing, grid, se
             role="toolbar"
             aria-label="Modo da mesa"
             data-table-mode-bar
-            className={`pointer-events-none absolute z-30 flex items-center gap-1 text-white ${compact ? "inset-x-0 bottom-0 h-[var(--table-mode)] px-1.5" : "bottom-2 left-[var(--toolbar-space,4rem)] max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_14rem)]"}`}
+            className={`pointer-events-none absolute z-30 flex items-center gap-1 text-white ${compact ? "left-[var(--table-left,0px)] right-[var(--table-right,0px)] bottom-[var(--table-base,0px)] h-[var(--table-mode)] px-1.5" : "bottom-[calc(var(--table-bottom,0px)_+_0.5rem)] left-[var(--toolbar-space,4rem)] max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_14rem)]"}`}
         >
             <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto overscroll-contain rounded-xl [&>button]:shrink-0 border border-white/15 bg-slate-950/90 px-1.5 [scrollbar-width:none]">
                 <span role="status" className="max-w-36 shrink-0 truncate px-1 text-xs font-semibold">

@@ -2,6 +2,7 @@ import {
     add,
     calibrateFromAnchors,
     centerCamera,
+    coverViewport,
     createProjector,
     fitToViewport,
     handles,
@@ -36,8 +37,12 @@ export function attachMap(
     commit: (g: Grid) => void,
     status: (p: Point, zoom: number) => void,
     availability: (ready: boolean) => void,
-    options?: RendererOptions,
+    options?: RendererOptions & {
+        /** Sem câmera guardada, abre preenchendo a área em vez de mostrar o mapa inteiro. */
+        cover?: boolean
+    },
 ) {
+    const open = options?.cover ? coverViewport : fitToViewport
     const renderer = createRenderer(canvas, options)
     let source: MapSource = image
     const tools = toolScope()
@@ -53,7 +58,7 @@ export function attachMap(
         map,
         grid,
         tool,
-        camera: memory.current ?? fitToViewport(size(), map),
+        camera: memory.current ?? open(size(), map),
         selected: false,
         pointer: { x: 0, y: 0 },
         free: false,
@@ -147,7 +152,7 @@ export function attachMap(
         if ((next.width !== frame.view.width || next.height !== frame.view.height) && (touch || turned)) interrupt()
         const old = center()
         frame.view = size()
-        frame.camera = needsFit ? fitToViewport(frame.view, map) : { ...frame.camera, ...add(frame.camera, add(center(), old, -1)) }
+        frame.camera = needsFit ? open(frame.view, map) : { ...frame.camera, ...add(frame.camera, add(center(), old, -1)) }
         needsFit = false
         applyPendingCenter()
         paint()

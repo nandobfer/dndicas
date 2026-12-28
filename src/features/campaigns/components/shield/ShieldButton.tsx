@@ -11,6 +11,7 @@ import { useShieldState } from "../../hooks/useShieldState"
 import type { AlertKind } from "../../play/pacing"
 import { onOpenShield } from "../../play/open-shield"
 import { onTokenPlacing } from "../../tokens/place-token"
+import { useHeaderAlert } from "../../table/header-alerts"
 import type { Campaign } from "../../types"
 import { PreparationWindow } from "../table/PreparationWindow"
 import { ShieldWindow } from "./ShieldWindow"
@@ -27,6 +28,7 @@ export function ShieldButton({ campaign, paused, openScript, openScenes }: { cam
     const alert = useOpenPacing(campaign.id, queue)
     // Com a janela aberta, o aviso está nela.
     const news = [...(unsaved ? ["há alterações por salvar"] : []), ...(alert && !view.open ? [PACE_NEWS[alert.kind]] : [])]
+    useHeaderAlert("shield", news.length > 0 && `Escudo: ${news.join("; ")}`)
     useEffect(
         () =>
             onOpenShield((request) => {

@@ -73,6 +73,11 @@ export function fitToViewport(view: Dimensions, map: Dimensions) {
         y: (view.height - map.height * zoom) / 2,
     }
 }
+/** Preenche a área toda mantendo a proporção: o que sobra do mapa fica fora da vista. */
+export function coverViewport(view: Dimensions, map: Dimensions): Camera {
+    const zoom = Math.max(view.width / map.width, view.height / map.height)
+    return centerCamera({ zoom, x: 0, y: 0 }, { x: map.width / 2, y: map.height / 2 }, view)
+}
 export function rotate({ x, y }: Point, deg: number) {
     const t = (deg * Math.PI) / 180
     return {

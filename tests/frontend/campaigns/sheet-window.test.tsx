@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { WindowProvider } from "@/core/context/window-context"
 import { SheetRoll, SheetRollContext } from "@/features/campaign-shared/components/sheet-roll"
 import { CharacterSheetWindow } from "@/features/campaigns/components/combat/CharacterSheetWindow"
 import { CampaignSheetEditor } from "@/features/campaigns/components/preparation/CampaignSheetEditor"
@@ -376,7 +377,7 @@ describe("continuidade", () => {
         expect(scroller().scrollTop).toBe(40)
     })
     it("ao voltar de minimizada, repõe a escala, a rolagem e o foco do campo", () => {
-        render(tree())
+        render(<WindowProvider>{tree()}</WindowProvider>)
         const input = field(),
             mounts = sheet.mounts
         act(() => input.focus())
@@ -389,7 +390,7 @@ describe("continuidade", () => {
         resized()
         // O navegador pode zerar a rolagem de uma área sem tamanho.
         scroller().scrollTop = 0
-        click("Restaurar · Ana")
+        click("Restaurar janela Ana")
         resized()
         expect(percent()).toBe("62%")
         expect(scroller().scrollTop).toBeCloseTo(top, 0)

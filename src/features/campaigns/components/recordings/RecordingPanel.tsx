@@ -6,6 +6,7 @@ import { AlertCircle, Bookmark, CircleDot, Loader2, Mic, Pause, Play, Square } f
 import { Button } from "@/components/ui/opex/button"
 import { CommandButton, TableWindow, TextField, WindowFooter, WindowSection, WindowSkeleton, WindowState } from "../window"
 import { History } from "./History"
+import { useHeaderAlert } from "../../table/header-alerts"
 import type { Campaign } from "../../types"
 import { useCommand, useRecordings } from "../../hooks/useRecordings"
 import { clock, labels, type Current } from "../../recordings/types"
@@ -52,6 +53,7 @@ export function Panel({
 }) {
     const r = current ?? unknown
     const [open, set] = useState(false),
+        [attention, call] = useState(0),
         [dialog, show] = useState(""),
         [title, name] = useState(""),
         [at, mark] = useState(0),
@@ -74,6 +76,7 @@ export function Panel({
         path = "/" + r.id + "/",
         busy = pending || uncertain,
         close = () => show("")
+    useHeaderAlert("recording", compact && status && (active ? "Esta sessão está sendo gravada" : labels[status]), active)
     const indicator = (
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums">
             {!current && uncertain ? (
@@ -174,13 +177,16 @@ export function Panel({
                         variant="outline"
                         aria-haspopup="dialog"
                         aria-expanded={open}
-                        onClick={() => set(true)}
+                        onClick={() => {
+                            set(true)
+                            call((count) => count + 1)
+                        }}
                     >
                         {indicator}
                     </Button>
                     <AnimatePresence>
                         {open && (
-                            <TableWindow key="recording" title="Gravação da sessão" size="recording" close={() => set(false)}>
+                            <TableWindow key="recording" title="Gravação da sessão" size="recording" attention={attention} close={() => set(false)}>
                                 <WindowSection title="Agora" Icon={Mic}>
                                     {indicator}
                                     {state}

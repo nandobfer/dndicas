@@ -41,7 +41,8 @@ interface GlassWindowProps {
     children?: React.ReactNode
     onClose: () => void
     onFocus: () => void
-    onMinimize: () => void
+    /** Sem ele, a janela não tem botão de minimizar: confirmações e listas abertas por cima de outra janela. */
+    onMinimize?: () => void
     /** Como a janela estava ao desmontar (minimizar). Lido só na montagem. */
     layout?: WindowLayout
     /** Posição, tamanho ou maximizado mudou, ao fim de cada gesto ou correção. */
@@ -399,21 +400,23 @@ export function GlassWindow({
                     </div>
                     <div data-window-actions className={cn("flex items-center gap-1 shrink-0", isMobileMinimized ? "ml-0" : "ml-2")}>
                         {!isMinimized && actions}
-                        <button 
-                            type="button"
-                            data-window-action
-                            aria-label={`${isMinimized ? "Restaurar" : "Minimizar"} janela ${title}`}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onMinimize();
-                            }}
-                            className={cn(
-                                "grid place-items-center rounded-md hover:bg-white/10 text-white/40 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:text-white",
-                                isMobileMinimized ? "p-0.5" : "p-1"
-                            )}
-                        >
-                            {isMinimized ? <Maximize2 className={cn(isMobileMinimized ? "w-3 h-3" : "w-3.5 h-3.5")} /> : <Minus className="w-3.5 h-3.5" />}
-                        </button>
+                        {onMinimize && (
+                            <button 
+                                type="button"
+                                data-window-action
+                                aria-label={`${isMinimized ? "Restaurar" : "Minimizar"} janela ${title}`}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onMinimize();
+                                }}
+                                className={cn(
+                                    "grid place-items-center rounded-md hover:bg-white/10 text-white/40 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:text-white",
+                                    isMobileMinimized ? "p-0.5" : "p-1"
+                                )}
+                            >
+                                {isMinimized ? <Maximize2 className={cn(isMobileMinimized ? "w-3 h-3" : "w-3.5 h-3.5")} /> : <Minus className="w-3.5 h-3.5" />}
+                            </button>
+                        )}
                         {isDesktopWindow && (
                             <button
                                 type="button"

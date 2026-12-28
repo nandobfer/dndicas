@@ -4,6 +4,7 @@ import { ChevronDown, History } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { registerTableDice } from "@/features/dice-roller/components/table-dice-fab"
 import { useTableLayout } from "../../hooks/useTableLayout"
+import { onInsets, readInset } from "../../table/insets"
 import { closeDock, offerDock, showDock, useDock } from "../../table/dock"
 import type { TableDice } from "../../hooks/useCampaignDice"
 import { TableDicePicker } from "./TableDicePicker"
@@ -44,15 +45,19 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
         const resize = () => {
             measure(bar.offsetHeight)
             const used = bar.offsetHeight + (parseFloat(getComputedStyle(bar.parentElement!).bottom) || 0) + 16
-            const space = (viewport?.clientHeight || window.innerHeight) - used
+            const space = (viewport?.clientHeight || window.innerHeight) - used - readInset(bar, "--table-top")
             bar.style.setProperty("--editor-space", `${Math.max(100, space)}px`)
             if (viewport instanceof HTMLElement) viewport.style.setProperty("--dice-space", `${used}px`)
         }
         const observer = new ResizeObserver(resize)
         observer.observe(bar)
         if (viewport) observer.observe(viewport)
+        const off = onInsets(resize)
         resize()
-        return () => observer.disconnect()
+        return () => {
+            observer.disconnect()
+            off()
+        }
     }, [])
     const sheet = useRef<HTMLDivElement>(null),
         folder = useRef<HTMLButtonElement>(null),
@@ -103,19 +108,19 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
         </div>
     )
     return (
-        // `--dice-bottom` deixa livre o canto dos botões flutuantes: coluna no celular, linha nas demais telas.
-        <div className="contents [--dice-bottom:8.5rem] sm:[--dice-bottom:4rem] [html[data-table-compact]_&]:[--dice-bottom:calc(var(--table-mode)_+_0.5rem)]">
+        // `--dice-bottom` deixa livres o canto dos botões flutuantes, medido da borda da tela, e a barra de janelas.
+        <div className="contents [--dice-bottom:max(calc(var(--safe-bottom)_+_5.5rem),calc(var(--table-bottom,0px)_+_0.5rem))] [html[data-table-compact]_&]:[--dice-bottom:calc(var(--table-bottom,0px)_+_var(--table-mode)_+_0.5rem)]">
             <div
-                className="absolute right-2 w-[31rem] max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_0.5rem)]"
+                className="absolute right-[calc(var(--table-right,0px)_+_0.5rem)] w-[31rem] max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_0.5rem)]"
                 style={{
-                    top: active ? `min(60%, calc(100% - var(--dice-bottom) - ${height + 100}px))` : 12,
+                    top: active ? `min(60%, calc(100% - var(--dice-bottom) - ${height + 100}px))` : "calc(var(--table-top, 0px) + 12px)",
                     bottom: `calc(var(--dice-bottom) + ${height + 10}px)`,
                     visibility: editor !== null || history ? "hidden" : "visible",
                 }}
             >
                 <AnimatePresence>{!fold && !!d.terms.length && <TableDiceStandby d={d} />}</AnimatePresence>
             </div>
-            <div className="pointer-events-none absolute bottom-[var(--dice-bottom)] left-[var(--toolbar-space,4rem)] right-2 z-10 flex max-h-[50%] justify-end text-white">
+            <div className="pointer-events-none absolute bottom-[var(--dice-bottom)] left-[var(--toolbar-space,4rem)] right-[calc(var(--table-right,0px)_+_0.5rem)] z-10 flex max-h-[50%] justify-end text-white">
                 <div ref={ref} className="relative flex w-[31rem] max-w-full min-w-0 flex-col items-end">
                     {editor !== null && (
                         <TableDiceModifierEditor

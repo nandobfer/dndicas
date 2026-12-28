@@ -8,12 +8,12 @@ import { SwitchRow, TableWindow, WindowError, WindowSection } from "../window"
 import { useCall } from "./CampaignCallProvider"
 import { ParticipantMenu } from "./CallParticipant"
 
-export function CallSettingsWindow({ close, table }: { close: () => void; table: boolean }) {
+export function CallSettingsWindow({ close, table, attention }: { close: () => void; table: boolean; attention?: number }) {
     const c = useCall(),
         d = c.devices,
         disabled = c.busy || d.pending || c.snapshot?.reconnecting
     return (
-        <TableWindow title="Configurações da chamada" size="call" close={close}>
+        <TableWindow title="Configurações da chamada" size="call" attention={attention} close={close}>
             <WindowError>{c.error}</WindowError>
             <WindowSection title="Dispositivos" Icon={SlidersHorizontal}>
                 {(["audioinput", "videoinput", "audiooutput"] as const).map((kind) => {

@@ -4,6 +4,7 @@ import * as React from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import type { EntityRenderOptions } from "@/features/rules/components/entity-renderers"
 import { WINDOW_OPEN_TOP, type WindowLayout } from "@/components/ui/glass-window-bounds"
+import { MINIMIZED_WINDOWS_HEIGHT_VAR, nextMinimizedOrder, useMinimizedWindows } from "./minimized-windows"
 
 export type WindowInstance = {
     id: string
@@ -18,6 +19,8 @@ export type WindowInstance = {
     /** Posição, tamanho manual e maximizado. A janela desmonta ao minimizar e volta como estava. */
     layout?: WindowLayout
     isMinimized?: boolean
+    /** Lugar na barra de minimizadas. */
+    minimizedOrder?: number
     initialSize?: { width: number | string, height: number | string }
     minSize?: { width: number, height: number }
 }
@@ -75,8 +78,9 @@ export function WindowProvider({ children }: { children: React.ReactNode }) {
     }, [])
 
     const toggleMinimize = React.useCallback((id: string) => {
+        const minimizedOrder = nextMinimizedOrder()
         setWindows((prev) => prev.map((w) => 
-            w.id === id ? { ...w, isMinimized: !w.isMinimized } : w
+            w.id === id ? { ...w, isMinimized: !w.isMinimized, minimizedOrder } : w
         ))
     }, [])
 
@@ -112,36 +116,7 @@ export function WindowProvider({ children }: { children: React.ReactNode }) {
                 </div>
             </div>
 
-            {/* Taskbar-like area for minimized windows */}
-            <div data-testid="glass-windows-taskbar" className="fixed bottom-2 left-2 right-auto p-2 flex flex-wrap-reverse gap-2 pointer-events-none z-[48] items-end justify-start md:bottom-0 md:left-0 md:right-0">
-                <AnimatePresence mode="popLayout">
-                    {windows
-                        .filter((w) => w.isMinimized)
-                        .map((window) => (
-                            <motion.div
-                                key={`minimized-${window.id}`}
-                                layout
-                                initial={{ opacity: 0, y: 20, scale: 0.8 }}
-                                animate={{ opacity: 1, y: 0, scale: 1 }}
-                                exit={{ opacity: 0, y: 20, scale: 0.8 }}
-                                className="pointer-events-auto shrink-0"
-                            >
-                                <GlassWindow
-                                    id={window.id}
-                                    title={window.title}
-                                    zIndex={1}
-                                    onClose={() => removeWindow(window.id)}
-                                    onFocus={() => {}}
-                                    onMinimize={() => toggleMinimize(window.id)}
-                                    item={window.item}
-                                    entityType={window.entityType}
-                                    renderOptions={window.renderOptions}
-                                    isMinimized={true}
-                                />
-                            </motion.div>
-                        ))}
-                </AnimatePresence>
-            </div>
+            <MinimizedWindowsBar windows={windows} onClose={removeWindow} onRestore={toggleMinimize} />
         </WindowContext.Provider>
     )
 }
@@ -152,6 +127,69 @@ export function useWindows() {
         throw new Error("useWindows must be used within a WindowProvider")
     }
     return context
+}
+
+/**
+ * Barra única das janelas minimizadas: as do provider e as registradas por `useMinimizedWindow`, na ordem em que foram
+ * minimizadas. Fica acima das janelas (z-[49]), para uma maximizada não a cobrir, e abaixo dos overlays (z-50+).
+ */
+function MinimizedWindowsBar({ windows, onClose, onRestore }: {
+    windows: WindowInstance[]
+    onClose: (id: string) => void
+    onRestore: (id: string) => void
+}) {
+    const registered = useMinimizedWindows()
+    const bar = React.useRef<HTMLDivElement>(null)
+    const items = [
+        ...windows.filter((w) => w.isMinimized).map((w) => ({
+            key: `minimized-${w.id}`,
+            order: w.minimizedOrder ?? 0,
+            restore: () => onRestore(w.id),
+            close: () => onClose(w.id),
+            props: { id: w.id, title: w.title, item: w.item, entityType: w.entityType, renderOptions: w.renderOptions },
+        })),
+        ...registered.filter((w) => !w.hidden).map((w) => ({
+            key: `registered-${w.id}`,
+            order: w.order,
+            restore: w.restore,
+            close: w.close,
+            props: { id: w.id, title: w.title },
+        })),
+    ].sort((a, b) => a.order - b.order)
+    const filled = items.length > 0
+
+    React.useLayoutEffect(() => {
+        const element = bar.current
+        if (!filled || !element) return
+        const { style } = document.documentElement
+        const publish = () => style.setProperty(MINIMIZED_WINDOWS_HEIGHT_VAR, `${Math.round(element.offsetHeight)}px`)
+        publish()
+        const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publish)
+        observer?.observe(element)
+        return () => {
+            observer?.disconnect()
+            style.removeProperty(MINIMIZED_WINDOWS_HEIGHT_VAR)
+        }
+    }, [filled])
+
+    return (
+        <div ref={bar} data-testid="glass-windows-taskbar" className="fixed bottom-2 left-2 right-auto p-2 flex flex-wrap-reverse gap-2 pointer-events-none z-[49] items-end justify-start md:bottom-0 md:left-0">
+            <AnimatePresence mode="popLayout">
+                {items.map(({ key, restore, close, props }) => (
+                    <motion.div
+                        key={key}
+                        layout
+                        initial={{ opacity: 0, y: 20, scale: 0.8 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 20, scale: 0.8 }}
+                        className="pointer-events-auto shrink-0"
+                    >
+                        <GlassWindow {...props} zIndex={1} onClose={close} onFocus={() => {}} onMinimize={restore} isMinimized />
+                    </motion.div>
+                ))}
+            </AnimatePresence>
+        </div>
+    )
 }
 
 // Internal component for rendering each window

@@ -1,0 +1,151 @@
+// node tests/scripts/dnd-183-browser.cjs [chromium|firefox|webkit] — happy-dom não mede leiaute, camadas nem o alvo do clique.
+const playwright = require("playwright")
+const { build } = require("esbuild")
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const path = require("node:path")
+const tailwind = require("@tailwindcss/postcss")
+const postcss = require(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
+
+const app = `
+import {createRoot} from 'react-dom/client'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {WindowProvider, useWindows} from '@/core/context/window-context'
+import {TableHeader} from '@/features/campaigns/components/table/TableHeader'
+import {TableDock} from '@/features/campaigns/components/table/TableDock'
+import {PreparationWindow} from '@/features/campaigns/components/table/PreparationWindow'
+import {useTableShell} from '@/features/campaigns/hooks/useTableShell'
+function Desk(){
+    const {addWindow}=useWindows(), {compact,side}=useTableShell()
+    window.openEntity=()=>addWindow({id:'ladino',title:'Ladino',content:'Classe'})
+    return <section data-campaign-table className="fixed inset-0 flex flex-col overflow-hidden">
+        <TableHeader back="/" campaign="A maldição da ilha de Santo Expedito do Norte" title="Na mesa: Salão submerso do templo esquecido" compact={compact} call={null}
+            participants={<span id="who" className="shrink-0">Ana · Na mesa</span>}>
+            {['Som','Gravação','Ocultar cursores','Escudo','Preparação','Cenas','Biblioteca','Diário','Fichas','Combate','Testes','Histórico','Qualidade']
+                .map(name=><button key={name} className="h-9 shrink-0 px-3" onClick={()=>window.used.push(name)}>{name}</button>)}
+        </TableHeader>
+        <canvas id="map" className="size-full" onPointerDown={()=>window.used.push('mapa')}/>
+        <div id="top-control" className="absolute right-2 top-[calc(var(--table-top)_+_0.5rem)] size-9"/>
+        <div id="bottom-control" className="absolute bottom-[calc(var(--table-bottom)_+_0.5rem)] right-2 size-9"/>
+        <PreparationWindow title="Escudo do Mestre" size="shield" close={()=>{}}><input aria-label="Nota"/></PreparationWindow>
+        {compact&&<TableDock side={side}/>}
+    </section>
+}
+document.documentElement.className='dark'
+createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}>
+    <WindowProvider><div className="p-4 lg:p-6"><Desk/></div></WindowProvider>
+</QueryClientProvider>)`
+
+const mocks = {
+    "next/link": `import {forwardRef} from 'react'
+        export default forwardRef(function Link({prefetch,...props},ref){return <a ref={ref} {...props} onClick={e=>{e.preventDefault();window.used.push('voltar')}}/>})`,
+    "next/image": "export default function Image(){return null}",
+    "next/navigation": `export const usePathname=()=>'/',useRouter=()=>({}),useParams=()=>({}),useSearchParams=()=>new URLSearchParams()`,
+}
+
+async function run() {
+    const { outputFiles } = await build({
+        stdin: { contents: app, loader: "tsx", resolveDir: process.cwd() },
+        write: false,
+        bundle: true,
+        logLevel: "error",
+        jsx: "automatic",
+        outdir: "out",
+        loader: { ".css": "empty" },
+        define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
+        plugins: [
+            {
+                name: "isolated",
+                setup(b) {
+                    b.onResolve({ filter: /.*/ }, ({ path }) => (Object.hasOwn(mocks, path) ? { path, namespace: "mock" } : null))
+                    b.onLoad({ filter: /.*/, namespace: "mock" }, ({ path }) => ({ contents: mocks[path], loader: "tsx", resolveDir: process.cwd() }))
+                },
+            },
+        ],
+    })
+    const from = path.resolve("src/app/globals.css")
+    const { css } = await postcss([tailwind()]).process(fs.readFileSync(from, "utf8"), { from })
+    const browser = await playwright[process.argv[2] ?? "chromium"].launch()
+    try {
+        for (const [width, height, touch] of [[1920, 1080], [1366, 768], [820, 1180, true], [390, 844, true], [844, 390, true]]) {
+            const context = await browser.newContext({ viewport: { width, height }, hasTouch: !!touch })
+            const page = await context.newPage()
+            page.setDefaultTimeout(10000)
+            const errors = []
+            page.on("pageerror", (e) => errors.push(e.message))
+            await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: "<main></main>" }))
+            await page.goto("https://test.invalid/")
+            await page.evaluate(() => { window.used = [] })
+            await page.addStyleTag({ content: css })
+            await page.addScriptTag({ content: outputFiles.find((file) => file.path.endsWith(".js")).text })
+            const at = `${width}x${height}`
+            const strip = page.locator("[data-table-strip]"),
+                toggle = strip.getByRole("button", { name: "Ações da mesa" }),
+                bar = page.getByTestId("glass-windows-taskbar")
+            await toggle.waitFor()
+            const open = () => toggle.getAttribute("aria-expanded").then((value) => value === "true")
+            const until = async (value) => page.waitForFunction((value) => document.querySelector("[data-table-header-toggle]").getAttribute("aria-expanded") === value, String(value))
+            const box = (selector) => page.locator(selector).boundingBox()
+            const used = () => page.evaluate(() => window.used.splice(0))
+
+            // Sair da frente para testar o mapa e a barra única.
+            await page.getByRole("button", { name: "Minimizar janela Escudo do Mestre" }).click()
+            await page.evaluate(() => window.openEntity())
+            await page.getByRole("button", { name: "Minimizar janela Ladino" }).click()
+            const names = ["Escudo do Mestre", "Ladino"].map((name) => bar.getByRole("button", { name: `Restaurar janela ${name}` }))
+            for (const name of names) await name.waitFor()
+            await page.waitForTimeout(600)
+            const [a, b] = await Promise.all(names.map((name) => name.boundingBox()))
+            if (width > 500) assert.ok(Math.abs(a.y - b.y) < 2, `${at}: Ladino e Escudo na mesma linha`)
+
+            const map = await box("#map")
+            assert.deepEqual(map, { x: 0, y: 0, width, height }, `${at}: o mapa vai até as quatro bordas`)
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight), `${at}: sem rolagem`)
+            const closed = await strip.boundingBox(), top = await box("#top-control"), bottom = await box("#bottom-control"), windows = await bar.boundingBox()
+            assert.ok(closed.height < 64, `${at}: a faixa tem uma linha`)
+            assert.ok(top.y >= closed.y + closed.height, `${at}: controles do topo abaixo da faixa`)
+            assert.ok(bottom.y + bottom.height <= windows.y + 1, `${at}: controles da base acima da barra de janelas`)
+
+            // Abrir pelo espaço vazio ou pelo título não move nada.
+            const title = await strip.getByRole("heading").boundingBox()
+            const point = [title.x + title.width / 2, title.y + title.height / 2]
+            if (touch) await page.touchscreen.tap(...point)
+            else await page.mouse.move(...point)
+            await until(true)
+            await page.waitForTimeout(300)
+            assert.deepEqual(await box("#map"), map, `${at}: expandir não redimensiona o mapa`)
+            assert.deepEqual(await strip.boundingBox(), closed, `${at}: expandir não muda a faixa`)
+            assert.deepEqual(await box("#top-control"), top, `${at}: expandir não empurra os controles`)
+            await used()
+            const action = page.getByRole("button", { name: "Diário" })
+            const target = await action.boundingBox()
+            assert.ok(target.x >= 0 && target.x + target.width <= width, `${at}: ações dentro da tela`)
+            if (touch) await action.tap()
+            else await action.click()
+            assert.deepEqual(await used(), ["Diário"], `${at}: o clique não chega ao mapa`)
+
+            // Recolher.
+            if (touch) await page.touchscreen.tap(width / 2, height * 0.6)
+            else await page.mouse.move(width / 2, height * 0.6)
+            await until(false)
+            assert.equal(await open(), false)
+            if (!touch) {
+                // Um arraste que cruza a faixa não a abre.
+                await page.mouse.down()
+                await page.mouse.move(...point, { steps: 5 })
+                assert.equal(await open(), false, `${at}: arraste não abre a faixa`)
+                await page.mouse.move(width / 2, height * 0.6)
+                await page.mouse.up()
+            }
+            assert.deepEqual(errors, [], at)
+            await context.close()
+            console.log(`ok ${at}`)
+        }
+    } finally {
+        await browser.close()
+    }
+}
+run().catch((error) => {
+    console.error(error)
+    process.exitCode = 1
+})

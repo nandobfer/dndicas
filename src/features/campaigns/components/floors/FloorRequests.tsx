@@ -11,7 +11,7 @@ export function FloorRequests({ campaign, floors: { state, busy, send } }: { cam
     if (campaign.me.role !== "owner" || !state) return null
     const name = (id?: string) => state.floors.find((f) => f.id === id)?.name ?? "outro andar"
     return (
-        <div className="pointer-events-none absolute right-2 top-16 z-40 flex w-72 max-w-[calc(100%-1rem)] flex-col gap-2" aria-live="polite">
+        <div className="pointer-events-none absolute right-[calc(var(--table-right,0px)_+_0.5rem)] top-[calc(var(--table-top,0px)_+_0.5rem)] z-40 flex w-72 max-w-[calc(100%-1rem)] flex-col gap-2" aria-live="polite">
             <AnimatePresence initial={false}>
                 {state.requests.map((r) => (
                     <motion.section

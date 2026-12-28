@@ -131,7 +131,7 @@ describe("GlassWindow no WindowProvider", () => {
         expect((layer.firstElementChild as HTMLElement).className).not.toContain("overflow-hidden")
 
         const taskbar = screen.getByTestId("glass-windows-taskbar")
-        expect(taskbar.className).toContain("z-[48]")
+        expect(taskbar.className).toContain("z-[49]")
         expect(taskbar.className).not.toContain("md:left-20")
     })
 
