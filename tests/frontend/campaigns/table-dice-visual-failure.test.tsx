@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { useLayoutEffect, useState } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { TableDiceOverlay } from "@/features/campaigns/components/dice/TableDiceOverlay"
 import { DiceContext, useCampaignDice } from "@/features/campaigns/hooks/useCampaignDice"
@@ -43,16 +44,24 @@ const entry = (sequence: number, value: number) => ({
 type Row = ReturnType<typeof entry>
 
 let room: TableSession
+/** Rolagens que a mesa ainda apresenta. É por elas que a fila de pedidos espera (DND-187). */
+let shown: string[], leave: () => void
 /** Faz o papel do botão global de dados, que expande a barra recolhida. */
 function Expand() {
     const dice = useTableDice()
     return dice ? <button onClick={(e) => dice.expand(e.currentTarget)}>Expandir dados</button> : null
 }
 function Table() {
+    const dice = useCampaignDice(room.campaign, room),
+        [staged, stage] = useState(true)
+    useLayoutEffect(() => {
+        shown = dice.shown.map((row) => row.result.rollId)
+        leave = () => stage(false)
+    })
     return (
-        <DiceContext.Provider value={useCampaignDice(room.campaign, room)}>
+        <DiceContext.Provider value={dice}>
             <div id="campaign-history-controls" />
-            <TableDiceOverlay />
+            {staged && <TableDiceOverlay />}
             <Expand />
         </DiceContext.Provider>
     )
@@ -125,8 +134,10 @@ it.each(cases)("$failure ($role): mostra só o número oficial e a rolagem segui
     expectOfficial(failed)
     await advance(dwellMs - 1)
     expectOfficial(failed)
+    expect(shown).toEqual([failed.result.rollId])
     await advance(1)
     expect(cards()).toHaveLength(0)
+    expect(shown).toEqual([])
     expectNoNotice()
 
     initialize.mockResolvedValue(undefined)
@@ -211,4 +222,14 @@ it("com rolagens simultâneas, a que expira não interfere na que conclui", asyn
     await advance(500)
     expect(cards()).toHaveLength(0)
     expectNoNotice()
+})
+
+it("o palco que sai no meio da rolagem não deixa nada em apresentação", async () => {
+    animate.mockReturnValueOnce(new Promise(() => {}))
+    await setup("player")
+    const row = entry(1, 7)
+    await receive(row)
+    expect(shown).toEqual([row.result.rollId])
+    act(() => leave())
+    expect(shown).toEqual([])
 })

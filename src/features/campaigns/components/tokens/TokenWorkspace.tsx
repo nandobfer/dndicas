@@ -32,7 +32,9 @@ import { ReturnToMaster } from "../table/ReturnToMaster"
 import { DiceProvider, TableDiceOverlay } from "../dice/TableDiceOverlay"
 import { CombatProvider } from "../combat/CombatProvider"
 import { HpQuickAdjust } from "../combat/HpQuickAdjust"
-import { CheckPrompt, CheckProvider } from "../checks/CheckPrompt"
+import { CheckProvider } from "../checks/CheckPrompt"
+import { CheckRequestDialog } from "../checks/CheckRequestDialog"
+import { CheckResults } from "../checks/CheckResults"
 import type { Control } from "../maps/MapViewport"
 import type { Preview } from "../../scenes/schema"
 import type { Campaign } from "../../types"
@@ -672,11 +674,13 @@ function Session({
                     !draft && (
                         <>
                             <TableDiceOverlay />
-                            <CheckPrompt campaign={campaign} />
+                            <CheckResults />
                         </>
                     )
                 }
             />
+            {/* Sem conexão com a página, a mesa mostra a própria reconexão: o diálogo sai da frente e volta depois. */}
+            {!draft && !paused && <CheckRequestDialog campaignId={campaign.id} control={control} />}
             {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !view?.scene)))) && (
                 <div className="absolute inset-0 z-20 bg-black" />
             )}

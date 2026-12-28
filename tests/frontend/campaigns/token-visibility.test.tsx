@@ -49,6 +49,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
             onControl({
                 element: () => ref.current,
                 addTool: () => vi.fn(),
+                interrupt: vi.fn(),
                 camera: () => ({ x: 0, y: 0, zoom: 1 }),
                 toScreen: (p: object) => p,
                 toWorldClient: (x: number, y: number) => ({ x, y }),
@@ -101,7 +102,8 @@ afterEach(() => {
 function table(first: View[], role: "owner" | "player" = "owner") {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
         who = { ...campaign, me: { ...campaign.me, role } } as Campaign
-    m.get.mockReturnValue(new Promise(() => {}))
+    // Sem pedidos do mestre: a primeira consulta libera a mesa do jogador (DND-187).
+    m.get.mockImplementation((url: string) => (url.endsWith("/checks") ? Promise.resolve({ data: { data: { items: [] } } }) : new Promise(() => {})))
     let revision = 0,
         generation = 0,
         redraw = () => {}
