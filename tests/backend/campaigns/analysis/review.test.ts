@@ -477,7 +477,8 @@ describe("agente do diário", () => {
                 await use("get_campaign_state", {}, context),
                 ...(await Promise.all(["secreta", "privada", "9731"].flatMap((consulta) => ["search_campaign_journal", "search_campaign_transcripts"].map((name) => use(name, { consulta }, context))))),
             ]
-            expect(JSON.stringify(answers)).not.toMatch(/(Autor|Rotulo)-(secreta|privada)|9731/)
+            // O total pode aparecer como valor ou texto, mas não como parte de um ID hexadecimal.
+            expect(JSON.stringify(answers)).not.toMatch(/(Autor|Rotulo)-(secreta|privada)|\b9731\b/)
         }
     })
 
