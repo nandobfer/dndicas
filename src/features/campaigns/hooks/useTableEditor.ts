@@ -63,7 +63,7 @@ export function useTableEditor(
     },
 ) {
     // `turn` muda a cada reabertura: o menu do novo alvo começa do topo, com os submenus fechados.
-    // `target`: token da frente sob o ponteiro, alvo da ficha e do combate. A seleção mantida pode ser outro, atrás dele.
+    // `target`: token da frente sob o ponteiro, alvo da rolagem, dos pedidos e do PV. A seleção mantida pode ser outro, atrás dele.
     const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[]; target?: string; door?: string; turn?: number }>(),
         [affected, highlight] = useState<string[]>(),
         [confirm, ask] = useState<Group>(),
@@ -226,12 +226,12 @@ export function useTableEditor(
                       }),
                   }
                 : undefined
-        const aim = items.find((x) => x.id === menu.target)
-        /** Ficha e combate do token clicado. Quando ele não é o selecionado, cada ação diz o nome dele. */
+        /** Ficha e combate do token selecionado, com as ações rápidas do token clicado quando ele é outro. */
         function sheet(selected: View) {
-            if (refs.length !== 1 || !aim || aim.missing || actions.draft) return []
-            const list = combatMenu(aim.id)
-            return aim.id === selected.id ? list : list.map((action) => ({ ...action, label: `${action.label} · ${aim.name}`, affects: [aim.id] }))
+            if (refs.length !== 1 || actions.draft) return []
+            const aim = items.find((x) => x.id === menu?.target && !x.missing),
+                id = selected.missing ? "" : selected.id
+            return aim?.id === selected.id ? combatMenu(id) : combatMenu(id, aim ?? { id: "", name: "" })
         }
         if (!menu.hits.length) {
             if (!actions.draft) {

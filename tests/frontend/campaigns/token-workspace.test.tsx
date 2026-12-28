@@ -58,6 +58,7 @@ vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({
 vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({ useCampaignPlaces: () => ({ items: [], ready: true }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
+vi.mock("@/features/campaigns/components/preparation/CampaignSheetEditor", () => ({ CampaignSheetEditor: ({ card }: { card: { name: string } }) => <p>Ficha aberta: {card.name}</p> }))
 vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [] }) }))
 vi.mock("@/features/campaigns/hooks/useTokenInteraction", () => ({ useTokenInteraction: vi.fn() }))
 const cameras: RefObject<unknown>[] = []
@@ -320,11 +321,11 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
         return {
             ...env,
             bia,
-            combat: () => act(() => env.room.receive({ type: "combat-state", snapshot: { sequence: 1, revision: 1, encounter: "", status: "ended", round: 0, actors } } as never)),
-            adjustments: () => sent.mock.calls.map(([m]) => m as { type: string; cmd?: object; revision?: number }).filter((m) => m.type === "combat"),
+            combat: () => act(() => env.room.receive({ type: "combat-state", snapshot: { sequence: 1, revision: 1, encounter: "e", status: "preparing", round: 0, actors } } as never)),
+            adjustments: () => sent.mock.calls.map(([m]) => m as { type: string; operation: string; cmd?: object; revision?: number }).filter((m) => m.type === "combat"),
         }
     }
-    it("com tokens sobrepostos, age no da frente, e não no que já estava selecionado atrás dele (DND-184)", async () => {
+    it("com tokens sobrepostos, as ações rápidas valem para o da frente, e ficha e combate seguem no selecionado (DND-184)", async () => {
         const env = pair()
         try {
             env.publish(undefined, [lia()])
@@ -337,21 +338,54 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
             env.publish(undefined, [lia(), env.bia])
             await waitFor(() => expect(vi.mocked(useTokenInteraction).mock.lastCall![1].items).toHaveLength(2))
             right()
-            // A seleção continua em Lia, e as ações dizem que são de Bia.
+            // A seleção continua em Lia, e só as ações rápidas dizem que são de Bia.
             expect((await screen.findByRole("menu")).textContent).toContain("Lia · Visível")
-            for (const label of ["Abrir ficha", "Rolar iniciativa", "Ajustar PV"]) expect(screen.queryByRole("menuitem", { name: label })).toBeNull()
+            expect(screen.getByRole("menuitem", { name: /^Rolar iniciativa · Bia/ })).toBeTruthy()
+            for (const label of ["Abrir ficha · Bia", "Combate · Bia", "Ajustar PV"]) expect(screen.queryByRole("menuitem", { name: label })).toBeNull()
             fireEvent.click(screen.getByRole("menuitem", { name: "Ajustar PV · Bia" }))
             const field = await screen.findByRole("textbox", { name: "Ajuste de PV de Bia" })
             fireEvent.change(field, { target: { value: "-5" } })
             fireEvent.keyDown(field, { key: "Enter" })
             expect(env.adjustments()).toEqual([expect.objectContaining({ revision: 5, cmd: { action: "state", key: `character:${env.bia.id}`, change: { action: "damage", amount: 5 } } })])
             await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            act(() => env.room.receive({ type: "combat-ack", operation: env.adjustments()[0].operation, revision: 1 } as never))
             // Escolher Lia sob o ponteiro passa a ação para ela.
             right()
             fireEvent.click(await screen.findByRole("menuitem", { name: "Selecionar sob o ponteiro" }))
             fireEvent.click(await screen.findByRole("menuitem", { name: /Token · Lia/ }))
             fireEvent.click(await screen.findByRole("menuitem", { name: "Ajustar PV" }))
-            expect(await screen.findByRole("textbox", { name: "Ajuste de PV de Lia" })).toBeTruthy()
+            fireEvent.keyDown(await screen.findByRole("textbox", { name: "Ajuste de PV de Lia" }), { key: "Escape" })
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            // Com Bia na frente, combate e ficha continuam sendo de Lia.
+            right()
+            fireEvent.click(await screen.findByRole("menuitem", { name: "Combate" }))
+            fireEvent.click(await screen.findByRole("menuitem", { name: "Adicionar ao combate" }))
+            expect(env.adjustments().at(-1)).toMatchObject({ cmd: { action: "add", key: `character:${lia().id}` } })
+            right()
+            fireEvent.click(await screen.findByRole("menuitem", { name: "Abrir ficha" }))
+            expect(await screen.findByText("Ficha aberta: Lia")).toBeTruthy()
+            view.unmount()
+        } finally {
+            env.context.mockRestore()
+            env.room.disconnect()
+            env.client.clear()
+        }
+    })
+    it("uma imagem sem ficha na frente não esconde a ficha do selecionado nem empresta as ações rápidas dele (DND-184)", async () => {
+        const env = pair()
+        try {
+            env.publish(undefined, [lia()])
+            const { view, right } = show(env)
+            env.combat()
+            right()
+            fireEvent.keyDown(await screen.findByRole("menu"), { key: "Escape" })
+            await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+            env.publish(undefined, [lia(), { ...env.bia, id: "c".repeat(24), name: "Estátua" }])
+            await waitFor(() => expect(vi.mocked(useTokenInteraction).mock.lastCall![1].items).toHaveLength(2))
+            right()
+            expect(await screen.findByRole("menuitem", { name: "Abrir ficha" })).toBeTruthy()
+            expect(screen.getByRole("menuitem", { name: "Combate" })).toBeTruthy()
+            expect(screen.queryByRole("menuitem", { name: /Rolar iniciativa|Ajustar PV/ })).toBeNull()
             view.unmount()
         } finally {
             env.context.mockRestore()
@@ -393,10 +427,13 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
             const focus = vi.spyOn(canvas, "focus")
             const last = await open()
             focus.mockClear()
+            // O Radix avisa o popover, já fora da tela, na hora de devolver o foco: é aí que `onCloseAutoFocus` decide.
+            const returned = vi.fn()
+            last.closest('[role="dialog"]')!.addEventListener("focusScope.autoFocusOnUnmount", returned)
             fireEvent.keyDown(last, { key: "Escape" })
             other.focus()
             await closed()
-            await act(() => new Promise((done) => setTimeout(done)))
+            await waitFor(() => expect(returned).toHaveBeenCalledOnce())
             expect(focus).not.toHaveBeenCalled()
             expect(document.activeElement).toBe(other)
             view.unmount()

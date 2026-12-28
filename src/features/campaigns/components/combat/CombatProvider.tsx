@@ -44,7 +44,8 @@ const RollChip = ({ name, children }: { name: string; children: ReactNode }) => 
         {children}
     </span>
 )
-const Menu = createContext<(id: string) => Action[]>(() => [])
+/** Ações de um token. `front` é o token sob o ponteiro, quando não é o próprio: rolagem, pedidos e PV valem para ele e dizem o nome. */
+const Menu = createContext<(id: string, front?: { id: string; name: string }) => Action[]>(() => [])
 export const useCombatMenu = () => useContext(Menu)
 /** Ajuste rápido de PV aberto no menu de um token. Quem desenha é a mesa, que conhece a posição dele. */
 export type HpAdjusting = {
@@ -199,31 +200,37 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
             run: () => void checks!.initiative(character, view!.encounter).then((sent) => sent && toast.success(`Iniciativa solicitada a ${a.name}.`)),
         }
     }
-    function menu(id: string) {
-        const a = view?.actors.find((x) => x.tokens.includes(id)),
-            items: Action[] = []
-        if (suspended || !a) return items
-        if (a.key) {
-            const run = () => open(a)
-            items.push({ label: a.kind === "character" ? "Abrir ficha" : "Abrir NPC", run })
-            items.push(rollAction(a))
-            const candidate = owner && checks ? checkCandidates(campaign, [a])[0] : undefined
-            if (candidate) items.push(askAction(a, candidate.id), { label: "Solicitar teste", run: () => show("checks", candidate.id) })
-            if (a.edit) items.push({ label: "Ajustar PV", ...(a.hp ? { run: () => adjustHp({ token: id, key: a.key! }) } : { reason: "Defina os PV na ficha" }) })
-            const edit = () => {
-                expand(true)
-                run()
-            }
-            const combat: Action[] = a.edit ? [{ label: "Condições e concentração", run: edit }] : []
-            if (owner && view?.status !== "ended")
-                combat.push({
-                    label: a.initiative === undefined ? "Adicionar ao combate" : "Remover do combate",
-                    run: () => {
-                        void send({ action: a.initiative === undefined ? "add" : "remove", key: a.key! })
-                    },
-                })
-            if (combat.length) items.push({ label: "Combate", children: combat })
+    const actorOf = (token: string) => (suspended ? undefined : view?.actors.find((x) => x.tokens.includes(token)))
+    /** Rolar e solicitar iniciativa, solicitar teste e ajustar PV. */
+    function quickActions(id: string): Action[] {
+        const a = actorOf(id)
+        if (!a?.key) return []
+        const items = [rollAction(a)],
+            candidate = owner && checks ? checkCandidates(campaign, [a])[0] : undefined
+        if (candidate) items.push(askAction(a, candidate.id), { label: "Solicitar teste", run: () => show("checks", candidate.id) })
+        if (a.edit) items.push({ label: "Ajustar PV", ...(a.hp ? { run: () => adjustHp({ token: id, key: a.key! }) } : { reason: "Defina os PV na ficha" }) })
+        return items
+    }
+    function menu(id: string, front?: { id: string; name: string }) {
+        const a = actorOf(id),
+            items: Action[] = [],
+            direct = front ? quickActions(front.id).map((action) => ({ ...action, label: `${action.label} · ${front.name}`, affects: [front.id] })) : quickActions(id)
+        if (!a?.key) return direct
+        const run = () => open(a)
+        items.push({ label: a.kind === "character" ? "Abrir ficha" : "Abrir NPC", run }, ...direct)
+        const edit = () => {
+            expand(true)
+            run()
         }
+        const combat: Action[] = a.edit ? [{ label: "Condições e concentração", run: edit }] : []
+        if (owner && view?.status !== "ended")
+            combat.push({
+                label: a.initiative === undefined ? "Adicionar ao combate" : "Remover do combate",
+                run: () => {
+                    void send({ action: a.initiative === undefined ? "add" : "remove", key: a.key! })
+                },
+            })
+        if (combat.length) items.push({ label: "Combate", children: combat })
         return items
     }
     const change = (c: Change, revision?: number) =>
