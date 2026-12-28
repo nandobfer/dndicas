@@ -20,7 +20,7 @@ export type JournalAudience =
     | { kind: "owner" }
     /** `narrowed`: quem continua vendo a entrada deixou de ver parte dela. */
     | { kind: "visibility"; before: Visibility | null; after: Visibility | null; narrowed?: boolean }
-    | { kind: "members"; memberIds: string[] }
+    | { kind: "members"; memberIds: string[]; revokeOwner?: boolean }
     /** `before` e `after`: quem tem a informação. Só conta quem vê a entrada (`readers`). */
     | { kind: "knowledge"; readers: Visibility | null; before: string[]; after: string[]; corrected: boolean }
 
@@ -51,7 +51,8 @@ export const publishes = (audience: JournalAudience) => audience.kind === "visib
 export async function notifyJournal(campaignId: string, ownerId: string, audience: JournalAudience, measured = false) {
     if (!measured && publishes(audience)) countCampaign("journal.publish", "ok")
     try {
-        const groups = new Map<string, { notice: Notice; users: Set<string> }>([["{}", { notice: {}, users: new Set([ownerId]) }]])
+        const ownerNotice: Notice = audience.kind === "members" && audience.revokeOwner ? { revoked: true } : {}
+        const groups = new Map<string, { notice: Notice; users: Set<string> }>([[JSON.stringify(ownerNotice), { notice: ownerNotice, users: new Set([ownerId]) }]])
         if (audience.kind !== "owner") {
             const [rows, active] = await Promise.all([MemberModel.find({ campaignId, status: "joined" }).select({ userId: 1 }).lean(), authorizedUsers(campaignId)])
             for (const row of rows) {

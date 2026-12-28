@@ -39,7 +39,7 @@ interface EntryHit {
  * Até `limit + 1` entradas que casam com o que o leitor recebe. O índice é o da cópia pública e pode ter um rótulo que hoje é secreto: esse
  * resultado cai aqui, antes de contar, para que "há mais" não o denuncie.
  */
-async function entryHits(viewer: JournalViewer, query: string, limit: number): Promise<EntryHit[]> {
+async function entryHits(viewer: JournalViewer, query: string, limit: number, offset: number): Promise<EntryHit[]> {
     const told = await knowledgeMatching(viewer, query)
     const term = foldAccents(query.trim())
     const field = viewer.owner ? "draft.search" : "publication.search"
@@ -53,8 +53,15 @@ async function entryHits(viewer: JournalViewer, query: string, limit: number): P
             if (!content) return
             const body = bodies[index]!
             const { title } = content
-            if (viewer.owner ? content.search.includes(term) : searchText({ ...content, body }).includes(term)) return void hits.push({ doc, title, excerpt: excerptAround(withoutJournalLinks(body) || title, query), known: [] })
+            const matches = viewer.owner ? content.search.includes(term) : searchText({ ...content, body }).includes(term)
             const known = told.get(String(doc._id))
+            // Só uma correspondência legível conta para o deslocamento.
+            if (!matches && !known) return
+            if (offset > 0) {
+                offset--
+                return
+            }
+            if (matches) return void hits.push({ doc, title, excerpt: excerptAround(withoutJournalLinks(body) || title, query), known: [] })
             if (known) hits.push({ doc, title, excerpt: excerptAround(knownText(known[0]!.dto), query), known: known.slice(0, 1) })
         })
         if (docs.length < SEARCH_BATCH) break
@@ -63,12 +70,13 @@ async function entryHits(viewer: JournalViewer, query: string, limit: number): P
 }
 
 /** `onEntry` recebe o documento de cada entrada devolvida e o que o leitor sabe dela: quem guarda o resultado registra de que trechos ele depende. */
-export async function searchJournal(viewer: JournalViewer, query: string, limit: number = JOURNAL_LIMITS.searchGroup, onEntry?: (doc: JournalEntryDoc, known: Known[]) => void): Promise<JournalSearchDto> {
+export async function searchJournal(viewer: JournalViewer, query: string, limit: number = JOURNAL_LIMITS.searchGroup, onEntry?: (doc: JournalEntryDoc, known: Known[]) => void, offset = 0): Promise<JournalSearchDto> {
     const pattern = searchPattern(query)
     const [hits, notes, state] = await Promise.all([
-        entryHits(viewer, query, limit),
+        entryHits(viewer, query, limit, offset),
         JournalNotes.find({ ...noteVisibilityFilter(viewer), search: { $regex: pattern } })
             .sort({ updatedAt: -1, _id: -1 })
+            .skip(offset)
             .limit(limit + 1)
             .lean<JournalNoteDoc[]>(),
         JournalStates.findOne({ campaignId: viewer.campaignId }).lean<JournalStateDoc>(),

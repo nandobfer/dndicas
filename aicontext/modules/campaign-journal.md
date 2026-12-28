@@ -165,8 +165,10 @@ autor não vê.
 `entries/:id/{draft,happened,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `chronology?cursor=`, `gallery`,
 `subjects`, `recollection` (GET), `entries/:id/moments` (GET), `entries/:id/moments/hide` (POST, só o mestre), `search?q=` (2–100 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
 
-`GET search?q=…&limit=…` aceita limite inteiro de 1 a 100 por grupo (padrão 8). O FAB amplia de 8 em 8 até
-100 e então pede para refinar. `GET notes/:id` reaplica `noteVisibilityFilter` e `noteDtos`; id inválido e
+`GET search?q=…&limit=…&offset=…` aceita limite inteiro de 1 a 100 por grupo (padrão 8) e deslocamento
+não negativo (padrão 0) entre resultados legíveis. O FAB acumula páginas de 8 enquanto houver mais.
+Ao retirar o compartilhamento ou excluir uma nota compartilhada, o mestre recebe `revoked` para
+descartar os dados antes da releitura. `GET notes/:id` reaplica `noteVisibilityFilter` e `noteDtos`; id inválido e
 nota inacessível (inclusive após retirar compartilhamento) devolvem o mesmo 404. Ambos exigem `campaigns.play`
 e vínculo ativo. A consulta pelo agente mantém permissões e limites próprios.
 

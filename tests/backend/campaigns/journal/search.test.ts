@@ -7,6 +7,8 @@ import { JournalEntries } from "@/features/campaigns/models/journal"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { journalRoute } from "@/features/campaigns/server/journal/route"
 import { seedPlayers } from "../accounts"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 
 const U = vi.hoisted(() => ({ gm: "a00000000000000000000001", A: "a00000000000000000000002", B: "a00000000000000000000003", admin: "a00000000000000000000009" }))
 const m = vi.hoisted(() => ({
@@ -106,6 +108,22 @@ describe("Busca e leitura pelo FAB", () => {
         }
         expect((await search("dragao", U.B)).entries).toEqual({ items: [], hasMore: false })
         for (const limit of ["", "0", "101", "1.5", "abc"]) expect((await call(`search?q=azul&limit=${limit}`)).status).toBe(400)
+        for (const offset of ["-1", "1.5", "abc"]) expect((await call(`search?q=azul&offset=${offset}`)).status).toBe(400)
+    })
+
+    it("continua após 100 entradas visíveis sem repetir a primeira página", async () => {
+        const first = await create()
+        const source = await JournalEntries.findById(first.id).lean()
+        await JournalEntries.collection.insertMany(Array.from({ length: 100 }, () => ({
+            ...source, _id: new mongoose.Types.ObjectId(), operation: crypto.randomUUID(),
+        })))
+        const page = (await search("dragao", U.A, "&limit=100")).entries
+        expect(page.items).toHaveLength(100)
+        expect(page.hasMore).toBe(true)
+        const last = (await search("dragao", U.A, "&offset=100")).entries
+        expect(last.hasMore).toBe(false)
+        expect(last.items).toHaveLength(1)
+        expect(page.items).not.toContainEqual(last.items[0])
     })
 
     it("separa a publicação do rascunho e do apelido secreto", async () => {
@@ -130,7 +148,10 @@ describe("Busca e leitura pelo FAB", () => {
         expect((await data(read(U.gm))).shared).toBe(true)
         expect((await read(U.B)).status).toBe(404)
         expect((await search("dragao", U.B)).notes).toEqual({ items: [], hasMore: false })
+        m.publish.mockClear()
         await data(call(path, "PATCH", input, { as: U.A, rev: 2 }))
+        expect(m.publish).toHaveBeenCalledWith([campaignsUserChannel(U.gm)], CAMPAIGN_EVENTS.journal, { campaignId: id, revoked: true })
+        expect(m.publish).toHaveBeenCalledWith([campaignsUserChannel(U.A)], CAMPAIGN_EVENTS.journal, { campaignId: id })
         expect((await read(U.gm)).status).toBe(404)
         expect((await call("notes/invalido")).status).toBe(404)
     })

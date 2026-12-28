@@ -74,9 +74,9 @@ async function authorTransaction<T>(campaignId: string, userId: string, fn: (vie
     })
 }
 
-async function after(viewer: JournalViewer, noteId: string, acao: "CRIAR" | "ATUALIZAR" | "EXCLUIR", shared: boolean) {
+async function after(viewer: JournalViewer, noteId: string, acao: "CRIAR" | "ATUALIZAR" | "EXCLUIR", shared: boolean, revokeOwner = false) {
     await recordAudit({ userId: viewer.userId, entidade: "NotaDiarioCampanha", entidadeId: noteId, acao, depois: { campaignId: viewer.campaignId, shared } })
-    await notifyJournal(viewer.campaignId, shared ? viewer.ownerId : viewer.userId, { kind: "members", memberIds: [viewer.memberId] })
+    await notifyJournal(viewer.campaignId, shared ? viewer.ownerId : viewer.userId, { kind: "members", memberIds: [viewer.memberId], revokeOwner: revokeOwner && !viewer.owner })
 }
 
 export async function createNote(campaignId: string, userId: string, operation: string, input: JournalNoteInput) {
@@ -104,7 +104,7 @@ export async function updateNote(campaignId: string, userId: string, noteId: str
         if (!updated) throw conflict()
         return { viewer, doc: updated, wasShared: doc.sharedWithMaster }
     })
-    await after(result.viewer, noteId, "ATUALIZAR", result.wasShared || result.doc.sharedWithMaster)
+    await after(result.viewer, noteId, "ATUALIZAR", result.wasShared || result.doc.sharedWithMaster, result.wasShared && !result.doc.sharedWithMaster)
     const [dto] = await noteDtos(result.viewer, [result.doc])
     return dto
 }
@@ -119,6 +119,6 @@ export async function deleteNote(campaignId: string, userId: string, noteId: str
         }
         return { viewer, shared: doc.sharedWithMaster }
     })
-    await after(result.viewer, noteId, "EXCLUIR", result.shared)
+    await after(result.viewer, noteId, "EXCLUIR", result.shared, result.shared)
     return null
 }

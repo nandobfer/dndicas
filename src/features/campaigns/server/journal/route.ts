@@ -74,7 +74,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
             const q = journalQuerySchema.safeParse(query.get("q") ?? "")
             if (!q.success) throw new DomainError(400, q.error.issues[0]?.message ?? "Busca inválida.")
             const limit = z.coerce.number().int().positive().max(JOURNAL_LIMITS.searchMax).parse(query.get("limit") ?? JOURNAL_LIMITS.searchGroup)
-            return reply(await measureCampaign("journal.consult", () => searchJournal(viewer, q.data, limit)))
+            const offset = z.coerce.number().int().nonnegative().parse(query.get("offset") ?? 0)
+            return reply(await measureCampaign("journal.consult", () => searchJournal(viewer, q.data, limit, undefined, offset)))
         }
         if (first === "state" && method === "GET" && !second) return reply(await readState(viewer))
         if (first === "state" && method === "PUT" && !second) return reply(await saveStateDraft(campaignId, account.id, revision(), journalStateInputSchema.parse(await body())))

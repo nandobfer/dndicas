@@ -11,6 +11,7 @@ import { JOURNAL_LIMITS } from "@/features/campaigns/journal/constants"
 import { cn } from "@/core/utils"
 import { useGlobalSearch } from "@/core/hooks/useGlobalSearch"
 import { SearchInput } from "./search-input"
+import { CatalogSearchError } from "./catalog-search-error"
 import { EntityList } from "@/features/rules/components/entity-list"
 import { GlassCard } from "./glass-card"
 import { useIsMobile } from "@/core/hooks/useMediaQuery"
@@ -176,7 +177,7 @@ function SearchPanel({ embedded = false, onOpenChange, campaignId, scope }: Glob
                                               onLoadMore={loadMore}
                                           />
                                       </motion.div>
-                                  ) : query.trim().length > 0 && !isLoading && !isSearching ? (
+                                  ) : catalog.isError ? null : query.trim().length > 0 && !isLoading && !isSearching ? (
                                       <motion.div
                                           key="no-results"
                                           initial={{ opacity: 0 }}
@@ -202,6 +203,7 @@ function SearchPanel({ embedded = false, onOpenChange, campaignId, scope }: Glob
                                       </motion.div>
                                   ) : null}
                               </AnimatePresence>}
+                              {!campaignId && catalog.isError && <CatalogSearchError retry={() => void catalog.refetch()} />}
                           </div>
                       </GlassCard>
                   </motion.div>

@@ -2,10 +2,15 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest"
 import { GlobalSearchFAB } from "@/components/ui/global-search-fab"
+import { InlineSearch } from "@/components/ui/inline-search"
+import { useCampaignRealtime } from "@/features/campaigns/hooks/useCampaignRealtime"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { WindowProvider } from "@/core/context/window-context"
 import { renderWithQueryClient } from "../../test-utils"
 
 const env = vi.hoisted(() => ({ path: "", user: "u", play: true, simulation: false, get: vi.fn(), catalog: vi.fn() }))
+const bind = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => true, acquireChannel: () => ({ bind, unbind: vi.fn() }), releaseChannel: vi.fn() }))
 vi.mock("next/navigation", () => ({ usePathname: () => env.path, useRouter: () => ({}), useSearchParams: () => new URLSearchParams() }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: env.user, isSimulating: env.simulation, can: (key: string) => key === "campaigns.play" && env.play }) }))
 vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { get: env.get } }))
@@ -59,11 +64,112 @@ it("Ctrl+K, ampliação da lista e resultado só na nota", async () => {
     expect(tab("Todos")).toHaveAttribute("aria-checked", "true")
     type()
     fireEvent.click(await screen.findByText("Mostrar mais resultados do Diário"))
-    await waitFor(() => expect(env.get.mock.calls.at(-1)?.[1].params.limit).toBe("16"))
+    await waitFor(() => expect(env.get.mock.calls.at(-1)?.[1].params).toMatchObject({ limit: "8", offset: "8" }))
     expect(screen.getByText("Pista")).toBeInTheDocument()
-    next.resolve(result([hit, { ...hit, id: "2", title: "Outra" }]))
+    next.resolve(result([{ ...hit, id: "2", title: "Outra" }]))
     await screen.findByText("Outra")
     await waitFor(() => expect(env.catalog).toHaveBeenCalled())
+})
+
+it("abre a entrada 101 sem mudar o termo", async () => {
+    const entries = Array.from({ length: 101 }, (_, i) => ({ ...hit, id: String(i + 1), title: `Pista ${i + 1}`, kind: "npc" }))
+    env.get.mockImplementation(async (url: string, options?: { params: { offset: string; limit: string } }) => {
+        if (url.endsWith("/summary")) return { data: { success: true, data: { campaignId: path.slice(-24), color: "#aaaaaa" } } }
+        if (url.endsWith("/entries/101")) return { data: { success: true, data: { ...entries[100], body: "Última pista", aliases: [], relations: [], tags: [], attachments: [], sources: [], mentions: [], images: [] } } }
+        if (!url.endsWith("/search")) return { data: { success: true, data: [] } }
+        const start = Number(options?.params.offset), end = start + Number(options?.params.limit)
+        return { data: { success: true, data: { ...result().data.data, entries: { items: entries.slice(start, end), hasMore: end < entries.length } } } }
+    })
+    mount()
+    fireEvent.click(tab("Diário"))
+    type()
+    for (let i = 8; i < 101; i += 8) {
+        await screen.findByText(`Pista ${i}`)
+        fireEvent.click(screen.getByText("Mostrar mais resultados do Diário"))
+    }
+    fireEvent.click(await screen.findByText("Pista 101"))
+    await screen.findByText("Última pista")
+    expect(screen.getByRole("textbox")).toHaveValue("dragao")
+    expect(screen.queryByText("Mostrar mais resultados do Diário")).toBeNull()
+})
+
+it("aguarda a releitura do Catálogo mesmo com uma página vazia em cache", async () => {
+    const next = Promise.withResolvers<unknown[]>()
+    env.catalog.mockResolvedValueOnce([]).mockReturnValueOnce(next.promise)
+    mount()
+    fireEvent.click(tab("Catálogo"))
+    type()
+    await screen.findByText(/Nenhum resultado para/)
+    fireEvent.click(tab("Diário"))
+    fireEvent.click(tab("Catálogo"))
+    await waitFor(() => expect(env.catalog).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText(/Nenhum resultado/)).toBeNull()
+    expect(screen.getByText("Buscando…")).toBeInTheDocument()
+    next.resolve([{ id: "r", type: "Regra", name: "Voo" }])
+    await screen.findByText("Voo")
+})
+
+function LiveSearch() {
+    useCampaignRealtime(env.user, path.slice(-24))
+    return ui()
+}
+
+it.each([false, true])("descarta busca e nota no evento de revogação com GET pendente, minimizada=%s", async minimized => {
+    bind.mockClear()
+    const next = Promise.withResolvers<ReturnType<typeof result>>()
+    env.get.mockImplementation(async (url: string) => {
+        if (url.endsWith("/summary")) return { data: { success: true, data: { campaignId: path.slice(-24), color: "#aaaaaa", canEdit: true } } }
+        if (url.endsWith("/notes/1")) return { data: { success: true, data: { ...hit, shared: true, body: "Relato", mentions: [] } } }
+        return result([{ ...hit, shared: true }])
+    })
+    renderWithQueryClient(<LiveSearch />)
+    fireEvent.click(screen.getByLabelText("Pesquisar"))
+    type()
+    fireEvent.click(await screen.findByTestId("journal-search-hit"))
+    await screen.findByText("Relato")
+    if (minimized) {
+        fireEvent.click(screen.getByLabelText("Minimizar janela Pista"))
+        await screen.findByLabelText("Restaurar janela Pista")
+    }
+    expect(screen.getByText("Notas (1)")).toBeInTheDocument()
+    env.get.mockClear().mockReturnValue(next.promise)
+    act(() => {
+        for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: path.slice(-24), revoked: true })
+    })
+    await waitFor(() => {
+        expect(env.get.mock.calls.some(([url]) => url.endsWith("/search"))).toBe(true)
+        expect(env.get.mock.calls.some(([url]) => url.endsWith("/notes/1"))).toBe(true)
+        expect(screen.queryByLabelText(/janela Pista/)).toBeNull()
+        expect(screen.queryByText(/Pista|Relato|dragão|Notas \(1\)/)).toBeNull()
+    })
+})
+
+it.each(["FAB", "Início"])("%s oferece repetir a página do Catálogo que falhou", async mode => {
+    env.path = "/spells"
+    const page = Array.from({ length: 20 }, (_, i) => ({ id: String(i), type: "Regra", name: `Item ${i}` }))
+    env.catalog.mockResolvedValueOnce(page).mockRejectedValueOnce(Error())
+    let load: (() => void) | undefined
+    vi.stubGlobal("IntersectionObserver", class {
+        constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+        observe() { load = () => this.callback([{ isIntersecting: true }]) }
+        disconnect() {}
+        unobserve() {}
+    })
+    try {
+        if (mode === "FAB") mount()
+        else renderWithQueryClient(<WindowProvider><InlineSearch /></WindowProvider>)
+        type()
+        await screen.findByText("Item 19")
+        act(() => load?.())
+        await screen.findByText("Catálogo indisponível")
+        expect(screen.queryByText("Fim da lista")).toBeNull()
+        fireEvent.click(screen.getByText("Tentar de novo"))
+        await screen.findByText("Voo")
+        expect(screen.getAllByText("Item 19")).toHaveLength(1)
+        expect(env.catalog.mock.calls.map(call => call[2])).toEqual([0, 20, 20])
+    } finally {
+        vi.unstubAllGlobals()
+    }
 })
 
 it("só mostra o vazio geral após ambas as respostas", async () => {

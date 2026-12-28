@@ -168,23 +168,47 @@ export function useCampaignJournalNote(campaignId: string, noteId: string | null
     })
 }
 
-/** No FAB, só conserva a lista anterior enquanto amplia o limite da mesma consulta. */
-export function useCampaignJournalSearch(campaignId: string, term: string, limit?: number) {
+export function useCampaignJournalSearch(campaignId: string, term: string) {
     const { key, read } = useSource(campaignId)
     const query = useDebounce(term.trim(), CAMPAIGN_JOURNAL_SEARCH_DEBOUNCE_MS)
     const ready = query.length >= JOURNAL_LIMITS.queryMin
     const scope = [...key, "search", query]
     const search = useQuery<JournalSearchDto>({
-        queryKey: limit ? [...scope, limit] : scope,
-        queryFn: ({ signal }) => read<JournalSearchDto>("/search", signal, { q: query, ...(limit ? { limit: String(limit) } : {}) }),
+        queryKey: scope,
+        queryFn: ({ signal }) => read<JournalSearchDto>("/search", signal, { q: query }),
         enabled: ready && term.trim() === query,
         retry: false,
-        staleTime: limit ? 0 : 15_000,
-        ...(limit && { gcTime: 0, refetchOnWindowFocus: true }),
-        placeholderData: (previous, source) => limit && source && scope.every((part, i) => source.queryKey[i] === part)
-            && Number(source.queryKey.at(-1)) < limit && source.state.status === "success" ? previous : undefined,
+        staleTime: 15_000,
     })
     return { ...search, query, ready, pending: term.trim() !== query }
+}
+
+export function useJournalFabSearch(campaignId: string, term: string) {
+    const { key, read } = useSource(campaignId)
+    const query = useDebounce(term.trim(), CAMPAIGN_JOURNAL_SEARCH_DEBOUNCE_MS)
+    const pending = term.trim() !== query
+    const ready = query.length >= JOURNAL_LIMITS.queryMin
+    const limit = JOURNAL_LIMITS.searchGroup
+    const search = useInfiniteQuery({
+        queryKey: [...key, "search", query, "fab"],
+        initialPageParam: 0,
+        queryFn: ({ signal, pageParam }) => read<JournalSearchDto>("/search", signal, { q: query, limit: String(limit), offset: String(pageParam) }),
+        getNextPageParam: (last, _, offset) => last.entries.hasMore || last.notes.hasMore ? offset + limit : undefined,
+        enabled: ready && !pending,
+        retry: false,
+        staleTime: 0,
+        gcTime: 0,
+        refetchOnWindowFocus: true,
+        select: ({ pages }) => {
+            const last = pages.at(-1)!
+            return {
+                ...last,
+                entries: { ...last.entries, items: pages.flatMap(page => page.entries.items) },
+                notes: { ...last.notes, items: pages.flatMap(page => page.notes.items) },
+            }
+        },
+    })
+    return { ...search, ready, pending }
 }
 
 const operation = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(16)}-0000-4000-8000-${Math.random().toString(16).slice(2, 14).padEnd(12, "0")}`)

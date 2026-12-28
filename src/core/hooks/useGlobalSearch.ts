@@ -24,14 +24,15 @@ export function useGlobalSearch({ enabled = true, scope = "global" } = {}) {
         gcTime: 0,
     })
     const { fetchNextPage, isFetching, isError } = search
-    const hasNextPage = active && search.hasNextPage && !isError
+    const hasNextPage = active && search.hasNextPage
     const loadMore = useCallback(() => {
-        if (hasNextPage && !isFetching) void fetchNextPage({ cancelRefetch: false })
-    }, [hasNextPage, isFetching, fetchNextPage])
+        // Após uma falha, só o botão de nova tentativa deve disparar a página.
+        if (hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false })
+    }, [hasNextPage, isFetching, isError, fetchNextPage])
     return {
         query, setQuery, isSearching, loadMore, hasNextPage,
         results: active ? search.data?.pages.flat() ?? [] : [],
-        isLoading: active && search.isLoading,
+        isLoading: active && isFetching && !search.data?.pages[0]?.length,
         isFetchingNextPage: active && search.isFetchingNextPage,
         isError: active && isError,
         refetch: () => search.isFetchNextPageError ? fetchNextPage() : search.refetch(),
