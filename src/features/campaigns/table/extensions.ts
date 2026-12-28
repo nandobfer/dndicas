@@ -12,6 +12,8 @@ export interface TableTool {
     move(point: Point, event: ToolEvent): void
     finish(point: Point, event: ToolEvent): void
     hover?(point: Point, event: ToolEvent): void
+    /** Botão esquerdo solto sem arrastar, quando nenhuma ferramenta capturou o gesto. */
+    click?(point: Point, event: ToolEvent): void
     cancel(): void
     /** Segundo dedo no meio do gesto: descarta só o trecho em curso. Sem ele, vale `cancel`. */
     pause?(): void
@@ -70,6 +72,9 @@ export function toolScope() {
             for (const tool of [...tools].reverse().sort((a, b) => Number(!!b.priority) - Number(!!a.priority)))
                 if (tool.key?.(e)) return true
             return false
+        },
+        click(p: Point, e: ToolEvent) {
+            for (const tool of ranked()) tool.click?.(p, e)
         },
         dispatch(e: ToolEvent, p: Point) {
             if (pointer !== undefined) {

@@ -38,7 +38,12 @@ export type ToolActions = {
     style: ShapeStyle
     grid: Grid
     owner: boolean
+    /** Fora de uso: o gesto passa adiante e pode mover a câmera. */
     blocked: boolean
+    /** Salvamento curto em curso: o gesto fica retido, sem agir e sem mover a câmera. */
+    hold?: boolean
+    /** Outro fluxo está por cima (posicionar token, paredes, janela) e cuida do Esc. */
+    suspended?: boolean
     drawings: Drawing[]
     selectedId?: string | null
     zoom: () => number
@@ -52,7 +57,8 @@ export type ToolActions = {
     canEdit: (drawing: Drawing) => boolean
     openEditor: (kind: "text" | "note", at: Point) => void
     focusAt: (at: Point) => void
-    setMode: (mode: ToolMode) => void
+    /** Esc sem gesto: limpa a seleção e a autoria, sem trocar a ferramenta. */
+    clear: () => void
 }
 type State = {
     kind: "pointer" | "measure" | "draw" | "edit" | "focus" | "open"
@@ -209,6 +215,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
         start(p, e) {
             const a = read()
             if (a.blocked) return false
+            if (a.hold) return true
             if (e.intent && pathLike(a)) return draftStart(a, p, e)
             if (state?.draft) tool.cancel()
             if (e.intent === "drag" && ["text", "note", "focus"].includes(a.mode)) return false
@@ -369,7 +376,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
         finish(p, e) {
             const a = read()
             if (!state) return
-            if (a.blocked) return tool.cancel()
+            if (a.blocked || (a.hold && state.kind === "edit")) return tool.cancel()
             tool.move(p, e)
             const s = state
             if (s.draft) {
@@ -420,7 +427,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
             showDraft(read())
         },
         interrupt() {
-            if (state?.draft) tool.cancel()
+            if (state?.draft || seeded) tool.cancel()
         },
         key(e) {
             const a = read()
@@ -429,12 +436,10 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
                     tool.cancel()
                     return true
                 }
-                if (a.mode !== "select") {
-                    a.selectDrawing(null)
-                    a.setMode("select")
-                    return true
-                }
-                return false
+                // Em Mover e Selecionar quem limpa é a ferramenta de tokens.
+                if (a.suspended || a.mode === "select" || a.mode === "pan") return false
+                a.clear()
+                return true
             }
             if (!state) return false
             const joined = state.kind === "measure" ? a.options.mode === "path" : state.drawKind === "polygon"
@@ -464,7 +469,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
         reset,
         seed(p: Point) {
             tool.cancel()
-            seeded = tool.start(p, { shiftKey: false } as ToolEvent)
+            seeded = tool.start(p, { shiftKey: false } as ToolEvent) && !!state
         },
         shift(p: Point, shiftKey: boolean) {
             if (state) tool.move(p, { shiftKey } as ToolEvent)

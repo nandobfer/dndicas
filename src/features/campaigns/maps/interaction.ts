@@ -27,6 +27,8 @@ type Drag = {
     handle?: Handle
     span?: number
 }
+/** Distância, em pixels de tela, a partir da qual o botão pressionado deixa de ser um clique. */
+const CLICK_SLOP = 3
 export function attachMap(
     canvas: HTMLCanvasElement,
     map: Dimensions,
@@ -70,6 +72,8 @@ export function attachMap(
         ground = false,
         lost = false,
         capturing = false,
+        // Botão esquerdo que ainda pode terminar em clique. Passou do limite uma vez, não volta a valer.
+        press: { id: number; start: Point; world: Point } | undefined,
         pendingCenter: { at: Point; expires: number } | undefined
     // Gesto do dedo. `wait`: tocou e ainda não decidiu; `idle`: ignorado até soltar (depois da pinça, do menu ou de um cancelamento).
     let touch: { phase: "wait" | "tool" | "pan" | "pinch" | "idle"; id: number; start: Point; world: Point; camera: Camera } | undefined,
@@ -191,6 +195,7 @@ export function attachMap(
     /** Encerra sem gravar e mantém a câmera que está na tela. Não é soltura: nada é confirmado. */
     function interrupt() {
         settle()
+        press = undefined
         tools.interrupt()
         if (drag) frame.grid = drag.grid
         drag = undefined
@@ -284,6 +289,7 @@ export function attachMap(
         if (tap) canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY }))
     }
     function cancel() {
+        press = undefined
         if (touch) {
             // No toque só a ferramenta para; a câmera que o dedo já moveu fica onde está.
             if (!tools.cancel()) return false
@@ -334,6 +340,7 @@ export function attachMap(
                 pointers.set(e.pointerId, start)
                 return
             }
+            press = undefined
             tools.cancel()
             frame.pointer = start
             frame.free = e.shiftKey
@@ -345,6 +352,7 @@ export function attachMap(
             }
             const pan = space || e.button === 1 || frame.tool === "move",
                 p = screenToWorld(frame.camera, start)
+            if (!space && e.button === 0 && frame.tool === "move") press = { id: e.pointerId, start, world: p }
             const handle =
                 !pan && frame.tool === "align" && frame.grid.enabled ? hitTest(handles(frame.grid, map, frame.camera), start) : undefined
             if (!pan && frame.tool === "select") frame.selected = p.x >= 0 && p.y >= 0 && p.x <= map.width && p.y <= map.height
@@ -359,6 +367,7 @@ export function attachMap(
         (e) => {
             if (deferred(e)) return touchMove(e)
             const p = point(e)
+            if (press?.id === e.pointerId && Math.hypot(p.x - press.start.x, p.y - press.start.y) > CLICK_SLOP) press = undefined
             if (tools.dispatch(event(e), screenToWorld(frame.camera, p))) {
                 if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p)
                 return
@@ -405,10 +414,15 @@ export function attachMap(
                 return
             }
             if (drag?.handle) commit(frame.grid)
+            const p = point(e),
+                clicked =
+                    press?.id === e.pointerId && Math.hypot(p.x - press.start.x, p.y - press.start.y) <= CLICK_SLOP ? press : undefined
+            press = undefined
             drag = undefined
             capturing = false
             applyPendingCenter()
             paint()
+            if (clicked) tools.click(clicked.world, event(e))
         },
         { signal },
     )
@@ -574,6 +588,8 @@ export function attachMap(
         cancel,
         /** Encerra o gesto e os rascunhos do toque sem gravar, mantendo a câmera. */
         interrupt,
+        /** Encerra só o gesto e os rascunhos das ferramentas. O dedo que abriu o menu continua capturado. */
+        discard: tools.interrupt,
         /** Botões Livre e Múltipla, para quem não tem Shift nem Ctrl. */
         modifiers(value: Modifiers) {
             modifiers = value
