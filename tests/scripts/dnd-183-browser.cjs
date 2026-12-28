@@ -8,18 +8,24 @@ const tailwind = require("@tailwindcss/postcss")
 const postcss = require(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
 
 const app = `
+import {useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {WindowProvider, useWindows} from '@/core/context/window-context'
 import {TableHeader} from '@/features/campaigns/components/table/TableHeader'
 import {TableDock} from '@/features/campaigns/components/table/TableDock'
 import {PreparationWindow} from '@/features/campaigns/components/table/PreparationWindow'
+import {ReturnToMaster} from '@/features/campaigns/components/table/ReturnToMaster'
+import {TableWindow} from '@/features/campaigns/components/window'
 import {FloorRequests} from '@/features/campaigns/components/floors/FloorRequests'
 import {SceneViewport} from '@/features/campaigns/components/maps/SceneViewport'
+import {DiceRollerProvider} from '@/features/dice-roller/components/dice-roll-context'
 import {GlobalFabGroup} from '@/features/dice-roller/components/global-fab-group'
 import {useTableShell} from '@/features/campaigns/hooks/useTableShell'
 function Desk(){
     const {addWindow}=useWindows(), {compact,side}=useTableShell()
+    const [open,set]=useState([])
+    window.openWindows=(...names)=>set(names)
     window.openEntity=(title='Ladino')=>addWindow({id:title,title,content:'Classe'})
     return <section data-campaign-table className="fixed inset-0 flex flex-col overflow-hidden">
         <TableHeader back="/" campaign="A maldição da ilha de Santo Expedito do Norte" title="Na mesa: Salão submerso do templo esquecido" compact={compact} call={null}
@@ -28,17 +34,21 @@ function Desk(){
                 .map(name=><button key={name} className="h-9 shrink-0 px-3" onClick={()=>window.used.push(name)}>{name}</button>)}
         </TableHeader>
         <SceneViewport map={{image:'/m',grid:{}}}/>
+        <ReturnToMaster name="Aurélio Vasconcelos de Albuquerque" onReturn={()=>window.used.push('master')}/>
         <FloorRequests campaign={{me:{role:'owner'},members:[{id:'p',name:'Ana'}]}} floors={{busy:false,send:({action})=>window.used.push(action),
             state:{floors:[],requests:[{operation:'op',memberId:'p',tokens:['Herói'],from:'a',to:'b'}]}}}/>
         <div id="top-control" className="absolute right-2 top-[calc(var(--table-top)_+_0.5rem)] size-9"/>
         <div id="bottom-control" className="absolute bottom-[calc(var(--table-bottom)_+_0.5rem)] right-2 size-9"/>
         <PreparationWindow title="Escudo do Mestre" size="shield" close={()=>{}}><input aria-label="Nota"/></PreparationWindow>
+        {open.includes('cena')&&<PreparationWindow title="Preparação · Salão submerso do templo esquecido de Santo Expedito do Norte" close={()=>{}}>Cena</PreparationWindow>}
+        {open.includes('som')&&<PreparationWindow compact title="Som da mesa" close={()=>{}}>Trilha</PreparationWindow>}
+        {open.includes('gravação')&&<TableWindow title="Gravação da sessão" size="recording" close={()=>{}}>Gravando</TableWindow>}
         {compact&&<TableDock side={side}/>}
     </section>
 }
 document.documentElement.className='dark'
 createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}>
-    <WindowProvider><div className="p-4 lg:p-6"><Desk/></div><GlobalFabGroup/></WindowProvider>
+    <WindowProvider><DiceRollerProvider><div className="p-4 lg:p-6"><Desk/></div><GlobalFabGroup/></DiceRollerProvider></WindowProvider>
 </QueryClientProvider>)`
 
 const mocks = {
@@ -55,7 +65,7 @@ const mocks = {
     "@/features/opex-agent/components/OpexFab": `export const useOpexFabEnabled=()=>true
         export const OpexFab=()=><button aria-label="Agente Opex" className="rounded-full p-[1.5px]"><span className="flex rounded-full p-3.5"><i className="size-5"/></span></button>`,
     "next/image": "export default function Image(){return null}",
-    "next/navigation": `export const usePathname=()=>'/',useRouter=()=>({}),useParams=()=>({}),useSearchParams=()=>new URLSearchParams()`,
+    "next/navigation": `export const usePathname=()=>'/campanhas/c',useRouter=()=>({}),useParams=()=>({}),useSearchParams=()=>new URLSearchParams()`,
 }
 
 async function run() {
@@ -152,17 +162,54 @@ async function run() {
                 await page.mouse.move(width / 2, height * 0.6)
                 await page.mouse.up()
             }
-            // O pedido de travessia e o zoom, os dois à mão.
+            // Em "Ver como" com um pedido pendente: o zoom, a volta e a resposta, os três à mão.
             await used()
-            for (const name of ["Aproximar", "Recusar"]) await page.getByRole("button", { name, exact: true })[touch ? "tap" : "click"]()
-            assert.deepEqual(await used(), ["zoom", "refuse"], `${at}: zoom e pedido recebem o clique`)
+            for (const name of [/^Aproximar$/, /Voltar à visão do mestre/, /^Recusar$/]) await page.getByRole("button", { name })[touch ? "tap" : "click"]()
+            assert.deepEqual(await used(), ["zoom", "master", "refuse"], `${at}: zoom, volta e pedido recebem o clique`)
 
-            // Com a barra cheia, os botões globais continuam recebendo o clique.
+            // Som, Escudo e Gravação: ir e voltar pela barra de título, por clique e só com o teclado.
+            await names[0].click()
+            await page.evaluate(() => window.openWindows("som"))
+            await page.getByRole("group", { name: "Som da mesa" }).waitFor()
+            await page.evaluate(() => window.openWindows("som", "gravação"))
+            await page.getByRole("group", { name: "Gravação da sessão" }).waitFor()
+            await page.waitForTimeout(600)
+            const shortcut = (name) => page.locator("[data-window-actions]").getByRole("button", { name: `Mostrar · ${name}` })
+            const focused = (name) => page.waitForFunction((name) => document.activeElement?.matches("[data-window-title]") && document.activeElement.textContent === name, name)
+            for (const keyboard of [false, true]) {
+                for (const name of ["Escudo do Mestre", "Som da mesa"]) {
+                    if (!keyboard) await shortcut(name)[touch ? "tap" : "click"]()
+                    else {
+                        for (let i = 0; i < 4 && !(await shortcut(name).evaluate((button) => button === document.activeElement)); i++) await page.keyboard.press("Tab")
+                        await page.keyboard.press("Enter")
+                    }
+                    await focused(name)
+                }
+                // Do som à Gravação, o caminho é o rodapé dele.
+                const footer = page.getByText("Mostrar · Gravação da sessão", { exact: true })
+                if (!keyboard) await footer[touch ? "tap" : "click"]()
+                else {
+                    for (let i = 0; i < 8 && !(await footer.evaluate((text) => text.parentElement === document.activeElement)); i++) await page.keyboard.press("Tab")
+                    await page.keyboard.press("Enter")
+                }
+                await focused("Gravação da sessão")
+            }
+            await page.evaluate(() => window.openWindows("cena"))
+            await page.getByRole("button", { name: /^Minimizar janela Preparação/ }).click()
+            await page.getByRole("button", { name: "Minimizar janela Escudo do Mestre" }).click()
+
+            // Com a barra cheia e um título longo, os botões globais continuam recebendo o clique.
             for (let i = 0; i < 6; i++) {
                 await page.evaluate((title) => window.openEntity(title), `Entidade ${i}`)
                 await page.getByRole("button", { name: `Minimizar janela Entidade ${i}` }).click()
             }
             await page.waitForTimeout(600)
+            for (const id of ["opex", "search"]) assert.ok(await page.locator(`[data-fab-id=${id}] button`).isVisible(), `${at}: ${id} à vista`)
+            const long = await bar.getByRole("button", { name: /^Fechar janela Preparação/ }).evaluate((button) => {
+                const { left, top, right, width, height } = button.getBoundingClientRect()
+                return { hit: button.contains(document.elementFromPoint(left + width / 2, top + height / 2)), right, limit: button.closest("[data-testid=glass-windows-taskbar]").getBoundingClientRect().right }
+            })
+            assert.ok(long.hit && long.right <= long.limit, `${at}: o título longo encurta e os botões da entrada ficam na barra`)
             const blocked = await page.locator("[data-testid=global-fab-group] button").evaluateAll((buttons) =>
                 buttons.filter((button) => button.offsetWidth).flatMap((button) => {
                     const { left, top, width, height } = button.getBoundingClientRect()

@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore, type RefObject } from "react"
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react"
 import { flushSync } from "react-dom"
 
 /** Quem se sobrepõe na mesa: as janelas da preparação, a do som e o Escudo do Mestre. */
@@ -13,10 +13,20 @@ const lift = (id: string | null) => {
     lifted = id
     notify()
 }
-type Covered = { group: WindowGroup; root: HTMLElement; title: string; show: () => void }
+type Covered = { id: string; group: WindowGroup; root: HTMLElement; title: string }
 let covered: Covered[] = []
+/** A que está por cima num grupo: a pedida de novo ou, sem ela, a última no DOM. */
+const topOf = (group: WindowGroup) => {
+    const windows = covered.filter((other) => other.group === group)
+    return windows.find(({ id }) => id === lifted) ?? windows.at(-1)
+}
+/** Quando cada janela esteve à frente pela última vez. */
+const seen = new WeakMap<HTMLElement, number>()
+let clock = 0
 const listeners = new Set<() => void>()
 const notify = () => {
+    const front = topOf(order.at(-1)!)
+    if (front) seen.set(front.root, ++clock)
     for (const listener of listeners) listener()
 }
 const place = (next: WindowGroup[]) => {
@@ -32,7 +42,8 @@ const pick = ({ target }: PointerEvent) => {
     const root = target instanceof Element && target.closest("[data-glass-window]")?.closest<HTMLElement>("[data-window-group]")
     if (!root) return
     const group = root.dataset.windowGroup as WindowGroup
-    if (group === "preparation" && root.dataset.windowId !== lifted) lift(null)
+    const id = root.dataset.windowId
+    if (group === "preparation" && id && topOf(group)?.id !== id) lift(id)
     raiseWindows(group)
 }
 const anyVisible = () => Object.values(visible).some(Boolean)
@@ -59,11 +70,18 @@ export const coveredWindows = {
         covered = [...covered, entry].sort((a, b) =>
             a.root.compareDocumentPosition(b.root) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
         )
+        if (!seen.has(entry.root)) seen.set(entry.root, ++clock)
         notify()
         return () => {
-            covered = covered.filter((other) => other !== entry)
+            covered = covered.filter((other) => other.id !== entry.id)
+            if (lifted === entry.id) lifted = null
             notify()
         }
+    },
+    rename(id: string, title: string) {
+        if (!covered.some((other) => other.id === id && other.title !== title)) return
+        covered = covered.map((other) => (other.id === id ? { ...other, title } : other))
+        notify()
     },
 }
 const subscribe = (listener: () => void) => {
@@ -91,31 +109,34 @@ export function useWindowLayer(group: WindowGroup = "preparation", id?: string) 
 }
 const none: Covered[] = []
 /**
- * As janelas abertas atrás deste grupo, da mais ao fundo para a mais próxima. De cada grupo vem só a de cima, porque as dele vêm à
- * frente juntas. Quem não está à frente não oferece nenhuma.
+ * O que a janela da frente oferece trazer: as outras abertas, começando pela que está há mais tempo sem aparecer, e a de cima da
+ * preparação. Trazer sempre a primeira passa por todas, inclusive as do mesmo grupo. Quem não está à frente não oferece nada.
  */
-export function useCovered(own: WindowGroup) {
+export function useCovered(id: string) {
     const all = useSyncExternalStore(
         subscribe,
         () => covered,
         () => none,
     )
-    const called = useSyncExternalStore(
+    const front = useSyncExternalStore(
         subscribe,
-        () => lifted,
-        () => null,
+        () => topOf(order.at(-1)!)?.id,
+        () => undefined,
     )
-    const stack = useSyncExternalStore(
+    const preparation = useSyncExternalStore(
         subscribe,
-        () => order,
-        () => order,
+        () => topOf("preparation"),
+        () => undefined,
     )
-    if (stack.at(-1) !== own) return none
-    return stack.slice(0, -1).flatMap((group) => {
-        const windows = all.filter((other) => other.group === group)
-        return windows.find(({ root }) => root.dataset.windowId === called) ?? windows.at(-1) ?? []
-    })
+    if (front !== id) return { others: none, preparation: undefined }
+    return { others: all.filter((other) => other.id !== id).sort((a, b) => seen.get(a.root)! - seen.get(b.root)!), preparation }
 }
+/** Traz uma janela aberta à frente de todas, inclusive das do grupo dela, com o foco no título. */
+export const bringForward = ({ id, group, root }: Covered) =>
+    reveal(root, () => {
+        if (topOf(group)?.id !== id) lift(id)
+        raiseWindows(group)
+    })
 /** Traz a janela e leva o foco ao título dela: o botão acionado some, e o próximo Tab segue nos controles da janela. */
 export function reveal(root: HTMLElement | null, change: () => void) {
     flushSync(change)
@@ -125,10 +146,15 @@ export function reveal(root: HTMLElement | null, change: () => void) {
     title.focus({ preventScroll: true })
 }
 /** Registra uma janela à vista, para a que ficar na frente oferecer a volta a ela. */
-export function useCoverable(root: RefObject<HTMLElement | null>, title: string, visible: boolean, group: WindowGroup = "preparation") {
+export function useCoverable(root: RefObject<HTMLElement | null>, id: string, title: string, visible: boolean, group: WindowGroup = "preparation") {
+    const latest = useRef(title)
+    useEffect(() => {
+        latest.current = title
+        coveredWindows.rename(id, title)
+    }, [id, title])
     useEffect(() => {
         const el = root.current
         if (!visible || !el) return
-        return coveredWindows.offer({ group, root: el, title, show: () => reveal(el, () => raiseWindows(group)) })
-    }, [root, title, visible, group])
+        return coveredWindows.offer({ id, group, root: el, title: latest.current })
+    }, [root, id, visible, group])
 }

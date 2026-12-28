@@ -137,3 +137,24 @@ it("publica a altura só enquanto há janelas na barra", async () => {
     await act(async () => inBar("Restaurar janela Combate"))
     expect(height()).toBe("")
 })
+
+it("um título longo encurta dentro da barra e deixa os botões da entrada inteiros", async () => {
+    const title = "Preparação · Salão submerso do templo esquecido de Santo Expedito do Norte"
+    render(
+        <WindowProvider>
+            <PreparationWindow title={title} close={() => {}}>a</PreparationWindow>
+        </WindowProvider>,
+    )
+    minimize(title)
+    await listed(title)
+    // Do texto até a barra, cada nível tem teto ou pode encolher: um só sem isso leva a entrada até os botões globais.
+    const text = within(bar()).getByText(title)
+    expect(text).toHaveClass("truncate")
+    expect(text.parentElement).toHaveClass("overflow-hidden", "flex-1")
+    const item = text.closest<HTMLElement>("[data-glass-window]")!
+    expect(item.firstElementChild).toHaveClass("max-w-full")
+    expect(item.style.maxWidth).toBe("100%")
+    expect(item.parentElement).toHaveClass("min-w-0", "max-w-full")
+    expect(item.parentElement).not.toHaveClass("shrink-0")
+    expect(within(item).getByRole("button", { name: `Fechar janela ${title}` }).parentElement).toHaveClass("shrink-0")
+})

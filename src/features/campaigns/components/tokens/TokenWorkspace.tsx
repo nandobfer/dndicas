@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/opex/button"
 import { useMinimizedWindow } from "@/core/context/minimized-windows"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { SceneViewport } from "../maps/SceneViewport"
+import { ReturnToMaster } from "../table/ReturnToMaster"
 import { DiceProvider, TableDiceOverlay } from "../dice/TableDiceOverlay"
 import { CombatProvider } from "../combat/CombatProvider"
 import { CheckPrompt, CheckProvider } from "../checks/CheckPrompt"
@@ -676,9 +677,7 @@ function Session({
                 <div className="absolute inset-0 z-20 bg-black" />
             )}
             {watch && (
-                <Button className="absolute top-[calc(var(--table-top,0px)_+_0.75rem)] left-1/2 z-30 -translate-x-1/2" onClick={() => room?.observe()}>
-                    Ver como {campaign.members.find((m) => m.id === watch)?.name} · Voltar à visão do mestre
-                </Button>
+                <ReturnToMaster name={campaign.members.find((m) => m.id === watch)?.name} onReturn={() => room?.observe()} />
             )}
             {data?.vision?.empty && (
                 <p className="pointer-events-none absolute bottom-[calc(var(--table-bottom,0px)_+_5rem)] left-1/2 -translate-x-1/2 rounded-xl bg-black/80 p-3 text-white">

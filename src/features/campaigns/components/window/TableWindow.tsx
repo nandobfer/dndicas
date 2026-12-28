@@ -5,7 +5,8 @@ import { GlassWindow } from "@/components/ui/glass-window"
 import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
 import { useMinimizedWindow } from "@/core/context/minimized-windows"
 import { useCompactWindows } from "../../hooks/useTableShell"
-import { reveal } from "../table/window-layer"
+import { CoveredWindows } from "../table/CoveredWindows"
+import { reveal, showWindow, useCoverable, useWindowLayer } from "../table/window-layer"
 
 /** Quem fecha a janela de dentro dela volta ao controle que a abriu, em vez de perder o foco para a página. */
 export function useOpenerFocus(root: RefObject<HTMLElement | null>, leaving: boolean) {
@@ -26,7 +27,7 @@ const sizes = {
 }
 
 /**
- * Janela pequena da mesa, fora da pilha da Preparação e do som. Esc fecha só a que está com o foco. Dentro de
+ * Janela pequena da mesa, na pilha da Preparação; com `front`, fica acima da pilha. Esc fecha só a que está com o foco. Dentro de
  * `AnimatePresence` ela sai com transição; sem ele, ou quando quem a contém some, sai na hora.
  */
 export function TableWindow({
@@ -56,7 +57,29 @@ export function TableWindow({
         answer(attention)
         minimize(false)
     }
-    useMinimizedWindow({ id: useId(), title, minimized: mini && !leaving, restore: () => reveal(root.current, () => minimize(false)), close })
+    const id = useId(),
+        { layer } = useWindowLayer("preparation", id),
+        visible = !front && !mini && !leaving
+    const answered = useRef(attention),
+        restored = useRef(false)
+    useEffect(() => {
+        if (!visible) return
+        const again = answered.current !== attention || restored.current
+        restored.current = false
+        answered.current = attention
+        return showWindow("preparation", again ? id : null)
+    }, [visible, attention, id])
+    useCoverable(root, id, title, visible)
+    useMinimizedWindow({
+        id,
+        title,
+        minimized: mini && !leaving,
+        restore: () => {
+            restored.current = true
+            reveal(root.current, () => minimize(false))
+        },
+        close,
+    })
     useOpenerFocus(root, leaving)
     useEffect(() => {
         if (front) body.current?.focus({ preventScroll: true })
@@ -67,8 +90,9 @@ export function TableWindow({
             inert={leaving}
             hidden={mini}
             data-window-group={front ? undefined : "preparation"}
+            data-window-id={id}
             data-touch-targets
-            className={`pointer-events-none fixed inset-0 ${front ? "z-[52]" : "z-[48]"} ${docked ? "safe-window-layer" : ""}`}
+            className={`pointer-events-none fixed inset-0 ${front ? "z-[52]" : layer} ${docked ? "safe-window-layer" : ""}`}
             onKeyDown={(e) => {
                 // Um seletor ou menu aberto dentro da janela já tratou este Esc.
                 if (e.key !== "Escape") return
@@ -80,6 +104,7 @@ export function TableWindow({
                 docked={docked}
                 id={`table-${title}`}
                 title={title}
+                actions={!front && <CoveredWindows id={id} />}
                 onClose={close}
                 onMinimize={front ? undefined : () => minimize(true)}
                 onFocus={() => {}}

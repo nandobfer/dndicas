@@ -368,7 +368,7 @@ export function GlassWindow({
                 zIndex, 
                 position: isMinimized ? "static" : "absolute",
                 top: isMobile && !isMinimized ? 'var(--safe-top)' : undefined,
-                maxWidth: isMobileMinimized ? "150px" : isMinimized ? "fit-content" : isMobile ? mobile.width : "100%",
+                maxWidth: isMobileMinimized ? "150px" : isMinimized ? "100%" : isMobile ? mobile.width : "100%",
                 maxHeight: isMobileMinimized ? "32px" : isMinimized ? "40px" : isMobile ? mobile.height : getMaxWindowHeight(area.top),
                 pointerEvents: "auto",
                 // O teclado virtual da mesa sobe a janela pelo CSS, sem mudar a posição gravada.
@@ -379,7 +379,7 @@ export function GlassWindow({
         >
             <GlassCard className={cn(
                 "h-full border-white/20 shadow-2xl backdrop-blur-xl bg-black/40 flex flex-col overflow-hidden select-none active:select-none",
-                isMobileMinimized ? "h-8 w-auto max-w-[150px] inline-flex" : isMinimized ? "h-10 w-auto inline-flex" : "w-full"
+                isMobileMinimized ? "h-8 w-auto max-w-[150px] inline-flex" : isMinimized ? "h-10 w-auto max-w-full inline-flex" : "w-full"
             )}>
                 {/* Header/Drag Handle */}
                 <div 

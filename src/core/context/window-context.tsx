@@ -182,7 +182,7 @@ function MinimizedWindowsBar({ windows, onClose, onRestore }: {
                         initial={{ opacity: 0, y: 20, scale: 0.8 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 20, scale: 0.8 }}
-                        className="pointer-events-auto shrink-0"
+                        className="pointer-events-auto min-w-0 max-w-full"
                     >
                         <GlassWindow {...props} zIndex={1} onClose={close} onFocus={() => {}} onMinimize={restore} isMinimized />
                     </motion.div>

@@ -8,7 +8,7 @@ import { useMinimizedWindow } from "@/core/context/minimized-windows"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { useOpenerFocus } from "../window/TableWindow"
 import { CoveredWindows } from "./CoveredWindows"
-import { reveal, showWindow, useCoverable, useCovered, useWindowLayer, type WindowGroup } from "./window-layer"
+import { bringForward, reveal, showWindow, useCoverable, useCovered, useWindowLayer, type WindowGroup } from "./window-layer"
 
 const positions = { editor: { x: 72, y: WINDOW_OPEN_TOP }, preparation: { x: 8, y: WINDOW_OPEN_TOP }, shield: { x: 24, y: WINDOW_OPEN_TOP } }
 const sizes = {
@@ -73,7 +73,7 @@ export function PreparationWindow({
     const root = useRef<HTMLDivElement>(null)
     const id = useId()
     const { layer } = useWindowLayer(group, id)
-    const covered = useCovered(group).find((other) => other.group === "preparation"),
+    const { preparation: covered } = useCovered(id),
         docked = useCompactWindows()
     const answered = useRef(attention),
         restored = useRef(false)
@@ -86,7 +86,7 @@ export function PreparationWindow({
         return showWindow(group, again ? id : null)
     }, [visible, group, attention, id])
     useOpenerFocus(root, leaving)
-    useCoverable(root, title, visible, group)
+    useCoverable(root, id, title, visible, group)
     const leave = () => (guard.current ? guard.current(close) : close())
     const restore = () => {
         restored.current = true
@@ -114,7 +114,7 @@ export function PreparationWindow({
                 actions={
                     <>
                         {actions}
-                        <CoveredWindows group={group} />
+                        <CoveredWindows id={id} group={group} />
                     </>
                 }
                 title={title}
@@ -134,7 +134,7 @@ export function PreparationWindow({
                                 {/* Em tela estreita o som encobre a outra janela e o botão dela no cabeçalho. */}
                                 {covered && (
                                     <div className="sticky -bottom-4 z-10 bg-background px-3 py-2">
-                                        <Button variant="outline" className="w-full" onClick={covered.show}>
+                                        <Button variant="outline" className="w-full" onClick={() => bringForward(covered)}>
                                             <span className="truncate">Mostrar · {covered.title}</span>
                                         </Button>
                                     </div>

@@ -47,7 +47,8 @@ export default function MapEditorWindow({
     busy: boolean
     view: boolean
 }) {
-    const { layer } = useWindowLayer()
+    const id = useId(),
+        { layer } = useWindowLayer("preparation", id)
     const [base, saved] = useState(map),
         [name, rename] = useState(map.name),
         [mini, minimize] = useState(false),
@@ -58,8 +59,14 @@ export default function MapEditorWindow({
     const [history, set] = useState({ items: [map.grid], index: 0 }),
         grid = history.items[history.index]
     const root = useRef<HTMLDivElement>(null)
-    useEffect(() => (mini ? undefined : showWindow("preparation")), [mini])
-    useCoverable(root, `Mapa · ${name}`, !mini)
+    const restored = useRef(false)
+    useEffect(() => {
+        if (mini) return
+        const again = restored.current
+        restored.current = false
+        return showWindow("preparation", again ? id : null)
+    }, [mini, id])
+    useCoverable(root, id, `Mapa · ${name}`, !mini)
     const [position] = useState(() => ({ x: window.innerWidth * 0.05, y: WINDOW_OPEN_TOP }))
     const camera = useRef<Camera | null>(null),
         control = useRef<Control | null>(null),
@@ -179,9 +186,12 @@ export default function MapEditorWindow({
         }
     }
     const docked = useCompactWindows()
-    const restore = () => reveal(root.current, () => minimize(false))
+    const restore = () => {
+        restored.current = true
+        reveal(root.current, () => minimize(false))
+    }
     useMinimizedWindow({
-        id: useId(),
+        id,
         title: `Mapa · ${name}`,
         minimized: mini,
         restore,
@@ -192,12 +202,12 @@ export default function MapEditorWindow({
     })
     return createPortal(
         <>
-            <div ref={root} data-window-group="preparation" data-touch-targets hidden={mini} className={`pointer-events-none fixed inset-0 ${layer} ${docked ? "safe-window-layer" : ""}`}>
+            <div ref={root} data-window-group="preparation" data-window-id={id} data-touch-targets hidden={mini} className={`pointer-events-none fixed inset-0 ${layer} ${docked ? "safe-window-layer" : ""}`}>
                 <GlassWindow
                     docked={docked}
                     id={map.id}
                     title={`Mapa · ${name}`}
-                    actions={<CoveredWindows group="preparation" />}
+                    actions={<CoveredWindows id={id} />}
                     onClose={leave}
                     onFocus={() => {}}
                     onMinimize={() => minimize(true)}

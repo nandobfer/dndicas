@@ -721,7 +721,7 @@ breadcrumb no header.
 - **Barra única de minimizadas (DND-183):** uma janela que não é do `WindowProvider` entra na mesma barra com
   `useMinimizedWindow({ id, title, minimized, hidden, restore, close })`, de `src/core/context/minimized-windows.ts`. Ela
   continua montada, com `hidden`, e guarda conteúdo, rolagem e rascunho. Não crie outra barra nem botão "Restaurar"
-  próprio. As entradas seguem a ordem em que foram minimizadas. `close` consulta a guarda da janela: com algo por salvar,
+  próprio. As entradas seguem a ordem em que foram minimizadas, e um título longo encurta para caber na barra. `close` consulta a guarda da janela: com algo por salvar,
   restaure antes, porque é nela que a confirmação aparece. A altura ocupada sai em `--minimized-windows-height`, no
   `<html>`, só enquanto há janelas na barra.
 - **`onMinimize` é opcional:** sem ele não há botão. Use assim em confirmações e listas abertas por cima de outra janela.

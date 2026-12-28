@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { readFileSync } from "node:fs"
 import { useState, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
@@ -8,6 +9,7 @@ import { FloorRequests } from "@/features/campaigns/components/floors/FloorReque
 import { FloorSwitcher } from "@/features/campaigns/components/floors/FloorSwitcher"
 import { PassageBar } from "@/features/campaigns/components/floors/PassageBar"
 import { PlaceEditorWindow } from "@/features/campaigns/components/floors/PlaceEditorWindow"
+import { ReturnToMaster } from "@/features/campaigns/components/table/ReturnToMaster"
 import { TableParticipants } from "@/features/campaigns/components/table/TableParticipants"
 import { elevationLabel, type FloorState, type PassageView, type Place } from "@/features/campaigns/floors/schema"
 import { crossings, crossLabel } from "@/features/campaigns/floors/view"
@@ -164,6 +166,26 @@ it("o pedido chega só ao mestre, com origem e destino, e pode ser liberado ou r
     fireEvent.click(within(card).getByRole("button", { name: "Liberar" }))
     fireEvent.click(within(card).getByRole("button", { name: "Recusar" }))
     expect(floors.send.mock.calls.map(([a]) => a.action)).toEqual(["approve", "refuse"])
+})
+it("o pedido desce para baixo do botão de voltar à visão do mestre", () => {
+    const back = vi.fn()
+    render(<ReturnToMaster name="Ana" onReturn={back} />)
+    const button = screen.getByRole("button", { name: /Voltar à visão do mestre/ })
+    fireEvent.click(button)
+    expect(back).toHaveBeenCalledOnce()
+    const place = button.parentElement!
+    expect(place).toHaveAttribute("data-table-watch")
+    expect(place.className).toContain("top-[calc(var(--table-top,0px)_+_0.5rem)]")
+    // Fora da coluna do zoom.
+    expect(place.className).toContain("right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)]")
+    const request = { operation: "op", status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" }
+    render(<FloorRequests campaign={master} floors={floorsOf(state({ requests: [request] }))} />)
+    expect(screen.getByRole("region", { name: "Pedido de Ana" }).parentElement!.className).toContain(
+        "top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem)]",
+    )
+    // Os dois partem do mesmo topo: a reserva precisa caber o botão, que no toque tem 2.75rem.
+    const reserve = readFileSync("src/app/globals.css", "utf8").match(/:has\(\[data-table-watch\]\) \{ --table-watch: ([\d.]+)rem/)![1]
+    expect(Number(reserve)).toBeGreaterThanOrEqual(2.75 + 0.5)
 })
 
 describe("cortina da troca", () => {

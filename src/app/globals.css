@@ -402,6 +402,8 @@ button {
   /* Coluna do zoom, à direita, com folga para "6400%". O que divide o canto superior com ele começa depois dela. */
   --table-zoom: 5.5rem;
 }
+/* Altura do botão de sair do "Ver como" (até 2.75rem no toque) e a folga até o que vem abaixo dele. */
+[data-campaign-table]:has([data-table-watch]) { --table-watch: 3.25rem; }
 [data-table-header] { top: calc(var(--safe-top) + var(--view-as-banner-height, 0px) + var(--legal-notice-height, 0px)); }
 /* As faixas globais ficam no fluxo da página, atrás do mapa. Aqui passam à frente dele, com fundo próprio. */
 body:has([data-campaign-table]) [data-global-notices] { position: relative; z-index: 1; background: rgb(2 6 23 / .9); }

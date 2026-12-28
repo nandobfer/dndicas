@@ -5,13 +5,13 @@ import { fadeUp } from "@/components/motion/presets"
 import type { CampaignFloors } from "../../hooks/useCampaignFloors"
 import type { Campaign } from "../../types"
 
-/** Pedidos de travessia para o mestre, de qualquer andar que ele esteja vendo. Ficam ao lado do zoom, que continua livre. */
+/** Pedidos de travessia para o mestre, de qualquer andar que ele esteja vendo. Ficam ao lado do zoom e abaixo do botão de voltar do "Ver como". */
 export function FloorRequests({ campaign, floors: { state, busy, send } }: { campaign: Campaign; floors: CampaignFloors }) {
     const reduced = useReducedMotion()
     if (campaign.me.role !== "owner" || !state) return null
     const name = (id?: string) => state.floors.find((f) => f.id === id)?.name ?? "outro andar"
     return (
-        <div className="pointer-events-none absolute right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)] top-[calc(var(--table-top,0px)_+_0.5rem)] z-40 flex w-72 max-w-[calc(100%_-_var(--table-left,0px)_-_var(--table-right,0px)_-_var(--table-zoom,0px)_-_1rem)] flex-col gap-2" aria-live="polite">
+        <div className="pointer-events-none absolute right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)] top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem)] z-40 flex w-72 max-w-[calc(100%_-_var(--table-left,0px)_-_var(--table-right,0px)_-_var(--table-zoom,0px)_-_1rem)] flex-col gap-2" aria-live="polite">
             <AnimatePresence initial={false}>
                 {state.requests.map((r) => (
                     <motion.section
