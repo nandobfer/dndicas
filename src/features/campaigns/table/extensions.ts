@@ -12,6 +12,8 @@ export interface TableTool {
     move(point: Point, event: ToolEvent): void
     finish(point: Point, event: ToolEvent): void
     hover?(point: Point, event: ToolEvent): void
+    /** `true`: espera um clique. Só então a câmera aguarda o limite de arraste e `click` é chamado. */
+    clicks?(): boolean
     /** Botão esquerdo solto sem arrastar, quando nenhuma ferramenta capturou o gesto. */
     click?(point: Point, event: ToolEvent): void
     cancel(): void
@@ -73,6 +75,7 @@ export function toolScope() {
                 if (tool.key?.(e)) return true
             return false
         },
+        clicks: () => [...tools].some((tool) => !!tool.clicks?.()),
         click(p: Point, e: ToolEvent) {
             for (const tool of ranked()) tool.click?.(p, e)
         },

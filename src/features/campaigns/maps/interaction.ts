@@ -352,7 +352,7 @@ export function attachMap(
             }
             const pan = space || e.button === 1 || frame.tool === "move",
                 p = screenToWorld(frame.camera, start)
-            if (!space && e.button === 0 && frame.tool === "move") press = { id: e.pointerId, start, world: p }
+            if (!space && e.button === 0 && frame.tool === "move" && tools.clicks()) press = { id: e.pointerId, start, world: p }
             const handle =
                 !pan && frame.tool === "align" && frame.grid.enabled ? hitTest(handles(frame.grid, map, frame.camera), start) : undefined
             if (!pan && frame.tool === "select") frame.selected = p.x >= 0 && p.y >= 0 && p.x <= map.width && p.y <= map.height

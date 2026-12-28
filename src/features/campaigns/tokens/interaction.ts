@@ -360,9 +360,13 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 move(p, e)
             }
         },
+        clicks() {
+            const a = read()
+            return !!a.hand && !a.placing && !a.blocked && !a.inactive
+        },
         click(p, e) {
             const a = read()
-            if (!a.hand || a.placing || a.blocked || a.inactive) return
+            if (!tool.clicks?.()) return
             const hit = e.intent ? touchToken(a.items, p, a.grid.size, TOUCH_REACH / zoom()) : hitTestToken(a.items, p, a.grid.size),
                 multiple = e.ctrlKey || e.metaKey
             if (!hit) {

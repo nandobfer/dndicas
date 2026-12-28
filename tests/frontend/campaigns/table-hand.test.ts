@@ -212,6 +212,15 @@ describe("clique em Mover", () => {
         expect(chosen()).toEqual([])
         expect(control.camera()).toEqual(start)
     })
+    it.each([
+        ["na preparação", { pan: true, hand: false }],
+        ["com a mesa bloqueada", { blocked: true }],
+    ])("%s, o arraste curto já move a câmera e não mexe na seleção", (_, patch) => {
+        const { control, drag, chosen } = table(patch, ["a"])
+        drag([600, 500], [602, 500])
+        expect(control.camera()).toEqual({ x: 2, y: 0, zoom: 1 })
+        expect(chosen()).toEqual(["a"])
+    })
     it("botão do meio e Espaço só movem a câmera", () => {
         const { canvas, click, drag, control, chosen, commit } = table({}, ["a"])
         click(600, 500, { button: 1 })

@@ -200,7 +200,7 @@ describe("clique sem arraste", () => {
     function table() {
         const mesa = mount({ x: 0, y: 0, zoom: 1 })
         mesa.control.update(initialGrid, "move")
-        const tool = { start: vi.fn(() => false), move: vi.fn(), finish: vi.fn(), cancel: vi.fn(), click: vi.fn() }
+        const tool = { start: vi.fn(() => false), move: vi.fn(), finish: vi.fn(), cancel: vi.fn(), clicks: vi.fn(() => true), click: vi.fn() }
         mesa.control.addTool(tool)
         const at = (clientX: number, init = {}) => ({ pointerId: 1, pointerType: "mouse", button: 0, clientX, clientY: 100, ...init })
         const drag = (path: number[], init = {}) => {
@@ -243,6 +243,20 @@ describe("clique sem arraste", () => {
         expect(tool.click).not.toHaveBeenCalled()
         drag([100])
         expect(tool.click).toHaveBeenCalledOnce()
+    })
+    it("sem ferramenta à espera de clique, como no editor de mapas, 2 px já movem a câmera", () => {
+        const editor = mount({ x: 0, y: 0, zoom: 1 })
+        editor.control.update(initialGrid, "move")
+        const at = (clientX: number) => ({ pointerId: 1, pointerType: "mouse", button: 0, clientX, clientY: 100 })
+        fireEvent.pointerDown(editor.canvas, at(100))
+        fireEvent.pointerMove(editor.canvas, at(102))
+        fireEvent.pointerUp(editor.canvas, at(102))
+        expect(editor.control.camera()).toEqual({ x: 2, y: 0, zoom: 1 })
+        const { tool, drag, control } = table()
+        tool.clicks.mockReturnValue(false)
+        drag([100, 102])
+        expect(control.camera().x).toBe(2)
+        expect(tool.click).not.toHaveBeenCalled()
     })
     it("fora da mesa, o ajuste da grade não gera clique", () => {
         const { tool, drag, control } = table()

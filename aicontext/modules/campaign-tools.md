@@ -26,7 +26,7 @@ A mesa abre em **Mover (H)** para mestre e jogador. Só a barra ou um atalho tro
 | Clicar no fundo ou em desenho | Limpa a seleção |
 
 - **`hand` e `pan` são diferentes** em `tokenTool`: `hand` é o Mover da mesa; `pan` é o Mover câmera da preparação, que abre em Selecionar e não pega tokens. Sem token móvel no início do gesto, `start` devolve `false` e a câmera fica com o arraste.
-- **Clique:** `attachMap` chama `TableTool.click` quando o botão esquerdo solta sem captura e sem passar de 3 px. Até esse limite a câmera fica parada, para o mesmo gesto não ser clique e arraste. Ir longe e voltar não é clique. Botão do meio e Espaço nunca geram clique.
+- **Clique:** `attachMap` chama `TableTool.click` quando o botão esquerdo solta sem captura e sem passar de 3 px. Isso só vale quando alguma ferramenta responde `clicks()`, como a de tokens em Mover na mesa: até o limite a câmera fica parada, para o mesmo gesto não ser clique e arraste. No editor de mapas e na preparação a câmera acompanha o ponteiro desde o primeiro pixel. Ir longe e voltar não é clique. Botão do meio e Espaço nunca geram clique.
 - **Desenhos:** contam como fundo em Mover, para uma área grande não travar a câmera. Já selecionados com um token, acompanham o arraste dele.
 - **Entre H e V** a seleção continua; as outras ferramentas a limpam ao entrar.
 - **Não troque a ferramenta** ao abrir menu ou painel, confirmar, posicionar ou cancelar. As exceções são escolhas explícitas do menu: **Medir/Desenhar a partir daqui** e **Editar estilo**.
