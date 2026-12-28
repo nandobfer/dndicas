@@ -406,10 +406,13 @@ it("pinta o desenho revelado sem acrescentá-lo à lista de desenhos", () => {
                 publication: 1,
                 draft: false,
                 paused: false,
+                placing: false,
+                working: false,
                 tools: useTableTools(false, "#fff"),
                 drawings: saved as unknown as Args["drawings"],
                 realtime: { frames: [] } as unknown as Args["realtime"],
                 onOpenEditor: vi.fn(),
+                onClear: vi.fn(),
             }),
         { wrapper },
     )

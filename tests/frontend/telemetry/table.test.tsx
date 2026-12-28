@@ -17,7 +17,7 @@ const scene = { id: "s", name: "Torre", revision: 2, width: 600, height: 400, ma
 const m = vi.hoisted(() => ({ room: undefined as unknown, scene: null as unknown, draw: undefined as ((ms: number) => void) | undefined, canvas: undefined as HTMLCanvasElement | undefined }))
 vi.mock("@/core/auth/server", () => ({ auth: async () => ({ userId: "u" }) }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ isSignedIn: true, user: null, can: () => false, canAny: () => false }) }))
-vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get: vi.fn(async () => ({ data: {} })), post: vi.fn() }, unwrapApi: (x: unknown) => x }))
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get: vi.fn(async (url: string) => ({ data: url.endsWith("/checks") ? { data: { items: [] } } : {} })), post: vi.fn() }, unwrapApi: (x: unknown) => x }))
 vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({ denied: () => false, useCampaignResource: () => ({ data: { version: 2, activeScene: m.scene } }) }))
 vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [] }) }))
 vi.mock("@/features/campaigns/hooks/useTokenInteraction", () => ({ useTokenInteraction: vi.fn() }))
@@ -41,7 +41,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
                     m.draw = callback
                     return () => (m.draw = undefined)
                 },
-                focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(), source: () => still, still: () => still,
+                focus: vi.fn(), cancel: vi.fn(), interrupt: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(), source: () => still, still: () => still,
             })
         }, [onControl])
         return <canvas aria-label="Mapa" />

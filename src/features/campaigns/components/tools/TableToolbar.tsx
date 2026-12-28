@@ -16,7 +16,6 @@ export function TableToolbar({
     onTool,
     tools,
     focus,
-    mode,
     open,
     undo,
     redo,
@@ -24,10 +23,9 @@ export function TableToolbar({
 }: {
     tools: TableTools
     extra?: React.ReactNode
+    /** Toda escolha explícita, inclusive da ferramenta já ativa. */
     onTool?: () => void
     focus?: () => void
-    pan: boolean
-    mode: (v: boolean) => void
     open: (v: Panel) => void
     undo?: () => void
     redo?: () => void
@@ -40,7 +38,7 @@ export function TableToolbar({
         ownerOnly?: boolean
     }[] = [
         { label: "Selecionar (V)", Icon: MousePointer2, target: "select" },
-        { label: "Mover câmera (H)", Icon: Hand, target: "pan" },
+        { label: "Mover (H)", Icon: Hand, target: "pan" },
         { label: "Apontar (P)", Icon: MapPin, target: "pointer" },
         { label: "Medir (R)", Icon: Ruler, target: "measure" },
         { label: "Desenhar (D)", Icon: Pencil, target: "draw" },
@@ -97,8 +95,7 @@ export function TableToolbar({
                             disabled={disabled}
                             onClick={() => {
                                 onTool?.()
-                                if (target === "select" || target === "pan") mode(!active && target === "pan")
-                                else tools.setMode(active ? "select" : target)
+                                tools.setMode(target)
                             }}
                         >
                             <Icon />

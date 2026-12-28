@@ -11,7 +11,6 @@ import { useQuality } from "../../table/quality"
 import { useTableLayout } from "../../hooks/useTableLayout"
 import { useRoom } from "../../table/realtime/session"
 import type { Campaign } from "../../types"
-import type { Entry } from "../../dice/schema"
 import { TableDiceBar } from "@/features/campaigns/components/dice/TableDiceBar"
 
 export function DiceProvider({ campaign, children }: { campaign: Campaign; children: React.ReactNode }) {
@@ -31,9 +30,8 @@ export function TableDiceOverlay() {
 }
 const dwellMs = 5000
 function Stage({ d }: { d: TableDice }) {
-    const host = useRef<HTMLDivElement>(null),
-        [rows, set] = useState<Entry[]>([])
-    const { play, mark } = d
+    const host = useRef<HTMLDivElement>(null)
+    const { play, mark, shown: rows, show: set } = d
     const [history, show] = useState(false)
     const [target, setTarget] = useState<HTMLElement | null>(null)
     useLayoutEffect(() => setTarget(document.getElementById("campaign-history-controls")), [])
@@ -75,8 +73,9 @@ function Stage({ d }: { d: TableDice }) {
             surface.dispose()
             timers.forEach((id) => window.clearTimeout(id))
             mark([])
+            set([])
         }
-    }, [play, mark])
+    }, [play, mark, set])
     const results = <TableDiceResults stage={host} rows={rows} rolling={d.rolling} reduced={!!reduced} secrecy={d.secrecy} />
     return (
         <>

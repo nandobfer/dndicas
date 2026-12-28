@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { it, expect, vi } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { createToolInteraction, type ToolActions } from "@/features/campaigns/tools/interaction"
 import { evaluateMeasurement, initialOptions } from "@/features/campaigns/tools/measurements"
 import { gestureBody } from "@/features/campaigns/tools/schema"
@@ -81,4 +81,88 @@ it("F fixa o ponto e Backspace remove apenas o vértice intermediário", () => {
     tool.start(p, e)
     tool.finish(q, e)
     expect(commit).toHaveBeenCalledOnce()
+})
+describe("ferramenta que continua ativa", () => {
+    const e = new PointerEvent("pointermove", { shiftKey: true }),
+        escape = () => new KeyboardEvent("keydown", { key: "Escape" })
+    function setup(patch: Partial<ToolActions> = {}) {
+        const a = {
+            mode: "measure", options: { ...initialOptions, snap: false }, grid: initialGrid, style: defaults, drawKind: "line", drawings: [],
+            begin: vi.fn(), update: vi.fn(), end: vi.fn(), commit: vi.fn(), edit: vi.fn(), editPreview: vi.fn(), selectDrawing: vi.fn(), clear: vi.fn(),
+            canEdit: () => true, zoom: () => 1, blocked: false, ...patch,
+        } as unknown as { -readonly [K in keyof ToolActions]: ToolActions[K] }
+        const interaction = createToolInteraction(() => a)
+        const drag = (from: number, to: number) => {
+            const taken = interaction.tool.start({ x: from, y: 0 }, e)
+            interaction.tool.move({ x: to, y: 0 }, e)
+            interaction.tool.finish({ x: to, y: 0 }, e)
+            return taken
+        }
+        return { a, drag, ...interaction }
+    }
+    it("mede e desenha duas vezes seguidas, cada gesto do próprio início", () => {
+        const { a, drag } = setup()
+        drag(0, 50)
+        drag(200, 300)
+        expect(vi.mocked(a.begin).mock.calls.map(([v]) => (v as { points: { x: number }[] }).points[0].x)).toEqual([0, 200])
+        expect(a.end).toHaveBeenCalledTimes(2)
+        a.mode = "draw"
+        drag(0, 50)
+        drag(200, 300)
+        expect(vi.mocked(a.commit).mock.calls.map(([s]) => s.points.map((p) => p.x))).toEqual([[0, 50], [200, 300]])
+    })
+    it("Esc no meio cancela só o gesto, e o próximo funciona", () => {
+        const { a, tool, drag } = setup({ mode: "draw" })
+        tool.start({ x: 0, y: 0 }, e)
+        tool.move({ x: 50, y: 0 }, e)
+        expect(tool.key?.(escape())).toBe(true)
+        tool.finish({ x: 50, y: 0 }, e)
+        expect(a.commit).not.toHaveBeenCalled()
+        expect(a.clear).not.toHaveBeenCalled()
+        drag(10, 90)
+        expect(a.commit).toHaveBeenCalledOnce()
+    })
+    it("Esc sem gesto limpa a seleção; em Mover, Selecionar ou com outro fluxo por cima, deixa passar", () => {
+        const { a, tool } = setup({ mode: "draw" })
+        expect(tool.key?.(escape())).toBe(true)
+        expect(a.clear).toHaveBeenCalledOnce()
+        for (const patch of [{ mode: "pan" }, { mode: "select" }, { mode: "draw", suspended: true }] as const) {
+            Object.assign(a, patch)
+            expect(tool.key?.(escape())).toBe(false)
+        }
+        expect(a.clear).toHaveBeenCalledOnce()
+    })
+    it("num salvamento curto retém o gesto sem agir; indisponível, cede à câmera", () => {
+        const { a, drag, seed } = setup({ mode: "draw", hold: true })
+        expect(drag(0, 50)).toBe(true)
+        seed({ x: 0, y: 0 })
+        expect(a.commit).not.toHaveBeenCalled()
+        expect(a.begin).not.toHaveBeenCalled()
+        a.blocked = true
+        expect(drag(0, 50)).toBe(false)
+    })
+    it("o desenho começado antes do salvamento é gravado; a edição é descartada", () => {
+        const { a, tool } = setup({ mode: "draw" })
+        tool.start({ x: 0, y: 0 }, e)
+        tool.move({ x: 50, y: 0 }, e)
+        a.hold = true
+        tool.finish({ x: 50, y: 0 }, e)
+        expect(a.commit).toHaveBeenCalledOnce()
+        const shape = vi.mocked(a.commit).mock.calls[0][0]
+        Object.assign(a, { mode: "edit", hold: false, drawings: [{ id: "d", revision: 1, author: "m", shape }] })
+        tool.start({ x: 25, y: 0 }, e)
+        tool.move({ x: 25, y: 60 }, e)
+        expect(a.editPreview).toHaveBeenCalled()
+        a.hold = true
+        tool.finish({ x: 25, y: 60 }, e)
+        expect(a.edit).not.toHaveBeenCalled()
+    })
+    it("abrir o menu desfaz a medição iniciada por ele, e um gesto comum não", () => {
+        const { a, tool, seed } = setup()
+        seed({ x: 0, y: 0 })
+        tool.interrupt?.()
+        expect(a.end).toHaveBeenCalledOnce()
+        tool.hover?.({ x: 90, y: 0 }, e)
+        expect(a.update).not.toHaveBeenCalled()
+    })
 })

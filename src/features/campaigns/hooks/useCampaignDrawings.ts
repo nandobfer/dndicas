@@ -1,4 +1,4 @@
-import { useCallback } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { isAxiosError } from "axios"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -21,6 +21,13 @@ export type DrawingResult = {
     revision: number
     synced: boolean
     item?: Drawing
+}
+/** Um pedido e tudo que ele congelou ao soltar o traço: identificador, autoria e encerramento da prévia. */
+type Pending = {
+    cmd: Command
+    operation: string
+    tempId?: string
+    finish?: { session: string; sequence: number }
 }
 const latestDrawings = (prev: DrawingBoard | undefined, next: DrawingBoard) =>
     prev &&
@@ -58,7 +65,7 @@ function applyBoard(board: DrawingBoard, cmd: Command, memberId: string, tempId?
     }
 }
 
-export function useCampaignDrawings(c: Campaign, sceneId: string, publication: number, draft: boolean, paused: boolean, created?: (id: string) => void) {
+export function useCampaignDrawings(c: Campaign, sceneId: string, publication: number, draft: boolean, paused: boolean, created?: () => void) {
     const room = useRoom()
     const section = "table",
         url = `/campaigns/${c.id}/${section}/drawings`,
@@ -89,16 +96,7 @@ export function useCampaignDrawings(c: Campaign, sceneId: string, publication: n
         gcTime: 0,
         networkMode: "always",
         retry: false,
-        mutationFn: async ({
-            cmd,
-            operation,
-            finish,
-        }: {
-            cmd: Command
-            operation: string
-            tempId?: string
-            finish?: { session: string; sequence: number }
-        }) =>
+        mutationFn: async ({ cmd, operation, finish }: Pending) =>
             room
                 ? room.command("drawings", cmd, operation, finish)
                 : unwrapApi(
@@ -117,10 +115,7 @@ export function useCampaignDrawings(c: Campaign, sceneId: string, publication: n
             const current = client.getQueryData<DrawingBoard>(key)
             if (current && context && current.revision + 1 === result.revision)
                 client.setQueryData<DrawingBoard>(key, applyBoard(current, context.cmd, memberId, undefined, result))
-            if (context?.cmd.action === "create") {
-                const id = result.item?.id ?? result.created?.[0]?.id
-                if (id) created?.(id)
-            }
+            if (context?.cmd.action === "create") created?.()
             if (!result.synced) toast.warning("Desenho salvo. A sincronização da mesa pode demorar.")
         },
         onError: (e) => {
@@ -134,34 +129,64 @@ export function useCampaignDrawings(c: Campaign, sceneId: string, publication: n
             await client.invalidateQueries({ queryKey: key })
         },
     })
-    const blocked = draft || paused || room?.ready === false || !data || query.isError || mutation.isPending
+    // Um pedido por vez. Os desenhos soltos durante um salvamento esperam aqui, visíveis e em ordem.
+    const [queue, setQueue] = useState<Pending[]>([]),
+        sending = useRef(false),
+        waiting = useRef(0)
+    const unavailable = draft || paused || room?.ready === false || !data || query.isError,
+        saving = mutation.isPending || (!mutation.isError && queue.length > 0),
+        blocked = unavailable || saving
     const pending = mutation.variables
-    const preview =
-        data && pending && room?.drawingOperation !== pending.operation && mutation.isPending && pending.cmd.action === "create"
-            ? applyBoard(data, pending.cmd, memberId, pending.tempId)
-            : data
+    async function send(item: Pending) {
+        sending.current = true
+        // A falha já aparece em `failed`; sem ela resolvida, a fila não anda.
+        await mutation.mutateAsync(item).catch(() => undefined)
+        sending.current = false
+        setQueue((old) => old.filter((i) => i.operation !== item.operation))
+    }
+    useEffect(() => {
+        waiting.current = queue.filter((i) => i.operation !== pending?.operation).length
+        if (queue.length && !unavailable && !mutation.isPending && !mutation.isError && !sending.current) void send(queue[0])
+    })
+    useEffect(
+        () => () => {
+            if (waiting.current) toast.warning("A mesa mudou antes de salvar todos os desenhos. Confira a cena e refaça os que faltarem.")
+        },
+        [],
+    )
+    const unsent = [
+        ...(pending && mutation.isPending ? [pending] : []),
+        // O que acabou de falhar aparece no aviso, não no mapa.
+        ...queue.filter((i) => i.operation !== pending?.operation),
+    ].filter((i) => i.cmd.action === "create" && i.operation !== room?.drawingOperation)
+    const preview = data && unsent.reduce((board, i) => applyBoard(board, i.cmd, memberId, i.tempId), data)
     return {
         data,
         items: preview?.items ?? [],
         failed: mutation.isError ? pending?.cmd : undefined,
         retry: () => {
-            if (pending && !blocked) mutation.mutate(pending)
+            if (pending && !blocked && !sending.current) void send(pending)
         },
         discard: mutation.reset,
         revision: data?.revision ?? 0,
+        /** Indisponível ou salvando. Para criar um desenho, só `unavailable` impede: o resto espera na fila. */
         blocked,
+        unavailable,
         outdated,
         error: query.isError,
         refresh,
         realtimeOffline: false,
-        /** A promessa termina junto com o pedido, sem rejeitar: a falha já aparece em `failed`. */
+        /** Sem rejeitar: a falha já aparece em `failed`. Um desenho novo pode esperar o pedido anterior. */
         async commit(cmd: Command) {
-            if (blocked) return
+            const queued = sending.current || mutation.isPending || mutation.isError || queue.length > 0
+            if (unavailable || (queued && cmd.action !== "create")) return
             // A autoria do desenho segue o token ativo no momento da criação.
             if (cmd.action === "create" && room?.acting && !cmd.as) cmd = { ...cmd, as: room.acting }
             const tempId = cmd.action === "create" ? randomId() : undefined
             const finish = cmd.action === "create" ? room?.finalizePreview() : undefined
-            await mutation.mutateAsync({ cmd, tempId, operation: randomId(), finish }).catch(() => undefined)
+            const item = { cmd, tempId, operation: randomId(), finish }
+            if (queued) setQueue((old) => [...old, item])
+            else await send(item)
         },
     }
 }

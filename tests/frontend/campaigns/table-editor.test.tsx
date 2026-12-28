@@ -43,10 +43,12 @@ function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTa
     const drawing = { id: "d", revision: 1, author: "m", shape: newShape("line", [origin, { x: 20, y: 20 }])! }
     const toWorldClient = vi.fn((x: number, y: number) => ({ x, y }))
     type Args = Parameters<typeof useTableEditor>
-    const control = { element: () => canvas, toWorldClient, cancel: vi.fn(), camera: () => ({ zoom: 1 }) } as unknown as Args[3]
+    const control = { element: () => canvas, toWorldClient, cancel: vi.fn(), discard: vi.fn(), camera: () => ({ zoom: 1 }) } as unknown as Args[3]
+    const state = {} as { tools: ReturnType<typeof useTableTools> }
     const h = renderHook(
         () => {
-            const tools = useTableTools(!stamp, "#fff")
+            const tools = useTableTools(!stamp, "#fff", "pan")
+            state.tools = tools
             return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, { stamp, doors, leave: (run: () => void) => run() } as Args[8])
         },
         {
@@ -57,8 +59,37 @@ function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTa
             ),
         },
     )
-    return { ...h, canvas, room, command, toWorldClient, token, drawing }
+    return { ...h, canvas, room, command, toWorldClient, token, drawing, control, state }
 }
+it.each(["pan", "draw", "measure"] as const)("em %s, o menu e a colagem não trocam a ferramenta", async (mode) => {
+    const { result, canvas, command, state, control, drawing } = setupEditor()
+    act(() => state.tools.setMode(mode))
+    const right = (x: number) =>
+        act(() => result.current.context({ target: canvas, clientX: x, clientY: 0, preventDefault: vi.fn() } as never))
+    right(-25)
+    expect(result.current.editor.refs.map((r) => r.id)).toEqual(["t"])
+    expect(control!.discard).toHaveBeenCalledOnce()
+    act(() => result.current.close())
+    expect(state.tools.mode).toBe(mode)
+    command.mockResolvedValueOnce({ revision: 2, synced: true, created: [drawingRef(drawing)] })
+    act(() => result.current.editor.commit({ action: "duplicate", targets: [drawingRef(drawing)] }))
+    await waitFor(() => expect(result.current.editor.refs.map((r) => r.id)).toEqual(["d"]))
+    expect(state.tools.mode).toBe(mode)
+})
+it("Medir a partir daqui vale com a régua já ativa e se repete no mesmo ponto", () => {
+    const { result, canvas, state } = setupEditor()
+    act(() => state.tools.setMode("measure"))
+    const seeds = [0, 1].map(() => {
+        act(() => result.current.context({ target: canvas, clientX: 400, clientY: 300, preventDefault: vi.fn() } as never))
+        act(() => result.current.options.find((o) => o.label === "Medir a partir daqui")!.run!())
+        act(() => result.current.close())
+        return state.tools.seed
+    })
+    expect(seeds[0]).toEqual({ mode: "measure", at: { x: 400, y: 300 } })
+    expect(seeds[1]).toEqual(seeds[0])
+    expect(seeds[1]).not.toBe(seeds[0])
+    expect(state.tools.mode).toBe("measure")
+})
 it("exclui só tokens na hora, num único comando, e confirma quando há desenho na seleção", async () => {
     const { result, command, token, drawing } = setupEditor()
     const del = () => act(() => void result.current.shortcut(new KeyboardEvent("keydown", { code: "Delete", key: "Delete" })))

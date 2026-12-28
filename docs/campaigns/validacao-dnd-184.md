@@ -32,8 +32,8 @@ Caminhos a partir de `tests/`.
 Com o mestre em uma janela e dois jogadores em outras:
 
 1. Botão direito em um personagem na ordem, com iniciativa pendente: **Rolar iniciativa** preenche a posição para todos. Repetir: o menu avisa que o total vai só para o histórico.
-2. **Solicitar iniciativa** em outro personagem: só o jogador dele vê o cartão. A ordem não muda até ele rolar.
-3. Com um pedido aberto, digitar a iniciativa no painel de Combate: o cartão do jogador é encerrado.
+2. **Solicitar iniciativa** em outro personagem: só o jogador dele vê o pedido (desde a DND-187, em diálogo central). A ordem não muda até ele rolar.
+3. Com um pedido aberto, digitar a iniciativa no painel de Combate: o pedido do jogador é encerrado.
 4. Botão direito em uma criatura: não há **Solicitar iniciativa** nem **Solicitar teste**.
 5. **Solicitar teste**: a janela Testes abre em **Novo teste** com o personagem marcado. Repetir com outro token e com a janela já aberta.
 6. **Ajustar PV** em um personagem com 12/20 e 3 temporários, voltando ao estado inicial a cada caso: `-2` → 12/20 e 1; `-5` → 10/20 e 0; `+5` → 17/20 e 3; `+15` → 20/20 e 3. Digitar `5`: o campo pede o sinal.

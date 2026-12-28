@@ -1,5 +1,5 @@
 import { AnimatePresence } from "framer-motion"
-import { useTableEditor } from "../../hooks/useTableEditor"
+import { focusMap, useTableEditor } from "../../hooks/useTableEditor"
 import { BrickWall } from "lucide-react"
 import { useLayoutEffect } from "react"
 import { useRoom } from "../../table/realtime/session"
@@ -32,7 +32,9 @@ import { ReturnToMaster } from "../table/ReturnToMaster"
 import { DiceProvider, TableDiceOverlay } from "../dice/TableDiceOverlay"
 import { CombatProvider } from "../combat/CombatProvider"
 import { HpQuickAdjust } from "../combat/HpQuickAdjust"
-import { CheckPrompt, CheckProvider } from "../checks/CheckPrompt"
+import { CheckProvider } from "../checks/CheckPrompt"
+import { CheckRequestDialog } from "../checks/CheckRequestDialog"
+import { CheckResults } from "../checks/CheckResults"
 import type { Control } from "../maps/MapViewport"
 import type { Preview } from "../../scenes/schema"
 import type { Campaign } from "../../types"
@@ -52,7 +54,7 @@ import { MeasurementOptions } from "../tools/MeasurementOptions"
 import { DrawingOptions } from "../tools/DrawingOptions"
 import { DrawingInspector } from "../tools/DrawingInspector"
 import { AnnotationEditor } from "../tools/AnnotationEditor"
-import { useTableTools, useTableToolCanvas } from "../../hooks/useTableTools"
+import { useTableTools, useTableToolCanvas, type ToolMemory } from "../../hooks/useTableTools"
 import { useCampaignDrawings } from "../../hooks/useCampaignDrawings"
 import { useToolRealtime } from "../../hooks/useToolRealtime"
 import { newShape, type DrawKind } from "../../drawings/geometry"
@@ -115,6 +117,7 @@ function Session({
     floors,
     observe,
     usable,
+    toolMemory,
 }: {
     campaign: Campaign
     camera: RefObject<Camera | null>
@@ -131,8 +134,11 @@ function Session({
     observe?: (member: string) => void
     /** A cena aceita a primeira ação (medição, DND-108). */
     usable?: () => void
+    /** Ferramenta escolhida na mesa, preservada entre cenas e reconexões. */
+    toolMemory?: RefObject<ToolMemory | null>
 }) {
     const [control, attach] = useState<Control | null>(null),
+        /** Mover câmera da preparação. Na mesa, Mover é `tools.mode`. */
         [pan, mode] = useState(false),
         [panel, open] = useState<Panel>(),
         [placing, place] = useState<Origin>(),
@@ -172,6 +178,7 @@ function Session({
         data,
         board,
         blocked: tokenBlocked,
+        saving: tokenSaving,
         moving,
         error,
         realtime: tokenRealtime,
@@ -183,7 +190,7 @@ function Session({
         watch = room?.observing
     const owner = campaign.me.role === "owner" && !watch,
         items = data?.items ?? [],
-        tools = useTableTools(owner, campaign.me.primaryColor),
+        tools = useTableTools(owner, campaign.me.primaryColor, draft ? "select" : "pan", draft ? undefined : toolMemory),
         select = (ids: string[]) => tools.select(items.filter((t) => ids.includes(t.id)).map(tokenRef)),
         selected = items.filter((t) => tools.selection.some((r) => r.type === "token" && r.id === t.id)),
         targets = references(selected),
@@ -195,11 +202,7 @@ function Session({
     useActingToken(room, tools.selection, tools.mode)
     useProvideOpexFocus(draft ? null : campaign.id, selected.slice(0, FOCUSED_TOKENS).map((token) => ({ kind: "token", id: token.id, label: token.name || "Token" })))
     const sessionPaused = paused || !visible || !!watch,
-        drawings = useCampaignDrawings(campaign, map.id, publication ?? 0, draft, sessionPaused, (id) => {
-            tools.setMode("select")
-            tools.setSelectedDrawingId(id)
-            control?.focus()
-        }),
+        drawings = useCampaignDrawings(campaign, map.id, publication ?? 0, draft, sessionPaused, () => focusMap(control)),
         realtime = useToolRealtime({
             campaign,
             sceneId: map.id,
@@ -211,7 +214,15 @@ function Session({
             drawingRevision: drawings.revision,
         })
     const saving = barriers.isPending || tokenBlocked || (!draft && (drawings.blocked || !!drawings.failed)),
-        busy = saving || moving
+        busy = saving || moving,
+        /** Por que uma remoção de desenho não pode ser enviada agora. */
+        drawingHold = drawings.unavailable
+            ? "A mesa não está pronta para gravar. Aguarde a reconexão."
+            : drawings.failed
+              ? "Um desenho não foi salvo. Volte e escolha Tentar novamente ou Descartar."
+              : drawings.blocked
+                ? "Aguarde os desenhos terminarem de salvar."
+                : undefined
     const table = useTableEditor(campaign, publication, map.grid, control, tools, items, drawings, busy, {
         draft,
         concealed: !visible,
@@ -274,14 +285,21 @@ function Session({
         publication: publication ?? 0,
         draft,
         paused: sessionPaused || editingWalls || !!editor || !!drawingConfirm,
+        placing: !!placing,
+        working: tokenSaving || moving || table.working,
         tools,
         drawings: {
             ...drawings,
-            blocked: drawings.blocked || tokenBlocked || moving || table.working,
+            unavailable: drawings.unavailable || (tokenBlocked && !tokenSaving),
             items: table.preview.length ? drawings.items.map((d) => table.preview.find((x) => x.id === d.id) ?? d) : drawings.items,
         },
         realtime,
         onOpenEditor: (kind, at) => setEditor({ kind, at, initial: "" }),
+        onClear: () => {
+            escape()
+            // Fora de Mover e Selecionar, a seleção vazia mantém o token ativo; o Esc desiste dele.
+            room?.setActing()
+        },
         onFocusFail: () => toast.warning("Não foi possível chamar atenção agora. Tente novamente."),
     })
     useEffect(
@@ -305,13 +323,11 @@ function Session({
     }
     if (!draft && previousMode !== tools.mode) {
         rememberMode(tools.mode)
-        if (tools.mode !== "select") {
-            place(undefined)
+        place(undefined)
+        if (tools.mode !== "select" && tools.mode !== "pan") {
             if (tools.mode !== "edit") select([])
             open(undefined)
         }
-        if (tools.mode === "pan") mode(true)
-        else mode(false)
     }
     useEffect(() => {
         if (!editor && !drawingConfirm) return
@@ -350,18 +366,22 @@ function Session({
         show(undefined)
         minimize(false)
     }
+    /** Posicionar vale sobre qualquer ferramenta, que volta a agir ao concluir ou cancelar. */
+    function startPlacing(origin: Origin, image?: string) {
+        control?.cancel()
+        control?.discard?.()
+        escape()
+        mode(false)
+        place(origin)
+        show(image)
+        control?.focus()
+    }
     useLayoutEffect(()=>{
         if(!owner||draft||paused||blocked||!visible)return
         const start = (event: Event) => {
             const { id, origin, image } = (event as CustomEvent).detail
             if (id !== campaign.id || room?.observing) return
-            control?.cancel()
-            escape()
-            tools.setMode("select")
-            mode(false)
-            place(origin)
-            show(image)
-            control?.focus()
+            startPlacing(origin, image)
             event.preventDefault()
         }
         window.addEventListener('campaign-place',start);return()=>window.removeEventListener('campaign-place',start)
@@ -405,8 +425,9 @@ function Session({
             editor: draft ? undefined : table.editor,
             items: draft ? items : table.tokenItems,
             select,
-            pan: pan && (draft || tools.mode === "pan"),
-            inactive: editingWalls || (!draft && tools.mode !== "select" && tools.mode !== "pan"),
+            pan: draft && pan,
+            hand: !draft && tools.mode === "pan",
+            inactive: editingWalls || (!draft && !placing && tools.mode !== "select" && tools.mode !== "pan"),
             placing,
             preview,
             escape,
@@ -476,7 +497,7 @@ function Session({
         if (interactive) usable?.()
     }, [interactive, usable])
     useEffect(() => (room ? control?.onDraw?.((ms) => room.signals?.drawn(ms)) : undefined), [control, room])
-    // Toque longo: o mesmo caminho do botão direito, só em Selecionar e Mover câmera.
+    // Toque longo: o mesmo caminho do botão direito, só em Selecionar e Mover.
     const hold = useRef<(client: Point) => boolean>(() => false)
     useLayoutEffect(() => {
         hold.current = (client) => {
@@ -564,7 +585,6 @@ function Session({
                     control?.cancel()
                     escape()
                     mode(false)
-                    tools.setMode("select")
                     setWalls(!editingWalls)
                     control?.focus()
                 }}
@@ -672,11 +692,13 @@ function Session({
                     !draft && (
                         <>
                             <TableDiceOverlay />
-                            <CheckPrompt campaign={campaign} />
+                            <CheckResults />
                         </>
                     )
                 }
             />
+            {/* Sem conexão com a página, a mesa mostra a própria reconexão: o diálogo sai da frente e volta depois. */}
+            {!draft && !paused && <CheckRequestDialog campaignId={campaign.id} control={control} />}
             {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !view?.scene)))) && (
                 <div className="absolute inset-0 z-20 bg-black" />
             )}
@@ -702,7 +724,7 @@ function Session({
                     draft={draft}
                     live={live !== undefined}
                     working={barriers.isPending}
-                    available={!sessionPaused && !pan && (draft || tools.mode === "select") && !placing}
+                    available={!sessionPaused && !placing && (draft ? !pan : editingWalls || tools.mode === "select" || tools.mode === "pan")}
                     send={barriers.mutate}
                     history={history}
                     undo={top?.undo}
@@ -739,19 +761,17 @@ function Session({
             {!draft && control && !watch && (
                 <>
                     <TableToolbar
-                        onTool={() => setWalls(false)}
+                        onTool={() => {
+                            setWalls(false)
+                            light((now) => (now === "fog" ? undefined : now))
+                            place(undefined)
+                            show(undefined)
+                        }}
                         extra={wallButton}
                         tools={tools}
                         focus={table.focus}
-                        pan={pan}
-                        mode={(v) => {
-                            escape()
-                            mode(v)
-                            tools.setMode(v ? "pan" : "select")
-                        }}
                         open={(p) => {
                             escape()
-                            tools.setMode("select")
                             open(p)
                         }}
                         disabled={blocked || moving}
@@ -829,7 +849,7 @@ function Session({
                             <AnnotationEditor
                                 key={`${editor.kind}:${editor.at.x}:${editor.at.y}`}
                                 editor={editor}
-                                saving={drawings.blocked}
+                                saving={editor.editing ? drawings.blocked || !!drawings.failed : drawings.unavailable}
                                 onCancel={() => {
                                     setEditor(null)
                                     table.focus()
@@ -895,7 +915,9 @@ function Session({
                     }
                     variant="destructive"
                     confirmLabel={drawingConfirm.kind === "delete" ? "Remover" : "Limpar"}
+                    confirmDisabled={!!drawingHold}
                     onConfirm={() => {
+                        if (drawingHold) return
                         if (drawingConfirm.kind === "delete")
                             drawings.commit({
                                 action: "delete",
@@ -910,7 +932,13 @@ function Session({
                             })
                         setDrawingConfirm(null)
                     }}
-                />
+                >
+                    {drawingHold && (
+                        <p role="status" className="text-sm text-muted-foreground">
+                            {drawingHold}
+                        </p>
+                    )}
+                </ConfirmDialog>
             )}
             {floors && control && !watch && !placing && !editingWalls && !switching && (
                 <PassageBar
@@ -987,16 +1015,13 @@ function Session({
                                         campaign={campaign}
                                         choose={(o, image) => {
                                             const at = table.placeAt.current
-                                            escape()
                                             if (at) {
+                                                escape()
                                                 commit({ action: "create", origin: o, position: at, free: false })
                                                 table.focus()
                                                 return
                                             }
-                                            mode(false)
-                                            place(o)
-                                            show(image)
-                                            control?.focus()
+                                            startPlacing(o, image)
                                         }}
                                     />
                                 ) : panel === "layers" ? (
