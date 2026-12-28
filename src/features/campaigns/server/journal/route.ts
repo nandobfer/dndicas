@@ -17,7 +17,7 @@ import { entryKnowledge } from "./knowledge-view"
 import { searchMentions } from "./mentions"
 import { presentSchema, revealSchema, withdrawSchema } from "../../journal/reveal"
 import { hideMoments, readMoments } from "./moments"
-import { createNote, deleteNote, listNotes, updateNote } from "./notes"
+import { createNote, deleteNote, getNote, listNotes, updateNote } from "./notes"
 import { entryPreview } from "./preview"
 import { gallery, searchJournal, summary } from "./search"
 import { presentDocument, readReveal, reveal, withdraw } from "./reveal"
@@ -73,7 +73,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
         if (first === "search" && !second && method === "GET") {
             const q = journalQuerySchema.safeParse(query.get("q") ?? "")
             if (!q.success) throw new DomainError(400, q.error.issues[0]?.message ?? "Busca inválida.")
-            return reply(await measureCampaign("journal.consult", () => searchJournal(viewer, q.data)))
+            const limit = z.coerce.number().int().positive().max(JOURNAL_LIMITS.searchMax).parse(query.get("limit") ?? JOURNAL_LIMITS.searchGroup)
+            return reply(await measureCampaign("journal.consult", () => searchJournal(viewer, q.data, limit)))
         }
         if (first === "state" && method === "GET" && !second) return reply(await readState(viewer))
         if (first === "state" && method === "PUT" && !second) return reply(await saveStateDraft(campaignId, account.id, revision(), journalStateInputSchema.parse(await body())))
@@ -81,6 +82,7 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
 
         if (first === "notes") {
             if (!second && method === "GET") return reply(await listNotes(viewer, query.get("cursor")))
+            if (second && !third && method === "GET") return reply(await getNote(viewer, second))
             if (!second && method === "POST") return reply(await createNote(campaignId, account.id, operation(), journalNoteInputSchema.parse(await body())), 201)
             if (second && !third && method === "PATCH") return reply(await updateNote(campaignId, account.id, second, revision(), journalNoteInputSchema.parse(await body())))
             if (second && !third && method === "DELETE") return reply(await deleteNote(campaignId, account.id, second, revision()))

@@ -1,5 +1,17 @@
 # Módulo: Busca Unificada
 
+## FAB em campanhas (DND-185)
+
+Em `/campanhas/<id>` (`campaignIdOfPath`), com `campaigns.play` e sem simulação, Pesquisar e Ctrl/Cmd+K
+abrem em **Todos**: Diário da campanha e depois Catálogo. Trocar a fonte conserva o termo e consulta somente
+as fontes escolhidas. Fora desse contexto (inclusive Maddox) e na busca do Início vale só o Catálogo.
+`useGlobalSearch` usa `useInfiniteQuery` por contexto e termo com páginas de 20. Uma falha na página seguinte
+mantém as anteriores e o FAB da campanha oferece repetir a mesma página. Cada fonte indica espera e erro
+separadamente; o vazio geral só aparece após ambas as fontes selecionadas concluírem sem resultados.
+
+O Diário usa a [consulta textual da campanha](campaign-journal.md), sem IA. Com um caractere só o Catálogo
+consulta. Os resultados do Diário abrem janelas individuais e a busca continua aberta até clique fora ou Escape.
+
 ## Objetivo
 
 Centralizar a busca de entidades no servidor para evitar pré-carregamento e indexação de grandes catálogos no navegador.

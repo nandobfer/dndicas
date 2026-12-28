@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { AnimatePresence, motion } from "framer-motion"
+import { AnimatePresence, motion, useIsPresent } from "framer-motion"
 import type { EntityRenderOptions } from "@/features/rules/components/entity-renderers"
 import { WINDOW_OPEN_TOP, type WindowLayout } from "@/components/ui/glass-window-bounds"
 import { MINIMIZED_WINDOWS_HEIGHT_VAR, nextMinimizedOrder, useMinimizedWindows } from "./minimized-windows"
@@ -9,6 +9,8 @@ import { MINIMIZED_WINDOWS_HEIGHT_VAR, nextMinimizedOrder, useMinimizedWindows }
 export type WindowInstance = {
     id: string
     title: string
+    /** Não manter conteúdo privado durante a animação de saída. */
+    privateContent?: boolean
     content: React.ReactNode
     entityId?: string
     entityType?: string
@@ -29,6 +31,7 @@ interface WindowContextType {
     windows: WindowInstance[]
     addWindow: (window: Omit<WindowInstance, "id" | "zIndex"> & { id?: string }) => void
     removeWindow: (id: string) => void
+    renameWindow: (id: string, title: string) => void
     bringToFront: (id: string) => void
     toggleMinimize: (id: string) => void
     updateLayout: (id: string, layout: WindowLayout) => void
@@ -73,6 +76,10 @@ export function WindowProvider({ children }: { children: React.ReactNode }) {
         setNextZIndex((prev) => prev + 1)
     }, [nextZIndex])
 
+    const renameWindow = React.useCallback((id: string, title: string) => {
+        setWindows((prev) => prev.map((w) => w.id === id ? { ...w, title } : w))
+    }, [])
+
     const removeWindow = React.useCallback((id: string) => {
         setWindows((prev) => prev.filter((w) => w.id !== id))
     }, [])
@@ -103,7 +110,7 @@ export function WindowProvider({ children }: { children: React.ReactNode }) {
     }, [nextZIndex])
 
     return (
-        <WindowContext.Provider value={{ windows, addWindow, removeWindow, bringToFront, toggleMinimize, updateLayout }}>
+        <WindowContext.Provider value={{ windows, addWindow, removeWindow, renameWindow, bringToFront, toggleMinimize, updateLayout }}>
             {children}
             {/* Camada das janelas (z-[48]): acima do header (z-40) e dos FABs (z-[45]), abaixo de popovers, tooltips e modais (z-50+). */}
             <div data-testid="glass-windows-layer" className="fixed inset-0 pointer-events-none z-[48]">
@@ -146,7 +153,7 @@ function MinimizedWindowsBar({ windows, onClose, onRestore }: {
             order: w.minimizedOrder ?? 0,
             restore: () => onRestore(w.id),
             close: () => onClose(w.id),
-            props: { id: w.id, title: w.title, item: w.item, entityType: w.entityType, renderOptions: w.renderOptions },
+            props: { id: w.id, title: w.title, item: w.item, entityType: w.entityType, renderOptions: w.renderOptions, privateContent: w.privateContent },
         })),
         ...registered.filter((w) => !w.hidden).map((w) => ({
             key: `registered-${w.id}`,
@@ -184,7 +191,7 @@ function MinimizedWindowsBar({ windows, onClose, onRestore }: {
                         exit={{ opacity: 0, y: 20, scale: 0.8 }}
                         className="pointer-events-auto min-w-0 max-w-full"
                     >
-                        <GlassWindow {...props} zIndex={1} onClose={close} onFocus={() => {}} onMinimize={restore} isMinimized />
+                        <BarWindow {...props} zIndex={1} onClose={close} onFocus={() => {}} onMinimize={restore} isMinimized />
                     </motion.div>
                 ))}
             </AnimatePresence>
@@ -195,10 +202,16 @@ function MinimizedWindowsBar({ windows, onClose, onRestore }: {
 // Internal component for rendering each window
 import { GlassWindow } from "@/components/ui/glass-window"
 
+function BarWindow({ privateContent, ...props }: React.ComponentProps<typeof GlassWindow> & { privateContent?: boolean }) {
+    const present = useIsPresent()
+    return privateContent && !present ? null : <GlassWindow {...props} />
+}
+
 function WindowRenderer({ window }: { window: WindowInstance }) {
     const { removeWindow, bringToFront, toggleMinimize, updateLayout } = useWindows()
     
-    if (window.isMinimized) return null
+    const present = useIsPresent()
+    if (window.isMinimized || (window.privateContent && !present)) return null
 
     return (
         <GlassWindow

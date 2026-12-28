@@ -44,6 +44,13 @@ export async function noteDtos(viewer: JournalViewer, docs: JournalNoteDoc[]): P
     })
 }
 
+export async function getNote(viewer: JournalViewer, id: string) {
+    if (!mongoose.isObjectIdOrHexString(id)) throw missing()
+    const note = await JournalNotes.findOne({ ...noteVisibilityFilter(viewer), _id: id }).lean<JournalNoteDoc>()
+    if (!note) throw missing()
+    return (await noteDtos(viewer, [note]))[0]!
+}
+
 export async function listNotes(viewer: JournalViewer, cursor?: string | null) {
     const skip = Math.max(0, Number(cursor) || 0)
     const docs = await JournalNotes.find(noteVisibilityFilter(viewer)).sort({ updatedAt: -1, _id: -1 }).skip(skip).limit(PAGE + 1).lean<JournalNoteDoc[]>()

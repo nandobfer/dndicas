@@ -38,10 +38,11 @@ function useSource(campaignId: string) {
     return { key: useKey(campaignId), read, as }
 }
 
-export function useCampaignJournalSummary(campaignId: string, enabled = true) {
+export function useCampaignJournalSummary(campaignId: string, enabled = true, opening?: string) {
     const { key, read } = useSource(campaignId)
     return useQuery({
-        queryKey: [...key, "summary"],
+        queryKey: [...key, "summary", ...(opening ? [opening] : [])],
+        ...(opening && { gcTime: 0, staleTime: 0, refetchOnWindowFocus: true }),
         queryFn: ({ signal }) => read<JournalSummaryDto>("/summary", signal),
         retry: false,
         enabled,
@@ -154,17 +155,34 @@ export function useCampaignJournalRecordings(campaignId: string, enabled: boolea
     })
 }
 
-/** Busca com espera: só consulta com o termo mínimo (o servidor recusa o resto com 400). */
-export function useCampaignJournalSearch(campaignId: string, term: string) {
+export function useCampaignJournalNote(campaignId: string, noteId: string | null, opening: string) {
+    const { key, read } = useSource(campaignId)
+    return useQuery({
+        queryKey: [...key, "note", noteId, opening],
+        queryFn: ({ signal }) => read<JournalNoteDto>(`/notes/${noteId}`, signal),
+        enabled: !!noteId,
+        retry: false,
+        staleTime: 0,
+        refetchOnWindowFocus: true,
+        gcTime: 0,
+    })
+}
+
+/** No FAB, só conserva a lista anterior enquanto amplia o limite da mesma consulta. */
+export function useCampaignJournalSearch(campaignId: string, term: string, limit?: number) {
     const { key, read } = useSource(campaignId)
     const query = useDebounce(term.trim(), CAMPAIGN_JOURNAL_SEARCH_DEBOUNCE_MS)
     const ready = query.length >= JOURNAL_LIMITS.queryMin
-    const search = useQuery({
-        queryKey: [...key, "search", query],
-        queryFn: ({ signal }) => read<JournalSearchDto>("/search", signal, { q: query }),
-        enabled: ready,
+    const scope = [...key, "search", query]
+    const search = useQuery<JournalSearchDto>({
+        queryKey: limit ? [...scope, limit] : scope,
+        queryFn: ({ signal }) => read<JournalSearchDto>("/search", signal, { q: query, ...(limit ? { limit: String(limit) } : {}) }),
+        enabled: ready && term.trim() === query,
         retry: false,
-        staleTime: 15_000,
+        staleTime: limit ? 0 : 15_000,
+        ...(limit && { gcTime: 0, refetchOnWindowFocus: true }),
+        placeholderData: (previous, source) => limit && source && scope.every((part, i) => source.queryKey[i] === part)
+            && Number(source.queryKey.at(-1)) < limit && source.state.status === "success" ? previous : undefined,
     })
     return { ...search, query, ready, pending: term.trim() !== query }
 }
