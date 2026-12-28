@@ -169,7 +169,8 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 
 ## Tela (`components/shield/`)
 
-- Botão **Escudo** no cabeçalho da mesa (no celular, em "Mais"). Um ponto no botão avisa, com a janela fechada, o que falta salvar e os avisos do ritmo.
+- Botão **Escudo** no cabeçalho da mesa. Um ponto no botão avisa, com a janela fechada, o que falta salvar e os avisos do ritmo. Com o cabeçalho recolhido, o aviso aparece no ícone dele.
+- Minimizado, fica na mesma barra das janelas de entidades. Fechar por ali segue a regra da janela.
 - `ShieldButton` vive em `CampaignTable`, fora da janela: trocar de cena ou fechar o escudo não perde a fila.
 - Abas: **Retomada**, **Cenas**, **Elenco e pistas**, **Entregas** ([prêmios e documentos](campaign-rewards.md), DND-138) e **Registro**. O registro rápido fica no rodapé em todas, com `@` e Ctrl+Enter.
 - **Abrir combate** restaura o Combate e o põe à frente de todas as janelas, inclusive da Preparação, que é do mesmo grupo. Vale para toda janela pedida de novo por `attention`, até outra do grupo aparecer ou ser clicada.

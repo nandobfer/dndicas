@@ -3,6 +3,7 @@ import { useState } from "react"
 import { fireEvent, screen } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
 import { renderWithQueryClient } from "../test-utils"
+import { WindowProvider } from "@/core/context/window-context"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
 import type { Campaign } from "@/features/campaigns/types"
 
@@ -23,7 +24,8 @@ vi.mock("@/features/campaigns/table/realtime/session", async (original) => ({
 it.each(["owner", "player"])("mostra os ícones de ações disponíveis para %s", (role) => {
     const campaign = { id: "c", me: { role }, members: [] } as unknown as Campaign
     renderWithQueryClient(<CampaignTable campaign={campaign} paused={false} presence={null} />)
-    expect(document.querySelector('[data-campaign-table]')?.className).toContain('var(--safe-height)')
+    // A mesa vai até as quatro bordas: sem margem, folga interna nem canto arredondado.
+    expect(document.querySelector('[data-campaign-table]')!.className).toMatch(/^fixed inset-0 (?!.*(rounded|gap-| p-|border))/)
     const button = (name: string) => screen.getByRole("button", { name })
     expect(button("Ocultar cursores").querySelector("svg")).toBeTruthy()
     fireEvent.click(button("Ocultar cursores"))
@@ -40,8 +42,8 @@ it.each(["owner", "player"])("mostra os ícones de ações disponíveis para %s"
 
 it("Som e Preparação trazem a própria janela à frente e mantêm a outra aberta", () => {
     const campaign = { id: "c", me: { id: "m", role: "owner" }, members: [] } as unknown as Campaign
-    renderWithQueryClient(<CampaignTable campaign={campaign} paused={false} presence={null} />)
-    const layer = (title: RegExp) => screen.getByText(title, { selector: "span" }).closest<HTMLElement>(".safe-window-layer")!
+    renderWithQueryClient(<WindowProvider><CampaignTable campaign={campaign} paused={false} presence={null} /></WindowProvider>)
+    const layer = (title: RegExp) => screen.getAllByText(title, { selector: "[data-window-title]" }).map((node) => node.closest<HTMLElement>(".safe-window-layer")).find(Boolean)!
     const inFront = () => [/^Som da mesa/, /^Preparação ·/].map((title) => layer(title).className.includes("z-[48]"))
     const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
     click("Som")
@@ -54,11 +56,12 @@ it("Som e Preparação trazem a própria janela à frente e mantêm a outra aber
     // Clicar na janela encoberta também a traz.
     fireEvent.pointerDown(screen.getByText("Volume da mesa · todos ouvem"))
     expect(inFront()).toEqual([true, false])
-    // A Preparação pode cobrir o botão do cabeçalho: há um atalho por cima dela, só enquanto o som está atrás.
-    expect(screen.queryByRole("button", { name: "Mostrar · Som da mesa" })).toBeNull()
+    // Encoberta, a janela não deixa botão solto sobre o mapa: volta pelo cabeçalho, pela parte visível ou pela barra de título da outra.
     click("Preparação")
-    expect(screen.getByRole("button", { name: "Mostrar · Som da mesa" }).closest(".safe-window-layer")!.className).toContain("z-[49]")
-    click("Mostrar · Som da mesa")
+    const shortcuts = screen.getAllByRole("button", { name: /^(Mostrar|Restaurar) ·/ })
+    expect(shortcuts.map((button) => button.getAttribute("aria-label"))).toEqual(["Mostrar · Som da mesa"])
+    expect(layer(/^Preparação ·/).querySelector("[data-window-actions]")!.contains(shortcuts[0]!)).toBe(true)
+    fireEvent.click(shortcuts[0]!)
     expect(inFront()).toEqual([true, false])
     // No celular o som cobre a Preparação e o botão dela: a volta fica dentro da própria janela do som.
     const back = () => screen.queryByRole("button", { name: /^Mostrar · Preparação ·/ })
@@ -67,16 +70,15 @@ it("Som e Preparação trazem a própria janela à frente e mantêm a outra aber
     fireEvent.click(back()!)
     expect(inFront()).toEqual([false, true])
     expect(back()).toBeNull()
-    // Minimizada, ela também volta por ali.
-    fireEvent.click(layer(/^Preparação ·/).querySelector("button:has(.lucide-minus)")!)
+    // Minimizada, ela volta pela barra de janelas.
+    click("Minimizar janela Preparação · Na mesa: Torre")
     expect(layer(/^Preparação ·/).hidden).toBe(true)
-    fireEvent.click(back()!)
+    click("Restaurar janela Preparação · Na mesa: Torre")
     expect(layer(/^Preparação ·/).hidden).toBe(false)
     expect(inFront()).toEqual([false, true])
-    click("Mostrar · Som da mesa")
-    fireEvent.click(layer(/^Som da mesa/).querySelector("button:has(.lucide-minus)")!)
+    click("Minimizar janela Som da mesa")
     expect(layer(/^Preparação ·/).className).toContain("z-[48]")
-    click("Restaurar · Som da mesa")
+    click("Restaurar janela Som da mesa")
     expect(inFront()).toEqual([true, false])
     // Sem a Preparação, nada encobre o som.
     click("Preparação")

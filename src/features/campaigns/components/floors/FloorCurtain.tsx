@@ -23,7 +23,7 @@ export function FloorCurtain({ table }: { table: Table | undefined }) {
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
                             transition={{ duration: 0.3, ease: "easeOut" }}
-                            className="pointer-events-none absolute inset-0 z-30 grid place-items-center rounded-2xl bg-slate-950"
+                            className="pointer-events-none absolute inset-0 z-30 grid place-items-center bg-slate-950"
                         >
                             <motion.span initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="px-4 text-center text-2xl font-semibold text-white">
                                 {floor.name}

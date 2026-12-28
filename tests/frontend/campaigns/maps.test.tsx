@@ -2,6 +2,7 @@
 import { beforeEach, afterEach, vi, it, expect } from "vitest"
 import { render, screen, fireEvent, waitFor, cleanup, act, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { WindowProvider } from "@/core/context/window-context"
 import { CampaignPreparation } from "@/features/campaigns/components/preparation/CampaignPreparation"
 import { initialGrid, type MapItem } from "@/features/campaigns/maps/schema"
 import type { Campaign } from "@/features/campaigns/types"
@@ -16,8 +17,8 @@ vi.mock("@/features/campaigns/maps/interaction", () => ({ attachMap: () => ({ ..
 vi.mock("@/components/ui/glass-window", () => ({
     GlassWindow: ({ isMinimized, onMinimize, children }: { isMinimized: boolean; onMinimize: () => void; children: ReactNode }) => (
         <>
-            <button onClick={onMinimize}>Alternar janela</button>
-            {!isMinimized && children}
+            <button onClick={onMinimize}>{isMinimized ? "Restaurar" : "Minimizar"}</button>
+            {children}
         </>
     ),
 }))
@@ -55,7 +56,9 @@ const client = new QueryClient()
 function mount(c = campaign) {
     return render(
         <QueryClientProvider client={client}>
-            <CampaignPreparation campaign={c} />
+            <WindowProvider>
+                <CampaignPreparation campaign={c} />
+            </WindowProvider>
         </QueryClientProvider>,
     )
 }
@@ -172,10 +175,13 @@ it("sincroniza campos e histórico, preserva o rascunho ao minimizar e confirma 
     fireEvent.click(screen.getByLabelText("Refazer"))
     fireEvent.click(screen.getByLabelText("Alinhar grade"))
     await waitFor(() => expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ size: 140 }), "align"))
-    fireEvent.click(screen.getByText("Alternar janela"))
-    expect(m.destroy).toHaveBeenCalled()
-    fireEvent.click(screen.getByText("Alternar janela"))
-    expect(screen.getByLabelText("Colunas")).toHaveValue("15")
+    // Minimizada, a janela sai da tela sem desmontar: rascunho e câmera continuam.
+    fireEvent.click(screen.getAllByText("Minimizar").at(-1)!)
+    expect(cols.closest("[hidden]")).toBeTruthy()
+    fireEvent.click(screen.getByText("Restaurar"))
+    expect(cols.closest("[hidden]")).toBeNull()
+    expect(m.destroy).not.toHaveBeenCalled()
+    expect(cols).toHaveValue("15")
     fireEvent.click(screen.getByText("Cancelar"))
     fireEvent.click(screen.getByText("Descartar"))
     expect(screen.queryByLabelText("Colunas")).toBeNull()
@@ -286,9 +292,9 @@ it.each([
     expect(m.request).not.toHaveBeenCalled()
     expect(field).toHaveValue(text)
     expect(field).toHaveAttribute("aria-invalid", "true")
-    fireEvent.click(screen.getByText("Alternar janela"))
+    fireEvent.click(screen.getAllByText("Minimizar").at(-1)!)
     await act(async () => {
-        fireEvent.click(screen.getByText("Alternar janela"))
+        fireEvent.click(screen.getByText("Restaurar"))
     })
     expect(screen.getByLabelText(label)).toHaveValue(text)
     fireEvent.change(screen.getByLabelText(label), { target: { value: label === "Hexadecimal" ? "#123456" : "2" } })

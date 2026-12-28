@@ -50,3 +50,22 @@ it.each([-1.75, 2.125])("calibra referências impressas a %s graus e reabre sem 
             expect(Math.hypot(p.x - actual.x, p.y - actual.y)).toBeLessThan(0.000001)
         }
 })
+it.each([
+    { width: 1920, height: 1080 },
+    { width: 390, height: 844 },
+    { width: 844, height: 390 },
+])("preencher a tela cobre a área toda, centraliza e mantém a proporção: %o", (view) => {
+    const map = { width: 3000, height: 2000 }
+    const camera = geo.coverViewport(view, map)
+    const start = geo.worldToScreen(camera, { x: 0, y: 0 }),
+        end = geo.worldToScreen(camera, { x: map.width, y: map.height })
+    expect(start.x).toBeLessThanOrEqual(1e-9)
+    expect(start.y).toBeLessThanOrEqual(1e-9)
+    expect(end.x).toBeGreaterThanOrEqual(view.width - 1e-9)
+    expect(end.y).toBeGreaterThanOrEqual(view.height - 1e-9)
+    // Sem ampliar além do necessário: um dos lados encosta exatamente na tela, e a sobra é igual dos dois lados.
+    expect(Math.min(end.x - start.x - view.width, end.y - start.y - view.height)).toBeCloseTo(0, 6)
+    expect(start.x + end.x).toBeCloseTo(view.width, 6)
+    expect(start.y + end.y).toBeCloseTo(view.height, 6)
+    expect((end.x - start.x) / (end.y - start.y)).toBeCloseTo(1.5, 6)
+})

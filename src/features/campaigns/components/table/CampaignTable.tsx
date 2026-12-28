@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "react"
-import Link from "next/link"
 import { AnimatePresence } from "framer-motion"
-import { ArrowLeft, Compass, Ellipsis, Eye, EyeOff, Layers, Map as MapIcon, MousePointer2, MousePointer2Off } from "lucide-react"
+import { Compass, Eye, EyeOff, Layers, Map as MapIcon, MousePointer2, MousePointer2Off } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
-import { campaignHeight } from "@/features/campaign-shared/layout"
 import type { Campaign } from "../../types"
 import type { Table } from "../../scenes/schema"
 import { campaignRoutes } from "../../routes"
@@ -26,8 +24,8 @@ import { TableCallControls } from "../call/CallControls"
 import { TableCallOverlay } from "../call/TableCallOverlay"
 import { RecordingPanel } from '../recordings/RecordingPanel'
 import { useTableShell } from "../../hooks/useTableShell"
-import { closeDock, toggleDock, useDock } from "../../table/dock"
 import { TableDock } from "./TableDock"
+import { TableHeader } from "./TableHeader"
 import { TableParticipants } from "./TableParticipants"
 import { TableQuality } from "./TableQuality"
 import { usePreparationStay } from "../../hooks/usePreparationTelemetry"
@@ -96,100 +94,72 @@ export default function CampaignTable({
         following.current = { sceneId: at.id, member }
         floors.visit(at.id, { onError: () => (following.current = undefined) })
     }
-    const { compact, side } = useTableShell(),
-        more = useDock().panel === "more"
-    const reconnecting = room && !room.ready && (
-        <span role="status" className="shrink-0 text-xs text-amber-400">
-            {compact ? "Reconectando…" : "Reconectando à mesa…"}
-        </span>
-    )
+    const { compact, side } = useTableShell()
+    const reconnecting = disconnected || (!!room && !room.ready)
     return (
-        <section data-campaign-table className={`relative flex min-h-80 flex-col gap-2 ${campaignHeight}`}>
-            <header data-table-header className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-black/20 p-2 backdrop-blur-xl">
-                <Button asChild variant="ghost" size="sm">
-                    <Link data-touch-link href={campaignRoutes.detail(campaign.id)} aria-label={compact ? "Voltar ao lobby" : undefined}>
-                        <ArrowLeft />
-                        {!compact && "Voltar ao lobby"}
-                    </Link>
-                </Button>
-                <div className="mr-auto min-w-0">
-                    {!compact && <p className="truncate text-xs text-muted-foreground">{campaign.name}</p>}
-                    <h1 className="truncate font-semibold max-md:text-sm">
-                        {!compact && "Na mesa: "}
-                        {scene?.name ?? (compact ? "Na mesa" : "—")}
-                    </h1>
-                </div>
+        // O mapa vai de borda a borda. Só os controles sobre ele recuam, pelas variáveis `--table-*` do `globals.css`.
+        <section data-campaign-table className="fixed inset-0 flex flex-col overflow-hidden">
+            <TableHeader
+                back={campaignRoutes.detail(campaign.id)}
+                campaign={campaign.name}
+                title={compact ? (scene?.name ?? "Na mesa") : `Na mesa: ${scene?.name ?? "—"}`}
+                participants={<TableParticipants campaign={campaign} room={room} presence={presence} compact={compact} floors={!!scene?.floor} />}
+                call={<TableCallControls />}
+                compact={compact}
+            >
                 <FloorSwitcher campaign={campaign} floors={floors} />
-                {compact && reconnecting}
-                <TableParticipants campaign={campaign} room={room} presence={presence} compact={compact} floors={!!scene?.floor} />
-                <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 max-sm:[&_button]:px-1.5">
-                    {compact && (
-                        <Button size="sm" variant={more ? "default" : "ghost"} aria-label="Mais opções da mesa" aria-expanded={more} onClick={() => toggleDock("more")}>
-                            <Ellipsis />
+                {!table.lost && <CampaignSound campaign={campaign} room={room} paused={disconnected} />}
+                <RecordingPanel compact />
+                {room && (
+                    <>
+                        <Button size="sm" variant="ghost" onClick={() => hide(!hidden)}>
+                            {hidden ? <Eye /> : <EyeOff />}
+                            {hidden ? "Mostrar cursores" : "Ocultar cursores"}
                         </Button>
-                    )}
-                    <div data-table-panel-of="call" className="contents">
-                        <TableCallControls />
-                    </div>
-                    {/* Em tela pequena é o painel Mais: escolher uma ação fecha o painel e mostra a janela dela. */}
-                    <div
-                        data-table-panel-of="more"
-                        className="contents"
-                        onClick={(e) => {
-                            if (e.target instanceof Element && e.target.closest("button:not([aria-haspopup=menu]), [role=menuitem]")) closeDock("more")
-                        }}
-                    >
-                        {!table.lost && <CampaignSound campaign={campaign} room={room} paused={disconnected} />}
-                        <RecordingPanel compact />
-                        {room && (
-                            <>
-                                {!compact && reconnecting}
-                                <Button size="sm" variant="ghost" onClick={() => hide(!hidden)}>
-                                    {hidden ? <Eye /> : <EyeOff />}
-                                    {hidden ? "Mostrar cursores" : "Ocultar cursores"}
-                                </Button>
-                                {owner && (
-                                    <Button size="sm" variant="ghost" onClick={() => toggle(!publish)}>
-                                        {publish ? <MousePointer2Off /> : <MousePointer2 />}
-                                        {publish ? "Ocultar meu cursor" : "Compartilhar meu cursor"}
-                                    </Button>
-                                )}
-                            </>
-                        )}
                         {owner && (
-                            <>
-                                {!table.lost && <ShieldButton campaign={campaign} paused={disconnected} openScript={(script) => prepare("central", { area: "sessoes", script })} openScenes={() => prepare("scenes", { area: "cenas" })} />}
-                                <Button size="sm" variant="outline" onClick={() => prepare("central")} disabled={!table.data} aria-haspopup="dialog">
-                                    <Compass />
-                                    Preparação
-                                </Button>
-                                <Button size="sm" onClick={() => prepare("scenes", { area: "cenas" })} disabled={!table.data}>
-                                    <Layers />
-                                    Cenas
-                                </Button>
-                            </>
+                            <Button size="sm" variant="ghost" onClick={() => toggle(!publish)}>
+                                {publish ? <MousePointer2Off /> : <MousePointer2 />}
+                                {publish ? "Ocultar meu cursor" : "Compartilhar meu cursor"}
+                            </Button>
                         )}
-                        {!table.lost && <MediaWindow campaign={campaign} presence={presence} room={room} place={!!scene && !disconnected} />}
-                        {!table.lost && <DocumentPresenter campaign={campaign} room={room} />}
-                        {!table.lost && <CampaignJournalButton campaignId={campaign.id} data-testid="table-journal-button" />}
-                        <div id="campaign-combat-controls" className="empty:hidden" />
-                        <div id="campaign-history-controls" className="empty:hidden">
-                            {!scene && table.data && <HistoryButton open={history} toggle={() => showHistory(!history)} />}
-                        </div>
-                        <TableQuality />
-                    </div>
+                    </>
+                )}
+                {owner && (
+                    <>
+                        {!table.lost && <ShieldButton campaign={campaign} paused={disconnected} openScript={(script) => prepare("central", { area: "sessoes", script })} openScenes={() => prepare("scenes", { area: "cenas" })} />}
+                        <Button size="sm" variant="outline" onClick={() => prepare("central")} disabled={!table.data} aria-haspopup="dialog">
+                            <Compass />
+                            Preparação
+                        </Button>
+                        <Button size="sm" onClick={() => prepare("scenes", { area: "cenas" })} disabled={!table.data}>
+                            <Layers />
+                            Cenas
+                        </Button>
+                    </>
+                )}
+                {!table.lost && <MediaWindow campaign={campaign} presence={presence} room={room} place={!!scene && !disconnected} />}
+                {!table.lost && <DocumentPresenter campaign={campaign} room={room} />}
+                {!table.lost && <CampaignJournalButton campaignId={campaign.id} data-testid="table-journal-button" />}
+                <div id="campaign-combat-controls" className="empty:hidden" />
+                <div id="campaign-history-controls" className="empty:hidden">
+                    {!scene && table.data && <HistoryButton open={history} toggle={() => showHistory(!history)} />}
                 </div>
-            </header>
+                <TableQuality />
+            </TableHeader>
             <TableCallOverlay />
             <FloorRequests campaign={campaign} floors={floors} />
             <FloorCurtain table={table.data} />
-            {disconnected && (
-                <p role="status" className="text-sm text-amber-400">
-                    {table.lost ? "Acesso indisponível." : "Reconectando à mesa…"}{" "}
-                    <Button variant="ghost" size="sm" onClick={() => void table.refetch()}>
-                        Tentar novamente
-                    </Button>
-                </p>
+            {reconnecting && (
+                <div className="pointer-events-none absolute inset-x-0 top-[calc(var(--table-top)_+_0.5rem)] z-40 flex justify-center px-4">
+                    <p role="status" className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/90 px-3 py-1.5 text-sm text-amber-400 shadow-xl">
+                        {disconnected && table.lost ? "Acesso indisponível." : "Reconectando à mesa…"}
+                        {disconnected && (
+                            <Button variant="ghost" size="sm" onClick={() => void table.refetch()}>
+                                Tentar novamente
+                            </Button>
+                        )}
+                    </p>
+                </div>
             )}
             {scene ? (
                 <TableContext.Provider value={room}>
@@ -205,7 +175,7 @@ export default function CampaignTable({
                     />
                 </TableContext.Provider>
             ) : (
-                <div className="relative grid flex-1 place-content-center justify-items-center gap-3 rounded-2xl border border-dashed bg-black/15 p-4 text-center">
+                <div className="relative grid min-h-0 flex-1 place-content-center justify-items-center gap-3 overflow-y-auto bg-black/15 pb-[calc(var(--table-bottom)_+_1rem)] pl-[calc(var(--table-left)_+_1rem)] pr-[calc(var(--table-right)_+_1rem)] pt-[calc(var(--table-top)_+_1rem)] text-center">
                     <MapIcon className="size-10 text-primary" />
                     {table.data ? (
                         <>

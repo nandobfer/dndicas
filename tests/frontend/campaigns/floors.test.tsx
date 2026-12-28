@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { readFileSync } from "node:fs"
 import { useState, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
@@ -8,6 +9,7 @@ import { FloorRequests } from "@/features/campaigns/components/floors/FloorReque
 import { FloorSwitcher } from "@/features/campaigns/components/floors/FloorSwitcher"
 import { PassageBar } from "@/features/campaigns/components/floors/PassageBar"
 import { PlaceEditorWindow } from "@/features/campaigns/components/floors/PlaceEditorWindow"
+import { ReturnToMaster } from "@/features/campaigns/components/table/ReturnToMaster"
 import { TableParticipants } from "@/features/campaigns/components/table/TableParticipants"
 import { elevationLabel, type FloorState, type PassageView, type Place } from "@/features/campaigns/floors/schema"
 import { crossings, crossLabel } from "@/features/campaigns/floors/view"
@@ -159,9 +161,66 @@ it("o pedido chega só ao mestre, com origem e destino, e pode ser liberado ou r
     view.rerender(<FloorRequests campaign={master} floors={floors} />)
     const card = screen.getByRole("region", { name: "Pedido de Ana" })
     expect(card.textContent).toContain("Ana quer levar hero, pet por Escada: Térreo → Torre")
+    // Ao lado da coluna do zoom, e não por cima dela.
+    expect(card.parentElement!.className).toContain("right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)]")
     fireEvent.click(within(card).getByRole("button", { name: "Liberar" }))
     fireEvent.click(within(card).getByRole("button", { name: "Recusar" }))
     expect(floors.send.mock.calls.map(([a]) => a.action)).toEqual(["approve", "refuse"])
+})
+it("o pedido desce para baixo do botão de voltar à visão do mestre", () => {
+    const back = vi.fn()
+    render(<ReturnToMaster name="Ana" onReturn={back} />)
+    const button = screen.getByRole("button", { name: /Voltar à visão do mestre/ })
+    fireEvent.click(button)
+    expect(back).toHaveBeenCalledOnce()
+    const place = button.parentElement!
+    expect(place).toHaveAttribute("data-table-watch")
+    expect(place.className).toContain("top-[calc(var(--table-top,0px)_+_0.5rem)]")
+    // Fora da coluna do zoom.
+    expect(place.className).toContain("right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)]")
+    const request = { operation: "op", status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" }
+    render(<FloorRequests campaign={master} floors={floorsOf(state({ requests: [request] }))} />)
+    expect(screen.getByRole("region", { name: "Pedido de Ana" }).parentElement!.className).toContain(
+        "top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem)]",
+    )
+    // Os dois partem do mesmo topo: a reserva precisa caber o botão, que no toque tem 2.75rem.
+    const reserve = readFileSync("src/app/globals.css", "utf8").match(/:has\(\[data-table-watch\]\) \{ --table-watch: ([\d.]+)rem/)![1]
+    expect(Number(reserve)).toBeGreaterThanOrEqual(2.75 + 0.5)
+})
+// O happy-dom não calcula leiaute: as contas do CSS são refeitas com as medidas de cada tela.
+it.each([
+    { tela: "celular deitado", height: 390, compact: "side", windows: 44 },
+    { tela: "celular em pé", height: 844, compact: "bottom", windows: 44 },
+    { tela: "desktop", height: 768, compact: "", windows: 40 },
+    { tela: "desktop com duas linhas de janelas", height: 768, compact: "", windows: 88 },
+])("em Ver como, a lista de pedidos termina acima dos controles da base e rola: $tela", ({ height, compact, windows }) => {
+    const css = readFileSync("src/app/globals.css", "utf8")
+    const requests = ["op1", "op2"].map((operation) => ({ operation, status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" }))
+    render(<FloorRequests campaign={master} floors={floorsOf(state({ requests }))} />)
+    const list = screen.getAllByRole("region", { name: "Pedido de Ana" })[1]!.parentElement!
+    expect(list).toHaveClass("overflow-y-auto", "pointer-events-auto")
+
+    const body = (selector: string) => css.split(`\n${selector} {`)[1]!.split("}")[0]!
+    const values: Record<string, string> = { "--safe-top": "0px", "--safe-bottom": "0px", "--safe-left": "0px", "--minimized-windows-height": `${windows}px` }
+    const rules = ["[data-campaign-table]", "[data-campaign-table]:has([data-table-watch])"]
+    if (compact) rules.unshift("html[data-table-compact]")
+    if (compact === "side") rules.splice(1, 0, "html[data-table-compact=side]")
+    if (compact) rules.push("html[data-table-compact] [data-campaign-table]")
+    for (const rule of rules) for (const [, name, value] of body(rule).matchAll(/(--[\w-]+): ([^;]+);/g)) values[name!] = value!
+    const px = (value: string): number => {
+        let text = value.replaceAll("_", " ").replaceAll("100%", `${height}px`)
+        while (text.includes("var(")) text = text.replace(/var\((--[\w-]+)(?:, ?([\d.]+(?:px|rem)))?\)/, (_, name: string, fallback: string) => `(${values[name] ?? fallback})`)
+        const sum = text.replaceAll("calc(", "(").replaceAll("max(", "Math.max(").replace(/([\d.]+)rem/g, "($1*16)").replace(/([\d.]+)px/g, "$1")
+        return Number(new Function(`return ${sum}`)())
+    }
+    const size = (name: string) => px(list.className.match(new RegExp(`(?:^| )${name}-\\[(\\S+)\\]`))![1]!)
+    const floating = body(compact ? "html[data-table-compact] .safe-floating" : ".safe-floating").match(/bottom: (.+?);/)![1]!
+    const end = size("top") + size("max-h")
+    // Botões globais: até 3.25rem de altura.
+    expect(end).toBeLessThanOrEqual(height - px(floating) - 52)
+    expect(end).toBeLessThanOrEqual(height - px("var(--table-bottom)") - px("var(--table-mode, 3.25rem)"))
+    // Sobra lugar para ler o pedido e alcançar os botões.
+    expect(size("max-h")).toBeGreaterThanOrEqual(128)
 })
 
 describe("cortina da troca", () => {

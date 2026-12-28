@@ -31,7 +31,6 @@ export function WindowBox({ title, close, children }: { title: string; close: ()
                 id={"sessions-" + title}
                 title={title}
                 onClose={close}
-                onMinimize={close}
                 onFocus={() => {}}
                 zIndex={1}
                 initialPosition={position}

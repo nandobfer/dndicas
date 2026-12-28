@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { fireEvent } from "@testing-library/react"
 import { attachMap } from "@/features/campaigns/maps/interaction"
 import { initialGrid } from "@/features/campaigns/maps/schema"
+import { coverViewport, fitToViewport, type Camera } from "@/features/campaigns/maps/geometry"
 import type { Frame } from "@/features/campaigns/maps/renderer"
 const renderer = vi.hoisted(() => ({
     load: vi.fn(),
@@ -18,7 +19,7 @@ afterEach(() => {
     vi.clearAllMocks()
     document.body.replaceChildren()
 })
-function mount() {
+function mount(saved: Camera | null = { x: 10, y: 10, zoom: 1 }, cover = false) {
     const canvas = document.createElement("canvas")
     document.body.append(canvas)
     canvas.tabIndex = 0
@@ -48,8 +49,8 @@ function mount() {
         draw = cb
         return 1
     })
-    const memory = { current: { x: 10, y: 10, zoom: 1 } }
-    const control = attachMap(canvas, { width: 2048, height: 2048 }, new Image(), initialGrid, "align", memory, commit, vi.fn(), ready)
+    const memory = { current: saved }
+    const control = attachMap(canvas, { width: 2048, height: 2048 }, new Image(), initialGrid, "align", memory, commit, vi.fn(), ready, { cover })
     const frame = () => {
         draw()
         return renderer.draw.mock.lastCall![0]
@@ -184,4 +185,14 @@ it("alterna Shift sem mover, preserva centro, recupera contexto e remove listene
     expect(ready).toHaveBeenCalledTimes(2)
     expect(disconnect).toHaveBeenCalled()
     expect(renderer.destroy).toHaveBeenCalled()
+})
+it("na mesa abre preenchendo a tela, mas respeita a câmera guardada e o “Ajustar à tela”", () => {
+    const view = { width: 800, height: 600 },
+        map = { width: 2048, height: 2048 }
+    const table = mount(null, true)
+    expect(table.frame().camera).toEqual(coverViewport(view, map))
+    table.control.fit()
+    expect(table.frame().camera).toEqual(fitToViewport(view, map))
+    expect(mount(null).frame().camera).toEqual(fitToViewport(view, map))
+    expect(mount({ x: 5, y: 6, zoom: 2 }, true).frame().camera).toEqual({ x: 5, y: 6, zoom: 2 })
 })

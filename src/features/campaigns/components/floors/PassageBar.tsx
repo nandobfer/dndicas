@@ -41,7 +41,7 @@ export function PassageBar({
     return (
         <div
             data-testid="passage-bar"
-            className="pointer-events-none absolute inset-x-16 bottom-[calc(var(--table-mode,0px)_+_3rem)] z-20 flex flex-wrap items-center justify-center gap-2"
+            className="pointer-events-none absolute left-[calc(var(--table-left,0px)_+_4rem)] right-[calc(var(--table-right,0px)_+_4rem)] bottom-[calc(var(--table-bottom,0px)_+_var(--table-mode,0px)_+_3rem)] z-20 flex flex-wrap items-center justify-center gap-2"
         >
             {waiting ? (
                 <div role="status" className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-black/80 py-1 pl-3 pr-1 text-sm text-white">

@@ -2,6 +2,7 @@ import { useContext, useState } from "react"
 import { AnimatePresence } from "framer-motion"
 import { FolderUp, Headphones, Library, Volume2, VolumeX, X, Zap } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
+import { useHeaderAlert } from "../../table/header-alerts"
 import type { Campaign } from "../../types"
 import type { TableSession } from "../../table/realtime/session"
 import { channels } from "../../sound/schema"
@@ -26,6 +27,7 @@ export function CampaignSound({ campaign, room, paused }: { campaign: Campaign; 
     const { blocked, elsewhere } = sound.heard,
         failed = channels.some((name) => sound.heard.channels[name] === "falha"),
         playing = channels.some((name) => sound.heard.channels[name] === "tocando")
+    useHeaderAlert("sound", blocked ? "O navegador bloqueou o som da mesa" : failed ? "Uma faixa de som não tocou" : null)
     return (
         <>
             <Button

@@ -12,7 +12,8 @@ export function TableCallControls() {
 }
 export function CallControls({ compact = false }: { compact?: boolean }) {
     const c = useCall(),
-        [settings, open] = useState(false)
+        [settings, open] = useState(false),
+        [attention, call] = useState(0)
     const { me, hold, prefs } = c
     useEffect(() => hold.release, [hold.release])
     const disabled = c.busy || c.devices.pending || c.snapshot?.reconnecting
@@ -67,6 +68,7 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
                                 aria-expanded={settings}
                                 onClick={() => {
                                     open(true)
+                                    call((count) => count + 1)
                                     closeDock("call")
                                 }}
                             >
@@ -80,7 +82,7 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
                                 </Button>
                             )}
                             <AnimatePresence>
-                                {settings && <CallSettingsWindow key="settings" close={() => open(false)} table={compact} />}
+                                {settings && <CallSettingsWindow key="settings" attention={attention} close={() => open(false)} table={compact} />}
                             </AnimatePresence>
                         </>
                     )}

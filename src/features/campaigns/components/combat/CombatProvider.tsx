@@ -13,6 +13,7 @@ import type { ActorView, Choice, Linked, Change } from "../../combat/schema"
 import { onOpenCombat } from "../../combat/open-combat"
 import { abilities } from "../../combat/rolls"
 import type { Action } from "../../table/editor/commands"
+import { useHeaderAlert } from "../../table/header-alerts"
 import type { Campaign } from "../../types"
 import { DiceContext } from "../../hooks/useCampaignDice"
 import { useTableLayout } from "../../hooks/useTableLayout"
@@ -81,7 +82,9 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     })
     useEffect(() => (available ? onOpenCombat(campaign.id, () => fight.current()) : undefined), [available, campaign.id])
     const current = key && view?.actors.find((a) => a.key === key),
-        owner = campaign.me.role === "owner"
+        owner = campaign.me.role === "owner",
+        pending = available && owner && checks ? pendingTargets(checks.items) : 0
+    useHeaderAlert("checks", pending > 0 && `Testes pendentes: ${pending}`)
     const open = (a: ActorView) => {
         if (current && current !== a) {
             toast.info("Feche a ficha atual antes de abrir outra.")

@@ -16,16 +16,19 @@ import { guarded, isMenuKey } from "../../table/editor/commands"
 import { tokenRef } from "../../table/editor/selection"
 import { useActingToken } from "../../hooks/useActingToken"
 import { TableContextMenu } from "../tools/TableContextMenu"
-import { useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react"
 import { PreparationVisible } from "../table/PreparationWindow"
+import { reveal } from "../table/window-layer"
 import type { Camera, Point } from "../../maps/geometry"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
 import { Button } from "@/components/ui/opex/button"
+import { useMinimizedWindow } from "@/core/context/minimized-windows"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { SceneViewport } from "../maps/SceneViewport"
+import { ReturnToMaster } from "../table/ReturnToMaster"
 import { DiceProvider, TableDiceOverlay } from "../dice/TableDiceOverlay"
 import { CombatProvider } from "../combat/CombatProvider"
 import { CheckPrompt, CheckProvider } from "../checks/CheckPrompt"
@@ -494,6 +497,21 @@ function Session({
               : selected.length > 1
                 ? `${selected.length} selecionados`
                 : t?.name
+    const showing = !!panel && !!title && !!data
+    const tokenWindow = useRef<HTMLDivElement>(null),
+        restore = () => reveal(tokenWindow.current, () => minimize(false))
+    useMinimizedWindow({
+        id: useId(),
+        title: title ?? "",
+        minimized: mini && showing,
+        hidden: !visible,
+        restore,
+        // As Propriedades com alterações por aplicar voltam à tela antes da confirmação.
+        close: () => {
+            if (unsaved) restore()
+            leave(escape)
+        },
+    })
     const showLighting = (which: "vision" | "fog") => (open: boolean) =>
         light((now) => (open ? which : now === which ? undefined : now))
     const wallButton = owner && data?.barriers?.graph && (
@@ -642,6 +660,7 @@ function Session({
             <SceneViewport
                 map={map}
                 veiled={!owner && !draft}
+                cover={!draft}
                 onControl={attach}
                 retained={camera}
                 extra={map.video && <MapVideoControls playback={playback} commands={draft || owner} />}
@@ -658,12 +677,10 @@ function Session({
                 <div className="absolute inset-0 z-20 bg-black" />
             )}
             {watch && (
-                <Button className="absolute top-3 left-1/2 z-30 -translate-x-1/2" onClick={() => room?.observe()}>
-                    Ver como {campaign.members.find((m) => m.id === watch)?.name} · Voltar à visão do mestre
-                </Button>
+                <ReturnToMaster name={campaign.members.find((m) => m.id === watch)?.name} onReturn={() => room?.observe()} />
             )}
             {data?.vision?.empty && (
-                <p className="pointer-events-none absolute bottom-20 left-1/2 -translate-x-1/2 rounded-xl bg-black/80 p-3 text-white">
+                <p className="pointer-events-none absolute bottom-[calc(var(--table-bottom,0px)_+_5rem)] left-1/2 -translate-x-1/2 rounded-xl bg-black/80 p-3 text-white">
                     {Object.keys(data.vision.memory?.parts ?? {}).length
                         ? "Sem visão atual. Você vê apenas as áreas lembradas."
                         : "Sem visão. Peça ao mestre para configurar uma criatura para você."}
@@ -693,7 +710,7 @@ function Session({
                 />
             )}
             {draft && outdated && (
-                <Button className="absolute bottom-[calc(var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]" onClick={reload}>
+                <Button className="absolute bottom-[calc(var(--table-bottom,0px)_+_var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]" onClick={reload}>
                     Cena alterada · Revisar sem perder rascunho
                 </Button>
             )}
@@ -831,7 +848,7 @@ function Session({
                         )}
                     </AnimatePresence>
                     {drawings.failed && (
-                        <div role="alert" className="absolute bottom-[calc(var(--table-mode,0px)_+_3rem)] left-2 z-30 rounded-lg bg-slate-950 p-2 text-white">
+                        <div role="alert" className="absolute bottom-[calc(var(--table-bottom,0px)_+_var(--table-mode,0px)_+_3rem)] left-[calc(var(--table-left,0px)_+_0.5rem)] z-30 rounded-lg bg-slate-950 p-2 text-white">
                             Alteração não confirmada.
                             <Button disabled={drawings.blocked} onClick={drawings.retry}>
                                 Tentar novamente
@@ -903,12 +920,12 @@ function Session({
                 />
             )}
             {placing && (
-                <Button className="absolute bottom-[calc(var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]" onClick={escape}>
+                <Button className="absolute bottom-[calc(var(--table-bottom,0px)_+_var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]" onClick={escape}>
                     Posicionar {placing.name} · Cancelar
                 </Button>
             )}
             {!!notices.length && (
-                <div className="pointer-events-none absolute inset-x-16 bottom-[calc(var(--table-mode,0px)_+_0.5rem)] z-10 flex flex-col items-center gap-1 text-center text-xs text-amber-300">
+                <div className="pointer-events-none absolute left-[calc(var(--table-left,0px)_+_4rem)] right-[calc(var(--table-right,0px)_+_4rem)] bottom-[calc(var(--table-bottom,0px)_+_var(--table-mode,0px)_+_0.5rem)] z-10 flex flex-col items-center gap-1 text-center text-xs text-amber-300">
                     {notices.map((notice) => (
                         <span key={notice} role="status" className="max-w-80 rounded-lg bg-black/80 px-3 py-1.5">
                             {notice}
@@ -919,7 +936,7 @@ function Session({
             {data?.conflicts.length ? (
                 <Button
                     variant="destructive"
-                    className="absolute bottom-[calc(var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]"
+                    className="absolute bottom-[calc(var(--table-bottom,0px)_+_var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]"
                     onClick={() =>
                         ask({
                             action: "discard",
@@ -938,10 +955,11 @@ function Session({
                 data &&
                 createPortal(
                     <div
+                        ref={tokenWindow}
                         data-touch-targets
                         hidden={!visible || mini || covered}
                         inert={!visible || mini || covered}
-                        className="safe-window-layer pointer-events-none fixed inset-0 z-[49]"
+                        className="safe-window-layer pointer-events-none fixed inset-0 z-[48]"
                         onContextMenu={(e) => e.stopPropagation()}
                     >
                         <GlassWindow
@@ -1020,11 +1038,6 @@ function Session({
                     </div>,
                     document.body,
                 )}
-            {mini && (
-                <Button className="absolute bottom-[calc(var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]" onClick={() => minimize(false)}>
-                    Restaurar · {title}
-                </Button>
-            )}
             {visible && leaving && (
                 <ConfirmDialog
                     open

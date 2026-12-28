@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, it, expect, vi } from "vitest"
+import { WindowProvider } from "@/core/context/window-context"
 import { SceneEditorWindow } from "@/features/campaigns/components/scenes/SceneEditorWindow"
 import { CampaignScenes } from "@/features/campaigns/components/scenes/CampaignScenes"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
@@ -459,17 +460,19 @@ it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar
     const remote = { ...scene, revision: 3, mapVersionId: "v2", image: "/novo", grid: { ...initialGrid, size: 90 } }
     render(
         <QueryClientProvider client={client}>
-            <SceneEditorWindow
-                campaign={campaign}
-                initial={scene}
-                close={vi.fn()}
-                save={vi.fn()}
-                locked={false}
-                busy={false}
-                maps={vi.fn()}
-                reload={async () => remote}
-                visible
-            />
+            <WindowProvider>
+                <SceneEditorWindow
+                    campaign={campaign}
+                    initial={scene}
+                    close={vi.fn()}
+                    save={vi.fn()}
+                    locked={false}
+                    busy={false}
+                    maps={vi.fn()}
+                    reload={async () => remote}
+                    visible
+                />
+            </WindowProvider>
         </QueryClientProvider>,
     )
     fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
@@ -494,7 +497,7 @@ it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar
     } finally { style.remove() }
     fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-minus)")!)
     expect(screen.getByText("Decoração").closest("[hidden][inert]")).toBeTruthy()
-    fireEvent.click(screen.getByText(/Restaurar · Preparando/))
+    fireEvent.click(screen.getByRole("button", { name: /^Restaurar janela Preparando/ }))
     expect(screen.getByText("Decoração").closest("[hidden]")).toBeNull()
     fireEvent.click(screen.getByText("Lobo"))
     // Sem botão flutuante no token: as propriedades abrem pelo menu do botão direito.
@@ -507,7 +510,7 @@ it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar
     fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-minus)")!)
     expect(screen.getByDisplayValue("Lobo cinza").closest("fieldset:disabled")).toBeTruthy()
     expect(screen.queryByRole("slider")).toBeNull()
-    fireEvent.click(screen.getByText(/Restaurar · Preparando/))
+    fireEvent.click(screen.getByRole("button", { name: /^Restaurar janela Preparando/ }))
     expect(screen.getByDisplayValue("Lobo cinza").closest("[hidden]")).toBeNull()
     expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "2")
 })
@@ -553,17 +556,19 @@ it("guarda o GIF enviado com a preparação minimizada até o mestre pedir para 
     )
     render(
         <QueryClientProvider client={new QueryClient()}>
-            <SceneEditorWindow
-                campaign={campaign}
-                initial={scene}
-                close={vi.fn()}
-                save={vi.fn()}
-                locked={false}
-                busy={false}
-                maps={vi.fn()}
-                reload={async () => scene}
-                visible
-            />
+            <WindowProvider>
+                <SceneEditorWindow
+                    campaign={campaign}
+                    initial={scene}
+                    close={vi.fn()}
+                    save={vi.fn()}
+                    locked={false}
+                    busy={false}
+                    maps={vi.fn()}
+                    reload={async () => scene}
+                    visible
+                />
+            </WindowProvider>
         </QueryClientProvider>,
     )
     await waitFor(() => expect(screen.getByLabelText("Adicionar token")).toHaveProperty("disabled", false))
@@ -578,21 +583,20 @@ it("guarda o GIF enviado com a preparação minimizada até o mestre pedir para 
     await act(async () => finish({ data: { id: "gif" } }))
     expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/media\/gif\/token-asset$/), null, expect.anything())
     expect(screen.getByText("Posicionar na mesa · lobo.gif").closest("[hidden]")).toBeTruthy()
-    fireEvent.click(screen.getByText(/Restaurar · Preparando/))
+    fireEvent.click(screen.getByRole("button", { name: /^Restaurar janela Preparando/ }))
     expect(screen.queryByText(/lobo.gif · Cancelar/)).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Posicionar na mesa · lobo.gif" }))
     expect(screen.getByText(/lobo.gif · Cancelar/)).toBeTruthy()
 })
-it("a mesa ocupa a área útil sem reservar espaço para o cabeçalho do site", () => {
+it("a mesa ocupa a tela de borda a borda, e o mapa abre preenchendo-a", () => {
     get.mockResolvedValue(board(2))
     render(
         <QueryClientProvider client={new QueryClient()}>
             <CampaignTable campaign={campaign} paused={false} presence={null} />
         </QueryClientProvider>,
     )
-    const table = screen.getByRole("link", { name: "Voltar ao lobby" }).closest("section")!
-    expect(table).toHaveClass("h-[calc(var(--safe-height)_-_var(--site-header-height,0px)_-_2rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
-    expect(table).toHaveClass("lg:h-[calc(var(--safe-height)_-_var(--site-header-height,0px)_-_3rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
+    expect(document.querySelector("[data-campaign-table]")).toHaveClass("fixed", "inset-0")
+    expect(mapCanvas("/map").parentElement!.className).not.toContain("rounded")
 })
 it("reinicia a sessão de gestos conservando a câmera apenas na mesma imagem", () => {
     get.mockResolvedValue(board(2))

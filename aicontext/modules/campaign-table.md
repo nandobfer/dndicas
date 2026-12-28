@@ -16,6 +16,23 @@ Cada cena mantém suas [paredes e portas](campaign-barriers.md) mesmo quando com
 
 `TableCallControls` no cabeçalho e `TableCallOverlay` na área de jogo consomem a [chamada da campanha](livekit.md), inclusive sem cena. Não vincule a sala de mídia ao `TokenWorkspace`, à publicação ou à presença. Os vídeos usam coordenadas locais da camada sobre a mesa, com captura do ponteiro na alça, margens para as ferramentas e dados, e lista rolável se não couberem. **M** é reservado para falar quando o modo está ativo. Espaço continua disponível para a câmera do mapa.
 
+### Mapa de borda a borda (DND-183)
+
+- A mesa é `fixed inset-0`: o mapa ocupa a tela inteira, atrás do cabeçalho, do dock e das barras. O `<main>` e as demais telas não mudam.
+- **O mapa não muda de tamanho** ao abrir o cabeçalho ou minimizar uma janela. Quem recua são os controles sobre ele, por `--table-top`, `--table-bottom`, `--table-left` e `--table-right`, definidas em `[data-campaign-table]` no `globals.css`. Elas somam área segura, avisos globais, faixa recolhida, dock e barra de minimizadas. Fora da mesa valem 0, porque a Preparação usa os mesmos componentes: escreva sempre `var(--table-top,0px)`.
+- Controle novo sobre o mapa usa essas variáveis. Em JavaScript, `readInset` e `onInsets` (`table/insets.ts`) leem em px e avisam quando mudam: o mapa não redimensiona, então um `ResizeObserver` nele não basta.
+- Sem câmera guardada, a mesa abre **preenchendo a tela** (`coverViewport`, opção `cover`): mantém a proporção e deixa a sobra fora da vista. **Ajustar à tela** continua mostrando o mapa inteiro, e a Preparação também abre assim.
+
+### Cabeçalho (`TableHeader`, DND-183)
+
+- Recolhido, é uma faixa com voltar, título, participantes e um ícone animado. As ações ficam logo abaixo e **nunca desmontam**: montam janelas e recebem portais.
+- `useTableHeader` abre com o mouse em qualquer ponto da faixa (menos com botão pressionado, que é um arraste), com foco de teclado numa ação ou com toque. Recolhe 250 ms depois de o ponteiro sair, com Esc ou com toque fora. Menu aberto e foco de teclado a mantêm aberta; janela aberta, não. Aberta por toque, ela não recolhe sozinha: espera um toque fora ou no ícone, Esc ou, em tela pequena, a escolha de uma ação.
+- `--table-zoom` é a largura da coluna do zoom. O que divide o canto superior direito com ela, como os pedidos de travessia, começa depois dessa coluna.
+- **Ver como:** `ReturnToMaster` ocupa o topo, também fora da coluna do zoom. Enquanto ele existe, `--table-watch` reserva a altura dele, e os pedidos de travessia descem para baixo. A lista de pedidos termina em `--table-floor`, acima dos botões globais, da barra de janelas e da faixa de modo, e rola quando não cabe.
+- Os eventos são nativos do DOM. Os do React atravessam portais: mexer no Escudo abriria o cabeçalho.
+- Fica em portal no `body`, em `z-40` recolhido e `z-[49]` aberto, acima das janelas e abaixo dos menus.
+- O que precisa ser visto com a faixa recolhida usa `useHeaderAlert(id, texto, live)`: vira um ponto no ícone e texto para leitor de tela. Hoje: gravação (`live`, vem antes dos outros), som bloqueado ou com falha, novidade no Escudo e testes pendentes.
+
 O cabeçalho agrupa os controles de cursores da sala, Cenas (mestre), Fichas e Combate com rodada (`campaign-combat-controls`) e Histórico de rolagens (`campaign-history-controls`). O mestre também controla o compartilhamento do próprio cursor. O histórico independe do combate e segue disponível na mesa sem cena para os dois papéis. Veja [dados da mesa](campaign-dice.md).
 
 Na publicação, `CombatProvider` dentro de `DiceProvider` liga os botões Fichas e Combate, o menu do token e a iniciativa ao mesmo editor flutuante. A minimização mantém o conteúdo montado. Veja [combate](campaign-combat.md).
@@ -42,7 +59,7 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 - **`useTableShell`** (só em `CampaignTable`) publica na raiz do documento os atributos `data-table-*` que o CSS lê e os limpa ao sair da mesa.
 - **Dock** (`TableDock`, estado em `table/dock.ts`): Ferramentas, Fichas, Combate, Dados e Chamada, com um painel por vez. `offerDock` anuncia o que existe nesta mesa; o que não foi anunciado não ganha botão. `sheets` e `fight` são as janelas do `CombatProvider`; os demais abrem acima do dock. Painel novo entra em `DockPanel` e usa `data-table-panel`. O de opções não é escondido pelo CSS: o `ToolPanel` lê o dock e sai com transição, sem desmontar.
 - **Medidas:** `--table-dock`, `--table-below` e `--table-side` guardam o espaço do dock. Elemento fixo novo sobre o mapa usa essas variáveis e `--safe-*`, nunca um número próprio. Os FABs globais sobem acima do dock e somem com painel ou teclado aberto.
-- **Cabeçalho compacto:** voltar, cena, participantes (nome, cor e presença) e **Mais**, que mostra os mesmos controles do desktop. Mantenha os nós `campaign-combat-controls` e `campaign-history-controls`, que recebem portais.
+- **Cabeçalho compacto:** a mesma faixa do desktop, com os participantes num botão de avatares. As ações são o painel `more`, logo abaixo dela. Mantenha os nós `campaign-combat-controls` e `campaign-history-controls`, que recebem portais.
 - **Faixa de modo** (`TableModeBar`): ferramenta ativa, **Livre**, **Múltipla** e só as ações do momento. Aparece no compacto e no toque.
 - **Teclado virtual:** `useKeyboardInset` publica `--keyboard`. O editor de texto e as janelas sobem; o mapa não muda de tamanho, para a câmera não saltar.
 - **Qualidade** (`table/quality.ts`): Automática, Alta, Média ou Baixa, salva só no aparelho. Muda a densidade do canvas, os desfoques e a animação dos dados. Nunca use o nível para câmera, acerto, encaixe, visão ou comandos.

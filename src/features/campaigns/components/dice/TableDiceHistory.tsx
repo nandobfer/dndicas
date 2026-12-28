@@ -47,7 +47,7 @@ export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | 
             transition={{ duration: 0.18 }}
             aria-label="Histórico de dados"
             data-table-history
-            className="pointer-events-auto absolute right-3 top-2 z-30 flex max-h-[max(9rem,min(80dvh,calc(100%_-_var(--dice-space,1rem)_-_0.5rem)))] w-80 max-w-[calc(100%-5rem)] [html[data-table-compact]_&]:inset-x-2 [html[data-table-compact]_&]:w-auto [html[data-table-compact]_&]:max-w-none flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/90 text-sm text-white shadow-xl outline-none backdrop-blur-xl"
+            className="pointer-events-auto absolute right-[calc(var(--table-right,0px)_+_0.75rem)] top-[calc(var(--table-top,0px)_+_0.5rem)] z-30 flex max-h-[max(9rem,min(80dvh,calc(100%_-_var(--table-top,0px)_-_var(--dice-space,1rem)_-_0.5rem)))] w-80 max-w-[calc(100%-5rem)] [html[data-table-compact]_&]:left-[calc(var(--table-left,0px)_+_0.5rem)] [html[data-table-compact]_&]:w-auto [html[data-table-compact]_&]:max-w-none flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/90 text-sm text-white shadow-xl outline-none backdrop-blur-xl"
             onKeyDown={(e) => {
                 if (e.key === "Escape") {
                     e.stopPropagation()

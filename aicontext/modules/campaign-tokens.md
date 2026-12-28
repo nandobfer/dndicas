@@ -119,6 +119,8 @@ A abertura consome a reserva e invalida as anteriores do mesmo membro e publica�
 
 Os canais individuais recebem avisos sem IDs ou posições dos tokens. `GET /table/tokens/gestures/[memberId]` valida vínculo e visibilidade e reconfirma `campaigns.play`, identidades real e efetiva, publicação, revisão e `accessVersion` na mesma leitura transacional. Antes da entrega, confere novamente a campanha no primário fora do snapshot e verifica se o quadro continua pendente. A troca de publicação confirmada descarta quadros, sessões e sequências anteriores antes da auditoria. A sessão e o quadro ficam em memória e exigem o mesmo processo para POST e GET. A confirmação final passa pela API mesmo sem prévias. TanStack Query revalida ao recuperar a conexão, no foco e a cada 15 s.
 
+O painel do token minimizado fica na [barra de janelas](../use-componentes-ui.md). Fechar por ela, com propriedades por aplicar, traz o painel de volta e pede confirmação (DND-183).
+
 Se o upload terminar com a janela minimizada, a biblioteca guarda o resultado e oferece **Posicionar** ao restaurar. Só essa ação ativa o posicionamento no mapa.
 
 A câmera acompanha a cena e a revisão da imagem. Republicar reinicia os gestos. A preparação usa a revisão do mapa exibido em `If-Match`; se a consulta divergir, o mestre deve revisar a cena antes de editar os tokens, mantendo o rascunho local. Minimizar a preparação oculta e desativa os painéis de tokens, mantendo os campos e o enquadramento em edição até restaurar a janela.

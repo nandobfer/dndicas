@@ -56,6 +56,9 @@ function SortableFab({ id, disabled, children, suppressClick }: { id: FabId; dis
     )
 }
 
+/** Largura do grupo, para a barra de janelas minimizadas não o cobrir. */
+export const FAB_GROUP_WIDTH_VAR = "--fab-group-width"
+
 /**
  * Botões flutuantes do canto inferior direito (Dados, Agente Opex, Busca), numa linha (coluna no
  * celular) reordenável por arraste. A ordem fica salva no navegador; botões ocultos na tela não ocupam
@@ -92,6 +95,19 @@ export function GlobalFabGroup() {
         const next = moveFab(order, visible, event.active.id as FabId, overId)
         if (next.some((id, index) => id !== order[index])) saveOrder(next)
     }
+
+    React.useLayoutEffect(() => {
+        const row = rowRef.current
+        // A busca aberta é passageira e bem mais larga: a reserva continua a dos botões, para a barra não se rearranjar.
+        if (!ready || searchOpen || !row) return
+        const { style } = document.documentElement
+        const publish = () => style.setProperty(FAB_GROUP_WIDTH_VAR, `${row.offsetWidth}px`)
+        publish()
+        const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publish)
+        observer?.observe(row)
+        return () => observer?.disconnect()
+    }, [ready, searchOpen])
+    React.useEffect(() => () => void document.documentElement.style.removeProperty(FAB_GROUP_WIDTH_VAR), [])
 
     if (!ready) return null
 

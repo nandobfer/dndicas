@@ -39,7 +39,7 @@ it("quebra em colunas pela altura do mapa, sem rolagem, e informa o espaço ocup
     const bar = screen.getByRole("toolbar"),
         buttons = bar.children.length
     const rows = () => Number(/repeat\((\d+)/.exec(bar.style.gridTemplateRows)![1])
-    const space = () => container.style.getPropertyValue("--toolbar-space")
+    const space = () => container.style.getPropertyValue("--toolbar-space").replace("calc(var(--table-left, 0px) + ", "").replace(")", "")
     expect(bar.className).not.toMatch(/overflow|max-h/)
     expect(rows()).toBe(buttons)
     expect(space()).toBe("4rem")
@@ -66,7 +66,7 @@ it.each([16, 20, 24])("com fonte padrão de %i px, a barra inteira cabe na altur
         render(<Bar owner />)
         const bar = screen.getByRole("toolbar"),
             [, rows, cell] = /repeat\((\d+), ([\d.]+)rem/.exec(bar.style.gridTemplateRows)!.map(Number)
-        // Classes da barra: top-2 e folga igual embaixo, p-1.5, gap-1 e borda de 1 px.
+        // Classes da barra: 0,5rem abaixo do cabeçalho e folga igual embaixo, p-1.5, gap-1 e borda de 1 px.
         const used = (0.5 * 2 + 0.375 * 2 + rows * cell + (rows - 1) * 0.25) * font + 2
         expect(used).toBeLessThanOrEqual(320)
         expect(used + (cell + 0.25) * font).toBeGreaterThan(320)

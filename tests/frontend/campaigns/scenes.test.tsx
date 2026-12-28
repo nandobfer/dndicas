@@ -2,6 +2,7 @@
 import { expect, it, vi, beforeEach, afterEach } from "vitest"
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../test-utils"
+import { WindowProvider } from "@/core/context/window-context"
 import { CampaignScenes } from "@/features/campaigns/components/scenes/CampaignScenes"
 import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
 import type { Campaign } from "@/features/campaigns/types"
@@ -107,9 +108,11 @@ beforeEach(() => {
     http.post.mockReset().mockResolvedValue({ data: { success: true, data: null } })
     close.mockReset()
     renderWithQueryClient(
-        <PreparationWindow title="Biblioteca" close={close}>
-            <CampaignScenes campaign={campaign} paused={false} visible maps={vi.fn()} />
-        </PreparationWindow>,
+        <WindowProvider>
+            <PreparationWindow title="Biblioteca" close={close}>
+                <CampaignScenes campaign={campaign} paused={false} visible maps={vi.fn()} />
+            </PreparationWindow>
+        </WindowProvider>,
     )
 })
 it("na cena da mesa, o card mostra o que os jogadores veem, e o que está guardado aparece à parte", () => {
@@ -136,7 +139,7 @@ it("fechar a biblioteca com editor minimizado exige autorização para descartar
     closeParent()
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByText("Voltar"))
     expect(close).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByText(/Restaurar · Preparando/))
+    fireEvent.click(screen.getByRole("button", { name: "Restaurar janela Preparando: Rascunho" }))
     expect(screen.getByDisplayValue("Rascunho")).toBeTruthy()
     closeParent()
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByText("Descartar"))

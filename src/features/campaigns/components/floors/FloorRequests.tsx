@@ -5,13 +5,13 @@ import { fadeUp } from "@/components/motion/presets"
 import type { CampaignFloors } from "../../hooks/useCampaignFloors"
 import type { Campaign } from "../../types"
 
-/** Pedidos de travessia para o mestre, de qualquer andar que ele esteja vendo. */
+/** Pedidos de travessia para o mestre, de qualquer andar que ele esteja vendo. Ficam ao lado do zoom, abaixo do botão de voltar do "Ver como", e rolam quando não cabem acima dos controles da base. */
 export function FloorRequests({ campaign, floors: { state, busy, send } }: { campaign: Campaign; floors: CampaignFloors }) {
     const reduced = useReducedMotion()
     if (campaign.me.role !== "owner" || !state) return null
     const name = (id?: string) => state.floors.find((f) => f.id === id)?.name ?? "outro andar"
     return (
-        <div className="pointer-events-none absolute right-2 top-16 z-40 flex w-72 max-w-[calc(100%-1rem)] flex-col gap-2" aria-live="polite">
+        <div className="pointer-events-auto absolute right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)] top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem)] z-40 flex w-72 max-w-[calc(100%_-_var(--table-left,0px)_-_var(--table-right,0px)_-_var(--table-zoom,0px)_-_1rem)] max-h-[max(4rem,calc(100%_-_var(--table-top,0px)_-_var(--table-watch,0px)_-_var(--table-floor,0px)_-_0.5rem))] flex-col gap-2 overflow-y-auto overscroll-contain" aria-live="polite">
             <AnimatePresence initial={false}>
                 {state.requests.map((r) => (
                     <motion.section
@@ -21,7 +21,7 @@ export function FloorRequests({ campaign, floors: { state, busy, send } }: { cam
                         initial={reduced ? false : "hidden"}
                         animate={reduced ? undefined : "visible"}
                         exit={reduced ? undefined : "exit"}
-                        className="pointer-events-auto space-y-2 rounded-2xl border border-primary/50 bg-slate-950/90 p-3 text-sm text-white shadow-xl backdrop-blur-xl"
+                        className="shrink-0 space-y-2 rounded-2xl border border-primary/50 bg-slate-950/90 p-3 text-sm text-white shadow-xl backdrop-blur-xl"
                     >
                         <p className="flex items-start gap-2">
                             <DoorOpen className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />

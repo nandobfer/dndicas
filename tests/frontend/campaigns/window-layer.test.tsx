@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
 import MapEditorWindow from "@/features/campaigns/components/maps/MapEditorWindow"
 import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
+import { WindowProvider } from "@/core/context/window-context"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 
 vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({ MapViewport: () => null }))
@@ -26,7 +27,7 @@ function Desk({ scene = "Torre" }: { scene?: string }) {
     const [sound, call] = useState(0)
     const [editing, edit] = useState(false)
     return (
-        <>
+        <WindowProvider>
             <button onClick={() => call(sound + 1)}>Som</button>
             <PreparationWindow title={`Preparação · ${scene}`} close={() => {}}>
                 <button onClick={() => edit(true)}>Editar mapa</button>
@@ -39,10 +40,11 @@ function Desk({ scene = "Torre" }: { scene?: string }) {
                     <button>Pausar</button>
                 </PreparationWindow>
             )}
-        </>
+        </WindowProvider>
     )
 }
-const titleOf = (name: string) => screen.getByText(name, { selector: "[data-window-title]" })
+const bar = () => screen.getByTestId("glass-windows-taskbar")
+const titleOf = (name: string) => screen.getAllByText(name, { selector: "[data-window-title]" }).find((title) => !bar().contains(title))!
 const layerOf = (name: string) => titleOf(name).closest<HTMLElement>("[data-glass-window]")!.parentElement!
 const back = () => screen.queryByRole("button", { name: /^Mostrar · (?!Som)/ })
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
@@ -66,20 +68,21 @@ it("o atalho do som anuncia a janela que fica por cima, com Preparação, mapa e
     expect(back()!.textContent).toBe("Mostrar · Preparação · Cripta")
     fireEvent.click(back()!)
     expect(document.activeElement).toBe(titleOf("Preparação · Cripta"))
-    // Com as duas minimizadas, a volta restaura a anunciada.
+    // Com as duas minimizadas, o som não oferece nada: elas voltam pela barra.
     icon("Preparação · Cripta", "minus")
     click("Som")
-    expect(back()!.textContent).toBe("Mostrar · Mapa · Ilha")
-    fireEvent.click(back()!)
+    expect(back()).toBeNull()
+    click("Restaurar janela Mapa · Ilha")
     expect(layerOf("Mapa · Ilha").className).toContain("inset-0")
     expect(layerOf("Mapa · Ilha").className).toContain("z-[48]")
     // Fechado, o mapa sai da escolha.
+    click("Restaurar janela Preparação · Cripta")
     click("Som")
     icon("Mapa · Ilha", "x")
     expect(back()!.textContent).toBe("Mostrar · Preparação · Cripta")
 })
 
-it("os atalhos somem ao serem acionados e deixam o foco na janela que abriram", () => {
+it("o atalho do som some ao ser acionado e, como a barra, deixa o foco na janela que abriu", () => {
     render(<Desk />)
     click("Som")
     const use = (button: HTMLElement) => {
@@ -89,11 +92,9 @@ it("os atalhos somem ao serem acionados e deixam o foco na janela que abriram", 
     }
     use(back()!)
     expect(document.activeElement).toBe(titleOf("Preparação · Torre"))
-    use(screen.getByRole("button", { name: "Mostrar · Som da mesa" }))
-    expect(document.activeElement).toBe(titleOf("Som da mesa"))
     // Minimizada, a janela é restaurada antes de receber o foco.
     icon("Preparação · Torre", "minus")
-    use(back()!)
+    click("Restaurar janela Preparação · Torre")
     expect(layerOf("Preparação · Torre").hidden).toBe(false)
     expect(document.activeElement).toBe(titleOf("Preparação · Torre"))
 })
@@ -104,7 +105,7 @@ it("a janela chamada de novo passa à frente do grupo, e o atalho do som a anunc
         const [sound, play] = useState(0)
         const [third, open] = useState(false)
         return (
-            <>
+            <WindowProvider>
                 <button onClick={() => call(called + 1)}>Chamar</button>
                 <button onClick={() => play(sound + 1)}>Som</button>
                 <button onClick={() => open(true)}>Terceira</button>
@@ -124,7 +125,7 @@ it("a janela chamada de novo passa à frente do grupo, e o atalho do som a anunc
                         d
                     </PreparationWindow>
                 )}
-            </>
+            </WindowProvider>
         )
     }
     render(<Stack />)
@@ -139,4 +140,53 @@ it("a janela chamada de novo passa à frente do grupo, e o atalho do som a anunc
     expect(layers("Biblioteca", "Cenas", "Som da mesa")).toEqual(["z-[48]", "z-[47]", "z-[46]"])
     click("Terceira")
     expect(layers("Ficha", "Biblioteca", "Cenas", "Som da mesa")).toEqual(["z-[48]", "z-[48]", "z-[48]", "z-[47]"])
+})
+
+it("Preparação, Som e Escudo abertos: a janela da frente leva a todas as outras, sempre pela barra de título ou pelo rodapé", () => {
+    render(
+        <WindowProvider>
+            <PreparationWindow title="Cenas" close={() => {}}>a</PreparationWindow>
+            <PreparationWindow compact title="Som da mesa" close={() => {}}>b</PreparationWindow>
+            <PreparationWindow title="Escudo do Mestre" size="shield" close={() => {}}>c</PreparationWindow>
+        </WindowProvider>,
+    )
+    const front = () => ["Cenas", "Som da mesa", "Escudo do Mestre"].filter((name) => layerOf(name).className.includes("z-[48]"))
+    const offers = () => screen.getAllByRole("button", { name: /^Mostrar ·/ })
+    /** Como no teclado: o foco está no botão, e depois de acioná-lo fica na janela que veio. */
+    const go = (name: string) => {
+        const button = screen.getByRole("button", { name: `Mostrar · ${name}` })
+        expect(layerOf(front()[0]!).contains(button)).toBe(true)
+        button.focus()
+        expect(document.activeElement).toBe(button)
+        fireEvent.click(button)
+        expect(front()).toEqual([name])
+        expect(document.activeElement).toBe(titleOf(name))
+    }
+    // Repetir o botão da barra de título passa pelas três.
+    expect(front()).toEqual(["Escudo do Mestre"])
+    go("Cenas")
+    expect(offers()).toHaveLength(1)
+    go("Som da mesa")
+    // O som oferece as duas: a preparação no rodapé, o Escudo na barra de título.
+    expect(offers()).toHaveLength(2)
+    go("Escudo do Mestre")
+    go("Cenas")
+    go("Som da mesa")
+    go("Cenas")
+    go("Escudo do Mestre")
+    go("Som da mesa")
+    go("Cenas")
+    // Minimizada, a janela sai da oferta: quem a devolve é a barra.
+    click("Minimizar janela Cenas")
+    expect(offers().map((button) => button.getAttribute("aria-label"))).not.toContain("Mostrar · Cenas")
+})
+it("o editor de mapas, que cobre a tela, também leva de volta ao som", () => {
+    render(<Desk />)
+    click("Som")
+    fireEvent.click(back()!)
+    click("Editar mapa")
+    const shortcut = layerOf("Mapa · Ilha").querySelector<HTMLElement>('[data-window-actions] [aria-label="Mostrar · Som da mesa"]')!
+    fireEvent.click(shortcut)
+    expect(layerOf("Som da mesa").className).toContain("z-[48]")
+    expect(back()!.textContent).toBe("Mostrar · Mapa · Ilha")
 })

@@ -17,16 +17,11 @@ function Cards() {
     const drag = useRef<{ x: number; y: number; id: string } | null>(null)
     const [moving, move] = useState<{ id: string; x: number; y: number }>()
     useLayoutEffect(() => {
-        const el = ref.current!,
-            head = el.parentElement!.querySelector("header")!
-        const measure = () => {
-            el.style.top = `${head.offsetTop + head.offsetHeight + 12}px`
-            resize({ w: el.clientWidth, h: el.clientHeight })
-        }
+        const el = ref.current!
+        const measure = () => resize({ w: el.clientWidth, h: el.clientHeight })
         measure()
         const observer = new ResizeObserver(measure)
         observer.observe(el)
-        observer.observe(head)
         return () => observer.disconnect()
     }, [])
     const cards = arrange(
@@ -38,7 +33,7 @@ function Cards() {
     )
     const overflow = cards.some((card) => card.overflow)
     return (
-        <div ref={ref} className="pointer-events-none absolute inset-x-14 bottom-24 z-10 max-sm:left-12 max-sm:right-3" data-call-overlay>
+        <div ref={ref} className="pointer-events-none absolute bottom-[calc(var(--safe-bottom)_+_7.5rem)] left-[calc(var(--table-left,0px)_+_3.5rem)] right-[calc(var(--table-right,0px)_+_3.5rem)] top-[calc(var(--table-top,0px)_+_0.75rem)] z-10" data-call-overlay>
             {w > 0 && h >= low && (
                 <div
                     className={
