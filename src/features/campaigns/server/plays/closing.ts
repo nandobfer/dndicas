@@ -39,7 +39,7 @@ import { requirePlayable } from "../adventures/playable"
 const NOTES = 100
 const excerpt = (text: string) => withoutJournalLinks(text).replace(/\s+/g, " ").trim().slice(0, 240)
 
-export async function readClosing(master: Master, id: string): Promise<ClosingDto> {
+export async function readClosing(master: Master, id: string, selected: string[] = []): Promise<ClosingDto> {
     const { campaignId } = master
     const play = await loadPlay(campaignId, id)
     const viewer = await loadViewer(campaignId, master.userId)
@@ -49,7 +49,7 @@ export async function readClosing(master: Master, id: string): Promise<ClosingDt
         usedScript(play),
         recordingsOf(campaignId, play.recordings),
         planDocOf(campaignId),
-        journalNotes(viewer, closing.shared),
+        journalNotes(viewer, [...closing.shared, ...selected]),
         analysisIdOf(play),
         materialOf(play),
         playTime(campaignId, id),

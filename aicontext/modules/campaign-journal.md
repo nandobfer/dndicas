@@ -172,6 +172,9 @@ Antes de atualizar o cache, o cliente cancela leituras pendentes do resumo, entr
 Encerramento, inclusive o primeiro GET. Assim, uma resposta anterior ao aviso não repõe dados revogados.
 No Encerramento, só após a releitura bem-sucedida a seleção é reconciliada com as notas disponíveis,
 liberando as vagas das notas removidas e mantendo o resumo e os demais ajustes.
+O GET de `plays/:id/closing` aceita `shared` repetido (IDs das escolhas locais, com o mesmo limite
+da gravação). Aplica o filtro de visibilidade também a essas escolhas fora das 100 notas recentes.
+Se a escolha ocorreu durante o GET e ficou fora da lista, o cliente a reconfirma antes de removê-la.
 O cliente descarta notas, buscas e análise e oculta as fontes do Encerramento e do Histórico sem desmontar
 os formulários. Se a rodada do Histórico usa notas, os textos das propostas ficam ocultos até a releitura:
 só o servidor conhece todas as dependências. As alterações locais do mestre permanecem nos formulários.

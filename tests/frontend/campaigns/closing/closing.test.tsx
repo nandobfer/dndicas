@@ -78,6 +78,31 @@ describe("fontes da sessão", () => {
         expect(screen.queryByText(/Suspeita|Acho que é ele/)).toBeNull()
     })
 
+    it.each([false, true])("mantém a nota que saiu das recentes, escolha durante o GET=%s", async during => {
+        const chosen = { id: "a".repeat(24), title: "Centésima", excerpt: "Texto", author: "Bia" }
+        dto = base({ journal: [chosen] })
+        renderWithQueryClient(<LiveClosing />)
+        await write("Resumo em edição")
+        const box = () => screen.getByRole("checkbox", { name: "Usar a nota: Centésima" })
+        if (!during) fireEvent.click(box())
+        const next = Promise.withResolvers<void>()
+        http.get.mockImplementation(async (_url: string, { params }: { params: URLSearchParams }) => {
+            await next.promise
+            const recent = { ...chosen, id: "b".repeat(24), title: "Mais recente" }
+            return ok(base({ journal: params.getAll("shared").includes(chosen.id) ? [recent, chosen] : [recent] }))
+        })
+        act(() => {
+            for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: "c1" })
+        })
+        if (during) fireEvent.click(box())
+        next.resolve()
+        await screen.findByText("Mais recente")
+        await waitFor(() => expect(box()).toBeChecked())
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        await waitFor(() => expect(http.request).toHaveBeenCalled())
+        expect(http.request.mock.calls[0]![0].data).toMatchObject({ shared: [chosen.id], summary: "Resumo em edição" })
+    })
+
     it("libera a vaga da nota revogada sem perder a seleção válida ou o resumo", async () => {
         const limit = CLOSING_LIMITS.shared
         const notes = Array.from({ length: limit + 1 }, (_, i) => ({ id: i.toString(16).padStart(24, "0"), title: `Fonte ${i}`, excerpt: "Texto", author: "Bia" }))
