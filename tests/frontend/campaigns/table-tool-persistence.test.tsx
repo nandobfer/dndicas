@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TokenWorkspace } from "@/features/campaigns/components/tokens/TokenWorkspace"
 import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
 import type { ToolMemory } from "@/features/campaigns/hooks/useTableTools"
+import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import { toolScope } from "@/features/campaigns/table/extensions"
@@ -187,6 +188,64 @@ describe("ferramenta da mesa", () => {
         })
         if (operates) await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith("barriers", expect.anything(), expect.any(String)))
         else expect(command).not.toHaveBeenCalled()
+    })
+    describe("remover um desenho", () => {
+        const shape = (x: number) => newShape("line", [{ x, y: 0 }, { x, y: 50 }])!
+        function drawn() {
+            const { room, show } = mount(),
+                session = room(),
+                replies: ((value: object) => void)[] = []
+            act(() => void session.client.setQueryData(session.drawingKey, { version: 1, revision: 2, sequence: 2, items: [{ id: "salvo", author: "m", revision: 1, shape: shape(10) }] }))
+            const command = vi.spyOn(session, "command").mockImplementation(() => new Promise((resolve) => replies.push(resolve as never)))
+            const save = (index: number) =>
+                act(async () => replies[index]({ revision: index + 3, synced: true, item: { id: `d${index}`, author: "m", revision: index + 3, shape: shape(20) } }))
+            const inspect = async () => {
+                press("KeyE")
+                const list = await screen.findByRole("list", { name: "Lista de desenhos" })
+                fireEvent.click(within(list).getAllByRole("button").at(-1)!)
+                return screen.findByRole("button", { name: "Remover desenho" })
+            }
+            return { session, show, command, save, inspect }
+        }
+        it("espera a fila de traços e depois é enviada", async () => {
+            const { command, save, inspect } = drawn()
+            press("KeyD")
+            const scope = m.scope as ReturnType<typeof toolScope>
+            for (const x of [200, 300])
+                await act(async () => {
+                    for (const [type, y] of [["pointerdown", 100], ["pointermove", 200], ["pointerup", 200]] as const)
+                        scope.dispatch(new PointerEvent(type, { pointerId: 1 }), { x, y })
+                })
+            await waitFor(() => expect(command).toHaveBeenCalledOnce())
+            const remove = await inspect()
+            expect(remove).toBeDisabled()
+            await save(0)
+            await waitFor(() => expect(command).toHaveBeenCalledTimes(2))
+            expect(remove).toBeDisabled()
+            await save(1)
+            await waitFor(() => expect(remove).toBeEnabled())
+            fireEvent.click(remove)
+            fireEvent.click(await screen.findByRole("button", { name: "Remover" }))
+            await waitFor(() => expect(command).toHaveBeenCalledTimes(3))
+            expect(command.mock.calls[2]).toEqual(["drawings", { action: "delete", id: "salvo", revision: 1 }, expect.any(String), undefined])
+        })
+        it("a confirmação que não pode ser enviada continua aberta, com o motivo", async () => {
+            const { session, show, command, inspect } = drawn()
+            fireEvent.click(await inspect())
+            const confirm = await screen.findByRole("button", { name: "Remover" })
+            session.ready = false
+            show({})
+            expect(confirm).toBeDisabled()
+            expect(within(screen.getByRole("alertdialog")).getByRole("status").textContent).toContain("Aguarde a reconexão")
+            fireEvent.click(confirm)
+            expect(command).not.toHaveBeenCalled()
+            expect(screen.getByRole("alertdialog")).toBeInTheDocument()
+            session.ready = true
+            show({})
+            fireEvent.click(confirm)
+            await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith("drawings", { action: "delete", id: "salvo", revision: 1 }, expect.any(String), undefined))
+            await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        })
     })
     it("troca de cena, nova publicação e reconexão preservam a ferramenta e as opções", () => {
         const { show } = mount()

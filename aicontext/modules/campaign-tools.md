@@ -26,12 +26,12 @@ A mesa abre em **Mover (H)** para mestre e jogador. Só a barra ou um atalho tro
 | Clicar no fundo ou em desenho | Limpa a seleção |
 
 - **`hand` e `pan` são diferentes** em `tokenTool`: `hand` é o Mover da mesa; `pan` é o Mover câmera da preparação, que abre em Selecionar e não pega tokens. Sem token móvel no início do gesto, `start` devolve `false` e a câmera fica com o arraste.
-- **Clique:** `attachMap` chama `TableTool.click` quando o botão esquerdo solta sem captura e sem passar de 3 px. Ir longe e voltar não é clique. Botão do meio e Espaço nunca geram clique.
+- **Clique:** `attachMap` chama `TableTool.click` quando o botão esquerdo solta sem captura e sem passar de 3 px. Até esse limite a câmera fica parada, para o mesmo gesto não ser clique e arraste. Ir longe e voltar não é clique. Botão do meio e Espaço nunca geram clique.
 - **Desenhos:** contam como fundo em Mover, para uma área grande não travar a câmera. Já selecionados com um token, acompanham o arraste dele.
 - **Entre H e V** a seleção continua; as outras ferramentas a limpam ao entrar.
 - **Não troque a ferramenta** ao abrir menu ou painel, confirmar, posicionar ou cancelar. As exceções são escolhas explícitas do menu: **Medir/Desenhar a partir daqui** e **Editar estilo**.
 - **Memória:** `CampaignTable` guarda a ferramenta e as opções em `ToolMemory`, porque trocar de cena ou reconectar recria a tela. Sair da mesa e voltar abre em Mover. Quem deixa de ser mestre não herda Chamar atenção.
-- **Desenhos em sequência:** um traço solto durante um salvamento entra na fila de `useCampaignDrawings`, visível, com autoria e encerramento da prévia congelados na soltura. Vai um pedido por vez. Uma falha segura a fila até **Tentar novamente** ou **Descartar**, que remove só o que falhou. Para criar, consulte `unavailable`; `blocked` inclui o salvamento e vale para editar e apagar. A fila é local: se a mesa mudar antes do envio, um aviso pede para conferir a cena.
+- **Desenhos em sequência:** um traço solto durante um salvamento entra na fila de `useCampaignDrawings`, visível, com autoria e encerramento da prévia congelados na soltura. Vai um pedido por vez. Uma falha segura a fila até **Tentar novamente** ou **Descartar**, que remove só o que falhou. Para criar, consulte `unavailable`; `blocked` inclui o salvamento e vale para editar e apagar: o inspetor fica desabilitado, e a confirmação de remover ou limpar continua aberta com o motivo até poder enviar. A fila é local: se a mesa mudar antes do envio, um aviso pede para conferir a cena.
 
 A barra vertical (`TableToolbar`) não rola (DND-121). `useToolbarGrid` mede a altura do mapa e abre outra coluna para os botões que não cabem. As medidas são em `rem`, as mesmas das classes da barra, para acompanhar a fonte padrão da pessoa. O espaço ocupado fica em `--toolbar-space`, no elemento pai: painel novo que abra ao lado da barra usa o `ToolPanel`, que já se posiciona por essa variável, nunca `left-16`.
 

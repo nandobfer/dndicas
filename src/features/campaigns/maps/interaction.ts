@@ -72,7 +72,7 @@ export function attachMap(
         ground = false,
         lost = false,
         capturing = false,
-        // Botão esquerdo que ainda pode terminar em clique. Passou do limite uma vez, não volta a valer.
+        // Botão esquerdo que ainda pode terminar em clique. Até lá a câmera não anda; passou do limite uma vez, não volta a valer.
         press: { id: number; start: Point; world: Point } | undefined,
         pendingCenter: { at: Point; expires: number } | undefined
     // Gesto do dedo. `wait`: tocou e ainda não decidiu; `idle`: ignorado até soltar (depois da pinça, do menu ou de um cancelamento).
@@ -392,7 +392,7 @@ export function attachMap(
                             { x: (p.x - start.x) * factor, y: (p.y - start.y) * factor },
                             camera,
                         )
-                    } else frame.camera = panCamera(camera, start, p)
+                    } else if (press?.id !== e.pointerId) frame.camera = panCamera(camera, start, p)
                 }
             }
             paint()

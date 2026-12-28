@@ -204,6 +204,14 @@ describe("clique em Mover", () => {
         expect(chosen()).toEqual(["b"])
         expect(commit).not.toHaveBeenCalled()
     })
+    it("a mão trêmula não move a câmera: no fundo limpa, e num token travado seleciona", () => {
+        const { control, drag, chosen } = table({ items: [token("a", 175, { locked: true, canMove: false })] })
+        drag([175, 175], [177, 175])
+        expect(chosen()).toEqual(["a"])
+        drag([600, 500], [602, 500])
+        expect(chosen()).toEqual([])
+        expect(control.camera()).toEqual(start)
+    })
     it("botão do meio e Espaço só movem a câmera", () => {
         const { canvas, click, drag, control, chosen, commit } = table({}, ["a"])
         click(600, 500, { button: 1 })

@@ -210,15 +210,25 @@ describe("clique sem arraste", () => {
         }
         return { ...mesa, tool, drag }
     }
-    it("vale até 3 px, no ponto em que o botão desceu", () => {
-        const { tool, drag } = table()
-        drag([100, 103])
+    it("vale até 3 px, no ponto em que o botão desceu e com a câmera parada", () => {
+        const { tool, drag, control } = table()
+        drag([100, 102, 103])
+        expect(control.camera()).toEqual({ x: 0, y: 0, zoom: 1 })
         expect(tool.click).toHaveBeenCalledExactlyOnceWith({ x: 100, y: 100 }, expect.anything())
     })
     it.each([[[100, 104]], [[100, 160, 100]]])("não vale para o percurso %j, mesmo voltando ao início", (path) => {
         const { tool, drag } = table()
         drag(path)
         expect(tool.click).not.toHaveBeenCalled()
+    })
+    it("passado o limite, a câmera acompanha o ponteiro desde o início, inclusive na volta", () => {
+        const { canvas, control } = table()
+        const at = (clientX: number) => ({ pointerId: 1, pointerType: "mouse", button: 0, clientX, clientY: 100 })
+        fireEvent.pointerDown(canvas, at(100))
+        for (const [x, moved] of [[103, 0], [104, 4], [160, 60], [102, 2]]) {
+            fireEvent.pointerMove(canvas, at(x))
+            expect(control.camera().x).toBe(moved)
+        }
     })
     it("não vale para o botão do meio, Espaço nem gesto cancelado", () => {
         const { tool, drag, canvas, control } = table()

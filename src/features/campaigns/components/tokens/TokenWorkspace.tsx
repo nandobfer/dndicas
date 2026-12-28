@@ -212,7 +212,15 @@ function Session({
             drawingRevision: drawings.revision,
         })
     const saving = barriers.isPending || tokenBlocked || (!draft && (drawings.blocked || !!drawings.failed)),
-        busy = saving || moving
+        busy = saving || moving,
+        /** Por que uma remoção de desenho não pode ser enviada agora. */
+        drawingHold = drawings.unavailable
+            ? "A mesa não está pronta para gravar. Aguarde a reconexão."
+            : drawings.failed
+              ? "Um desenho não foi salvo. Volte e escolha Tentar novamente ou Descartar."
+              : drawings.blocked
+                ? "Aguarde os desenhos terminarem de salvar."
+                : undefined
     const table = useTableEditor(campaign, publication, map.grid, control, tools, items, drawings, busy, {
         draft,
         concealed: !visible,
@@ -903,7 +911,9 @@ function Session({
                     }
                     variant="destructive"
                     confirmLabel={drawingConfirm.kind === "delete" ? "Remover" : "Limpar"}
+                    confirmDisabled={!!drawingHold}
                     onConfirm={() => {
+                        if (drawingHold) return
                         if (drawingConfirm.kind === "delete")
                             drawings.commit({
                                 action: "delete",
@@ -918,7 +928,13 @@ function Session({
                             })
                         setDrawingConfirm(null)
                     }}
-                />
+                >
+                    {drawingHold && (
+                        <p role="status" className="text-sm text-muted-foreground">
+                            {drawingHold}
+                        </p>
+                    )}
+                </ConfirmDialog>
             )}
             {floors && control && !watch && !placing && !editingWalls && !switching && (
                 <PassageBar
