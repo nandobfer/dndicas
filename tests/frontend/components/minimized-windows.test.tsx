@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { useContext, useEffect, useState } from "react"
+import { useContext, useImperativeHandle, useState } from "react"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { WindowProvider, useWindows } from "@/core/context/window-context"
@@ -12,11 +12,7 @@ function Draft() {
     const guard = useContext(PreparationCloseGuard)
     const [text, write] = useState(""),
         [asking, ask] = useState<(() => void) | null>(null)
-    useEffect(() => {
-        if (!guard || !text) return
-        guard.current = (close) => ask(() => close)
-        return () => void (guard.current = null)
-    }, [guard, text])
+    useImperativeHandle(guard, () => (text ? (close: () => void) => ask(() => close) : null), [text])
     return (
         <>
             <input aria-label="Nota" value={text} onChange={(e) => write(e.target.value)} />

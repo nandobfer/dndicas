@@ -37,4 +37,4 @@ Como mestre e como jogador, em 1920×1080, 1366×768, tablet e celular em pé e 
 8. No teclado: Tab até as ações, Esc para recolher.
 9. Conferir o lobby e outra página com janelas: nada mudou no leiaute.
 
-`node tests/scripts/dnd-183-browser.cjs [chromium|firefox|webkit]` mede os itens 2, 4 e 6 com componentes isolados. **Ainda não foi executado:** `playwright` e `esbuild` não estão instalados no projeto. Fica fora do CI, como o roteiro da DND-163.
+`node tests/scripts/dnd-183-browser.cjs [chromium|firefox|webkit]` mede os itens 2, 4 e 6 com componentes isolados. **Ainda não foi executado:** ele empacota, mas o servidor não tem os navegadores do Playwright. Fica fora do CI, como o roteiro da DND-163.
