@@ -103,6 +103,41 @@ describe("fontes da sessão", () => {
         expect(http.request.mock.calls[0]![0].data).toMatchObject({ shared: [chosen.id], summary: "Resumo em edição" })
     })
 
+    it("permite repetir a conferência da última nota marcada no limite sem perder as escolhas e o resumo", async () => {
+        const limit = CLOSING_LIMITS.shared
+        const notes = Array.from({ length: limit + 1 }, (_, i) => ({ id: i.toString(16).padStart(24, "0"), title: `Fonte ${i}`, excerpt: "Texto", author: "Bia" }))
+        const selected = notes.slice(0, limit - 1).map(note => note.id)
+        const last = notes[limit - 1]!
+        dto = base({ journal: notes, closing: { ...base().closing, shared: selected } })
+        renderWithQueryClient(<LiveClosing />)
+        await write("Resumo em andamento")
+        const box = (i: number) => screen.getByRole("checkbox", { name: `Usar a nota: Fonte ${i}` })
+        const next = Promise.withResolvers<void>()
+        http.get.mockImplementationOnce(async () => {
+            await next.promise
+            return ok({ ...dto, journal: notes.filter(note => note !== last) })
+        }).mockRejectedValueOnce(new Error("Sem conexão"))
+        act(() => {
+            for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: "c1" })
+        })
+        await waitFor(() => expect(http.get).toHaveBeenCalledTimes(2))
+        fireEvent.click(box(limit - 1))
+        next.resolve()
+        const message = /Não foi possível atualizar as notas do diário/
+        await screen.findByText(message)
+        expect(screen.queryByText(last.title)).toBeNull()
+        expect(box(limit)).toBeDisabled()
+        expect(await summary()).toHaveValue("Resumo em andamento")
+        fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }))
+        await screen.findByText(last.title)
+        expect(http.get.mock.calls.at(-1)![1].params.getAll("shared")).toEqual([...selected, last.id])
+        expect(screen.queryByText(message)).toBeNull()
+        expect(await summary()).toHaveValue("Resumo em andamento")
+        expect(box(limit - 1)).toBeChecked()
+        fireEvent.click(box(limit - 1))
+        expect(box(limit)).toBeEnabled()
+    })
+
     it("libera a vaga da nota revogada sem perder a seleção válida ou o resumo", async () => {
         const limit = CLOSING_LIMITS.shared
         const notes = Array.from({ length: limit + 1 }, (_, i) => ({ id: i.toString(16).padStart(24, "0"), title: `Fonte ${i}`, excerpt: "Texto", author: "Bia" }))

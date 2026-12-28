@@ -175,6 +175,8 @@ liberando as vagas das notas removidas e mantendo o resumo e os demais ajustes.
 O GET de `plays/:id/closing` aceita `shared` repetido (IDs das escolhas locais, com o mesmo limite
 da gravação). Aplica o filtro de visibilidade também a essas escolhas fora das 100 notas recentes.
 Se a escolha ocorreu durante o GET e ficou fora da lista, o cliente a reconfirma antes de removê-la.
+Se a releitura falhar, o formulário mantém o resumo e a seleção e oferece “Tentar de novo” para
+recuperar as notas ainda acessíveis.
 O cliente descarta notas, buscas e análise e oculta as fontes do Encerramento e do Histórico sem desmontar
 os formulários. Se a rodada do Histórico usa notas, os textos das propostas ficam ocultos até a releitura:
 só o servidor conhece todas as dependências. As alterações locais do mestre permanecem nos formulários.
