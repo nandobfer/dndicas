@@ -33,12 +33,12 @@ export interface JournalSearchGroup<T> {
     hasMore: boolean
 }
 
-export function ResultGroupList<T>({ group, title, icon, color, testId, children }: { group: JournalSearchGroup<T>; title: string; icon: LucideIcon; color: string; testId: string; children: (item: T) => ReactNode }) {
+export function ResultGroupList<T>({ group, title, icon, color, testId, children, showHint = true }: { showHint?: boolean; group: JournalSearchGroup<T>; title: string; icon: LucideIcon; color: string; testId: string; children: (item: T) => ReactNode }) {
     if (group.items.length === 0) return null
     return (
         <ResultGroup title={`${title} (${group.items.length}${group.hasMore ? "+" : ""})`} icon={icon} color={color} testId={testId}>
             {group.items.map(children)}
-            {group.hasMore && <li className="px-3 py-1 text-xs text-white/50">Há mais resultados: refine a busca.</li>}
+            {showHint && group.hasMore && <li className="px-3 py-1 text-xs text-white/50">Há mais resultados: refine a busca.</li>}
         </ResultGroup>
     )
 }

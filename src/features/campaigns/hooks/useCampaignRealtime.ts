@@ -1,6 +1,6 @@
 "use client"
 import { useEffect, useState, useCallback } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import { useRouter } from "next/navigation"
@@ -11,10 +11,12 @@ import { bindTable } from "../table/reconciliation"
 import { campaignRoutes } from "../routes"
 import { CAMPAIGN_EVENTS } from "../constants"
 import type { Campaign } from "../types"
-import { campaignChronologyFilter, campaignJournalKey } from "./useCampaignJournal"
+import { campaignChronologyFilter, campaignJournalKey, resetJournalNotes } from "./useCampaignJournal"
 import { campaignPlanKey } from "./useCampaignPlan"
 import { campaignAtlasKey } from "./useCampaignAtlas"
 import { campaignPlaysKey } from "./useCampaignPlay"
+import type { ClosingDto } from "../play/dto"
+import { clearHistoryNoteSources } from "./useCampaignHistory"
 import { campaignArcsKey } from "./useCampaignArcs"
 import { campaignDivergencesKey } from "./useCampaignDivergences"
 import { campaignReconcileKey } from "./useReconciliation"
@@ -108,10 +110,22 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
                 chapters(event)
             },
             // A revisão compara as propostas com o diário de agora.
-            journal = (event: { campaignId: string; revoked?: true; news?: true }) => {
+            journal = (event: { campaignId: string; revoked?: true; noteRevoked?: true; news?: true }) => {
                 // Quem perdeu o acesso não continua com o texto antigo na tela, nem se a nova leitura falhar.
                 if (event.revoked) for (const section of ["journal", "analysis", "atlas", "network"]) void client.resetQueries({ queryKey: ["campaigns", userId, event.campaignId, section] })
-                else {
+                else if (event.noteRevoked) {
+                    resetJournalNotes(client, userId, event.campaignId)
+                    void client.resetQueries({ queryKey: ["campaigns", userId, event.campaignId, "analysis"] })
+                    // Os handlers de histórico e partidas já releem os dados. Retira as fontes
+                    // antes da releitura, sem apagar os DTOs que mantêm os formulários montados.
+                    clearHistoryNoteSources(client, userId, event.campaignId)
+                    const closing: QueryFilters = {
+                        queryKey: campaignPlaysKey(userId, event.campaignId),
+                        predicate: ({ queryKey }) => String(queryKey.at(-1)).startsWith("closing:"),
+                    }
+                    void client.cancelQueries(closing)
+                    client.setQueriesData<ClosingDto>(closing, dto => dto && { ...dto, journal: [] })
+                } else {
                     invalidate("journal")(event)
                     analysis(event)
                 }

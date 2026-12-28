@@ -693,6 +693,10 @@ breadcrumb no header.
 
 ### Janelas glass (`GlassWindow` + `WindowProvider`, DND-68)
 
+`renameWindow(id, title)` atualiza apenas o título, inclusive na barra, preservando foco, ordem e minimização.
+Janelas com `privateContent: true` descartam o conteúdo e o título ao sair, sem mantê-los durante a animação
+de fechamento. O Diário da campanha usa essa opção e id estável por campanha, tipo e item (DND-185).
+
 - **Camadas:** header `z-40` < FABs (`global-fab-group`, `global-search-fab`) `z-[45]` < janelas
   `z-[48]` (`WINDOWS_LAYER_Z` em `src/components/ui/glass-window-bounds.ts`) < barra de minimizadas `z-[49]`, para uma
   janela maximizada não a cobrir (DND-183) < popovers, selects,

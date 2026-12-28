@@ -163,7 +163,34 @@ autor não vê.
 
 `summary`, `entries` (GET com `kind`, `status`, `cursor`; POST com `X-Operation`), `entries/:id` (GET, PATCH, DELETE),
 `entries/:id/{draft,happened,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `chronology?cursor=`, `gallery`,
-`subjects`, `recollection` (GET), `entries/:id/moments` (GET), `entries/:id/moments/hide` (POST, só o mestre), `search?q=` (2–80 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
+`subjects`, `recollection` (GET), `entries/:id/moments` (GET), `entries/:id/moments/hide` (POST, só o mestre), `search?q=` (2–100 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
+
+`GET search?q=…&limit=…&offset=…` aceita limite inteiro de 1 a 100 por grupo (padrão 8) e deslocamento
+não negativo (padrão 0) entre resultados legíveis. O FAB acumula páginas de 8 enquanto houver mais.
+Ao retirar o compartilhamento ou excluir uma nota compartilhada, o mestre recebe `noteRevoked`.
+Antes de atualizar o cache, o cliente cancela leituras pendentes do resumo, entradas, Histórico e
+Encerramento, inclusive o primeiro GET. Assim, uma resposta anterior ao aviso não repõe dados revogados.
+No Encerramento, só após a releitura bem-sucedida a seleção é reconciliada com as notas disponíveis,
+liberando as vagas das notas removidas e mantendo o resumo e os demais ajustes.
+O GET de `plays/:id/closing` aceita `shared` repetido (IDs das escolhas locais, com o mesmo limite
+da gravação). Aplica o filtro de visibilidade também a essas escolhas fora das 100 notas recentes.
+Se a escolha ocorreu durante o GET e ficou fora da lista, o cliente a reconfirma antes de removê-la.
+Se a releitura falhar, o formulário mantém o resumo e a seleção e oferece “Tentar de novo” para
+recuperar as notas ainda acessíveis.
+O cliente descarta notas, buscas e análise e oculta as fontes do Encerramento e do Histórico sem desmontar
+os formulários. Se a rodada do Histórico usa notas, os textos das propostas ficam ocultos até a releitura:
+só o servidor conhece todas as dependências. As alterações locais do mestre permanecem nos formulários.
+O resumo oculta a contagem de notas enquanto atualiza. Listas e entradas abertas são relidas para que links
+revogados virem texto simples, sem recarregar os rascunhos. `GET notes/:id` reaplica `noteVisibilityFilter` e `noteDtos`; id inválido e
+nota inacessível (inclusive após retirar compartilhamento) devolvem o mesmo 404. Ambos exigem `campaigns.play`
+e vínculo ativo. A consulta pelo agente mantém permissões e limites próprios.
+
+No FAB, `JournalSearchGroups` abre um item por `GlassWindow`. A navegação local abre outras entradas e notas
+sem mexer na URL. Cada montagem, inclusive restauração, usa uma chave nova sob `campaignJournalKey`, sem
+reaproveitar os dados da página. `JournalWindowsGuard` observa também as minimizadas para retirar títulos
+revogados, minimiza ao posicionar tokens ou abrir registros na Preparação e fecha tudo ao sair do contexto
+da conta/campanha. A situação atual usa a visão de preparação do mestre e a publicação do jogador.
+
 `entries/:id/knowledge` (GET, POST), `…/knowledge/preview`, `…/knowledge/:id` (PATCH, DELETE) e `…/knowledge/:id/revoke` são só do mestre (DND-142).
 `entries/:id/{reveal,withdraw,present}` são dos documentos da sessão ([recompensas e documentos](campaign-rewards.md), DND-138).
 Escritas usam `If-Match` (revisão; 409 em conflito), transação e auditoria `EntradaDiarioCampanha`/`NotaDiarioCampanha`

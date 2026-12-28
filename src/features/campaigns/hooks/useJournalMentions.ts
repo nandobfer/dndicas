@@ -31,10 +31,16 @@ export function useJournalPreview(campaignId: string, entryId: string, enabled =
     })
 }
 
-export function useCampaignJournalEntry(campaignId: string, entryId: string) {
+export function useCampaignJournalEntry(campaignId: string, entryId: string, opening?: string) {
     const { userId } = useAuth()
     const as = useViewAs()
-    return useQuery({ queryKey: [...campaignJournalKey(userId, campaignId), ...viewAsKey(as), "entry", entryId], queryFn: () => loadJournalEntry(campaignId, entryId, as), retry: false })
+    return useQuery({
+        queryKey: [...campaignJournalKey(userId, campaignId), ...viewAsKey(as), "entry", entryId, ...(opening ? [opening] : [])],
+        queryFn: () => loadJournalEntry(campaignId, entryId, as),
+        enabled: !!entryId,
+        retry: false,
+        ...(opening && { gcTime: 0, staleTime: 0, refetchOnWindowFocus: true }),
+    })
 }
 
 /** Busca do `@`: campanha e catálogo separados, para um falhar sem esconder o outro. */

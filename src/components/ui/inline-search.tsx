@@ -6,6 +6,7 @@ import { Search, RefreshCw } from "lucide-react"
 import { cn } from "@/core/utils"
 import { useGlobalSearch } from "@/core/hooks/useGlobalSearch"
 import { SearchInput } from "./search-input"
+import { CatalogSearchError } from "./catalog-search-error"
 import { EntityList } from "@/features/rules/components/entity-list"
 import { GlassCard } from "./glass-card"
 import { useIsMobile } from "@/core/hooks/useMediaQuery"
@@ -14,7 +15,7 @@ const GLASS_STYLE = "bg-black/40 backdrop-blur-[4px]"
 
 export function InlineSearch() {
     const isMobile = useIsMobile()
-    const { query, setQuery, results, isLoading, isSearching, isFetchingNextPage, hasNextPage, loadMore } = useGlobalSearch()
+    const { query, setQuery, results, isLoading, isSearching, isFetchingNextPage, hasNextPage, loadMore, isError, refetch } = useGlobalSearch()
     const [isFocused, setIsFocused] = React.useState(false)
     const inputRef = React.useRef<HTMLInputElement>(null)
     const isExpanded = query.trim().length > 0 || isFocused
@@ -106,7 +107,7 @@ export function InlineSearch() {
                                                     onLoadMore={loadMore}
                                                 />
                                             </motion.div>
-                                        ) : query.trim().length > 0 ? (
+                                        ) : isError ? null : query.trim().length > 0 ? (
                                             <motion.div
                                                 key="no-results"
                                                 initial={{ opacity: 0 }}
@@ -130,6 +131,7 @@ export function InlineSearch() {
                                             </motion.div>
                                         )}
                                     </AnimatePresence>
+                                    {isError && <CatalogSearchError retry={() => void refetch()} />}
                                 </div>
                             </motion.div>
                         )}

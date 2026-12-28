@@ -205,6 +205,24 @@ describe("encerrar e esperar as fontes", () => {
 })
 
 describe("fontes escritas e sigilo", () => {
+    it("revalida escolhas locais fora das 100 recentes sem incluir notas privadas ou revogadas", async () => {
+        const { play } = await start()
+        const note = { campaignId: world.id, memberId: world.a, userId: U.A, title: "Nota", body: "Texto", entryId: null, sharedWithMaster: true, revision: 1, search: "" }
+        const chosen = await JournalNotes.create({ ...note, operation: op() })
+        const hidden = await JournalNotes.create({ ...note, sharedWithMaster: false, operation: op() })
+        await JournalNotes.insertMany(Array.from({ length: 100 }, () => ({ ...note, operation: op() })))
+        expect((await closing(play.id)).journal.map(row => row.id)).not.toContain(chosen.id)
+        const path = `${play.id}/closing?shared=${chosen.id}&shared=${hidden.id}`
+        const dto = await read(api(path)) as ClosingDto
+        expect(dto.journal).toHaveLength(101)
+        expect(dto.journal.map(row => row.id)).toContain(chosen.id)
+        expect(dto.journal.map(row => row.id)).not.toContain(hidden.id)
+        expect(dto.closing.shared).toEqual([])
+        await JournalNotes.updateOne({ _id: chosen._id }, { $set: { sharedWithMaster: false } })
+        expect((await read(api(path)) as ClosingDto).journal).toHaveLength(100)
+        await read(api(`${play.id}/closing?shared=invalida`), 400)
+    })
+
     it("fato comprova, anotação só dá contexto, e o que não foi autorizado não sai do servidor", async () => {
         const { play } = await start()
         const [fact, note, hidden, out] = [op(), op(), op(), op()]

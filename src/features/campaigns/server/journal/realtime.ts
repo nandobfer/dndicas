@@ -20,7 +20,7 @@ export type JournalAudience =
     | { kind: "owner" }
     /** `narrowed`: quem continua vendo a entrada deixou de ver parte dela. */
     | { kind: "visibility"; before: Visibility | null; after: Visibility | null; narrowed?: boolean }
-    | { kind: "members"; memberIds: string[] }
+    | { kind: "members"; memberIds: string[]; revokeOwner?: boolean }
     /** `before` e `after`: quem tem a informação. Só conta quem vê a entrada (`readers`). */
     | { kind: "knowledge"; readers: Visibility | null; before: string[]; after: string[]; corrected: boolean }
 
@@ -31,7 +31,7 @@ interface Visibility {
 
 const sees = (visibility: Visibility | null, memberId: string) => visibility?.mode === "party" || (visibility?.mode === "members" && visibility.memberIds.includes(memberId))
 const has = (recipients: string[], memberId: string) => recipients.includes(PARTY) || recipients.includes(memberId)
-type Notice = { revoked?: true; news?: true }
+type Notice = { revoked?: true; noteRevoked?: true; news?: true }
 
 /** O que avisar a este jogador; `null` = nada mudou para ele. */
 function noticeFor(audience: JournalAudience, memberId: string): Notice | null {
@@ -51,7 +51,8 @@ export const publishes = (audience: JournalAudience) => audience.kind === "visib
 export async function notifyJournal(campaignId: string, ownerId: string, audience: JournalAudience, measured = false) {
     if (!measured && publishes(audience)) countCampaign("journal.publish", "ok")
     try {
-        const groups = new Map<string, { notice: Notice; users: Set<string> }>([["{}", { notice: {}, users: new Set([ownerId]) }]])
+        const ownerNotice: Notice = audience.kind === "members" && audience.revokeOwner ? { noteRevoked: true } : {}
+        const groups = new Map<string, { notice: Notice; users: Set<string> }>([[JSON.stringify(ownerNotice), { notice: ownerNotice, users: new Set([ownerId]) }]])
         if (audience.kind !== "owner") {
             const [rows, active] = await Promise.all([MemberModel.find({ campaignId, status: "joined" }).select({ userId: 1 }).lean(), authorizedUsers(campaignId)])
             for (const row of rows) {

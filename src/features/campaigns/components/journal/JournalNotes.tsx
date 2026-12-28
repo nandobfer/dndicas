@@ -61,36 +61,9 @@ export function JournalNotes({ campaignId, color, owner }: { campaignId: string;
                 <>
                     <SeekNotice {...seek} />
                     <div className="grid gap-3 md:grid-cols-2" aria-label="Notas">
-                        {items.map((note) => {
-                            const anchor = journalAnchor.note(note.id)
-                            return (
-                                <JournalItemCard key={note.id} anchor={anchor} highlighted={target === anchor} color={color} testId={`journal-note-${note.id}`}>
-                                    <header className="flex flex-wrap items-center gap-2">
-                                        <h3 className="min-w-0 break-words text-sm font-semibold text-white">{note.title}</h3>
-                                        {note.shared && note.author && <RarityChip color={rarityColors.rare}>De {note.author}</RarityChip>}
-                                        {!note.shared && note.sharedWithMaster && <RarityChip color={rarityColors.uncommon}>Compartilhada com o mestre</RarityChip>}
-                                    </header>
-                                    <JournalBody campaignId={campaignId} mentions={note.mentions} catalogImages={note.catalogImages}>
-                                        {note.body}
-                                    </JournalBody>
-                                    {note.entry && (
-                                        <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: note.entry.id, kind: note.entry.kind }} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
-                                            <Link2 className="h-3 w-3" aria-hidden /> {note.entry.title} ({JOURNAL_ENTRY_KIND_LABELS[note.entry.kind]})
-                                        </CampaignJournalTargetLink>
-                                    )}
-                                    {!note.shared && !viewing && (
-                                        <footer className="flex gap-1 border-t border-white/10 pt-2">
-                                            <Button size="sm" variant="ghost" onClick={() => setEditing(note)}>
-                                                <Pencil aria-hidden /> Editar
-                                            </Button>
-                                            <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setRemoving(note)}>
-                                                <Trash2 aria-hidden /> Excluir
-                                            </Button>
-                                        </footer>
-                                    )}
-                                </JournalItemCard>
-                            )
-                        })}
+                        {items.map((note) => (
+                            <JournalNoteCard key={note.id} note={note} campaignId={campaignId} color={color} highlighted={target === journalAnchor.note(note.id)} onEdit={viewing ? undefined : setEditing} onRemove={setRemoving} />
+                        ))}
                     </div>
                     <LoadMore hasMore={Boolean(notes.hasNextPage)} loading={notes.isFetchingNextPage} onLoad={() => void notes.fetchNextPage()} />
                 </>
@@ -169,5 +142,42 @@ function NoteEditor({ campaignId, note, owner, onClose }: { campaignId: string; 
             </GlassModalContent>
             <ConfirmDialog open={discard} onOpenChange={setDiscard} title="Descartar alterações?" description="O que você escreveu nesta nota será perdido." confirmLabel="Descartar" variant="destructive" onConfirm={onClose} />
         </GlassModal>
+    )
+}
+
+export function JournalNoteCard({ note, campaignId, color, highlighted = false, onEdit, onRemove }: {
+    note: JournalNoteDto
+    campaignId: string
+    color: string
+    highlighted?: boolean
+    onEdit?: (note: JournalNoteDto) => void
+    onRemove?: (note: JournalNoteDto) => void
+}) {
+    return (
+        <JournalItemCard anchor={journalAnchor.note(note.id)} highlighted={highlighted} color={color} testId={`journal-note-${note.id}`}>
+            <header className="flex flex-wrap items-center gap-2">
+                <h3 className="min-w-0 break-words text-sm font-semibold text-white">{note.title}</h3>
+                {note.shared && note.author && <RarityChip color={rarityColors.rare}>De {note.author}</RarityChip>}
+                {!note.shared && note.sharedWithMaster && <RarityChip color={rarityColors.uncommon}>Compartilhada com o mestre</RarityChip>}
+            </header>
+            <JournalBody campaignId={campaignId} mentions={note.mentions} catalogImages={note.catalogImages}>
+                {note.body}
+            </JournalBody>
+            {note.entry && (
+                <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: note.entry.id, kind: note.entry.kind }} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
+                    <Link2 className="h-3 w-3" aria-hidden /> {note.entry.title} ({JOURNAL_ENTRY_KIND_LABELS[note.entry.kind]})
+                </CampaignJournalTargetLink>
+            )}
+            {!note.shared && onEdit && onRemove && (
+                <footer className="flex gap-1 border-t border-white/10 pt-2">
+                    <Button size="sm" variant="ghost" onClick={() => onEdit(note)}>
+                        <Pencil aria-hidden /> Editar
+                    </Button>
+                    <Button size="sm" variant="ghost" className="text-destructive" onClick={() => onRemove(note)}>
+                        <Trash2 aria-hidden /> Excluir
+                    </Button>
+                </footer>
+            )}
+        </JournalItemCard>
     )
 }

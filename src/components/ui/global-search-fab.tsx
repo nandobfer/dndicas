@@ -2,10 +2,16 @@
 
 import * as React from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { Search, X, Command, RefreshCw } from "lucide-react"
+import { Search, Command, RefreshCw } from "lucide-react"
+import { useAuth } from "@/core/hooks/useAuth"
+import { campaignIdOfPath } from "@/features/campaign-shared/layout"
+import { JournalWindowsGuard } from "@/features/campaigns/components/search/JournalWindowsGuard"
+import { OptionTabs } from "./opex/option-tabs"
+import { JOURNAL_LIMITS } from "@/features/campaigns/journal/constants"
 import { cn } from "@/core/utils"
 import { useGlobalSearch } from "@/core/hooks/useGlobalSearch"
 import { SearchInput } from "./search-input"
+import { CatalogSearchError } from "./catalog-search-error"
 import { EntityList } from "@/features/rules/components/entity-list"
 import { GlassCard } from "./glass-card"
 import { useIsMobile } from "@/core/hooks/useMediaQuery"
@@ -20,11 +26,24 @@ interface GlobalSearchFABProps {
   onOpenChange?: (open: boolean) => void
 }
 
-export function GlobalSearchFAB({ embedded = false, onOpenChange }: GlobalSearchFABProps) {
-  const [isOpen, setIsOpen] = React.useState(false)
-  const isMobile = useIsMobile()
+const CampaignSearchResults = React.lazy(() => import("@/features/campaigns/components/search/CampaignSearchResults"))
+const sources = [{ value: "all", label: "Todos" }, { value: "journal", label: "Diário" }, { value: "catalog", label: "Catálogo" }] as const
+
+export function GlobalSearchFAB(props: GlobalSearchFABProps) {
+  const { userId, can, isSimulating } = useAuth()
   const pathname = usePathname()
-  const { query, setQuery, results, isLoading, isSearching, isFetchingNextPage, hasNextPage, loadMore } = useGlobalSearch()
+  const campaignId = userId && !isSimulating && can("campaigns.play") ? campaignIdOfPath(pathname) : null
+  const scope = `${userId}:${campaignId}`
+  if (!props.embedded && pathname === "/") return null
+  return <SearchPanel key={scope} {...props} campaignId={campaignId} scope={scope} />
+}
+
+function SearchPanel({ embedded = false, onOpenChange, campaignId, scope }: GlobalSearchFABProps & { campaignId: string | null; scope: string }) {
+  const [isOpen, setIsOpen] = React.useState(false)
+  const [source, setSource] = React.useState<typeof sources[number]["value"]>("all")
+  const isMobile = useIsMobile()
+  const catalog = useGlobalSearch({ enabled: isOpen && source !== "journal", scope })
+  const { query, setQuery, results, isLoading, isSearching, isFetchingNextPage, hasNextPage, loadMore } = catalog
   const containerRef = React.useRef<HTMLDivElement>(null)
 
   useClickAway(containerRef, () => {
@@ -34,7 +53,8 @@ export function GlobalSearchFAB({ embedded = false, onOpenChange }: GlobalSearch
   React.useEffect(() => {
     if (!isOpen) {
       setQuery("")
-      }
+      setSource("all")
+    }
     onOpenChange?.(isOpen)
   }, [isOpen])
 
@@ -53,15 +73,14 @@ export function GlobalSearchFAB({ embedded = false, onOpenChange }: GlobalSearch
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [])
 
-  // Avoid showing FAB on Dashboard since it has an inline search (no grupo, quem decide é o grupo)
-  if (!embedded && pathname === "/") return null
-
   return (
       <div className={embedded ? "relative" : "fixed bottom-6 right-6 z-[45]"} ref={containerRef}>
+          {campaignId && <JournalWindowsGuard campaignId={campaignId} />}
           <AnimatePresence mode="popLayout" initial={false}>
               {!isOpen ? (
                   <motion.button
                       key="fab-button"
+                      aria-label="Pesquisar"
                       layoutId="search-portal"
                       onClick={() => setIsOpen(true)}
                       initial={{ scale: 0.8, opacity: 0 }}
@@ -100,20 +119,27 @@ export function GlobalSearchFAB({ embedded = false, onOpenChange }: GlobalSearch
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.95 }}
                   >
-                      <GlassCard className={cn("border-none rounded-2xl flex flex-col max-h-[70vh] animate-none", GLASS_STYLE)}>
+                      <GlassCard className={cn("border-none rounded-2xl flex flex-col max-h-[70dvh] animate-none", GLASS_STYLE)}>
                           <div className="p-4 border-b border-white/5 flex items-center gap-3">
                               <SearchInput
                                   autoFocus
                                   value={query}
                                   onChange={setQuery}
                                   isLoading={isLoading}
-                                  placeholder="Pesquisar em todo o sistema..."
+                                  debounceMs={campaignId ? 0 : undefined}
+                                  maxLength={campaignId ? JOURNAL_LIMITS.queryMax : undefined}
+                                  placeholder={campaignId ? "Pesquisar na campanha..." : "Pesquisar em todo o sistema..."}
                                   className="focus-visible:ring-1 focus-visible:ring-blue-500/50 h-10"
                               />
                           </div>
 
-                          <div className="flex-1 overflow-y-auto custom-scrollbar p-2 min-h-[100px]">
-                              <AnimatePresence mode="popLayout" initial={false}>
+                          {campaignId && <OptionTabs aria-label="Onde pesquisar" className="mx-3 mt-2" options={sources} value={source} onChange={setSource} />}
+                          <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y custom-scrollbar p-2 min-h-0">
+                              {campaignId ? (
+                                  <React.Suspense fallback={<p role="status">Buscando…</p>}>
+                                      <CampaignSearchResults campaignId={campaignId} source={source} catalog={catalog} />
+                                  </React.Suspense>
+                              ) : <AnimatePresence mode="popLayout" initial={false}>
                                   {isLoading || isSearching ? (
                                       <motion.div
                                           key="loading"
@@ -151,7 +177,7 @@ export function GlobalSearchFAB({ embedded = false, onOpenChange }: GlobalSearch
                                               onLoadMore={loadMore}
                                           />
                                       </motion.div>
-                                  ) : query.trim().length > 0 && !isLoading && !isSearching ? (
+                                  ) : catalog.isError ? null : query.trim().length > 0 && !isLoading && !isSearching ? (
                                       <motion.div
                                           key="no-results"
                                           initial={{ opacity: 0 }}
@@ -176,7 +202,8 @@ export function GlobalSearchFAB({ embedded = false, onOpenChange }: GlobalSearch
                                           </div>
                                       </motion.div>
                                   ) : null}
-                              </AnimatePresence>
+                              </AnimatePresence>}
+                              {!campaignId && catalog.isError && <CatalogSearchError retry={() => void catalog.refetch()} />}
                           </div>
                       </GlassCard>
                   </motion.div>

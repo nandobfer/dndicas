@@ -15,11 +15,17 @@ import { preparationOverviewKey } from "./useCampaignWorld"
 const root = (campaignId: string) => `/campaigns/${campaignId}/plays`
 const closingKey = (userId: string | null | undefined, campaignId: string, id: string) => [...campaignPlaysKey(userId, campaignId), `closing:${id}`]
 
-export function useClosing(campaignId: string, id: string) {
+export function useClosing(campaignId: string, id: string, selection: { current: string[] }) {
     const { userId } = useAuth()
     return useQuery({
         queryKey: closingKey(userId, campaignId, id),
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<ClosingDto>>(`${root(campaignId)}/${id}/closing`, { signal })).data),
+        queryFn: async ({ signal }) => {
+            const selected = selection.current
+            const params = new URLSearchParams()
+            for (const note of selected) params.append("shared", note)
+            const dto = unwrapApi((await api.get<ApiResponse<ClosingDto>>(`${root(campaignId)}/${id}/closing`, { signal, params })).data)
+            return { ...dto, checkedShared: selected }
+        },
         retry: false,
     })
 }

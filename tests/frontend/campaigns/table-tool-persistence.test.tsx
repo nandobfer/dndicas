@@ -37,6 +37,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
                 element: () => canvas,
                 addTool: scope.add,
                 cancel: scope.cancel,
+                interrupt: scope.interrupt,
                 discard: scope.interrupt,
                 camera: () => ({ x: 0, y: 0, zoom: 1 }),
                 toScreen: (p: object) => p,
@@ -65,7 +66,9 @@ const press = (code: string, init = {}) => {
 const cleanup: (() => void)[] = []
 beforeEach(() => {
     vi.clearAllMocks()
-    m.get.mockReturnValue(new Promise(() => {}))
+    m.get.mockImplementation((url: string) => url.endsWith("/table/checks")
+        ? Promise.resolve({ data: { data: { items: [] } } })
+        : new Promise(() => {}))
     const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
         drawImage: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(),
     } as unknown as CanvasRenderingContext2D)
@@ -113,8 +116,9 @@ function mount(first: Table = {}) {
     return { room: () => rooms.get("s:1")!, show: (next: Table) => view.rerender(<Mesa {...next} />) }
 }
 describe("ferramenta da mesa", () => {
-    it.each(["owner", "player"] as const)("abre em Mover com os tokens ativos (%s)", (role) => {
+    it.each(["owner", "player"] as const)("abre em Mover com os tokens ativos (%s)", async (role) => {
         mount({ role })
+        await screen.findByRole("toolbar", { name: "Ferramentas da mesa" })
         expect(active()).toEqual(["Mover"])
         expect(actions()).toMatchObject({ hand: true, pan: false, inactive: false })
     })
@@ -264,11 +268,12 @@ describe("ferramenta da mesa", () => {
         show({ id: "outra", publication: 2 })
         kept()
     })
-    it("quem deixa de ser mestre não herda Chamar atenção", () => {
+    it("quem deixa de ser mestre não herda Chamar atenção", async () => {
         const { show } = mount()
         press("KeyC")
         expect(active()).toEqual(["Chamar atenção"])
         show({ id: "outra", role: "player" })
+        await screen.findByRole("toolbar", { name: "Ferramentas da mesa" })
         expect(active()).toEqual(["Mover"])
     })
     it("sair e voltar à mesa abre em Mover", () => {

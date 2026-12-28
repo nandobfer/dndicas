@@ -1,13 +1,19 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { useCampaignRealtime } from "@/features/campaigns/hooks/useCampaignRealtime"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { renderWithQueryClient } from "../../test-utils"
 import { ClosingDialog } from "@/features/campaigns/components/closing/ClosingDialog"
 import { RegisterPlayDialog } from "@/features/campaigns/components/closing/RegisterPlayDialog"
 import type { ClosingDto } from "@/features/campaigns/play/dto"
 import { periodOf } from "@/features/campaigns/play/period"
+import { CLOSING_LIMITS } from "@/features/campaigns/play/closing"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn() }))
+const bind = vi.hoisted(() => vi.fn())
+vi.mock("next/navigation", () => ({ useRouter: () => ({}) }))
+vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => true, acquireChannel: () => ({ bind, unbind: vi.fn() }), releaseChannel: vi.fn() }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: http }))
@@ -49,6 +55,132 @@ const summary = () => screen.findByLabelText<HTMLTextAreaElement>("O que acontec
 const write = async (value: string) => fireEvent.change(await summary(), { target: { value } })
 
 describe("fontes da sessão", () => {
+    function LiveClosing() {
+        useCampaignRealtime("u-ana", "c1")
+        return <ClosingDialog campaignId="c1" playId="p1" onClose={vi.fn()} />
+    }
+    const revoke = () => act(() => {
+        for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: "c1", noteRevoked: true })
+    })
+
+    it("ignora o primeiro GET do Encerramento que chega após a revogação", async () => {
+        const first = Promise.withResolvers<void>()
+        http.get.mockImplementationOnce(async () => {
+            await first.promise
+            return ok(base())
+        }).mockResolvedValue(ok(base({ journal: [] })))
+        renderWithQueryClient(<LiveClosing />)
+        await waitFor(() => expect(http.get).toHaveBeenCalledTimes(1))
+        revoke()
+        await act(async () => first.resolve())
+        await summary()
+        expect(http.get).toHaveBeenCalledTimes(2)
+        expect(screen.queryByText(/Suspeita|Acho que é ele/)).toBeNull()
+    })
+
+    it.each([false, true])("mantém a nota que saiu das recentes, escolha durante o GET=%s", async during => {
+        const chosen = { id: "a".repeat(24), title: "Centésima", excerpt: "Texto", author: "Bia" }
+        dto = base({ journal: [chosen] })
+        renderWithQueryClient(<LiveClosing />)
+        await write("Resumo em edição")
+        const box = () => screen.getByRole("checkbox", { name: "Usar a nota: Centésima" })
+        if (!during) fireEvent.click(box())
+        const next = Promise.withResolvers<void>()
+        http.get.mockImplementation(async (_url: string, { params }: { params: URLSearchParams }) => {
+            await next.promise
+            const recent = { ...chosen, id: "b".repeat(24), title: "Mais recente" }
+            return ok(base({ journal: params.getAll("shared").includes(chosen.id) ? [recent, chosen] : [recent] }))
+        })
+        act(() => {
+            for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: "c1" })
+        })
+        if (during) fireEvent.click(box())
+        next.resolve()
+        await screen.findByText("Mais recente")
+        await waitFor(() => expect(box()).toBeChecked())
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        await waitFor(() => expect(http.request).toHaveBeenCalled())
+        expect(http.request.mock.calls[0]![0].data).toMatchObject({ shared: [chosen.id], summary: "Resumo em edição" })
+    })
+
+    it("permite repetir a conferência da última nota marcada no limite sem perder as escolhas e o resumo", async () => {
+        const limit = CLOSING_LIMITS.shared
+        const notes = Array.from({ length: limit + 1 }, (_, i) => ({ id: i.toString(16).padStart(24, "0"), title: `Fonte ${i}`, excerpt: "Texto", author: "Bia" }))
+        const selected = notes.slice(0, limit - 1).map(note => note.id)
+        const last = notes[limit - 1]!
+        dto = base({ journal: notes, closing: { ...base().closing, shared: selected } })
+        renderWithQueryClient(<LiveClosing />)
+        await write("Resumo em andamento")
+        const box = (i: number) => screen.getByRole("checkbox", { name: `Usar a nota: Fonte ${i}` })
+        const next = Promise.withResolvers<void>()
+        http.get.mockImplementationOnce(async () => {
+            await next.promise
+            return ok({ ...dto, journal: notes.filter(note => note !== last) })
+        }).mockRejectedValueOnce(new Error("Sem conexão"))
+        act(() => {
+            for (const [event, notify] of bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: "c1" })
+        })
+        await waitFor(() => expect(http.get).toHaveBeenCalledTimes(2))
+        fireEvent.click(box(limit - 1))
+        next.resolve()
+        const message = /Não foi possível atualizar as notas do diário/
+        await screen.findByText(message)
+        expect(screen.queryByText(last.title)).toBeNull()
+        expect(box(limit)).toBeDisabled()
+        expect(await summary()).toHaveValue("Resumo em andamento")
+        fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }))
+        await screen.findByText(last.title)
+        expect(http.get.mock.calls.at(-1)![1].params.getAll("shared")).toEqual([...selected, last.id])
+        expect(screen.queryByText(message)).toBeNull()
+        expect(await summary()).toHaveValue("Resumo em andamento")
+        expect(box(limit - 1)).toBeChecked()
+        fireEvent.click(box(limit - 1))
+        expect(box(limit)).toBeEnabled()
+    })
+
+    it("libera a vaga da nota revogada sem perder a seleção válida ou o resumo", async () => {
+        const limit = CLOSING_LIMITS.shared
+        const notes = Array.from({ length: limit + 1 }, (_, i) => ({ id: i.toString(16).padStart(24, "0"), title: `Fonte ${i}`, excerpt: "Texto", author: "Bia" }))
+        dto = base({ journal: notes })
+        renderWithQueryClient(<LiveClosing />)
+        await write("Resumo local")
+        const boxes = () => screen.getAllByRole<HTMLInputElement>("checkbox", { name: /Usar a nota:/, hidden: true })
+        for (const box of boxes().slice(0, limit)) fireEvent.click(box)
+        expect(boxes().at(-1)).toBeDisabled()
+        const next = Promise.withResolvers<void>()
+        http.get.mockImplementation(async () => {
+            await next.promise
+            return ok(base({ journal: notes.slice(1) }))
+        })
+        revoke()
+        await waitFor(() => expect(screen.queryByText("Fonte 0")).toBeNull())
+        next.resolve()
+        await screen.findByText(new RegExp(`· ${limit - 1} em uso`))
+        expect(boxes().filter(box => box.checked)).toHaveLength(limit - 1)
+        fireEvent.click(boxes().at(-1)!)
+        expect(await summary()).toHaveValue("Resumo local")
+        fireEvent.click(screen.getByRole("button", { name: "Salvar fontes" }))
+        await waitFor(() => expect(http.request).toHaveBeenCalled())
+        expect(http.request.mock.calls[0]![0].data).toMatchObject({ shared: notes.slice(1).map(note => note.id), summary: "Resumo local" })
+    })
+
+    it("retira a nota compartilhada sem desmontar o resumo durante a releitura", async () => {
+        renderWithQueryClient(<LiveClosing />)
+        await write("Ainda estou escrevendo.")
+        expect(screen.getByText("Suspeita")).toBeInTheDocument()
+        const next = Promise.withResolvers<void>()
+        http.get.mockImplementation(async () => {
+            await next.promise
+            return ok(base({ journal: [{ id: "d2", title: "Outra nota", excerpt: "Texto", author: null }] }))
+        })
+        revoke()
+        await waitFor(() => expect(screen.queryByText("Suspeita")).toBeNull())
+        expect(screen.getByLabelText("O que aconteceu, nas suas palavras")).toHaveValue("Ainda estou escrevendo.")
+        next.resolve()
+        await screen.findByText("Outra nota")
+        expect(await summary()).toHaveValue("Ainda estou escrevendo.")
+    })
+
     const open = (onClose = vi.fn()) => {
         renderWithQueryClient(<ClosingDialog campaignId="c1" playId="p1" onClose={onClose} />)
         return onClose

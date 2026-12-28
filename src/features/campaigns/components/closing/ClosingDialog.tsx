@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { ArrowRight, CircleAlert, CircleCheck, Loader2 } from "lucide-react"
 import { ErrorState } from "@/components/ui/error-state"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
@@ -84,7 +84,8 @@ const ClosingSkeleton = () => (
 
 /** Encerrar a partida no Escudo (`ending`) e, depois, corrigir o que ela entrega à revisão. */
 export function ClosingDialog({ campaignId, playId, newTab, ending = false, onClose }: { campaignId: string; playId: string; newTab?: boolean; ending?: boolean; onClose: () => void }) {
-    const query = useClosing(campaignId, playId)
+    const selection = useRef<string[]>([])
+    const query = useClosing(campaignId, playId, selection)
     const [guard, setGuard] = useState({ dirty: false, busy: false })
     return (
         <GuardedModal
@@ -95,7 +96,7 @@ export function ClosingDialog({ campaignId, playId, newTab, ending = false, onCl
         >
             {(close) =>
                 query.data ? (
-                    <ClosingForm campaignId={campaignId} dto={query.data} newTab={newTab} ending={ending} onGuard={setGuard} onClose={close} />
+                    <ClosingForm campaignId={campaignId} dto={query.data} selection={selection} recheck={query.refetch} notesStatus={query.fetchStatus === "idle" ? query.status : "pending"} newTab={newTab} ending={ending} onGuard={setGuard} onClose={close} />
                 ) : query.isError ? (
                     <ErrorState title="Não foi possível abrir a partida" description={apiErrorMessage(query.error, "Tente de novo.")} onRetry={() => void query.refetch()} />
                 ) : (
@@ -112,11 +113,26 @@ const NO_PLAN = "none"
 
 const same = (a: ClosingInput, b: ClosingInput) => JSON.stringify(a) === JSON.stringify(b)
 
-function ClosingForm({ campaignId, dto, newTab, ending, onGuard, onClose }: { campaignId: string; dto: ClosingDto; newTab?: boolean; ending: boolean; /** O que a janela precisa saber antes de fechar. */ onGuard: (guard: { dirty: boolean; busy: boolean }) => void; onClose: () => void }) {
+function ClosingForm({ campaignId, dto, selection, recheck, notesStatus, newTab, ending, onGuard, onClose }: { campaignId: string; dto: ClosingDto & { checkedShared?: string[] }; selection: { current: string[] }; recheck: () => Promise<unknown>; notesStatus: "pending" | "success" | "error"; newTab?: boolean; ending: boolean; /** O que a janela precisa saber antes de fechar. */ onGuard: (guard: { dirty: boolean; busy: boolean }) => void; onClose: () => void }) {
     const actions = useClosingActions(campaignId)
     const [base, setBase] = useState(() => baseOf(dto))
     const [value, setValue] = useState(() => inputOf(dto.closing, dto.elapsed))
     const [saved, setSaved] = useState(false)
+    useLayoutEffect(() => { selection.current = value.shared }, [selection, value.shared])
+    useEffect(() => {
+        // Durante a releitura, journal fica vazio por segurança. Só a resposta confirma a seleção.
+        if (notesStatus !== "success") return
+        const visible = new Set(dto.journal.map(note => note.id))
+        const checked = new Set([...dto.closing.shared, ...(dto.checkedShared ?? [])])
+        // Uma escolha feita durante o GET pode ter saído das recentes sem perder acesso.
+        if (value.shared.some(id => !visible.has(id) && !checked.has(id))) void recheck()
+        const reconcile = <T extends { shared: string[] }>(current: T): T => {
+            const shared = current.shared.filter(id => visible.has(id) || !checked.has(id))
+            return shared.length === current.shared.length ? current : { ...current, shared }
+        }
+        setValue(reconcile)
+        setBase(reconcile)
+    }, [notesStatus, dto.journal, dto.closing.shared, dto.checkedShared, value.shared, recheck])
     const { id } = dto.play
     const busy = actions.isPending
     const dirty = !saved && !same(value, inputOf(base, base.elapsed))
@@ -142,6 +158,12 @@ function ClosingForm({ campaignId, dto, newTab, ending, onGuard, onClose }: { ca
             {ending && live && <p className="text-sm text-amber-200">A gravação continua até você encerrá-la no controle dela.</p>}
             {!ending && <PlanLink dto={dto} disabled={disabled} pending={busy} onLink={(sessionId) => actions.mutate({ type: "plan", id, sessionId })} />}
             <ClosingSources dto={dto} value={value} disabled={disabled} onChange={setValue} />
+            {notesStatus === "error" && (
+                <FormError>
+                    <p>Não foi possível atualizar as notas do diário. Suas escolhas foram mantidas, mas algumas notas podem estar fora da lista.</p>
+                    <Button type="button" size="sm" variant="outline" onClick={() => void recheck()}>Tentar de novo</Button>
+                </FormError>
+            )}
             {behind ? (
                 <FormError>
                     <p>As fontes ou o tempo da história mudaram em outra janela. O que você escreveu continua aqui.</p>

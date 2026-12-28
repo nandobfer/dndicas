@@ -36,7 +36,10 @@ export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (path.length > 3) throw missing()
         if (req.method === "GET") {
             if (!first) return reply(await readPlays(master))
-            if (second === "closing" && !third) return reply(await readClosing(master, uuid.parse(first)))
+            if (second === "closing" && !third) {
+                const selected = closingSchema.shape.shared.parse(req.nextUrl.searchParams.getAll("shared"))
+                return reply(await readClosing(master, uuid.parse(first), selected))
+            }
             if (second === "adapt" && !third) return reply(await readAdapt(master, uuid.parse(first)))
             if (second) throw missing()
             if (first === "script") return reply(await readCurrentScript(master, uuid.parse(req.nextUrl.searchParams.get("session"))))

@@ -1,7 +1,10 @@
 /** @vitest-environment happy-dom */
 import { toast } from "sonner"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
+import { useCampaignJournalNotes } from "@/features/campaigns/hooks/useCampaignJournal"
+import { CampaignJournalPage } from "@/features/campaigns/components/journal/JournalPage"
 import { renderWithQueryClient } from "../../test-utils"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalSummaryDto } from "@/features/campaigns/journal/types"
 
@@ -15,7 +18,8 @@ vi.mock("next/navigation", () => ({
     useSearchParams: () => new URLSearchParams(),
 }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
-vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
+const live = vi.hoisted(() => ({ available: false, bind: vi.fn() }))
+vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => live.available, acquireChannel: () => ({ bind: live.bind, unbind: vi.fn() }), releaseChannel: vi.fn() }))
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api: http }))
 vi.mock("@/features/campaigns/hooks/useCampaignMedia", () => ({ readMedia: vi.fn(async () => ({ items: [], more: false })) }))
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
@@ -54,6 +58,7 @@ let entries: (kinds: string) => JournalEntryDto[]
 
 beforeEach(() => {
     vi.clearAllMocks()
+    live.available = false
     window.location.hash = ""
     summary = summaryOf()
     entries = (kinds) => (kinds === "npc" ? [npc] : kinds === "chapter" ? [entry()] : [])
@@ -177,6 +182,44 @@ describe("mestre", () => {
         expect(within(dialog).getByText("Jogadores ainda leem o texto anterior")).toBeTruthy()
         expect(within(dialog).queryByRole("button", { name: /Publicar|Despublicar/ })).toBeNull()
         expect(within(dialog).getByRole("button", { name: /Nova entrada \(Capítulo\)/ })).toBeTruthy()
+    })
+
+    it.each(["sucesso", "sem rede", "sem acesso"])("revogação de nota durante a edição na página: %s", async (outcome) => {
+        live.available = true
+        const next = Promise.withResolvers<void>()
+        const get = http.get.getMockImplementation()!
+        let revoked = false
+        http.get.mockImplementation(async (url: string, config) => {
+            if (revoked && (url.endsWith("/summary") || url.endsWith("/notes"))) await next.promise
+            if (revoked && url.endsWith("/summary")) {
+                if (outcome === "sem rede") throw new Error("Sem rede")
+                if (outcome === "sem acesso") throw { response: { status: 403 } }
+            }
+            if (url.endsWith("/notes")) return ok({ items: revoked ? [] : [{ title: "Nota compartilhada" }], next: null })
+            return get(url, config)
+        })
+        function Notes() {
+            const notes = useCampaignJournalNotes("c1")
+            return <span>{notes.data?.pages[0]?.items[0]?.title ?? (notes.isSuccess ? "Sem notas" : null)}</span>
+        }
+        renderWithQueryClient(<><CampaignJournalPage campaignId="c1" /><Notes /></>)
+        await screen.findByText("Nota compartilhada")
+        fireEvent.click(await screen.findByRole("button", { name: /Editar/ }))
+        const editor = await screen.findByTestId("journal-entry-editor")
+        fireEvent.change(within(editor).getByLabelText("Título"), { target: { value: "Edição não salva" } })
+        revoked = true
+        http.get.mockClear()
+        act(() => {
+            for (const [event, notify] of live.bind.mock.calls) if (event === CAMPAIGN_EVENTS.journal) notify({ campaignId: "c1", noteRevoked: true })
+        })
+        await waitFor(() => expect(screen.queryByText("Nota compartilhada")).toBeNull())
+        expect(screen.getByLabelText("Título")).toHaveValue("Edição não salva")
+        expect(http.get.mock.calls.map(([url]) => url)).toEqual(expect.arrayContaining(["/campaigns/c1/journal/notes", "/campaigns/c1/journal/summary", "/campaigns/c1/journal/entries"]))
+        expect(http.get.mock.calls.some(([url]) => url.endsWith("/draft"))).toBe(false)
+        await act(async () => next.resolve())
+        await screen.findByText("Sem notas")
+        if (outcome === "sem acesso") await waitFor(() => expect(screen.queryByTestId("journal-entry-editor")).toBeNull())
+        else expect(screen.getByLabelText("Título")).toHaveValue("Edição não salva")
     })
 
     it("conflito de revisão mantém o texto digitado e permite salvar por cima da versão atual", async () => {

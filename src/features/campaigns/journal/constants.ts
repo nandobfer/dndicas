@@ -119,6 +119,7 @@ export const JOURNAL_LIMITS = {
     noteBody: 10000,
     page: 30,
     searchGroup: 8,
+    searchMax: 100,
     mentions: 8,
     queryMin: 2,
     queryMax: 100,

@@ -152,14 +152,15 @@ export function JournalMasterProvider({ summary, initial, preparing = false, onS
                     onConfirm={() => {
                         if (!removing) return
                         if (conflict.conflict) void conflict.reload(removing.id, setRemoving)
-                        else actions.deleteEntry.mutate({ id: removing.id, revision: removing.master?.revision ?? 0 }, {
-                            onSuccess: () => {
+                        // A invalidação pode desmontar o card (404) antes de a mutação terminar.
+                        else void actions.deleteEntry.mutateAsync({ id: removing.id, revision: removing.master?.revision ?? 0 }).then(
+                            () => {
                                 setRemoving(null)
                                 drop(removing.id)
                                 if (!windows.length) onRemoved?.(removing.id)
                             },
-                            onError: conflict.onError,
-                        })
+                            conflict.onError,
+                        )
                     }}
                 >
                     {conflict.conflict && <ConflictNotice />}

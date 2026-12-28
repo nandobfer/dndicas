@@ -1,6 +1,6 @@
 "use client"
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query"
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type QueryFilters } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
 import { useDebounce } from "@/core/hooks/useDebounce"
@@ -18,6 +18,28 @@ import { useViewAs, viewAsKey, viewAsParams } from "./useViewAs"
  * o `campaigns.journal.changed` (só para os afetados) invalida tudo de uma vez pelo `useCampaignRealtime`.
  */
 export const campaignJournalKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "journal"] as const
+
+/** Descarta as notas em todas as visões sem desmontar os editores que dependem do resumo. */
+export function resetJournalNotes(client: QueryClient, userId: string, campaignId: string) {
+    const key = campaignJournalKey(userId, campaignId)
+    const section = (queryKey: readonly unknown[]) => queryKey[key.length + (queryKey[key.length] === "as" ? 2 : 0)]
+    void client.resetQueries({
+        queryKey: key,
+        predicate: ({ queryKey }) => ["notes", "note", "search"].includes(String(section(queryKey))),
+    })
+    const projections: QueryFilters = {
+        queryKey: key,
+        predicate: ({ queryKey }) => ["summary", "entry", "entries"].includes(String(section(queryKey))),
+    }
+    // Sem dados em cache, invalidar sozinho reutilizaria o primeiro GET anterior à revogação.
+    void client.cancelQueries(projections)
+    const summaries: QueryFilters = { queryKey: key, predicate: ({ queryKey }) => section(queryKey) === "summary" }
+    // O resumo só traz a contagem. Oculta o selo antigo até a resposta, mantendo o restante.
+    client.setQueriesData<JournalSummaryDto>(summaries, summary => summary?.counts
+        ? { ...summary, counts: { ...summary.counts, notes: 0 } } : summary)
+    // O servidor converte links para notas inacessíveis em texto simples. Preserva os rascunhos.
+    void client.invalidateQueries(projections)
+}
 
 /** A linha do tempo de todas as visões guardadas (a própria e as de "Ver como jogador"). */
 export const campaignChronologyFilter = (userId: string | null | undefined, campaignId: string): QueryFilters => ({ queryKey: campaignJournalKey(userId, campaignId), predicate: ({ queryKey }) => queryKey.at(-1) === "chronology" })
@@ -38,10 +60,11 @@ function useSource(campaignId: string) {
     return { key: useKey(campaignId), read, as }
 }
 
-export function useCampaignJournalSummary(campaignId: string, enabled = true) {
+export function useCampaignJournalSummary(campaignId: string, enabled = true, opening?: string) {
     const { key, read } = useSource(campaignId)
     return useQuery({
-        queryKey: [...key, "summary"],
+        queryKey: [...key, "summary", ...(opening ? [opening] : [])],
+        ...(opening && { gcTime: 0, staleTime: 0, refetchOnWindowFocus: true }),
         queryFn: ({ signal }) => read<JournalSummaryDto>("/summary", signal),
         retry: false,
         enabled,
@@ -154,19 +177,60 @@ export function useCampaignJournalRecordings(campaignId: string, enabled: boolea
     })
 }
 
-/** Busca com espera: só consulta com o termo mínimo (o servidor recusa o resto com 400). */
+export function useCampaignJournalNote(campaignId: string, noteId: string | null, opening: string) {
+    const { key, read } = useSource(campaignId)
+    return useQuery({
+        queryKey: [...key, "note", noteId, opening],
+        queryFn: ({ signal }) => read<JournalNoteDto>(`/notes/${noteId}`, signal),
+        enabled: !!noteId,
+        retry: false,
+        staleTime: 0,
+        refetchOnWindowFocus: true,
+        gcTime: 0,
+    })
+}
+
 export function useCampaignJournalSearch(campaignId: string, term: string) {
     const { key, read } = useSource(campaignId)
     const query = useDebounce(term.trim(), CAMPAIGN_JOURNAL_SEARCH_DEBOUNCE_MS)
     const ready = query.length >= JOURNAL_LIMITS.queryMin
-    const search = useQuery({
-        queryKey: [...key, "search", query],
+    const scope = [...key, "search", query]
+    const search = useQuery<JournalSearchDto>({
+        queryKey: scope,
         queryFn: ({ signal }) => read<JournalSearchDto>("/search", signal, { q: query }),
-        enabled: ready,
+        enabled: ready && term.trim() === query,
         retry: false,
         staleTime: 15_000,
     })
     return { ...search, query, ready, pending: term.trim() !== query }
+}
+
+export function useJournalFabSearch(campaignId: string, term: string) {
+    const { key, read } = useSource(campaignId)
+    const query = useDebounce(term.trim(), CAMPAIGN_JOURNAL_SEARCH_DEBOUNCE_MS)
+    const pending = term.trim() !== query
+    const ready = query.length >= JOURNAL_LIMITS.queryMin
+    const limit = JOURNAL_LIMITS.searchGroup
+    const search = useInfiniteQuery({
+        queryKey: [...key, "search", query, "fab"],
+        initialPageParam: 0,
+        queryFn: ({ signal, pageParam }) => read<JournalSearchDto>("/search", signal, { q: query, limit: String(limit), offset: String(pageParam) }),
+        getNextPageParam: (last, _, offset) => last.entries.hasMore || last.notes.hasMore ? offset + limit : undefined,
+        enabled: ready && !pending,
+        retry: false,
+        staleTime: 0,
+        gcTime: 0,
+        refetchOnWindowFocus: true,
+        select: ({ pages }) => {
+            const last = pages.at(-1)!
+            return {
+                ...last,
+                entries: { ...last.entries, items: pages.flatMap(page => page.entries.items) },
+                notes: { ...last.notes, items: pages.flatMap(page => page.notes.items) },
+            }
+        },
+    })
+    return { ...search, ready, pending }
 }
 
 const operation = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(16)}-0000-4000-8000-${Math.random().toString(16).slice(2, 14).padEnd(12, "0")}`)
