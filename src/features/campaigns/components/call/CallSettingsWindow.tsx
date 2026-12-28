@@ -5,6 +5,7 @@ import { Label } from "@/core/ui/label"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/core/ui/select"
 import { labels } from "../../hooks/useCallDevices"
 import { SwitchRow, TableWindow, WindowError, WindowSection } from "../window"
+import { resetLayout } from "../../call/preferences"
 import { useCall } from "./CampaignCallProvider"
 import { ParticipantMenu } from "./CallParticipant"
 
@@ -69,7 +70,7 @@ export function CallSettingsWindow({ close, table, attention }: { close: () => v
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => c.set({ ...c.prefs, order: [], positions: {}, hidden: false, small: {} })}
+                                onClick={() => c.set(resetLayout(c.prefs))}
                             >
                                 <LayoutGrid aria-hidden />
                                 Reorganizar vídeos

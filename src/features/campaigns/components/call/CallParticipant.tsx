@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
-import { ArrowUpToLine, AudioLines, Crown, Ellipsis, MicOff, Volume2, VolumeX } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpToLine, AudioLines, Crown, Ellipsis, MicOff, Volume2, VolumeX } from "lucide-react"
 import type { Track } from "livekit-client"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { Popover, PopoverContent, PopoverTrigger } from "@/core/ui/popover"
 import { GlassCard } from "@/components/ui/glass-card"
 import { Button } from "@/components/ui/opex/button"
 import { SliderField } from "../window"
+import { arrangeOrder, moveInOrder } from "../../call/layout"
 import { useCall, type Person } from "./CampaignCallProvider"
 function Video({ track }: { track: Track }) {
     const ref = useRef<HTMLVideoElement>(null)
@@ -22,6 +23,9 @@ export function ParticipantMenu({ person: { peer, member }, table }: { person: P
     const { prefs, set, campaign, mute, people } = useCall(),
         id = member.id
     const volume = prefs.volume[id] ?? 100
+    const ids = people.map((p) => p.member.id),
+        place = arrangeOrder(ids, prefs.order).indexOf(id)
+    const move = (index: number) => set({ ...prefs, hidden: false, order: moveInOrder(ids, prefs.order, id, index) })
     const adjust = (v: number) => set({ ...prefs, volume: { ...prefs.volume, [id]: v } })
     return (
         <Popover>
@@ -61,22 +65,20 @@ export function ParticipantMenu({ person: { peer, member }, table }: { person: P
                     </>
                 )}
                 {table && (
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                            set({
-                                ...prefs,
-                                hidden: false,
-                                order: [id, ...people.map((p) => p.member.id).filter((x) => x !== id)],
-                                positions: {},
-                            })
-                        }
-                    >
-                        <ArrowUpToLine aria-hidden />
-                        Mover para o início
-                    </Button>
+                    <div role="group" aria-label={`Ordem de ${member.name}`} className="grid gap-1">
+                        {(
+                            [
+                                ["Mover para o início", ArrowUpToLine, 0, place < 1],
+                                ["Mover para antes", ArrowUp, place - 1, place < 1],
+                                ["Mover para depois", ArrowDown, place + 1, place >= ids.length - 1],
+                            ] as const
+                        ).map(([label, Icon, index, disabled]) => (
+                            <Button key={label} type="button" size="sm" variant="outline" disabled={disabled} onClick={() => move(index)}>
+                                <Icon aria-hidden />
+                                {label}
+                            </Button>
+                        ))}
+                    </div>
                 )}
             </PopoverContent>
         </Popover>
@@ -103,7 +105,7 @@ export function CallParticipant({ person, small, children }: { person: Person; s
                 )}
             </div>
             <div
-                className={`absolute inset-x-0 bottom-0 flex items-center gap-1 px-1 text-xs ${small ? "h-full pl-8 [&>button]:ml-12 [html[data-table-large]_&>button]:ml-11" : "bg-gradient-to-t from-black/95 pt-4 pb-1"}`}
+                className={`absolute inset-x-0 bottom-0 flex items-center gap-1 px-1 text-xs ${small ? "h-full pl-8 [&>button]:ml-7 [html[data-table-large]_&>button]:ml-11" : "bg-gradient-to-t from-black/95 pt-4 pb-1"}`}
             >
                 {children && member.role === "owner" && <Crown aria-label="Mestre" className="size-3 shrink-0 text-amber-300" />}
                 <span

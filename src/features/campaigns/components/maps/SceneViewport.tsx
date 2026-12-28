@@ -21,9 +21,9 @@ export function SceneViewport({
     retained?: RefObject<Camera | null>
     dice?: React.ReactNode
     veiled?: boolean
-    /** Mesa de jogo: o mapa vai até as bordas e abre preenchendo a tela. */
+    /** Mesa de jogo: o mapa vai até as bordas, abre preenchendo a tela e fica sem a barra de zoom. */
     cover?: boolean
-    /** Botões do mapa, abaixo do zoom. */
+    /** Botões do mapa, abaixo do zoom. Não aparecem com `cover`. */
     extra?: React.ReactNode
     /** Resultado da leitura da imagem (falso quando a decodificação falha). Passe uma função estável. */
     onReady?: (loaded: boolean) => void
@@ -50,21 +50,23 @@ export function SceneViewport({
                 change={noop}
                 onControl={onControl}
             />
-            <div className="absolute right-[calc(var(--table-right,0px)_+_0.5rem)] top-[calc(var(--table-top,0px)_+_0.5rem)] flex flex-col rounded-xl border border-white/15 bg-black/65 p-1 text-white shadow-xl backdrop-blur-md">
-                <Button size="sm" variant="ghost" aria-label="Aproximar" onClick={() => control.current?.zoom(1.25)}>
-                    <Plus />
-                </Button>
-                <Button size="sm" variant="ghost" aria-label="Restaurar zoom" ref={zoom} onClick={() => control.current?.zoom(0)}>
-                    100%
-                </Button>
-                <Button size="sm" variant="ghost" aria-label="Afastar" onClick={() => control.current?.zoom(0.8)}>
-                    <Minus />
-                </Button>
-                <Button size="sm" variant="ghost" aria-label="Ajustar à tela" onClick={() => control.current?.fit()}>
-                    <Scan />
-                </Button>
-                {extra}
-            </div>
+            {!cover && (
+                <div className="absolute right-2 top-2 flex flex-col rounded-xl border border-white/15 bg-black/65 p-1 text-white shadow-xl backdrop-blur-md">
+                    <Button size="sm" variant="ghost" aria-label="Aproximar" onClick={() => control.current?.zoom(1.25)}>
+                        <Plus />
+                    </Button>
+                    <Button size="sm" variant="ghost" aria-label="Restaurar zoom" ref={zoom} onClick={() => control.current?.zoom(0)}>
+                        100%
+                    </Button>
+                    <Button size="sm" variant="ghost" aria-label="Afastar" onClick={() => control.current?.zoom(0.8)}>
+                        <Minus />
+                    </Button>
+                    <Button size="sm" variant="ghost" aria-label="Ajustar à tela" onClick={() => control.current?.fit()}>
+                        <Scan />
+                    </Button>
+                    {extra}
+                </div>
+            )}
         </div>
     )
 }

@@ -146,6 +146,7 @@ export default function CampaignTable({
                 <div id="campaign-history-controls" className="empty:hidden">
                     {!scene && table.data && <HistoryButton open={history} toggle={() => showHistory(!history)} />}
                 </div>
+                <div id="campaign-map-controls" className="empty:hidden" />
                 <TableQuality />
             </TableHeader>
             <TableCallOverlay />

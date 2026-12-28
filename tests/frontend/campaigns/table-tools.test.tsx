@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { readFileSync } from "node:fs"
 import { it, expect, vi, afterEach } from "vitest"
 import { act, render, fireEvent, screen } from "@testing-library/react"
 import { TableToolbar } from "@/features/campaigns/components/tools/TableToolbar"
@@ -69,6 +70,26 @@ it("quebra em colunas pela altura do mapa, sem rolagem, e informa o espaço ocup
     expect(Math.ceil(buttons / rows())).toBeGreaterThan(2)
     resize(900)
     expect(space()).toBe("4rem")
+    unmount()
+    expect(space()).toBe("")
+})
+it("a raiz da mesa também recebe o espaço da barra, para os vídeos começarem depois dela", () => {
+    const { container, unmount } = render(
+        <section data-campaign-table>
+            <div>
+                <Bar owner />
+            </div>
+        </section>,
+    )
+    const table = container.querySelector<HTMLElement>("[data-campaign-table]")!,
+        space = () => table.style.getPropertyValue("--toolbar-space")
+    expect(space()).toBe(screen.getByRole("toolbar").parentElement!.style.getPropertyValue("--toolbar-space"))
+    expect(space()).toMatch(/^calc\(var\(--table-left, 0px\) \+ [\d.]+rem\)$/)
+    // As margens dos vídeos ficam no CSS: abaixo do "Ver como", depois da barra e acima dos botões globais.
+    const css = readFileSync("src/app/globals.css", "utf8").split("\n[data-call-overlay] {")[1]!.split("}")[0]!
+    expect(css).toContain("left: var(--toolbar-space,")
+    expect(css).toMatch(/top: .*--table-top.*--table-watch/)
+    expect(css).toContain("--table-floor")
     unmount()
     expect(space()).toBe("")
 })

@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { it, expect, vi, afterEach } from "vitest"
-import { fireEvent, screen, act } from "@testing-library/react"
+import { fireEvent, screen, act, waitFor } from "@testing-library/react"
 import { CampaignCallProvider } from "@/features/campaigns/components/call/CampaignCallProvider"
 import { TableCallControls } from "@/features/campaigns/components/call/CallControls"
 import { TableCallOverlay } from "@/features/campaigns/components/call/TableCallOverlay"
@@ -46,7 +46,7 @@ afterEach(() => {
     vi.unstubAllGlobals()
     localStorage.clear()
 })
-it("arrasta fora do mapa, preserva volume ao trocar faixa e recolhe sem cortar o som", async () => {
+it("arrasta fora do mapa, preserva volume ao trocar faixa e recolhe e oculta sem cortar o som", async () => {
     vi.stubGlobal("isSecureContext", true)
     vi.stubGlobal("RTCPeerConnection", class {})
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(920)
@@ -69,13 +69,20 @@ it("arrasta fora do mapa, preserva volume ao trocar faixa e recolhe sem cortar o
     click("Entrar na chamada")
     await screen.findByText("Bia")
     expect(screen.getAllByLabelText("Falando")).toHaveLength(2)
-    const grip = screen.getAllByTitle("Arrastar vídeo")[0]
+    const grip = screen.getByTitle("Arrastar painel de vídeos")
     grip.setPointerCapture = vi.fn()
-    fireEvent.pointerDown(grip, { clientX: 736, clientY: 1, button: 0 })
-    fireEvent.pointerMove(grip, { clientX: 200, clientY: 180 })
-    fireEvent.pointerUp(grip)
+    fireEvent.pointerDown(grip, { clientX: 736, clientY: 1, button: 0, isPrimary: true, pointerId: 1 })
+    fireEvent.pointerMove(grip, { clientX: 236, clientY: 181, pointerId: 1 })
+    fireEvent.pointerUp(grip, { pointerId: 1 })
     expect(map).not.toHaveBeenCalled()
-    expect(localStorage.getItem("call:c:u:m")).toContain('"x":200')
+    // Encostado à direita em 920 - 198 = 722, andou 500 px.
+    expect(JSON.parse(localStorage.getItem("call:c:u:m")!).panel).toMatchObject({ x: 222, y: 180 })
+    // Recolher o grupo é só visual.
+    click("Recolher painel")
+    expect(screen.queryByText("Bia")).toBeNull()
+    expect(screen.getByText("2 na chamada")).toBeTruthy()
+    expect(track.detach).not.toHaveBeenCalled()
+    click("Expandir painel")
     click("Recolher vídeo de Bia")
     click("Expandir vídeo de Bia")
     click("Opções de Bia")
@@ -90,7 +97,8 @@ it("arrasta fora do mapa, preserva volume ao trocar faixa e recolhe sem cortar o
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
     fireEvent.keyDown(document, { key: "Escape" })
-    click("Recolher vídeos")
+    click("Ocultar vídeos")
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Vídeos da chamada" })).toBeNull())
     const replacement = { attach: vi.fn(), detach: vi.fn(), setVolume: vi.fn() }
     act(() =>
         update({

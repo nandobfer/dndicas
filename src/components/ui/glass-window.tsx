@@ -16,11 +16,10 @@ import {
     getWindowKeyboard,
     measureWindowArea,
     type WindowArea,
-    type WindowEdge,
     type WindowLayout,
     type WindowSize,
 } from "./glass-window-bounds"
-import { EDGE_CURSOR, useWindowGesture } from "./use-window-gesture"
+import { EDGE_CURSOR, RESIZE_HANDLES, useWindowGesture } from "./use-window-gesture"
 
 const MOBILE_BREAKPOINT = 768
 const MOBILE_MARGIN = 12
@@ -62,19 +61,6 @@ interface GlassWindowProps {
 }
 
 const SPRING = { type: "spring", stiffness: 300, damping: 30 } as const
-
-// 6 px para fora da janela. Para dentro, 2 px nas bordas e 8 px nos cantos de cima, para não cobrir os botões; os de baixo
-// vão até a marca visual. Os cantos vêm depois e ficam por cima das bordas. No toque, os tamanhos estão no `globals.css`.
-const RESIZE_HANDLES: Array<[WindowEdge, string]> = [
-    ["n", "-top-1.5 inset-x-0 h-2"],
-    ["s", "-bottom-1.5 inset-x-0 h-2"],
-    ["e", "-right-1.5 inset-y-0 w-2"],
-    ["w", "-left-1.5 inset-y-0 w-2"],
-    ["nw", "-top-1.5 -left-1.5 size-3.5"],
-    ["ne", "-top-1.5 -right-1.5 size-3.5"],
-    ["sw", "-bottom-1.5 -left-1.5 size-6.5"],
-    ["se", "-bottom-1.5 -right-1.5 size-6.5"],
-]
 
 const toCss = (value: number | string) => (typeof value === "number" ? `${value}px` : value)
 

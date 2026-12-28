@@ -161,8 +161,8 @@ it("o pedido chega só ao mestre, com origem e destino, e pode ser liberado ou r
     view.rerender(<FloorRequests campaign={master} floors={floors} />)
     const card = screen.getByRole("region", { name: "Pedido de Ana" })
     expect(card.textContent).toContain("Ana quer levar hero, pet por Escada: Térreo → Torre")
-    // Ao lado da coluna do zoom, e não por cima dela.
-    expect(card.parentElement!.className).toContain("right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)]")
+    // Encostado à direita: não há mais coluna do zoom.
+    expect(card.parentElement!.className).toContain("right-[calc(var(--table-right,0px)_+_0.5rem)]")
     fireEvent.click(within(card).getByRole("button", { name: "Liberar" }))
     fireEvent.click(within(card).getByRole("button", { name: "Recusar" }))
     expect(floors.send.mock.calls.map(([a]) => a.action)).toEqual(["approve", "refuse"])
@@ -176,8 +176,8 @@ it("o pedido desce para baixo do botão de voltar à visão do mestre", () => {
     const place = button.parentElement!
     expect(place).toHaveAttribute("data-table-watch")
     expect(place.className).toContain("top-[calc(var(--table-top,0px)_+_0.5rem)]")
-    // Fora da coluna do zoom.
-    expect(place.className).toContain("right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)]")
+    // Centralizado entre as duas bordas.
+    expect(place.className).toContain("right-[calc(var(--table-right,0px)_+_0.5rem)]")
     const request = { operation: "op", status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" }
     render(<FloorRequests campaign={master} floors={floorsOf(state({ requests: [request] }))} />)
     expect(screen.getByRole("region", { name: "Pedido de Ana" }).parentElement!.className).toContain(

@@ -399,14 +399,19 @@ button {
   --table-bottom: calc(var(--table-base) + var(--minimized-windows-height, 0px));
   --table-left: var(--safe-left);
   --table-right: var(--safe-right);
-  /* Coluna do zoom, à direita, com folga para "6400%". O que divide o canto superior com ele começa depois dela. */
-  --table-zoom: 5.5rem;
   /* Topo da linha dos botões globais, e o fim do que desce pela direita: acima dela, da barra de janelas e da faixa de modo. */
   --table-fabs: calc(var(--safe-bottom) + 5.5rem);
   --table-floor: max(var(--table-fabs), calc(var(--table-bottom) + var(--table-mode, 3.25rem)));
 }
 /* Altura do botão de sair do "Ver como" (até 2.75rem no toque) e a folga até o que vem abaixo dele. */
 [data-campaign-table]:has([data-table-watch]) { --table-watch: 3.25rem; }
+/* Área do painel de vídeos: abaixo do cabeçalho e do "Ver como", depois da barra de ferramentas e acima dos botões globais e das janelas. */
+[data-call-overlay] {
+  top: calc(var(--table-top) + var(--table-watch, 0px) + .5rem);
+  right: calc(var(--table-right) + .5rem);
+  bottom: calc(var(--table-floor) + .5rem);
+  left: var(--toolbar-space, calc(var(--table-left) + .5rem));
+}
 [data-table-header] { top: calc(var(--safe-top) + var(--view-as-banner-height, 0px) + var(--legal-notice-height, 0px)); }
 /* As faixas globais ficam no fluxo da página, atrás do mapa. Aqui passam à frente dele, com fundo próprio. */
 body:has([data-campaign-table]) [data-global-notices] { position: relative; z-index: 1; background: rgb(2 6 23 / .9); }
@@ -501,10 +506,6 @@ html[data-table-keyboard]:not([data-table-compact]) [data-window-lifted] {
   height: var(--window-lift-height) !important;
   translate: 0 calc(min(var(--window-lift-y), 100dvh - var(--keyboard, 0px) - 100%) - var(--window-y));
 }
-/* Vídeos entre o cabeçalho e a faixa de modo, sem cobrir o zoom. */
-html[data-table-compact] [data-call-overlay] {
-  right: calc(var(--table-right) + 4rem); bottom: calc(var(--table-bottom) + var(--table-mode) + .5rem); left: calc(var(--table-left) + .5rem);
-}
 /* Resultado das rolagens: acima das janelas, abaixo do título delas, para a ficha não encobrir a própria rolagem. */
 [data-table-results] { top: calc(var(--safe-top) + 8rem); right: var(--safe-right); bottom: var(--safe-bottom); left: var(--safe-left); }
 html[data-table-compact] [data-table-results] {
@@ -536,6 +537,8 @@ html[data-table-large] :is([data-window-resize=e], [data-window-resize=w]) { wid
 html[data-table-large] :is([data-window-resize=ne], [data-window-resize=nw], [data-window-resize=se], [data-window-resize=sw]) { width: 2.25rem; height: 2.25rem; }
 html[data-table-large] :is([data-window-resize=ne], [data-window-resize=nw]) { --out: -1.75rem; }
 html[data-table-large] :is([data-window-resize=se], [data-window-resize=sw]) { --out: -1rem; }
+/* No painel de vídeos os cantos de baixo também crescem só para fora: o menu do último cartão fica ali. */
+html[data-table-large] [data-call-panel] :is([data-window-resize=se], [data-window-resize=sw]) { --out: -1.75rem; }
 html[data-table-large] [data-window-resize^=n] { top: var(--out); }
 html[data-table-large] [data-window-resize^=s] { bottom: var(--out); }
 html[data-table-large] :is([data-window-resize=e], [data-window-resize=ne], [data-window-resize=se]) { right: var(--out); }
