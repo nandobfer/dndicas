@@ -3,6 +3,7 @@ import { it, expect, vi, beforeEach, afterEach, describe } from "vitest"
 import { render, screen, fireEvent, cleanup, within, waitFor } from "@testing-library/react"
 import { WindowProvider } from "@/core/context/window-context"
 import { append } from "@/features/campaigns/battlemaps/geometry"
+import { currentHolds } from "@/features/desktop/update-activity"
 import type { ReactNode } from "react"
 import BattlemapWindow from "@/features/campaigns/components/battlemaps/BattlemapWindow"
 import { initialGrid } from "@/features/campaigns/maps/schema"
@@ -322,6 +323,23 @@ describe("editor", () => {
     beforeEach(() => {
         m.draft!.current.checked = true
         m.draft!.current.issues = [{ a: { x: 100, y: 100 }, b: { x: 100, y: 400 }, message: "Nova parede", doors: [], key: "x" }]
+    })
+    it("ajuste feito no mapa, sem digitar, impede a atualização do desktop até ser desfeito ou guardado", () => {
+        const ui = render(view())
+        expect(currentHolds()).toEqual([])
+        click("Aceitar sugestão")
+        expect(currentHolds()).toEqual(["map"])
+        click("Desfazer")
+        expect(currentHolds()).toEqual([])
+        click("Refazer")
+        expect(currentHolds()).toEqual(["map"])
+        m.edit.mockImplementationOnce((_: unknown, __: unknown, done: () => void) => done())
+        click("Guardar ajustes")
+        expect(currentHolds()).toEqual([])
+        click("Desfazer")
+        click("Refazer")
+        ui.unmount()
+        expect(currentHolds()).toEqual([])
     })
     it("aprova somente depois de guardar a correção; desfaz e refaz localmente", () => {
         render(view())

@@ -1,0 +1,118 @@
+import { execFile, execFileSync, spawn } from "node:child_process"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { setTimeout as wait } from "node:timers/promises"
+import { promisify } from "node:util"
+import { cargoVersion, CHANNELS, nextTestVersion } from "./distribution.mjs"
+import { startTestSite } from "./test-site.mjs"
+import { assertInstalled, runInstaller, uninstall, until } from "./windows.mjs"
+
+/**
+ * Atualiza pelo próprio aplicativo: ele acha a versão, baixa, confere, pergunta, chama o instalador e confirma ao reabrir.
+ * O site e o endereço de atualização são de mentira, nesta máquina: por isso mexe no arquivo de hosts e nos certificados
+ * confiáveis, e só roda na máquina descartável do GitHub Actions.
+ * Uso: node scripts/desktop/verify-app-update.mjs <instalador anterior> <pasta gerada por manifest.mjs>
+ */
+if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") throw new Error("Esta verificação roda só no Windows do GitHub Actions.")
+
+const [previous, signed] = process.argv.slice(2)
+const EXECUTABLE = "dndicas-desktop.exe"
+/** `Channel::title` e o botão `PROCEED` de `platform/updater.rs`. */
+const TITLE = "Dndicas Desktop (teste)"
+const PROCEED = 101
+/** O mesmo padrão de `build.rs`. */
+const site = new URL(process.env.DNDICAS_DESKTOP_URL?.trim() || "https://dndicas.com.br")
+const manifest = new URL(process.env.DNDICAS_DESKTOP_UPDATE_URL)
+const hosts = [...new Set([site.hostname, manifest.hostname])]
+const version = cargoVersion()
+const next = nextTestVersion(version)
+const work = mkdtempSync(join(tmpdir(), "dndicas-"))
+const folder = join(work, "app")
+const executable = join(folder, EXECUTABLE)
+
+const [key, cert] = ["chave.pem", "certificado.pem"].map((name) => join(work, name))
+execFileSync("openssl", [
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=Dndicas Desktop teste", "-keyout", key, "-out", cert,
+    "-addext", `subjectAltName=${hosts.map((host) => `DNS:${host}`).join()}`, "-addext", "extendedKeyUsage=serverAuth",
+], { stdio: "inherit" })
+execFileSync("certutil", ["-f", "-addstore", "Root", cert], { stdio: "inherit" })
+const HOSTS = join(process.env.SystemRoot, "System32", "drivers", "etc", "hosts")
+const original = readFileSync(HOSTS)
+appendFileSync(HOSTS, `\r\n${hosts.map((host) => `127.0.0.1 ${host}\r\n`).join("")}`)
+
+const lab = startTestSite({ manifest, folder: signed, key: readFileSync(key), cert: readFileSync(cert), ports: [site, manifest].map((url) => Number(url.port || 443)) })
+const last = () => lab.reports.at(-1)
+const from = (wanted) => lab.reports.find((report) => report.version === wanted)
+const running = () => execFileSync("tasklist", ["/FI", `IMAGENAME eq ${EXECUTABLE}`, "/NH"], { encoding: "utf8" }).includes(EXECUTABLE)
+const open = () => spawn(executable, [], { detached: true, stdio: "ignore" }).unref()
+async function close() {
+    if (running()) execFileSync("taskkill", ["/F", "/T", "/IM", EXECUTABLE], { stdio: "ignore" })
+    await until(() => !running(), "O aplicativo não fechou.")
+    await wait(2_000)
+}
+function check(condition, message) {
+    if (!condition) throw new Error(`${message} Último estado: ${JSON.stringify(last())}`)
+}
+
+/** Aperta o botão da pergunta nativa (`TDM_CLICK_BUTTON`). Assíncrono: o site precisa continuar respondendo. */
+const PRESS = `
+Add-Type -Namespace Dndicas -Name Native -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string kind, string title); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr button, IntPtr zero);'
+for ($turn = 0; $turn -lt 120; $turn++) {
+    $window = [Dndicas.Native]::FindWindow('#32770', $env:DIALOG_TITLE)
+    if ($window -ne [IntPtr]::Zero) {
+        Start-Sleep -Seconds 1
+        [void][Dndicas.Native]::PostMessage($window, 0x466, [IntPtr][int]$env:DIALOG_BUTTON, [IntPtr]::Zero)
+        exit 0
+    }
+    Start-Sleep -Milliseconds 500
+}
+exit 1`
+const press = () => promisify(execFile)("powershell", ["-NoProfile", "-Command", PRESS], { env: { ...process.env, DIALOG_TITLE: TITLE, DIALOG_BUTTON: String(PROCEED) } })
+
+let reopened = false
+let installMs = null
+try {
+    runInstaller(previous, ["/S"], folder)
+    await until(() => existsSync(executable), "A instalação inicial não terminou.")
+    open()
+    await until(() => last()?.version === version && last().status?.phase === "ready", "O aplicativo não baixou a atualização.").catch((error) => check(false, error.message))
+    check(last().status.release.version === next, "A versão oferecida não é a seguinte.")
+
+    lab.ask("install")
+    await press()
+    // O instalador só roda depois que este processo termina, e reabre o aplicativo.
+    reopened = await until(() => from(next), "").then(() => true, () => false)
+    if (!reopened) {
+        // Runner sem a sessão de usuário que o instalador usa para reabrir: a abertura seguinte é feita aqui.
+        await close()
+        open()
+        await until(() => from(next), "").catch(() => check(false, "A versão nova não abriu."))
+    }
+    assertInstalled(executable, { product: CHANNELS.teste.product, version: next })
+    const { outcome, report } = from(next).status
+    check(outcome?.ending === "confirmed" && outcome.version === next, "A atualização não foi confirmada.")
+    check(report.installsRequested === 1 && report.installsConfirmed === 1 && report.installMs > 0, "A instalação não foi contada e medida.")
+    installMs = report.installMs
+
+    lab.ask("acknowledge")
+    await until(() => last().version === next && last().status?.outcome === null, "").catch(() => check(false, "O aviso continuou depois de apresentado."))
+    await close()
+    lab.reports.length = 0
+    open()
+    await until(() => from(next), "").catch(() => check(false, "O aplicativo não abriu de novo."))
+    check(from(next).status.outcome === null && from(next).status.report.installsConfirmed === 0, "A confirmação se repetiu.")
+    await close()
+    await uninstall(folder, executable)
+} finally {
+    if (running()) execFileSync("taskkill", ["/F", "/T", "/IM", EXECUTABLE], { stdio: "ignore" })
+    lab.close()
+    writeFileSync(HOSTS, original)
+}
+
+mkdirSync("desktop-report", { recursive: true })
+writeFileSync(
+    "desktop-report/atualizacao-pelo-aplicativo.json",
+    `${JSON.stringify({ de: version, para: next, commit: process.env.GITHUB_SHA ?? null, reabertura: reopened ? "pelo instalador" : "pelo teste: não observada no runner", confirmacao: "uma vez", duracaoMs: installMs }, null, 4)}\n`,
+)
+console.log(`Atualização pelo aplicativo verificada: ${version} -> ${next}`)

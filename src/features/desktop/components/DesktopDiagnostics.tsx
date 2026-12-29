@@ -46,6 +46,7 @@ const updateRows = ({ report }: UpdateStatus): [string, string][] => [
     ["Atualizações adiadas · respostas descartadas", `${report.deferrals} · ${report.lost}`],
     ["Falhas de atualização", Object.values(report.failures).reduce((sum, value) => sum + value, 0).toLocaleString("pt-BR")],
     ["Última verificação · último download", `${seconds(report.checkMs)} · ${seconds(report.downloadMs)}`],
+    ["Duração da instalação confirmada", seconds(report.installMs)],
 ]
 
 /** Instalação e consumo do Dndicas Desktop neste computador. Nada é enviado. Fora do aplicativo, não aparece. */

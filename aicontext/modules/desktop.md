@@ -63,7 +63,7 @@ E-mail e senha usam o `SignIn` comum. `login-lock.ts` deixa um método por vez: 
 
 ## Atualizações
 
-O aplicativo tem versão própria (`Cargo.toml`), sem relação com a do site. Verifica ao abrir, a cada 6 h (com até 30 min de variação), quando a rede volta depois de uma falha e a pedido. Baixa sozinho, exceto durante uma chamada ou em rede limitada, e **nunca instala sem ação da pessoa**: **Atualizar agora** reabre o aplicativo; **Atualizar ao sair** não.
+O aplicativo tem versão própria (`Cargo.toml`), sem relação com a do site. Verifica ao abrir, a cada 6 h (com até 30 min de variação), quando a rede volta depois de uma falha e a pedido. Baixa sozinho, exceto durante uma chamada, sem internet ou em rede limitada — o que também interrompe um download em curso, salvo **Baixar mesmo assim** para a rede —, e **nunca instala sem ação da pessoa**: **Atualizar agora** reabre o aplicativo; **Atualizar ao sair** não.
 
 ### Canais
 
@@ -79,20 +79,24 @@ A página não escolhe endereço, versão, canal ou arquivo. Ela só consulta, i
 
 A página informa **categorias** (`UpdateHold`), nunca ids, nomes ou conteúdo. Estado desconhecido, com mais de 90 s ou de uma página anterior conta como impedimento. Antes de encerrar, o aplicativo pergunta de novo e espera até 3 s.
 
+Depois do aceite, `install::leave` para a janela (`Port::freeze`: janela desligada, página `inert` pelo evento `dndicas-desktop-freeze` e navegação do site recusada), pergunta de novo, registra a tentativa, confere o que chegou nesse meio-tempo e se a oferta aceita ainda é a mesma, e só então chama o instalador. Qualquer recusa ou falha solta a janela e desfaz o registro.
+
+O estado em disco é gravado só por `Store::save`, uma gravação por vez, com o estado lido na vez dela: não passe uma cópia tirada antes.
+
 **Tela nova com alteração não salva, envio ou captura precisa chamar `useUpdateHold(categoria, ligado)`** (`src/features/desktop/update-activity.ts`), ao lado de onde calcula `dirty`. Fora do desktop não tem efeito. Já são cobertos sem registro: a mesa (pelo endereço), mutações do React Query, texto em digitação e janelas com campo alterado. Essa rede de proteção não substitui o registro: um campo fora de janela que perdeu o foco escapa dela.
 
 Avisos aparecem uma vez por versão e nunca na mesa. Categoria nova no site é aceita por aplicativos antigos como `editing`; no Rust, entra em `Hold`.
 
 ### Publicar
 
-Desligado por padrão. Preparo, chaves, Authenticode e recuperação: [distribuicao.md](../../docs/desktop/distribuicao.md). A página `/desktop` lê o mesmo manifesto (`server/releases.ts`) e mostra o canal como indisponível enquanto não houver publicação.
+Desligado por padrão. Preparo, chaves, Authenticode e recuperação: [distribuicao.md](../../docs/desktop/distribuicao.md). A página `/desktop` lê o mesmo manifesto (`server/releases.ts`), confere a assinatura com `DESKTOP_UPDATE_KEY_{ESTAVEL,BETA}` do ambiente do site e mostra o canal como indisponível enquanto não houver publicação.
 
 ## Diagnóstico
 
 A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do aplicativo. **Nada é publicado**: as 1.629 séries estão ocupadas ([telemetry.md](telemetry.md)), e por isso o Prognóstico não tem dados do desktop.
 
 - `useTableTelemetry` alimenta `DesktopTableWatch` no mesmo ponto de `TableSignals.usable()`. As quedas vêm da pausa da mesa e do fechamento do tempo real (`TableSession.bindSignals`).
-- Os números de `desktop.update` (verificações, downloads, instalações, adiamentos e falhas) aparecem na mesma seção.
+- Os números de `desktop.update` (verificações, downloads, instalações, adiamentos e falhas) aparecem na mesma seção. A duração da instalação vai de **Atualizar agora** até a abertura que a confirmou; em **Atualizar ao sair** não há medida, porque a abertura seguinte depende da pessoa.
 - São gravados no computador só o número de aberturas e o necessário para concluir uma atualização. O resto vale para o processo aberto.
 - Memória é a privada do processo principal e a soma dos processos do WebView2, que já inclui JavaScript e WASM: não some. Um processo sem leitura torna o total **Indisponível**.
 - Coleta a cada 30 s, só com a janela à vista.
@@ -107,7 +111,7 @@ pnpm desktop:dev
 pnpm desktop:build
 ```
 
-O workflow compila, instala em silêncio, confere arquitetura, versão e identidade, e desinstala. Depois compila uma versão seguinte, assina com chaves descartáveis, recusa pacote adulterado e chave de outro canal, e atualiza de uma para a outra. O repositório é público, então o instalador só é guardado criptografado:
+O workflow compila, instala em silêncio, confere arquitetura, versão e identidade, e desinstala. Depois compila uma versão seguinte, assina com chaves descartáveis, recusa pacote adulterado e chave de outro canal, e atualiza de uma para a outra: primeiro só com o instalador (`verify-update.mjs`), depois pelo próprio aplicativo, com site e endereço de atualização de mentira na máquina do Actions (`verify-app-update.mjs`). O repositório é público, então o instalador só é guardado criptografado:
 
 - `vars.DESKTOP_TEST_CERTIFICATE`: certificado X.509 (PEM) do destinatário. Só a parte pública.
 - `vars.DESKTOP_TEST_URL`: endereço de teste, opcional.

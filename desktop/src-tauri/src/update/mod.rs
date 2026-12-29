@@ -112,13 +112,18 @@ pub struct Updates {
 }
 
 impl Updates {
-    pub fn new(distribution: Option<Distribution>, installed: &Version, mut saved: Saved, seed: u64) -> Self {
+    pub fn new(distribution: Option<Distribution>, installed: &Version, mut saved: Saved, seed: u64, wall: u64) -> Self {
         let mut report = UpdateReport::default();
+        let started = saved.attempt.as_ref().and_then(|attempt| attempt.started);
         if let Some(ending) = saved.resolve(installed) {
             // O processo que pediu a instalação terminou com ela: a contagem é feita aqui.
             report.installs_requested = 1;
             match ending {
-                Ending::Confirmed => report.installs_confirmed = 1,
+                Ending::Confirmed => {
+                    report.installs_confirmed = 1;
+                    // Relógio acertado para trás no meio: sem medida.
+                    report.install_ms = started.and_then(|started| wall.checked_sub(started));
+                }
                 Ending::NotCompleted => report.failed(Failure::Unconfirmed),
             }
         }
@@ -170,7 +175,9 @@ impl Updates {
             return Command::None;
         }
         self.schedule.network(!holds.contains(&Hold::Offline), now);
-        if self.transfer.is_some() && holds.contains(&Hold::Call) {
+        // Uma navegação ou a falta de notícias da página só impedem começar.
+        let interrupted = |hold: &Hold| !matches!(hold, Hold::Unknown | Hold::Navigating);
+        if self.transfer.is_some() && download_holds(holds, self.insisted).iter().any(interrupted) {
             self.transfer = None;
             self.held = true;
             self.report.deferrals += 1;
@@ -253,6 +260,10 @@ impl Updates {
         self.insisted = false;
     }
 
+    pub fn downloading(&self) -> bool {
+        self.transfer.is_some()
+    }
+
     fn transferring(&mut self, attempt: u64) -> Option<&mut Transfer> {
         self.transfer.as_mut().filter(|transfer| transfer.attempt == attempt)
     }
@@ -328,18 +339,40 @@ impl Updates {
         self.report.deferrals += u32::from(held);
     }
 
-    fn attempt(&mut self, release: &Release) -> Saved {
-        self.report.installs_requested += 1;
-        let attempt = Attempt { version: release.version.clone(), notes: release.notes.clone() };
-        self.saved = Saved { scheduled: false, attempt: Some(attempt), outcome: None };
-        self.saved.clone()
+    /// A oferta que a pessoa aceitou ainda é a que vale, com o mesmo pacote.
+    fn offered(&self, release: &Release) -> bool {
+        self.installing && self.ready && self.release.as_ref() == Some(release)
     }
 
-    fn install_failed(&mut self, failure: Failure) {
+    fn attempt(&mut self, release: &Release, started: Option<u64>) -> bool {
+        let offered = self.offered(release);
+        if offered {
+            let attempt = Attempt { version: release.version.clone(), notes: release.notes.clone(), started };
+            self.saved = Saved { scheduled: false, attempt: Some(attempt), outcome: None };
+        }
+        offered
+    }
+
+    /// Última conferência antes do instalador.
+    fn hand(&mut self, release: &Release) -> bool {
+        let offered = self.offered(release);
+        self.report.installs_requested += u32::from(offered);
+        offered
+    }
+
+    /// Desiste sem erro e devolve a intenção que valia antes. `true` se havia uma tentativa registrada.
+    fn give_up(&mut self, scheduled: bool) -> bool {
         self.installing = false;
-        self.saved.attempt = None;
+        let recorded = self.saved.attempt.take().is_some();
+        self.saved.scheduled |= recorded && scheduled;
+        recorded
+    }
+
+    fn install_failed(&mut self, failure: Failure) -> bool {
+        self.installing = false;
         self.failure = Some(failure);
         self.report.failed(failure);
+        self.saved.attempt.take().is_some()
     }
 
     pub fn status(&self, page: Option<u64>, holds: &Holds) -> Status {

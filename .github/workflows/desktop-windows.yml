@@ -113,6 +113,12 @@ jobs:
         shell: bash
         run: node scripts/desktop/verify-update.mjs "$RUNNER_TEMP/anterior/instalador.exe" "$RUNNER_TEMP/seguinte/instalador.exe"
 
+      - name: Atualizar pelo próprio aplicativo
+        shell: bash
+        env:
+          DNDICAS_DESKTOP_URL: ${{ vars.DESKTOP_TEST_URL }}
+        run: node scripts/desktop/verify-app-update.mjs "$RUNNER_TEMP/anterior/instalador.exe" "$RUNNER_TEMP/atualizacao"
+
       - name: Proteger o instalador
         id: protect
         shell: bash

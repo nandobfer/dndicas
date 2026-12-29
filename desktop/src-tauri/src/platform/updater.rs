@@ -2,14 +2,17 @@
 
 use std::{
     path::Path,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use reqwest::redirect::Policy;
 use semver::Version;
-use tauri::{AppHandle, Manager, Url, WebviewWindow};
+use tauri::{async_runtime::JoinHandle, AppHandle, Manager, Url, WebviewWindow};
 use tauri_plugin_updater::UpdaterExt;
 use windows::{
     core::{HSTRING, PCWSTR},
@@ -58,6 +61,9 @@ pub struct Updater {
     network: Mutex<Holds>,
     /// Pacote conferido, à espera da hora de instalar.
     package: Mutex<Option<(Version, Vec<u8>)>>,
+    transfer: Mutex<Option<JoinHandle<()>>>,
+    /// Janela parada enquanto o instalador é preparado.
+    frozen: AtomicBool,
 }
 
 impl Updater {
@@ -65,9 +71,9 @@ impl Updater {
         let distribution =
             Distribution::parse(env!("DNDICAS_DESKTOP_CHANNEL"), env!("DNDICAS_DESKTOP_UPDATE_KEY"), env!("DNDICAS_DESKTOP_UPDATE_URL"))?;
         let store = Store::new(folder);
-        let updates = Updates::new(distribution, &installed, store.load(), wall() ^ u64::from(std::process::id()));
+        let updates = Updates::new(distribution, &installed, store.load(), wall() ^ u64::from(std::process::id()), wall());
         // Se não gravar, o desfecho é calculado de novo na próxima abertura.
-        let _ = store.save(updates.saved());
+        let _ = store.save(|| updates.saved().clone());
         Ok(Self {
             since: Instant::now(),
             installed,
@@ -76,6 +82,8 @@ impl Updater {
             activity: Mutex::default(),
             network: Mutex::default(),
             package: Mutex::default(),
+            transfer: Mutex::default(),
+            frozen: AtomicBool::new(false),
         })
     }
 
@@ -89,8 +97,7 @@ impl Updater {
     }
 
     fn persist(&self) -> Result<(), Refusal> {
-        let saved = lock(&self.updates).saved().clone();
-        self.store.save(&saved).map_err(|_| Refusal::Failed)
+        self.store.save(|| lock(&self.updates).saved().clone()).map_err(|_| Refusal::Failed)
     }
 
     // --- Avisos da janela ---
@@ -106,6 +113,10 @@ impl Updater {
     }
     pub fn completed(&self, navigation: u64) {
         lock(&self.activity).completed(navigation);
+    }
+
+    pub fn frozen(&self) -> bool {
+        self.frozen.load(Ordering::SeqCst)
     }
 
     pub fn intercepts_exit(&self) -> bool {
@@ -166,8 +177,15 @@ pub fn tick(app: &AppHandle, tick: u64) {
     let command = {
         let mut updates = lock(&updater.updates);
         let command = updates.tick(updater.now(), &holds);
+        let downloading = updates.downloading();
         let wanted = updates.ready().is_some() || updates.intercepts_exit();
         drop(updates);
+        if !downloading {
+            // Interrompida, a requisição para já, mesmo sem receber mais nada. Se já terminou, não muda nada.
+            if let Some(transfer) = lock(&updater.transfer).take() {
+                transfer.abort();
+            }
+        }
         if !wanted {
             discard(updater);
         }
@@ -179,7 +197,8 @@ pub fn tick(app: &AppHandle, tick: u64) {
             tauri::async_runtime::spawn(check(app.clone(), attempt));
         }
         Command::Download(attempt, release) => {
-            tauri::async_runtime::spawn(download(app.clone(), attempt, release));
+            let transfer = tauri::async_runtime::spawn(download(app.clone(), attempt, release));
+            *lock(&updater.transfer) = Some(transfer);
         }
     }
 }
@@ -368,8 +387,28 @@ impl Port for Exit<'_> {
         }
     }
 
-    fn save(&mut self, saved: &Saved) -> bool {
-        self.updater.store.save(saved).is_ok()
+    fn known(&mut self) -> Holds {
+        lock(&self.updater.activity).holds(self.updater.now())
+    }
+
+    /// A página também para: o WebView2 roda em outro processo e pode guardar o foco do teclado.
+    fn freeze(&mut self, on: bool) -> bool {
+        self.updater.frozen.store(on, Ordering::SeqCst);
+        let Some(window) = self.app.get_webview_window(MAIN_WINDOW) else { return false };
+        let enabled = window.set_enabled(!on);
+        let told = window.eval(format!("window.dispatchEvent(new CustomEvent('dndicas-desktop-freeze', {{ detail: {on} }}))"));
+        if !on {
+            let _ = window.set_focus();
+        }
+        enabled.is_ok() && told.is_ok()
+    }
+
+    fn clock(&mut self) -> u64 {
+        wall()
+    }
+
+    fn save(&mut self, latest: &dyn Fn() -> Saved) -> bool {
+        self.updater.store.save(latest).is_ok()
     }
 
     fn install(&mut self, release: &Release, mode: Mode) -> Result<(), Failure> {

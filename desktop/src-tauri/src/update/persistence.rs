@@ -4,6 +4,7 @@ use std::{
     fs, io,
     io::Write,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 use semver::Version;
@@ -16,6 +17,9 @@ const MAX_BYTES: u64 = 256 * 1024;
 pub struct Attempt {
     pub version: Version,
     pub notes: String,
+    /// Início, em milissegundos desde 1970. Ausente quando o aplicativo não reabre sozinho.
+    #[serde(default)]
+    pub started: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,7 +48,7 @@ pub struct Saved {
 impl Saved {
     /// Compara a tentativa pendente com a versão que abriu de fato. O início do instalador não prova nada.
     pub fn resolve(&mut self, installed: &Version) -> Option<Ending> {
-        let Attempt { version, notes } = self.attempt.take()?;
+        let Attempt { version, notes, .. } = self.attempt.take()?;
         let ending = if *installed >= version { Ending::Confirmed } else { Ending::NotCompleted };
         self.outcome = Some(match ending {
             Ending::Confirmed if *installed != version => Outcome { ending, version: installed.clone(), notes: String::new() },
@@ -54,14 +58,15 @@ impl Saved {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Store {
     path: PathBuf,
+    turn: Mutex<()>,
 }
 
 impl Store {
     pub fn new(folder: &Path) -> Self {
-        Self { path: folder.join(FILE) }
+        Self { path: folder.join(FILE), turn: Mutex::default() }
     }
 
     /// Arquivo ausente, grande demais ou corrompido vale como nenhum estado.
@@ -70,11 +75,14 @@ impl Store {
         small.then(|| fs::read(&self.path).ok()).flatten().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
     }
 
-    /// Troca o arquivo inteiro de uma vez: uma queda no meio deixa o anterior.
-    pub fn save(&self, saved: &Saved) -> io::Result<()> {
+    /// Troca o arquivo inteiro de uma vez: uma queda no meio deixa o anterior. Uma gravação por vez, e `latest` só é lido na
+    /// vez dela: a última a gravar leva sempre o estado mais novo.
+    pub fn save(&self, latest: impl FnOnce() -> Saved) -> io::Result<()> {
+        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let saved = latest();
         let draft = self.path.with_extension("tmp");
         let mut file = fs::File::create(&draft)?;
-        file.write_all(&serde_json::to_vec(saved)?)?;
+        file.write_all(&serde_json::to_vec(&saved)?)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&draft, &self.path)

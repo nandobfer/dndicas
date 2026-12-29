@@ -235,6 +235,7 @@ fn navigating(app: &AppHandle, url: &Url) -> bool {
     // A primeira navegação pode ocorrer antes de o estado estar pronto só se a ordem do `setup` mudar.
     let shell = app.state::<Shell>();
     let page = match classify(&shell.scope, url) {
+        Destination::Site if shell.updater.frozen() => return false,
         Destination::Site => Page::Site,
         Destination::Bootstrap => Page::Bootstrap,
         Destination::Blocked => return false,

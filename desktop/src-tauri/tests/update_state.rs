@@ -30,7 +30,7 @@ fn free() -> Holds {
 fn lab(saved: Saved) -> Lab {
     let signer = Signer::new();
     let distribution = signer.distribution("estavel");
-    Lab { updates: Updates::new(Some(distribution.clone()), &version("0.2.0"), saved, 1), distribution, signer }
+    Lab { updates: Updates::new(Some(distribution.clone()), &version("0.2.0"), saved, 1, 0), distribution, signer }
 }
 impl Lab {
     fn verdict(&self, text: &str) -> Result<Verdict, Failure> {
@@ -91,7 +91,7 @@ fn da_verificacao_ao_pacote_pronto() {
 
 #[test]
 fn sem_distribuicao_nada_acontece() {
-    let mut updates = Updates::new(None, &version("0.2.0"), Saved::default(), 1);
+    let mut updates = Updates::new(None, &version("0.2.0"), Saved::default(), 1, 0);
     assert_eq!(updates.tick(0, &free()), Command::None);
     assert_eq!(updates.check_now(0), Err(Refusal::Failed));
     assert_eq!(updates.status(None, &free()).phase, Phase::Unavailable);
@@ -150,6 +150,54 @@ fn chamada_iniciada_interrompe_o_download_e_ele_recomeca_depois() {
     assert_ne!(first, second);
     let report = lab.updates.status(None, &free()).report;
     assert_eq!((report.downloads_started, report.downloads_completed, report.deferrals, report.lost), (2, 0, 1, 1));
+}
+
+#[test]
+fn rede_que_vira_limitada_interrompe_o_download_sem_autorizacao() {
+    for hold in [Hold::Metered, Hold::Offline] {
+        let holds = Holds::from([hold]);
+        let mut lab = lab(Saved::default());
+        lab.found("0.2.1", 0);
+        let first = lab.download(50, &free());
+        assert_eq!(lab.updates.tick(60, &holds), Command::None);
+        assert!(!lab.updates.downloading() && !lab.updates.received(first, 1), "{hold:?}");
+        assert_eq!(lab.phase(&holds), Phase::DownloadHeld);
+        assert_eq!(lab.updates.tick(61, &holds), Command::None);
+        assert_eq!(lab.updates.status(None, &holds).report.deferrals, 1);
+        // Com a escolha da pessoa, ele recomeça e segue na mesma rede.
+        lab.updates.request(Request::Download).unwrap();
+        let second = lab.download(70, &holds);
+        assert_eq!(lab.updates.tick(80, &holds), Command::None);
+        assert!(lab.updates.received(second, 1));
+        // A autorização vale para a rede, não para a chamada.
+        lab.updates.tick(90, &Holds::from([hold, Hold::Call]));
+        assert!(!lab.updates.downloading());
+    }
+}
+
+#[test]
+fn navegar_nao_interrompe_o_download() {
+    let mut lab = lab(Saved::default());
+    lab.found("0.2.1", 0);
+    let attempt = lab.download(50, &free());
+    lab.updates.tick(60, &Holds::from([Hold::Navigating]));
+    lab.updates.tick(61, &Holds::from([Hold::Unknown]));
+    assert!(lab.updates.received(attempt, 1));
+}
+
+#[test]
+fn verificacao_manual_vale_com_pacote_pronto_e_com_download_adiado() {
+    let mut ready = Lab { updates: lab(Saved::default()).ready(), ..lab(Saved::default()) };
+    ready.updates.check_now(1_000).unwrap();
+    ready.check(1_000, &free());
+    assert_eq!(ready.phase(&free()), Phase::Ready);
+
+    let mut held = lab(Saved::default());
+    held.found("0.2.1", 0);
+    let metered = Holds::from([Hold::Metered]);
+    held.updates.tick(50, &metered);
+    held.updates.check_now(1_000).unwrap();
+    held.check(1_000, &metered);
 }
 
 #[test]
@@ -212,36 +260,85 @@ fn nova_verificacao_com_erro_mantem_o_pacote_pronto() {
 
 // --- Saída ---
 
-struct Fake {
+/// O que acontece em outra thread durante um passo da saída.
+type Meanwhile<'a> = Box<dyn FnMut() + 'a>;
+
+struct Fake<'a> {
     activity: Vec<Holds>,
+    known: Holds,
     answers: Vec<Answer>,
     asked: Vec<Question>,
     saves: Vec<Saved>,
     writable: bool,
+    freezable: bool,
+    frozen: bool,
+    froze: usize,
     installer: Result<(), Failure>,
     installed: Vec<Mode>,
+    while_asking: Meanwhile<'a>,
+    while_saving: Meanwhile<'a>,
 }
-impl Fake {
+impl Fake<'_> {
     fn new(activity: Vec<Holds>, answers: Vec<Answer>) -> Self {
-        Self { activity, answers, asked: vec![], saves: vec![], writable: true, installer: Ok(()), installed: vec![] }
+        Self {
+            activity,
+            known: free(),
+            answers,
+            asked: vec![],
+            saves: vec![],
+            writable: true,
+            freezable: true,
+            frozen: false,
+            froze: 0,
+            installer: Ok(()),
+            installed: vec![],
+            while_asking: Box::new(|| {}),
+            while_saving: Box::new(|| {}),
+        }
     }
 }
-impl Port for Fake {
+impl Port for Fake<'_> {
     fn activity(&mut self) -> Holds {
         self.activity.remove(0)
     }
+    fn known(&mut self) -> Holds {
+        self.known.clone()
+    }
     fn ask(&mut self, question: Question, _: &Release) -> Answer {
+        assert!(!self.frozen, "a janela parada não responde a perguntas");
         self.asked.push(question);
+        (self.while_asking)();
         self.answers.remove(0)
     }
-    fn save(&mut self, saved: &Saved) -> bool {
-        self.saves.push(saved.clone());
+    fn freeze(&mut self, on: bool) -> bool {
+        self.frozen = on;
+        self.froze += usize::from(on);
+        self.freezable
+    }
+    fn clock(&mut self) -> u64 {
+        5_000
+    }
+    fn save(&mut self, latest: &dyn Fn() -> Saved) -> bool {
+        self.saves.push(latest());
+        (self.while_saving)();
         self.writable
     }
     fn install(&mut self, _: &Release, mode: Mode) -> Result<(), Failure> {
+        assert!(self.frozen, "o instalador só abre com a janela parada");
         self.installed.push(mode);
         self.installer
     }
+}
+
+/// O canal passa a oferecer `offer` enquanto a saída está em andamento.
+fn withdrawing(saved: Saved, offer: &str) -> (Updates, impl FnOnce(&Mutex<Updates>)) {
+    let mut lab = lab(saved);
+    lab.found("0.2.1", 0);
+    let attempt = lab.download(50, &free());
+    lab.updates.downloaded(attempt, Ok(()), 90);
+    let check = lab.check(7 * HOUR, &free());
+    let verdict = lab.verdict(offer);
+    (lab.updates, move |updates| updates.lock().unwrap().checked(check, verdict, 7 * HOUR + 1, 1))
 }
 
 #[test]
@@ -250,7 +347,9 @@ fn instala_depois_de_conferir_perguntar_e_conferir_de_novo() {
     let mut port = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
     assert_eq!(leave(&updates, Mode::Now, &mut port), Ok(Leaving::Handed));
     assert_eq!((port.asked, port.installed), (vec![Question::Install(Mode::Now)], vec![Mode::Now]));
-    assert_eq!(port.saves[0].attempt.as_ref().unwrap().version, version("0.2.1"));
+    let attempt = port.saves[0].attempt.as_ref().unwrap();
+    assert_eq!((&attempt.version, attempt.started), (&version("0.2.1"), Some(5_000)));
+    assert!(port.frozen, "a janela continua parada até o processo terminar");
     // O segundo clique chega com o instalador já chamado.
     assert_eq!(leave(&updates, Mode::Now, &mut Fake::new(vec![], vec![])), Err(Refusal::Stale));
 }
@@ -270,6 +369,66 @@ fn atividade_em_andamento_ou_iniciada_na_confirmacao_impede() {
         assert_eq!(port.asked, asked);
         let status = updates.lock().unwrap().status(None, &busy);
         assert_eq!((status.phase, status.report.deferrals), (Phase::InstallHeld, 1));
+    }
+}
+
+#[test]
+fn atividade_depois_da_resposta_final_ainda_impede_e_solta_a_janela() {
+    for (mode, answers, leaving) in [
+        (Mode::Now, vec![Answer::Proceed], Leaving::Stay),
+        (Mode::OnExit, vec![Answer::Proceed, Answer::LeaveWithoutUpdating], Leaving::WithoutUpdating),
+    ] {
+        let mut updates = lab(Saved::default()).ready();
+        if mode == Mode::OnExit {
+            updates.request(Request::InstallOnExit).unwrap();
+        }
+        let updates = Mutex::new(updates);
+        let mut port = Fake::new(vec![free(), free()], answers);
+        port.known = Holds::from([Hold::Call]);
+        assert_eq!(leave(&updates, mode, &mut port), Ok(leaving));
+        assert!(port.installed.is_empty() && !port.frozen);
+        assert_eq!(port.froze, 1);
+        let last = port.saves.last().unwrap();
+        assert_eq!((&last.attempt, last.scheduled), (&None, mode == Mode::OnExit), "a tentativa sai do disco e a intenção volta");
+        let status = updates.lock().unwrap().status(None, &free());
+        assert_eq!((status.report.installs_requested, status.report.deferrals), (0, 1));
+    }
+}
+
+#[test]
+fn sem_conseguir_parar_a_janela_nao_instala() {
+    let updates = Mutex::new(lab(Saved::default()).ready());
+    let mut port = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
+    port.freezable = false;
+    assert_eq!(leave(&updates, Mode::Now, &mut port), Ok(Leaving::Stay));
+    assert!(port.installed.is_empty() && port.saves.is_empty() && !port.frozen);
+}
+
+#[test]
+fn oferta_retirada_ou_trocada_durante_a_saida_nao_e_instalada() {
+    for offer in ["0.2.0", "0.2.2"] {
+        for (mode, leaving) in [(Mode::Now, Leaving::Stay), (Mode::OnExit, Leaving::WithoutUpdating)] {
+            for asking in [true, false] {
+                let (updates, withdraw) = withdrawing(Saved::default(), offer);
+                let updates = Mutex::new(updates);
+                let mut withdraw = Some(withdraw);
+                let mut port = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
+                let meanwhile: Meanwhile = Box::new(|| {
+                    if let Some(withdraw) = withdraw.take() {
+                        withdraw(&updates);
+                    }
+                });
+                if asking {
+                    port.while_asking = meanwhile;
+                } else {
+                    port.while_saving = meanwhile;
+                }
+                assert_eq!(leave(&updates, mode, &mut port), Ok(leaving), "{offer} {mode:?} {asking}");
+                assert!(port.installed.is_empty() && !port.frozen);
+                assert!(port.saves.last().is_none_or(|saved| saved.attempt.is_none()));
+                assert_eq!(updates.lock().unwrap().ready(), None);
+            }
+        }
     }
 }
 
@@ -324,6 +483,7 @@ fn instalador_que_nao_abre_apaga_a_tentativa_e_permite_repetir() {
     port.installer = Err(Failure::Installer);
     assert_eq!(leave(&updates, Mode::Now, &mut port), Ok(Leaving::Stay));
     assert_eq!(port.saves.last().unwrap().attempt, None);
+    assert!(!port.frozen);
     assert_eq!(updates.lock().unwrap().status(None, &free()).failure, Some(Failure::Installer));
     let mut again = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
     assert_eq!(leave(&updates, Mode::Now, &mut again), Ok(Leaving::Handed));

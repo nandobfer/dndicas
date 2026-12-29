@@ -1,5 +1,7 @@
 import { z } from "zod"
+import { loggerFor } from "@/lib/logger"
 import { safeFetch, SafeFetchError } from "@/lib/net/safe-fetch"
+import { verifyUpdateSignature } from "./update-signature"
 
 /** Versões públicas do Dndicas Desktop, lidas do mesmo manifesto que o aplicativo usa. */
 
@@ -11,7 +13,7 @@ const FRESH_MS = 10 * 60_000
 const RETRY_MS = 60_000
 const VERSION: Record<PublicChannel, RegExp> = { estavel: /^\d{1,6}\.\d{1,6}\.\d{1,6}$/, beta: /^\d{1,6}\.\d{1,6}\.\d{1,6}-beta\.\d{1,6}$/ }
 
-const envelope = z.object({ dndicas: z.object({ signed: z.string().max(200_000) }) })
+const envelope = z.object({ dndicas: z.object({ signed: z.string().max(200_000), proof: z.string().min(1).max(4_000) }) })
 const signed = z.object({
     schema: z.literal(1),
     channel: z.string(),
@@ -36,9 +38,17 @@ export interface DesktopRelease {
 /** `none`: o canal ainda não publicou. `error`: não foi possível saber. */
 export type ReleaseResult = { status: "available"; release: DesktopRelease } | { status: "none" } | { status: "error" }
 
+/** Chave pública do canal, a mesma compilada no aplicativo. Sem ela, nenhuma versão é oferecida. */
+const channelKey = (channel: PublicChannel) => (channel === "estavel" ? process.env.DESKTOP_UPDATE_KEY_ESTAVEL : process.env.DESKTOP_UPDATE_KEY_BETA)?.trim() ?? ""
+
 /** O endereço é remontado aqui: um manifesto trocado não consegue levar o download para outro lugar. */
 export function readRelease(channel: PublicChannel, text: string): DesktopRelease {
-    const data = signed.parse(JSON.parse(envelope.parse(JSON.parse(text)).dndicas.signed))
+    const { dndicas } = envelope.parse(JSON.parse(text))
+    const key = channelKey(channel)
+    if (!key) throw new Error("Falta a chave pública do canal.")
+    // Nada do conteúdo é usado antes desta linha.
+    if (!verifyUpdateSignature(dndicas.signed, dndicas.proof, key)) throw new Error("A assinatura do manifesto não é deste canal.")
+    const data = signed.parse(JSON.parse(dndicas.signed))
     const url = `${RELEASES}/desktop-${channel}-v${data.version}/dndicas-desktop-${channel}-${data.version}-x64-setup.exe`
     if (data.channel !== channel || !VERSION[channel].test(data.version) || data.url !== url) throw new Error("O manifesto não é deste canal.")
     const { version, notes, published, size, sha256 } = data
@@ -53,7 +63,9 @@ async function load(channel: PublicChannel): Promise<ReleaseResult> {
         const { bytes } = await safeFetch(`${RELEASES}/desktop-canal-${channel}/atualizacao.json`, { maxBytes: 256 * 1024, timeoutMs: 8_000, redirects: 3 })
         return { status: "available", release: readRelease(channel, bytes.toString("utf8")) }
     } catch (error) {
-        return error instanceof SafeFetchError && error.status === 404 ? { status: "none" } : { status: "error" }
+        if (error instanceof SafeFetchError) return { status: error.status === 404 ? "none" : "error" }
+        loggerFor({ module: "desktop-releases" }).warn({ channel, reason: error instanceof z.ZodError ? "formato" : (error as Error).message }, "Manifesto do Dndicas Desktop recusado")
+        return { status: "error" }
     }
 }
 

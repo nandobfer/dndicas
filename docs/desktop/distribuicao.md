@@ -18,7 +18,7 @@ Tudo aqui depende do dono do projeto.
 | `desktop-release-estavel` | Opcionais | `DESKTOP_UPDATE_PRIVATE_KEY`, `DESKTOP_UPDATE_PRIVATE_KEY_PASSWORD` |
 | `desktop-release-beta` | Opcionais | Os mesmos nomes, com a chave da Beta |
 
-6. Criar as variáveis `DESKTOP_UPDATE_KEY_ESTAVEL` e `DESKTOP_UPDATE_KEY_BETA` com o conteúdo dos arquivos `.pub`.
+6. Criar as variáveis `DESKTOP_UPDATE_KEY_ESTAVEL` e `DESKTOP_UPDATE_KEY_BETA` com o conteúdo dos arquivos `.pub`, no GitHub e também no `.env` do site. Sem elas no site, `/desktop` recusa o manifesto e não oferece o download.
 7. Definir `DESKTOP_RELEASE_ENABLED` como `true`.
 
 ## Authenticode
@@ -44,6 +44,6 @@ O workflow confere a versão, compila, assina, valida com a chave pública, publ
 | Falhou antes de publicar | Apague o rascunho da release, se existir, e execute de novo |
 | Publicou a release, mas não atualizou o canal | Envie o `atualizacao.json` daquela release para `desktop-canal-<canal>` com `gh release upload --clobber` |
 | Versão com defeito | Recoloque no canal o `atualizacao.json` da versão anterior: quem ainda não instalou deixa de receber. Quem já instalou precisa de uma versão nova, porque o aplicativo não volta de versão |
-| Chave privada vazou | Desligue `DESKTOP_RELEASE_ENABLED`, retire o manifesto do canal e gere outro par. Instalações antigas confiam só na chave antiga: avise para baixar de novo |
+| Chave privada vazou | Desligue `DESKTOP_RELEASE_ENABLED`, retire o manifesto do canal e gere outro par, trocando a chave pública no GitHub e no `.env` do site. Instalações antigas confiam só na chave antiga: avise para baixar de novo |
 
 Não apague nem substitua instaladores já publicados: o SHA-256 deles está no manifesto assinado.

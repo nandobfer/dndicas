@@ -31,6 +31,8 @@ const TITLES: Record<UpdatePhase, string> = {
     failed: "Não foi possível atualizar",
 }
 const BUSY: UpdatePhase[] = ["checking", "verifying", "installing"]
+/** Fases com uma operação em curso, em que o pedido não teria efeito. */
+const UNCHECKABLE: UpdatePhase[] = [...BUSY, "downloading"]
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`
 
 function PhaseIcon({ phase }: { phase: UpdatePhase }) {
@@ -121,7 +123,7 @@ export function UpdatePanel({ status, outcome }: { status: UpdateStatus; outcome
                             Baixar mesmo assim
                         </Button>
                     )}
-                    {(phase === "idle" || phase === "current" || phase === "failed") && (
+                    {!UNCHECKABLE.includes(phase) && (
                         <Button variant="outline" disabled={busy} onClick={() => void run(checkUpdate)}>
                             <RefreshCw aria-hidden />
                             {phase === "failed" ? "Tentar de novo" : "Verificar agora"}

@@ -21,7 +21,7 @@ export const updateStatusSchema = z.object({
     outcome: z.object({ ending: z.enum(["confirmed", "not-completed"]), version, notes }).nullable(),
     report: z.object({
         checks: count, detected: count, downloadsStarted: count, downloadsCompleted: count, installsRequested: count, installsConfirmed: count, deferrals: count,
-        failures: z.record(z.string(), count), checkMs: count.nullable(), downloadMs: count.nullable(), lost: count,
+        failures: z.record(z.string(), count), checkMs: count.nullable(), downloadMs: count.nullable(), installMs: count.nullable(), lost: count,
     }),
 })
 export type UpdateStatus = z.infer<typeof updateStatusSchema>

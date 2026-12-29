@@ -29,7 +29,7 @@ describe("workflow do instalador (DND-193)", () => {
         expect(step("Compilar o instalador")).not.toContain("PRIVATE_KEY")
         expect(step("Assinar a versão seguinte")).toContain('TAURI_SIGNING_PRIVATE_KEY_PATH="$RUNNER_TEMP/chaves/teste.key"')
         expect(step("Apagar as chaves")).toMatch(/if: always\(\)[\s\S]*rm -rf "\$RUNNER_TEMP\/chaves"/)
-        const order = ["pnpm desktop:build", "Assinar a versão seguinte", "Apagar as chaves", "--test update_package", "verify-update.mjs", "upload-artifact"].map((text) => workflow.indexOf(text))
+        const order = ["pnpm desktop:build", "Assinar a versão seguinte", "Apagar as chaves", "--test update_package", "verify-update.mjs", "verify-app-update.mjs", "upload-artifact"].map((text) => workflow.indexOf(text))
         expect(order).toEqual([...order].sort((a, b) => a - b))
         expect(order[0]).toBeGreaterThan(0)
         expect(step("Proteger o instalador")).not.toContain("chaves")
@@ -40,6 +40,31 @@ describe("workflow do instalador (DND-193)", () => {
         expect(uploads.map((part) => /path: (.+)/.exec(part)![1])).toEqual(["desktop-report", "desktop-protected/instalador.cms"])
         expect(step("Guardar o instalador criptografado")).toContain("if: steps.protect.outputs.ready == 'true'")
         expect(readFileSync("scripts/desktop/verify.mjs", "utf8")).not.toMatch(/copyFile|cpSync/)
+    })
+})
+
+describe("atualização pelo próprio aplicativo (DND-196)", () => {
+    const script = readFileSync("scripts/desktop/verify-app-update.mjs", "utf8")
+    const rust = readFileSync("desktop/src-tauri/src/platform/updater.rs", "utf8")
+
+    it("só mexe na máquina descartável e desfaz o arquivo de hosts", () => {
+        const guard = script.indexOf('process.env.GITHUB_ACTIONS !== "true"')
+        expect(guard).toBeGreaterThan(0)
+        expect(guard).toBeLessThan(script.indexOf("certutil"))
+        expect(script.slice(script.indexOf("} finally {"))).toContain("writeFileSync(HOSTS, original)")
+    })
+
+    it("usa o título e o botão da pergunta nativa e o endereço padrão do aplicativo", () => {
+        expect(readFileSync("desktop/src-tauri/src/update/channel.rs", "utf8")).toContain(`Channel::Test => "${/TITLE = "(.+)"/.exec(script)![1]}"`)
+        expect(rust).toContain(`const PROCEED: i32 = ${/PROCEED = (\d+)/.exec(script)![1]};`)
+        expect(readFileSync("desktop/src-tauri/build.rs", "utf8")).toContain(`DEFAULT_URL: &str = "${/\|\| "(https:[^"]+)"/.exec(script)![1]}"`)
+    })
+
+    it("a página de mentira usa só os comandos do contrato", () => {
+        const commands = readFileSync("scripts/desktop/test-site.mjs", "utf8").match(/"desktop_\w+"/g)!
+        const declared = readFileSync("desktop/src-tauri/build.rs", "utf8")
+        expect(new Set(commands).size).toBe(5)
+        for (const command of commands) expect(declared).toContain(command)
     })
 })
 

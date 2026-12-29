@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from "react"
 import { hasCapability, readUpdateStatus, reportActivity } from "./runtime"
-import { currentHolds, onUpdateHolds, watchEditedDialogs } from "./update-activity"
+import { currentHolds, freezePage, onUpdateHolds, watchEditedDialogs } from "./update-activity"
 import type { UpdateStatus } from "./update-contract"
 
 /** Pergunta do aplicativo logo antes de encerrar; `detail` é o número que a resposta repete. */
 const PROBE_EVENT = "dndicas-desktop-activity"
+/** O aplicativo parou (`true`) ou soltou (`false`) a janela para abrir o instalador. */
+const FREEZE_EVENT = "dndicas-desktop-freeze"
 const IDLE_MS = 5_000
 const OPEN_MS = 1_000
 /** O aplicativo esquece o que a página disse depois de 90 s. */
@@ -82,8 +84,14 @@ export function startUpdates(): () => void {
         const { detail } = event as CustomEvent<unknown>
         if (typeof detail === "number") void tell(detail)
     }
+    let unfreeze: (() => void) | undefined
+    const froze = (event: Event) => {
+        unfreeze?.()
+        unfreeze = (event as CustomEvent<unknown>).detail === true ? freezePage() : undefined
+    }
     refreshNow = turn
     window.addEventListener(PROBE_EVENT, probed)
+    window.addEventListener(FREEZE_EVENT, froze)
     const unwatch = [onUpdateHolds(() => void tell(null)), watchEditedDialogs()]
     void turn()
     return () => {
@@ -91,6 +99,8 @@ export function startUpdates(): () => void {
         clearTimeout(timer)
         refreshNow = undefined
         window.removeEventListener(PROBE_EVENT, probed)
+        window.removeEventListener(FREEZE_EVENT, froze)
+        unfreeze?.()
         unwatch.forEach((stop) => stop())
         publish(EMPTY)
     }

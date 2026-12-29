@@ -9,7 +9,10 @@
 
 ## O que o GitHub Actions confere
 
-Duas versões de teste, assinatura, recusas e a atualização de uma para a outra pelo instalador. O workflow não abre a interface.
+Duas versões de teste, assinatura, recusas e a atualização de uma para a outra, em duas etapas:
+
+- `verify-update.mjs`: só o instalador, com os argumentos do atualizador, e a recusa da volta.
+- `verify-app-update.mjs`: o aplicativo instalado acha a versão, baixa, confere, faz a pergunta nativa (respondida pelo teste), chama o instalador e, na versão nova, confirma uma única vez e mede a duração. O site é uma página de teste e a rede é a da própria máquina. **Ainda não foi executado.**
 
 ## Roteiro no Windows
 
@@ -29,3 +32,5 @@ Defina `vars.DESKTOP_TEST_UPDATE_URL`, execute o workflow, abra o pacote criptog
 | 10 | Rede marcada como limitada | O download espera; **Baixar mesmo assim** funciona | Pendente |
 | 11 | Encerrar pelo Gerenciador de Tarefas com a atualização agendada | Não instala; a próxima abertura funciona | Pendente |
 | 12 | Depois de atualizar | Login, posição da janela e preferências mantidos | Pendente |
+| 13 | Trocar para uma rede limitada no meio do download | O download para em até 10 s e espera | Pendente |
+| 14 | Mudar uma parede em um Battlemap fora da mesa, sem guardar, e fechar com a atualização agendada | O aplicativo avisa e não instala | Pendente |

@@ -107,6 +107,40 @@ it("falha é explicada e permite repetir; pedido recusado avisa", async () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
 })
 
+it.each<[string, string[]]>([
+    ["ready", []],
+    ["download-held", ["metered"]],
+    ["install-held", ["call"]],
+    ["scheduled", []],
+])("verificar continua à mão em %s", async (phase, holds) => {
+    const { invoke } = await open({ phase, release, holds })
+    fireEvent.click(screen.getByRole("button", { name: "Verificar agora" }))
+    await waitFor(() => expect(calls(invoke, "check")).toHaveLength(1))
+})
+
+it.each(["checking", "downloading", "verifying", "installing", "unavailable"])("sem verificar durante %s", async (phase) => {
+    await open({ phase, release })
+    expect(screen.queryByRole("button", { name: "Verificar agora" })).toBeNull()
+})
+
+it("com a janela parada, a página não aceita ações e o texto em digitação ainda impede", async () => {
+    const { invoke } = await open({}, {}, false)
+    await waitFor(() => expect(calls(invoke, "activity").length).toBe(1))
+    const area = document.body.appendChild(document.createElement("textarea"))
+    area.value = "Olá"
+    area.focus()
+    const freeze = (detail: boolean) => window.dispatchEvent(new CustomEvent("dndicas-desktop-freeze", { detail }))
+    freeze(true)
+    expect(document.documentElement.hasAttribute("inert")).toBe(true)
+    expect(document.activeElement).not.toBe(area)
+    window.dispatchEvent(new CustomEvent("dndicas-desktop-activity", { detail: 9 }))
+    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual({ page: 7, holds: ["editing"], probe: 9 }))
+    freeze(false)
+    expect(document.documentElement.hasAttribute("inert")).toBe(false)
+    expect(document.activeElement).toBe(area)
+    area.remove()
+})
+
 it("confirma a atualização uma vez e deixa as novidades na central", async () => {
     const { invoke } = await open({ outcome: { ending: "confirmed", version: "0.2.0", notes: "- Chegou" } })
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))

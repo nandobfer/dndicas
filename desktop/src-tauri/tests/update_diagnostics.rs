@@ -6,11 +6,19 @@ use dndicas_desktop::update::{
 };
 use semver::Version;
 
+const STARTED: u64 = 1_767_000_000_000;
+
 fn opened(installed: &str, saved: Saved) -> Updates {
-    Updates::new(None, &Version::parse(installed).unwrap(), saved, 1)
+    opened_at(installed, saved, STARTED + 95_000)
+}
+fn opened_at(installed: &str, saved: Saved, wall: u64) -> Updates {
+    Updates::new(None, &Version::parse(installed).unwrap(), saved, 1, wall)
 }
 fn pending() -> Saved {
-    Saved { attempt: Some(Attempt { version: Version::parse("0.2.1").unwrap(), notes: "Novidades".into() }), ..Saved::default() }
+    Saved {
+        attempt: Some(Attempt { version: Version::parse("0.2.1").unwrap(), notes: "Novidades".into(), started: Some(STARTED) }),
+        ..Saved::default()
+    }
 }
 
 #[test]
@@ -27,6 +35,20 @@ fn a_instalacao_so_conta_como_confirmada_na_abertura_seguinte_e_uma_vez() {
 
     first.acknowledge();
     assert_eq!(opened("0.2.1", first.saved().clone()).status(None, &Holds::new()).outcome, None);
+}
+
+#[test]
+fn a_duracao_vai_do_pedido_a_abertura_que_confirmou() {
+    let measured = |updates: Updates| updates.status(None, &Holds::new()).report.install_ms;
+    let first = opened("0.2.1", pending());
+    let saved = first.saved().clone();
+    assert_eq!(measured(first), Some(95_000));
+    assert_eq!(measured(opened("0.2.1", saved)), None, "não se repete na abertura seguinte");
+    assert_eq!(measured(opened("0.2.0", pending())), None, "não concluída");
+    assert_eq!(measured(opened_at("0.2.1", pending(), STARTED - 1)), None, "relógio acertado para trás");
+    let mut on_exit = pending();
+    on_exit.attempt.as_mut().unwrap().started = None;
+    assert_eq!(measured(opened("0.2.1", on_exit)), None);
 }
 
 #[test]

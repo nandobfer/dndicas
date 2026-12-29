@@ -51,5 +51,6 @@ it("mostra os indicadores locais das atualizações", async () => {
     expect(value("Falhas de atualização")).toBe("2")
     expect(value("Atualizações adiadas · respostas descartadas")).toBe("3 · 0")
     expect(value("Última verificação · último download")).toBe("0,4 s · 9 s")
+    expect(value("Duração da instalação confirmada")).toBe("95 s")
     stop()
 })

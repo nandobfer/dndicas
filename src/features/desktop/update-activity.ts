@@ -53,6 +53,22 @@ function typing() {
     return Boolean(field && (field instanceof HTMLTextAreaElement ? field.value : field.textContent)?.trim())
 }
 
+/**
+ * Para a página enquanto o aplicativo prepara o instalador: nada novo pode começar depois da última resposta. Parar tira o
+ * foco do campo, então o texto em digitação é registrado antes. Devolve como soltar.
+ */
+export function freezePage(): () => void {
+    const release = typing() ? holdUpdates("editing") : undefined
+    const field = document.activeElement
+    document.documentElement.toggleAttribute("inert", true)
+    if (field instanceof HTMLElement) field.blur()
+    return () => {
+        document.documentElement.toggleAttribute("inert", false)
+        if (field instanceof HTMLElement) field.focus()
+        release?.()
+    }
+}
+
 /** Lido na hora: a mesa vem do endereço atual, não do que alguém lembrou de registrar. */
 export function currentHolds(): UpdateHold[] {
     const { pathname, search } = window.location

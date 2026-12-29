@@ -8,7 +8,7 @@ import { assertInstalled, installedVersion, runInstaller, uninstall, until } fro
 
 /**
  * Atualiza de uma versão de teste para a seguinte com os argumentos que o atualizador usa, e confere que a volta é recusada.
- * Não abre a interface: o ciclo completo no aplicativo é conferido à mão (docs/desktop/validacao-dnd-196.md).
+ * Confere só o instalador: o caminho pelo aplicativo está em `verify-app-update.mjs`.
  * Uso, só no Windows do GitHub Actions: node scripts/desktop/verify-update.mjs <instalador anterior> <instalador novo>
  */
 if (process.platform !== "win32") throw new Error("A verificação da atualização roda só no Windows.")

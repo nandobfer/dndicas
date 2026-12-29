@@ -45,51 +45,91 @@ pub enum Leaving {
 pub trait Port {
     /// Pergunta à página o que está em andamento agora.
     fn activity(&mut self) -> Holds;
+    /// O que já se sabe, sem perguntar: inclui o que a página avisou depois da última resposta.
+    fn known(&mut self) -> Holds;
     fn ask(&mut self, question: Question, release: &Release) -> Answer;
-    fn save(&mut self, saved: &Saved) -> bool;
+    /// Impede, ou volta a permitir, ações e navegações na janela. `false`: não foi possível.
+    fn freeze(&mut self, on: bool) -> bool;
+    /// Milissegundos desde 1970.
+    fn clock(&mut self) -> u64;
+    /// `latest` é lido só na vez desta gravação.
+    fn save(&mut self, latest: &dyn Fn() -> Saved) -> bool;
     fn install(&mut self, release: &Release, mode: Mode) -> Result<(), Failure>;
+}
+
+enum Stop {
+    Busy,
+    /// A oferta mudou ou foi retirada depois da pergunta.
+    Withdrawn,
+    Failed(Failure),
 }
 
 /// Uma saída por vez: o segundo pedido é recusado enquanto o primeiro não termina.
 pub fn leave(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port) -> Result<Leaving, Refusal> {
     let state = || updates.lock().unwrap_or_else(PoisonError::into_inner);
     let release = state().begin()?;
+    let scheduled = state().saved().scheduled;
+    if !exit_holds(&port.activity()).is_empty() {
+        state().stay(true);
+        return Ok(busy(mode, port, &release));
+    }
+    match port.ask(Question::Install(mode), &release) {
+        Answer::Proceed => {}
+        answer => {
+            state().stay(false);
+            return Ok(if answer == Answer::Stay { Leaving::Stay } else { Leaving::WithoutUpdating });
+        }
+    }
+    let Err(stop) = hand_over(updates, mode, port, &release) else { return Ok(Leaving::Handed) };
 
-    // A segunda volta pega o que começou enquanto a pessoa lia a pergunta.
-    for asked in [false, true] {
-        let holds = exit_holds(&port.activity());
-        if !holds.is_empty() {
+    port.freeze(false);
+    let recorded = match stop {
+        Stop::Failed(failure) => state().install_failed(failure),
+        Stop::Busy | Stop::Withdrawn => state().give_up(scheduled),
+    };
+    if recorded {
+        port.save(&|| state().saved().clone());
+    }
+    Ok(match (stop, mode) {
+        (Stop::Busy, _) => {
             state().stay(true);
-            return Ok(match mode {
-                Mode::OnExit if port.ask(Question::Busy, &release) == Answer::LeaveWithoutUpdating => Leaving::WithoutUpdating,
-                _ => Leaving::Stay,
-            });
+            busy(mode, port, &release)
         }
-        if !asked {
-            match port.ask(Question::Install(mode), &release) {
-                Answer::Proceed => {}
-                answer => {
-                    state().stay(false);
-                    return Ok(if answer == Answer::Stay { Leaving::Stay } else { Leaving::WithoutUpdating });
-                }
-            }
-        }
-    }
+        // A pessoa já estava saindo, e não há mais o que instalar.
+        (Stop::Withdrawn, Mode::OnExit) => Leaving::WithoutUpdating,
+        _ => Leaving::Stay,
+    })
+}
 
+/// Do aceite ao instalador, com a janela parada: nada novo começa entre a última resposta e o fim do processo.
+fn hand_over(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port, release: &Release) -> Result<(), Stop> {
+    let state = || updates.lock().unwrap_or_else(PoisonError::into_inner);
+    if !port.freeze(true) || !exit_holds(&port.activity()).is_empty() {
+        return Err(Stop::Busy);
+    }
+    // Ao sair, a próxima abertura depende da pessoa: o intervalo não mediria a instalação.
+    let started = (mode == Mode::Now).then(|| port.clock());
+    if !state().attempt(release, started) {
+        return Err(Stop::Withdrawn);
+    }
     // Sem registro da tentativa, a próxima abertura não teria como dizer se ela funcionou.
-    let saved = state().attempt(&release);
-    if !port.save(&saved) {
-        state().install_failed(Failure::Storage);
-        return Ok(Leaving::Stay);
+    if !port.save(&|| state().saved().clone()) {
+        return Err(Stop::Failed(Failure::Storage));
     }
-    if let Err(failure) = port.install(&release, mode) {
-        let saved = {
-            let mut updates = state();
-            updates.install_failed(failure);
-            updates.saved().clone()
-        };
-        port.save(&saved);
-        return Ok(Leaving::Stay);
+    // A gravação leva tempo: o que chegou enquanto isso ainda conta.
+    if !exit_holds(&port.known()).is_empty() {
+        return Err(Stop::Busy);
     }
-    Ok(Leaving::Handed)
+    if !state().hand(release) {
+        return Err(Stop::Withdrawn);
+    }
+    port.install(release, mode).map_err(Stop::Failed)
+}
+
+fn busy(mode: Mode, port: &mut impl Port, release: &Release) -> Leaving {
+    if mode == Mode::OnExit && port.ask(Question::Busy, release) == Answer::LeaveWithoutUpdating {
+        Leaving::WithoutUpdating
+    } else {
+        Leaving::Stay
+    }
 }
