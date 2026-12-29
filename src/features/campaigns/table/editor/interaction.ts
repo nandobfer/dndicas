@@ -4,7 +4,8 @@ import { add, type Point } from "../../maps/geometry"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
 import { sameDrop } from "../../tokens/geometry"
-import { followers, leaders } from "../../tokens/groups"
+import { leaders } from "../../tokens/groups"
+import { classicMovement } from "../../engine/classic-movement"
 import type { Group, Ref } from "./schema"
 import { snapPoint, type Snap } from "../../tools/snapping"
 import { TOUCH_REACH, type Intent } from "../touch"
@@ -22,6 +23,12 @@ export type Editor = {
     warn: () => void
     preview: (items: Drawing[]) => void
 }
+/** Movimento dos tokens da seleção, com o motor preso ao gesto. */
+export type Carrier = {
+    carry: (group: View[], delta: Point) => View[]
+    land: (group: View[], p: Point, free: boolean) => Point
+    sent: (cmd: Group) => void
+}
 export function beginSelection(
     editor: Editor,
     tokens: View[],
@@ -36,6 +43,11 @@ export function beginSelection(
     clear: (tokens: View[], from: Point, to: Point) => boolean = () => true,
     /** Ferramenta Mover: só um token que se move começa o gesto; desenhos e as alças deles contam como fundo. */
     hand = false,
+    movement: Carrier = {
+        carry: (group, delta) => classicMovement.carry(tokens, group, delta),
+        land: (group, p, free) => classicMovement.land(grid, tokens, group, p, free),
+        sent: () => {},
+    },
 ) {
     const path: Point[] = []
     const { refs, items, canEdit } = editor
@@ -64,7 +76,6 @@ export function beginSelection(
         [...dragged, ...chosen.filter((t) => !dragged.includes(t)).sort((a, b) => Number(b.canMove) - Number(a.canMove))],
         (t) => t.canMove,
     )
-    const carried = followers(tokens, group)
     const picked = targets.filter((r) => r.type === "drawing" || group.some((t) => t.id === r.id))
     const reference = drawings.find((d) => hit?.type === "drawing" && d.id === hit.id) ?? drawings[0]
     let warned = false,
@@ -108,7 +119,7 @@ export function beginSelection(
                 else editor.preview([{ ...selected, shape }])
                 return []
             }
-            const offset = (to: Point) => groupOffset(group[0], reference, grid, to, editor.snap, zoom, free)
+            const offset = (to: Point) => groupOffset(group[0], reference, grid, to, editor.snap, zoom, free, (p) => movement.land(group, p, free))
             let delta = atOrigin ? { x: 0, y: 0 } : offset(raw)
             if (group.length && stamp) {
                 if (path.length >= 900) {
@@ -133,10 +144,11 @@ export function beginSelection(
             if (finish) {
                 if ((delta.x || delta.y) && (!group.length || !sameDrop(group[0], grid, add(group[0].position, delta), free || walled))) {
                     const cmd = { action: "move" as const, targets: picked, delta, ...(path.length ? { stamp, path } : {}) }
+                    movement.sent(cmd)
                     editor.commit(cmd)
                 }
             } else if (!hold) preview(delta)
-            return [...group, ...carried].map((t) => ({ ...t, position: add(t.position, delta) }))
+            return group.length ? movement.carry(group, delta) : []
         },
     } as const
 }

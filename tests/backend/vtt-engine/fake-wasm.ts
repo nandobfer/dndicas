@@ -1,4 +1,4 @@
-import type { Lamp, LightField, LightTone, Obstacles, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
+import type { Lamp, LightField, LightTone, MovementSpace, Obstacles, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
 import { classicCore } from "@/features/campaigns/engine/classic"
 
 /**
@@ -7,11 +7,12 @@ import { classicCore } from "@/features/campaigns/engine/classic"
  */
 export function fakeExports(patch: Record<string, unknown> = {}) {
     const memory = new WebAssembly.Memory({ initial: 2 })
-    let buffer: Float64Array, input: Float64Array, lights: Float64Array
+    let buffer: Float64Array, input: Float64Array, lights: Float64Array, moves: Float64Array
     const views = () => {
         buffer = new Float64Array(memory.buffer, 1024, 1024 * 3)
         lights = new Float64Array(memory.buffer, 25600, 640)
-        input = new Float64Array(memory.buffer, 32768, 12288)
+        input = new Float64Array(memory.buffer, 32768, 8192)
+        moves = new Float64Array(memory.buffer, 98304, 4096)
     }
     views()
     /** Recorte da luz: o pequeno cabe na memória inicial; o grande a faz crescer, e as vistas antigas esvaziam. */
@@ -31,22 +32,42 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         lamps: Lamp[] = [],
         tone: LightTone | undefined,
         reached = [0, 0]
-    const angle = (cos: number, sin: number) => (Math.atan2(sin, cos) * 180) / Math.PI
+    /** Volta ao ângulo que gerou este cosseno: `atan2` sozinho erra na última casa. */
+    const angle = (cos: number, sin: number) => {
+        const raw = (Math.atan2(sin, cos) * 180) / Math.PI,
+            tidy = Math.round(raw * 1e6) / 1e6
+        return Math.cos((tidy * Math.PI) / 180) === cos && Math.sin((tidy * Math.PI) / 180) === sin ? tidy : raw
+    }
     let grid = { x: 0, y: 0, size: 1, rotation: 0 },
         scale: ScaleParams | undefined,
         trail: Trail | undefined,
-        walls: Obstacles | undefined
+        walls: Obstacles | undefined,
+        space: MovementSpace = classicCore.movement.open(),
+        held = 0
     const emit = (x: number, y: number) => {
         buffer[0] = x
         buffer[1] = y
         return Number(Number.isFinite(x) && Number.isFinite(y))
     }
+    /** O clássico lança onde o binário responde -1. */
+    const answer = (run: () => number) => {
+        try {
+            return run()
+        } catch {
+            return -1
+        }
+    }
+    const place = (points: { x: number; y: number }[]) => {
+        points.forEach(({ x, y }, i) => moves.set([x, y], i * 2))
+        return points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y)) ? points.length : -1
+    }
+    const at = (i: number) => ({ x: moves[i], y: moves[i + 1] })
     const point = ({ x, y }: { x: number; y: number }) => emit(x, y)
     return {
         memory,
         meridiano_abi: () => 1,
         meridiano_version: () => (1 << 16) | (2 << 8) | 3,
-        meridiano_capability: (code: number) => Number(code < 5),
+        meridiano_capability: (code: number) => Number(code < 6),
         meridiano_max_points: () => 1024,
         meridiano_buffer: () => 1024,
         meridiano_grid_set: (x: number, y: number, size: number, cos: number, sin: number) => {
@@ -103,6 +124,45 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
             const { level, visible, regions } = classicCore.map.plan({ width, height, x, y, zoom, viewWidth, viewHeight, density }, previous < 0 ? null : previous)
             buffer.set([level, visible, regions.length, ...regions.flatMap((r) => [r.col, r.row, r.x, r.y, r.width, r.height])])
             return 1
+        },
+        meridiano_movement_buffer: (length: number) => (length <= moves.length ? 98304 : 0),
+        meridiano_movement_apply: (revision: number, lot: number, replace: number, upserts: number, removed: number) =>
+            answer(() =>
+                Number(
+                    space.apply({
+                        revision,
+                        lot,
+                        replace: !!replace,
+                        upserts: Array.from({ length: upserts }, (_, i) => {
+                            const [key, group, x, y, width, height] = moves.subarray(i * 6, i * 6 + 6)
+                            return { key, group, position: { x, y }, size: { width, height } }
+                        }),
+                        removed: Array.from(moves.subarray(upserts * 6, upserts * 6 + removed)),
+                    }),
+                ),
+            ),
+        meridiano_movement_grab: (count: number, pending: number) =>
+            answer(() => {
+                const origins = Array.from({ length: count + pending }, (_, i) => {
+                    const [key, x, y, width, height] = moves.subarray(i * 5, i * 5 + 5)
+                    return { key, position: { x, y }, size: { width, height } }
+                })
+                const keys = space.grab(origins.slice(0, count), origins.slice(count))
+                moves.set(keys)
+                return (held = keys.length)
+            }),
+        meridiano_movement_carry: (x: number, y: number) => (held ? place(space.carry({ x, y })) : 0),
+        meridiano_movement_land: (x: number, y: number, size: number, cos: number, sin: number, px: number, py: number) =>
+            answer(() => place([space.land({ x, y, size, rotation: angle(cos, sin) }, { x: px, y: py })])),
+        meridiano_movement_follow: (track: number, when: number, count: number) => {
+            space.follow(track, when, Array.from({ length: count }, (_, i) => ({ from: at(i * 4), to: at(i * 4 + 2) })))
+            return 1
+        },
+        meridiano_movement_unfollow: (track: number) => space.unfollow(track),
+        meridiano_movement_sample: (now: number, span: number) => place(space.sample(now, span)),
+        meridiano_movement_clear: () => {
+            space = classicCore.movement.open()
+            held = 0
         },
         meridiano_light_buffer: (length: number) => (length <= lights.length ? 25600 : 0),
         meridiano_light_walls: (count: number) => {

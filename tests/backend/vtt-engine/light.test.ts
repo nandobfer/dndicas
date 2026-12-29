@@ -82,7 +82,7 @@ describe("adaptador da luz", () => {
         expect(run(patched("meridiano_light_buffer", () => () => 4))).toThrow(expect.objectContaining({ reason: "result" }))
     })
     it("binário anterior, sem luz, continua servindo ao resto; luz errada reprova no teste curto", () => {
-        const old = createWasmCore(fakeExports({ meridiano_capability: (code: number) => Number(code < 4), meridiano_light_master: undefined }))
+        const old = createWasmCore(fakeExports({ meridiano_capability: (code: number) => Number(code < 5), meridiano_light_master: undefined }))
         expect([old.problem("grid"), old.problem("collision"), old.problem("map"), old.problem("light")]).toEqual([null, null, null, "capability"])
         expect(createWasmCore(fakeExports()).problem("light")).toBeNull()
         const leaky = patched("meridiano_light_walls", (real) => () => real(0))

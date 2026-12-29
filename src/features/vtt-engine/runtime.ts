@@ -21,7 +21,7 @@ export type RuntimeOptions = {
     onFailure?: (failure: { capabilities: Capability[]; loading: boolean; fallback: boolean }) => void
 }
 const idle: CapabilityState = { phase: "idle", reason: null, effective: null }
-const blank: RuntimeState = { grid: idle, measurement: idle, collision: idle, map: idle, light: idle, version: null }
+const blank: RuntimeState = { grid: idle, measurement: idle, collision: idle, map: idle, movement: idle, light: idle, version: null }
 
 /**
  * Escolhe o motor de cada capacidade e troca para o clássico quando o Rust falha. A escolha fica presa do começo ao fim do gesto:
