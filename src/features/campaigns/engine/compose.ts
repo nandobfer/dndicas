@@ -3,6 +3,7 @@ import type { EngineRuntime } from "@/features/vtt-engine/runtime"
 import type { ComposeScene } from "../maps/composition"
 import { classicCore } from "./classic"
 import type { ComposeUsage } from "./compose-telemetry"
+import { checking as check, type FrameProfiler } from "./frame-profiler"
 import { COMPARE_MS } from "./light"
 import type { CheckedUsage } from "./telemetry"
 
@@ -26,6 +27,7 @@ export class TableCompose {
         private readonly usage: ComposeUsage,
         private readonly checks: CheckedUsage,
         private readonly observer?: ComposeObserver,
+        private readonly profiler?: FrameProfiler,
     ) {}
     private observe(run: (observer: ComposeObserver) => void) {
         try {
@@ -43,6 +45,7 @@ export class TableCompose {
         this.observe((observer) => observer.scene())
         const holds = (planner: object) => this.runtime.kind("compose") === "rust" && this.runtime.current(planner as EngineCore)
         return {
+            frame: this.profiler?.canvas(),
             begin: (moved) => {
                 checking = 0
                 moving = moved
@@ -59,7 +62,7 @@ export class TableCompose {
                             at = performance.now()
                         if (at - this.comparedAt >= COMPARE_MS) {
                             this.comparedAt = at
-                            const agreed = agree(plan, classicCore.compose.plan(before, now, dirty))
+                            const agreed = check(() => agree(plan, classicCore.compose.plan(before, now, dirty)))
                             checking += performance.now() - at
                             this.checks.compared(agreed)
                             if (!agreed) throw new EngineFailure("divergence")

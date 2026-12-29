@@ -129,3 +129,23 @@ it("recusa resposta fora do contrato", () => {
     expect(nativePlanSchema.parse(good)).toEqual({ plan: { level: 1, visible: 1, regions: [{ col: 0, row: 0, x: 0, y: 0, width: 512, height: 512 }] }, computeMs: 0.012 })
     for (const bad of [{ ...good, visible: 2 }, { ...good, level: -1 }, { ...good, regions: [[0, 0]] }, { ...good, computeUs: null }]) expect(nativePlanSchema.safeParse(bad).success).toBe(false)
 })
+it("diz à mesa aberta o que foi feito de cada plano, com o cálculo e a ida e volta", async () => {
+    const { plans, pair } = await setup(),
+        { observeBridge } = await import("@/features/vtt-engine/bridge"),
+        native = vi.fn(),
+        off = observeBridge({ crossed: vi.fn(), native })
+    await pair(3, 1)
+    const own = plans()
+    now += 5_000
+    own.ahead(view(), null)
+    now += 4
+    own.close()
+    await answers.pop()!(planRegions(view(), null))
+    now += 5_000
+    const failed = plans()
+    failed.ahead(view(), null)
+    await answers.pop()!(new Error("aplicativo"))
+    expect(native.mock.calls.map(([cost]) => cost)).toEqual([{ outcome: "compared", compute: 0.01, total: 3 }, { outcome: "late", compute: 0.01, total: 4 }, { outcome: "failed" }])
+    off()
+    failed.close()
+})

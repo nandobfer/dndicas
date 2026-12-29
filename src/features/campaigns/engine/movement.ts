@@ -6,6 +6,7 @@ import { GLIDE, glideFrames, gliding, placeFrame, type MovePreview } from "../ta
 import type { View } from "../tokens/schema"
 import { classicMovement, type Movement } from "./classic-movement"
 import { COMPARE_MS } from "./collision"
+import { checking } from "./frame-profiler"
 import type { MovementUsage } from "./telemetry"
 
 const names = ["movement"] as const
@@ -260,7 +261,7 @@ export class TableMovement {
         this.diagnostics().operation("movement", core.kind, done - began)
         if (core.kind === "rust" && done - this.comparedAt[what] >= COMPARE_MS) {
             this.comparedAt[what] = done
-            const agreed = agrees(answer)
+            const agreed = checking(() => agrees(answer))
             this.usage.compared(agreed)
             if (!agreed) throw new EngineFailure("divergence")
         }

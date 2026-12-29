@@ -1,3 +1,4 @@
+import { received, sent } from "./bridge"
 import { EngineFailure, type Glide, type MovementEngine, type MovementSpace, type Point } from "./contracts"
 
 export const movementExports = [
@@ -34,6 +35,7 @@ export function createWasmMovement(call: (name: Name, ...values: number[]) => nu
     }
     const points = (count: number): Point[] => {
         const view = room(count * 2)
+        received(count * 16)
         return Array.from({ length: count }, (_, i) => {
             const p = { x: view[i * 2], y: view[i * 2 + 1] }
             if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new EngineFailure("result")
@@ -56,6 +58,7 @@ export function createWasmMovement(call: (name: Name, ...values: number[]) => nu
                     for (const { key, group, position, size } of upserts)
                         for (const n of [key, group, position.x, position.y, size.width, size.height]) view[at++] = n
                     for (const key of removed) view[at++] = key
+                    sent(at * 8)
                     const answer = call("meridiano_movement_apply", revision, lot, Number(replace), upserts.length, removed.length)
                     if (answer === 0) return false
                     expect(answer, 1)
@@ -70,10 +73,12 @@ export function createWasmMovement(call: (name: Name, ...values: number[]) => nu
                     const origins = [...leaders, ...pending],
                         view = room(Math.max(origins.length * ORIGIN, present.size))
                     origins.forEach(({ key, position, size }, i) => view.set([key, position.x, position.y, size.width, size.height], i * ORIGIN))
+                    sent(origins.length * ORIGIN * 8)
                     held = 0
                     const count = call("meridiano_movement_grab", leaders.length, pending.length)
                     if (!Number.isInteger(count) || count < leaders.length || count > present.size) throw new EngineFailure("result")
                     held = count
+                    received(count * 8)
                     return Array.from(room(count).subarray(0, count))
                 },
                 carry(delta) {
@@ -93,6 +98,7 @@ export function createWasmMovement(call: (name: Name, ...values: number[]) => nu
                     own()
                     const view = room(glides.length * GLIDE)
                     glides.forEach(({ from, to }, i) => view.set([from.x, from.y, to.x, to.y], i * GLIDE))
+                    sent(glides.length * GLIDE * 8)
                     expect(call("meridiano_movement_follow", track, at, glides.length), 1)
                     tracks.set(track, glides.length)
                 },

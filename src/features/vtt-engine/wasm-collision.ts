@@ -1,3 +1,4 @@
+import { sent } from "./bridge"
 import { EngineFailure, type Body, type CollisionEngine, type Obstacles, type Point } from "./contracts"
 
 export const collisionExports = [
@@ -50,6 +51,7 @@ export function createWasmCollision(call: (name: Name, ...values: number[]) => n
             view[at++] = p.x
             view[at++] = p.y
         }
+        sent(at * 8)
     }
     return {
         prepare(segments) {
@@ -64,6 +66,7 @@ export function createWasmCollision(call: (name: Name, ...values: number[]) => n
                         view[i * SEGMENT + 2] = b.x
                         view[i * SEGMENT + 3] = b.y
                     })
+                    sent(segments.length * SEGMENT * 8)
                     if (call("meridiano_collision_load", segments.length) !== 1) throw new EngineFailure("result")
                     resident = obstacles
                     return true

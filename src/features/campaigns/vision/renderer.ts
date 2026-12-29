@@ -17,7 +17,9 @@ import { COVER, LIT, NIGHT, playerLight } from "./player-light"
 import type { Grid } from "../maps/schema"
 import { daylight, type Ambient, type Vision } from "./schema"
 import type { TableSession } from "../table/realtime/session"
+import type { Frame } from "../maps/renderer"
 import { prepared, type Description } from "../maps/invalidation"
+import { mark, stage } from "../engine/frame-profiler"
 import { drawMap } from "../maps/map-source"
 import { memoryLayer } from "../exploration/renderer"
 import { context, shade, VEIL } from "./light-mask"
@@ -133,6 +135,7 @@ function masterLight(control: Control, first: Graph, grid: Grid, width: number, 
         if (!area) return {}
         scale = area.scale
         const { reduced, refined, pending } = area
+        if (failed || paintedBoxes(area).length) mark("light")
         light.watch?.lit({ ms: performance.now() - began, reduced, refined, pending })
         if (pending) control.invalidate("described")
         return { full: failed || !before.lit || before.scale !== scale, boxes: paintedBoxes(area) }
@@ -179,7 +182,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         vision: Vision | undefined
     /** Resolução da luz no último quadro com visão. */
     let scale = 0
-    const state = prepared((frame): Description => {
+    const see = (frame: Frame): Description => {
         const shown = !!area
         area = undefined
         if (!control.source() || !vision?.scene) {
@@ -199,6 +202,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         }
         if (!area) return { full: shown }
         const { reduced, refined, pending } = area
+        if (area.painted.length) mark("light")
         watch?.seen({ ms: performance.now() - began, reduced, refined, pending, painted: area.painted.length > 0, shared: vision.shared, dark: light.dark() })
         if (area.moved) painted.clear()
         for (const key of area.painted) painted.delete(key)
@@ -206,7 +210,8 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         const full = !shown || area.scale !== scale || engine?.era !== era
         scale = area.scale
         return { full, boxes: paintedBoxes(area) }
-    })
+    }
+    const state = prepared((frame) => stage("sight", () => see(frame)))
     /** O que mudou na visão deste quadro, para a cobertura. */
     let glimpsed: Description = { full: true }
     const off = control.register(
@@ -217,7 +222,8 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
             const source = control.source()
             if (!area || !source) return
             drawMap(ctx, source, frame)
-            shade(ctx, area.canvases[LIT]!, area.canvases[NIGHT], area.from, area.rect)
+            const { canvases, from, rect } = area
+            stage("sight", () => shade(ctx, canvases[LIT]!, canvases[NIGHT], from, rect))
         },
         (frame) => (glimpsed = state.describe(frame)),
     )

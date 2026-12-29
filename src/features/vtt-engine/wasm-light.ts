@@ -1,3 +1,4 @@
+import { received, sent } from "./bridge"
 import { EngineFailure, type Lamp, type LightEngine, type LightField, type LightRect, type LightTone, type Segment } from "./contracts"
 import { wasmInput } from "./wasm-collision"
 
@@ -29,6 +30,7 @@ export function writeWalls(room: Room, segments: readonly Segment[]) {
         view[i * SEGMENT + 2] = b.x
         view[i * SEGMENT + 3] = b.y
     })
+    sent(segments.length * SEGMENT * 8)
 }
 export function writeLamps(room: Room, lamps: readonly Lamp[]) {
     const view = room(lamps.length * LAMP)
@@ -39,6 +41,7 @@ export function writeLamps(room: Room, lamps: readonly Lamp[]) {
         for (const value of [origin.x, origin.y, radius, bright, power, color[0], color[1], color[2], Math.cos(start), Math.sin(start), Math.cos((angle * rad) / 2), Number(angle >= 360)])
             view[at++] = value
     }
+    sent(at * 8)
 }
 /** Pontos de um recorte reduzido. */
 export const pointsOf = ([, , width, height]: LightRect, step: number) => ({ width: Math.ceil(width / step), height: Math.ceil(height / step) })
@@ -111,6 +114,7 @@ export function createWasmLight(call: (name: Name, ...values: number[]) => numbe
                     paint(tone)
                     const { size, address, length } = area("meridiano_light_master", rect, step, 1, 4),
                         data = new Uint8ClampedArray(memory.buffer, address, length).slice()
+                    received(length)
                     // O recorte é sempre opaco: um ponto que não foi escrito apagaria o mapa.
                     for (let i = 3; i < length; i += 4) if (data[i] !== 255) throw new EngineFailure("result")
                     return { data, ...size, lamps: call("meridiano_light_reached", 0), walls: call("meridiano_light_reached", 1) }
@@ -119,6 +123,7 @@ export function createWasmLight(call: (name: Name, ...values: number[]) => numbe
                     settle()
                     place(lamps)
                     const { address, length } = area("meridiano_light_channels", rect, step, 4, CHANNELS)
+                    received(length)
                     return new Float32Array(memory.buffer, address, length / 4).slice()
                 },
                 release() {

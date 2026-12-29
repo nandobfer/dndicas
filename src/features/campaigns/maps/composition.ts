@@ -1,4 +1,5 @@
 import type { ComposePlan, ComposeRect, ComposeView } from "@/features/vtt-engine/contracts"
+import type { Camera } from "./geometry"
 import { onCanvas, type Box } from "./invalidation"
 import { resolution, type Frame } from "./renderer"
 
@@ -11,6 +12,8 @@ export interface ComposeScene {
      * e vale pedir o motor.
      */
     begin(moved: boolean): object | undefined
+    /** Abre a medição do quadro, antes de tudo. Devolve o fechamento: sem superfícies, o quadro falhou. */
+    frame?(camera: Camera, asked?: number): (surfaces?: readonly Composed[]) => void
     /** Quem começou o quadro ainda responde. */
     holds(planner: object): boolean
     /** `null`: refaça tudo. */

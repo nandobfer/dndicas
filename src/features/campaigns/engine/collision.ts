@@ -4,6 +4,7 @@ import type { EngineRuntime } from "@/features/vtt-engine/runtime"
 import type { Segment } from "../barriers/schema"
 import { decodeWalls, solidWalls, type Wall } from "../vision/scene"
 import { classicCore } from "./classic"
+import { checking } from "./frame-profiler"
 import type { CheckedUsage } from "./telemetry"
 
 const origin = { x: 0, y: 0 }
@@ -119,7 +120,7 @@ export class TableCollision {
         this.diagnostics().passage(core.kind, field.count, done - ready, built ? ready - began : null)
         if (core.kind === "rust" && field.count && done - this.comparedAt >= COMPARE_MS) {
             this.comparedAt = done
-            const agreed = field.on(classicCore).prefix(bodies, path, cell, start) === passed
+            const agreed = checking(() => field.on(classicCore).prefix(bodies, path, cell, start) === passed)
             this.usage.compared(agreed)
             // Vale a resposta do clássico, e o Rust sai de uso até alguém pedir nova tentativa.
             if (!agreed) throw new EngineFailure("divergence")

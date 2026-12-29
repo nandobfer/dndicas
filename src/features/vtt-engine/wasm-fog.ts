@@ -1,3 +1,4 @@
+import { received, sent } from "./bridge"
 import { EngineFailure, FOG_BYTES, FOG_SIDE, type FogEngine } from "./contracts"
 import { located } from "./wasm-light"
 
@@ -21,6 +22,10 @@ export function createWasmFog(call: (name: Name, ...values: number[]) => number,
         const address = located(memory, call("meridiano_fog_buffer", length), length, 1)
         return new Uint8Array(memory.buffer, address, length)
     }
+    const copy = (view: Uint8Array, from: number, to: number) => {
+        received(to - from)
+        return view.slice(from, to)
+    }
     const ask = (name: Name, ...values: number[]) => {
         if (call(name, ...values) !== 1) throw new EngineFailure("result")
     }
@@ -32,17 +37,19 @@ export function createWasmFog(call: (name: Name, ...values: number[]) => number,
             fits(seen.length === width * height)
             const view = room(FOG_BYTES + seen.length)
             view.set(seen, FOG_BYTES)
+            sent(seen.length)
             ask("meridiano_fog_discover", width, height)
-            return view.slice(0, FOG_BYTES)
+            return copy(view, 0, FOG_BYTES)
         },
         merge(tile, delta, remove) {
             fits(tile.length === FOG_BYTES && delta.length === FOG_BYTES)
             const view = room(FOG_BYTES * 2)
             view.set(tile)
             view.set(delta, FOG_BYTES)
+            sent(FOG_BYTES * 2)
             const answer = call("meridiano_fog_merge", Number(remove))
             fits(answer === 1 || answer === 2)
-            return { tile: view.slice(0, FOG_BYTES), changed: answer === 2 }
+            return { tile: copy(view, 0, FOG_BYTES), changed: answer === 2 }
         },
         shape({ points, radius }, width, height) {
             const columns = Math.ceil(width / FOG_SIDE),
@@ -56,13 +63,14 @@ export function createWasmFog(call: (name: Name, ...values: number[]) => number,
                 input.setFloat64(i * VERTEX, x, true)
                 input.setFloat64(i * VERTEX + 8, y, true)
             })
+            sent(points.length * VERTEX)
             const first = Math.max(0, Math.floor((Math.min(...rows) - radius) / FOG_SIDE) * FOG_SIDE),
                 last = Math.min(height, Math.max(...rows) + radius + 1)
             for (let top = first; top < last; top += FOG_SIDE) {
                 ask("meridiano_fog_shape", points.length, radius, width, height, top)
                 for (let column = 0; column < columns; column++) {
                     const tile = view.subarray(column * FOG_BYTES, (column + 1) * FOG_BYTES)
-                    if (tile.some(Boolean)) tiles.set(`${column * FOG_SIDE}:${top}`, tile.slice())
+                    if (tile.some(Boolean)) tiles.set(`${column * FOG_SIDE}:${top}`, copy(tile, 0, FOG_BYTES))
                 }
             }
             return tiles
@@ -71,8 +79,9 @@ export function createWasmFog(call: (name: Name, ...values: number[]) => number,
             fits(tile.length === FOG_BYTES)
             const view = room(FOG_BYTES + width * height * 4)
             view.set(tile)
+            sent(FOG_BYTES)
             ask("meridiano_fog_alpha", width, height)
-            return new Uint8ClampedArray(view.slice(FOG_BYTES).buffer)
+            return new Uint8ClampedArray(copy(view, FOG_BYTES, view.length).buffer)
         },
         darken(pixels, mask) {
             const { length } = pixels
@@ -80,8 +89,9 @@ export function createWasmFog(call: (name: Name, ...values: number[]) => number,
             const view = room(length * 2)
             view.set(pixels)
             view.set(mask, length)
+            sent(length * 2)
             ask("meridiano_fog_darken", length / 4)
-            const out = new Uint8ClampedArray(view.slice(0, length).buffer)
+            const out = new Uint8ClampedArray(copy(view, 0, length).buffer)
             // Um ponto opaco fora da máscara mostraria terreno que ninguém autorizou.
             for (let i = 3; i < length; i += 4) if (out[i] !== (mask[i] > 127 ? 255 : 0)) throw new EngineFailure("result")
             return out

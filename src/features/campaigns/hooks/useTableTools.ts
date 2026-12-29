@@ -2,6 +2,7 @@ import { snapPoint, type Snap } from "../tools/snapping"
 import type { Point } from "../maps/geometry"
 import { boxOf, prepared, type Trace } from "../maps/invalidation"
 import type { Frame } from "../maps/renderer"
+import { mark, stage } from "../engine/frame-profiler"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import type { Control } from "../components/maps/MapViewport"
 import type { Campaign } from "../types"
@@ -332,6 +333,8 @@ export function useTableToolCanvas({
                 return [{ id, parts: [shape], box: () => visualBox(frame, entry, meta), paint: (ctx) => drawVisual(ctx, frame, entry, meta) }]
             })
         }
+        /** Último traço visto: só o que muda é gesto. Uma régua fixada não é. */
+        let traced: unknown
         const visualsOf = (frame: Frame): Piece[] => {
             const l = latest.current,
                 { local, localFocus } = l.realtime,
@@ -382,7 +385,12 @@ export function useTableToolCanvas({
                 },
             ]
         }
-        const pieces = prepared((frame) => [...drawingsOf(frame), ...visualsOf(frame), ...markerOf(frame)])
+        const pieces = prepared((frame) => {
+            const now = editOverrideRef.current?.shape ?? latest.current.realtime.local?.visual
+            if (now && now !== traced) mark("drawing")
+            traced = now
+            return [...drawingsOf(frame), ...visualsOf(frame), ...markerOf(frame)]
+        })
         const outlines = prepared((frame): Piece[] => {
             const l = latest.current,
                 override = editOverrideRef.current,
@@ -407,9 +415,11 @@ export function useTableToolCanvas({
             selection = control.register(
                 "selection",
                 (ctx, frame) => {
-                    for (const { paint } of outlines.paint(frame)) paint(ctx)
+                    stage("drawings", () => {
+                        for (const { paint } of outlines.paint(frame)) paint(ctx)
+                    })
                 },
-                (frame) => ({ traces: outlines.describe(frame) }),
+                (frame) => ({ traces: stage("drawings", () => outlines.describe(frame)) }),
             )
         control.invalidate()
         return () => {

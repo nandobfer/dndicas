@@ -1,3 +1,4 @@
+import { hasCapability, recentDesktopReport } from "@/features/desktop/runtime"
 import type { Capability, EngineCore, EngineKind, Point, Trail } from "@/features/vtt-engine/contracts"
 import { Diagnostics } from "@/features/vtt-engine/diagnostics"
 import { enginePreferences } from "@/features/vtt-engine/preferences"
@@ -17,6 +18,9 @@ import { DiceUsage } from "./dice-telemetry"
 import { TableFog } from "./fog"
 import { FogUsage } from "./fog-telemetry"
 import { TableLight } from "./light"
+import { FrameMemory, MEMORY_EVERY, type DesktopReading } from "./frame-memory"
+import { FrameProfiler, mark } from "./frame-profiler"
+import { FrameSamples } from "./frame-samples"
 import { LightUsage } from "./light-telemetry"
 import { MapEngine } from "./map"
 import { mapUsage } from "./map-telemetry"
@@ -26,6 +30,9 @@ import { SightUsage } from "./sight-telemetry"
 import type { TableResources } from "./resources"
 import { CheckedUsage, EngineUsage, MovementUsage } from "./telemetry"
 
+/** A consulta é a mesma do Diagnóstico do aplicativo: o pico vem do processo inteiro, e aqui vale o do uso da mesa. */
+const desktopMemory: DesktopReading = () =>
+    hasCapability("desktop.diagnostics") ? recentDesktopReport(MEMORY_EVERY).then((report) => report && { app: report.mainMemory?.current, webview: report.webviewMemory?.current }) : null
 /** Capacidades que o gesto de medir prende. A colisão e a movimentação têm o próprio gesto. */
 const measuring = ["grid", "measurement"] as const
 const finite = (p: Point) => Number.isFinite(p.x) && Number.isFinite(p.y)
@@ -60,6 +67,19 @@ export class TableEngine {
     readonly fog: TableFog
     readonly composeChecks = new CheckedUsage("compose")
     readonly composeUsage = new ComposeUsage()
+    /** Custo de cada etapa dos quadros da mesa, com ou sem o Diagnóstico aberto. */
+    readonly samples = new FrameSamples()
+    readonly profiler = new FrameProfiler({
+        frame: (record) => {
+            this.samples.frame(record)
+            this.memory.sample()
+        },
+        outside: (...args) => this.samples.outside(...args),
+        native: (cost) => this.samples.native(cost),
+        dropped: () => this.samples.dropped(),
+        overhead: (ms) => this.samples.overhead(ms),
+    })
+    readonly memory: FrameMemory
     /** Composição da mesa publicada. A Preparação desenha sempre inteiro. */
     readonly compose: TableCompose
     readonly diceUsage = new DiceUsage()
@@ -96,7 +116,10 @@ export class TableEngine {
             load,
             preference: (capability) => enginePreferences()[capability],
             // A colisão e a movimentação se registram sozinhas: a conferência com o clássico não entra no custo. A luz, a visão, a névoa e a composição também.
-            onOperation: (capability, kind, ms) => !["collision", "movement", "light", "sight", "fog", "compose"].includes(capability) && this.diagnostics.operation(capability, kind, ms),
+            onOperation: (capability, kind, ms) => {
+                this.profiler.operated(capability, kind, ms)
+                if (!["collision", "movement", "light", "sight", "fog", "compose"].includes(capability)) this.diagnostics.operation(capability, kind, ms)
+            },
             onCore: () => this.diagnostics.remeasure(),
             onFailure: (failure) => {
                 this.usage.failure(failure)
@@ -112,9 +135,10 @@ export class TableEngine {
         this.light = new TableLight(this.runtime, this.lightUsage, this.lightChecks)
         this.sight = new TableSight(this.runtime, this.sightUsage, this.sightChecks)
         this.fog = new TableFog(this.runtime, this.fogUsage, this.fogChecks)
-        this.compose = new TableCompose(this.runtime, this.composeUsage, this.composeChecks, this.dice)
+        this.compose = new TableCompose(this.runtime, this.composeUsage, this.composeChecks, this.dice, this.profiler)
         this.maps = new MapEngine(this.runtime)
         this.resources = this.maps.resources
+        this.memory = new FrameMemory(() => this.runtime.memory(), this.resources.usage.snapshot, desktopMemory)
         this.movement = new TableMovement(this.runtime, () => this.diagnostics, this.movementUsage)
         this.diagnostics = new Diagnostics(
             () => {
@@ -129,7 +153,8 @@ export class TableEngine {
     }
     /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste de token, a primeira luz acesa do mestre, a primeira visão de jogador, a primeira lembrança, o primeiro movimento da câmera ou o Diagnóstico. */
     enter() {
-        const leave = this.diagnostics.enter()
+        const leave = this.diagnostics.enter(),
+            unprofile = this.profiler.enter()
         this.resources.enter()
         return () => {
             this.end()
@@ -138,6 +163,7 @@ export class TableEngine {
             this.dice.reset()
             this.resources.leave()
             leave()
+            unprofile()
             this.runtime.dispose()
         }
     }
@@ -173,7 +199,10 @@ export class TableEngine {
         const { pointer, shown } = this,
             still = shown && shown.pointer === pointer && sameAll(shown.points, visual.points)
         this.step = still ? shown.step : this.step && !this.step.painted ? this.step : {}
-        if (!still) this.diagnostics.moved()
+        if (!still) {
+            this.diagnostics.moved()
+            mark("drawing")
+        }
         this.shown = { points: visual.points.slice(), pointer, step: this.step }
         this.steps.set(visual, this.step)
     }
@@ -264,6 +293,8 @@ export class TableEngine {
         this.fogUsage.clear()
         this.composeChecks.clear()
         this.composeUsage.clear()
+        this.samples.clear()
+        this.memory.clear()
         this.diceUsage.clear()
         mapUsage.clear()
         this.movementUsage.clear()

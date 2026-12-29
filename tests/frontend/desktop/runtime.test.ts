@@ -95,3 +95,20 @@ it("no aplicativo, o service worker da PWA sai e não volta a ser registrado", a
     await vi.waitFor(() => expect(unregister).toHaveBeenCalledOnce())
     expect(container.register).not.toHaveBeenCalled()
 })
+
+it("quem mede e quem mostra dividem a mesma leitura recente do aplicativo", async () => {
+    let now = 1000
+    vi.spyOn(performance, "now").mockImplementation(() => now)
+    const { invoke } = installDesktop({ desktop_info: () => ({ ...info, capabilities: ["desktop.info", "desktop.diagnostics"] }), desktop_diagnostics: () => ({}) })
+    const { connectDesktop, readDesktopReport, recentDesktopReport } = await load()
+    const asked = () => invoke.mock.calls.filter(([command]) => command === "desktop_diagnostics").length
+    await connectDesktop()
+    await readDesktopReport()
+    now += 4000
+    await recentDesktopReport(5000)
+    expect(asked()).toBe(1)
+    now += 1000
+    await recentDesktopReport(5000)
+    expect(asked()).toBe(2)
+    vi.restoreAllMocks()
+})
