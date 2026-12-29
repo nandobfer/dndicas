@@ -25,7 +25,7 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
     it("o manifesto, a aplicação e o binário falam a mesma versão", () => {
         expect(manifest).toMatchObject({ name: "meridiano", abi: ENGINE_ABI, capabilities: capabilityVersions })
         expect(manifest.version).toBe(core.version)
-        expect(capabilities.map((c) => core.problem(c))).toEqual([null, null, null, null, null])
+        expect(capabilities.map((c) => core.problem(c))).toEqual(capabilities.map(() => null))
     })
     it("responde exatamente o mesmo que o TypeScript", () => {
         checkVectors(core)

@@ -58,8 +58,17 @@ fn span(from: f64, to: f64, length: f64, size: f64) -> Option<(f64, f64)> {
     (start < end).then(|| ((start / size).floor(), (end / size).ceil() - 1.0))
 }
 
+/// Do centro para fora. Ordenação por inserção: a da biblioteca padrão soma quase 10 KB ao binário, e a lista tem no máximo
+/// [`MAX_REGIONS`] itens, sem chaves repetidas.
 fn nearest(list: &mut [Region]) {
-    list.sort_unstable_by(|a, b| a.distance.total_cmp(&b.distance).then(a.row.total_cmp(&b.row)).then(a.col.total_cmp(&b.col)));
+    let before = |a: &Region, b: &Region| a.distance.total_cmp(&b.distance).then(a.row.total_cmp(&b.row)).then(a.col.total_cmp(&b.col)).is_lt();
+    for next in 1..list.len() {
+        let mut at = next;
+        while at > 0 && before(&list[at], &list[at - 1]) {
+            list.swap(at, at - 1);
+            at -= 1;
+        }
+    }
 }
 
 impl Plan {
