@@ -4,6 +4,8 @@ import { Barriers } from "@/features/campaigns/models/barriers"
 import { corridor } from "./barrier-fixture"
 import { offTable } from "./legacy-draft"
 import { MOVE_BLOCKED } from "@/features/campaigns/barriers/blocked"
+import { collect, outcomes } from "../telemetry/signals"
+import { telemetry } from "@/features/telemetry/server/telemetry"
 import { Doc } from "yjs"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { admit } from "@/features/campaigns/server/realtime/room"
@@ -840,6 +842,35 @@ it("recusa encurtar a soltura bloqueada para uma amostra fora dos limites do sch
     expect(response.status).toBe(409)
     expect((await response.json()).code).toBe(MOVE_BLOCKED)
     expect((await read()).items[0].position).toEqual(point)
+})
+it("a mesma recusa reenviada conta uma vez em table.move, e o conflito de carimbo continua à parte (DND-191)", async () => {
+    await call(add())
+    await publishEdit("barriers", { action: "replace", stamp: "", graph: corridor() })
+    m.actor = "p"
+    const b = await read(),
+        moved = { action: "move", targets: references(b.items), position: { x: 175, y: 35 }, free: true, stamp: b.barriers!.stamp }
+    collect()
+    try {
+        const start = outcomes("table.move")
+        const since = () => Object.fromEntries(Object.entries(outcomes("table.move")).map(([k, n]) => [k, n - (start[k] ?? 0)]).filter(([, n]) => n))
+        const operation = crypto.randomUUID()
+        for (let i = 0; i < 3; i++) expect((await (await publishEdit("tokens", moved, operation)).json()).code).toBe(MOVE_BLOCKED)
+        const refused = Object.values(since()).reduce((a, n) => a + n, 0)
+        expect(refused).toBe(1)
+        expect((await publishEdit("tokens", moved)).status).toBe(409)
+        expect(Object.values(since()).reduce((a, n) => a + n, 0)).toBe(2)
+        const stale = await publishEdit("tokens", { ...moved, stamp: "antigo" })
+        expect([stale.status, (await stale.json()).code]).toEqual([409, undefined])
+        expect(Object.values(since()).reduce((a, n) => a + n, 0)).toBe(3)
+        // Encurtada até o último ponto livre, a soltura grava; repetida, não conta nem grava de novo.
+        const short = { ...moved, path: [{ x: 20, y: 0 }, { x: 140, y: 0 }] },
+            saved = crypto.randomUUID()
+        for (let i = 0; i < 2; i++) expect((await publishEdit("tokens", short, saved)).status).toBe(200)
+        expect(since().ok).toBe(1)
+        expect((await read()).items[0].position).toEqual({ x: 55, y: 35 })
+    } finally {
+        telemetry.configure({ enabled: false })
+    }
 })
 function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID()) {
     return editTable(

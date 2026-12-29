@@ -11,12 +11,14 @@ import {
     type ScaleParams,
     type Trail,
 } from "./contracts"
+import { collisionExports, createWasmCollision } from "./wasm-collision"
 
 type Call = (...values: number[]) => number
 const common = ["meridiano_abi", "meridiano_version", "meridiano_capability", "meridiano_max_points", "meridiano_buffer"] as const
 const owned = {
     grid: ["meridiano_grid_set", "meridiano_grid_from_world", "meridiano_grid_to_world", "meridiano_grid_cell", "meridiano_grid_snap"],
     measurement: ["meridiano_measure_set", "meridiano_measure_path", "meridiano_trail_clear", "meridiano_trail_pop", "meridiano_trail_push", "meridiano_trail_reach"],
+    collision: collisionExports,
 } as const
 type Name = (typeof common)[number] | (typeof owned)[Capability][number]
 const diagonals = { simple: 0, alternating: 1, euclidean: 2 } as const
@@ -146,6 +148,7 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
                 return trail
             },
         },
+        collision: createWasmCollision(call, memory),
     }
     const problems = Object.fromEntries(
         capabilities.map((capability, code) => [
@@ -164,6 +167,16 @@ function verify(core: EngineCore, capability: Capability): FailureReason | null 
             const center = core.grid.snap(grid, { x: 62, y: -18 }, "center", 1),
                 cross = core.grid.snap(grid, { x: 62, y: -18 }, "edges", 1)
             return center.x === 85 && center.y === 5 && cross.x === 60 && cross.y === -20 ? null : "artifact"
+        }
+        if (capability === "collision") {
+            const token = { position: { x: 25, y: 50 }, rotation: 0, circle: true, size: { width: 1, height: 1 } },
+                wall = core.collision.prepare([{ a: { x: 100, y: 0 }, b: { x: 100, y: 100 } }])
+            // Encostar passa, atravessar não, e contornar por baixo passa.
+            const straight = wall.prefix([token], [{ x: 50, y: 0 }, { x: 200, y: 0 }], 50, { x: 0, y: 0 }),
+                around = wall.prefix([token], [{ x: 0, y: 200 }, { x: 200, y: 200 }], 50, { x: 0, y: 0 }),
+                crossed = wall.crosses(token.position, { x: 200, y: 50 })
+            wall.release()
+            return straight === 1 && around === 2 && crossed ? null : "artifact"
         }
         const path = core.measurement.path({ ...grid, enabled: true, distance: 1.5, diagonal: "alternating" }, [
             { x: 10, y: -20 },

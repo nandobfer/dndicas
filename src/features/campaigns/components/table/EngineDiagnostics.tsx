@@ -4,13 +4,27 @@ import { Activity, Cpu, MemoryStick, RotateCcw, Scale } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { capabilities, ENGINE_ABI, type Capability, type EngineKind, type FailureReason, type Preference } from "@/features/vtt-engine/contracts"
-import { mixes, type FrameReport, type Mix, type Stats } from "@/features/vtt-engine/diagnostics"
+import { bands, mixes, type Band, type FrameReport, type Mix, type PassageReport, type Stats } from "@/features/vtt-engine/diagnostics"
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
+import type { CollisionReport } from "../../engine/telemetry"
 import { TableWindow, WindowError, WindowSection } from "../window"
 
-const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória" }
+const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens" }
+/** Em que momento o recurso trabalha: é quando a troca passa a valer. */
+const moments: Record<Capability, { next: string; first: string }> = {
+    grid: { next: "da próxima medição", first: "na primeira medição" },
+    measurement: { next: "da próxima medição", first: "na primeira medição" },
+    collision: { next: "do próximo arraste", first: "no primeiro arraste de jogador em mapa com paredes" },
+}
+const sizes: Record<Band, string> = {
+    none: "Sem obstáculos",
+    small: "1 a 50 obstáculos",
+    medium: "51 a 250 obstáculos",
+    large: "251 a 1.000 obstáculos",
+    huge: "Mais de 1.000 obstáculos",
+}
 const engines: Record<EngineKind, string> = { classic: "Clássico (TypeScript)", rust: "Rust (WASM)" }
 const mixLabels: Record<Mix, string> = { ...engines, mixed: "Um motor em cada recurso", none: "Sem operação de motor" }
 const options = [
@@ -27,6 +41,7 @@ const failures: Record<FailureReason, string> = {
     capability: "Esta capacidade não está disponível nesta versão.",
     execution: "O motor Rust parou de responder.",
     result: "O motor Rust devolveu uma resposta inválida.",
+    divergence: "O motor Rust respondeu diferente do clássico.",
 }
 
 const number = (value: number, digits: number) => value.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -86,8 +101,8 @@ function Resource({
                         : state.phase === "loading"
                           ? "Carregando o motor Rust…"
                           : state.phase === "ready"
-                            ? "Motor Rust disponível. A troca vale a partir da próxima medição."
-                            : "O motor Rust carrega na primeira medição."}
+                            ? `Motor Rust disponível. A troca vale a partir ${moments[capability].next}.`
+                            : `O motor Rust carrega ${moments[capability].first}.`}
                 </p>
             )}
         </div>
@@ -114,15 +129,52 @@ function Performance({ mix, frames }: { mix: Mix; frames: FrameReport }) {
     )
 }
 
+function Passages({ passages, operations, usage }: { passages: PassageReport; operations: Record<EngineKind, Stats | null>; usage: CollisionReport }) {
+    const count = (value: number) => value.toLocaleString("pt-BR")
+    const used = (["classic", "rust"] as const).flatMap((kind) => (operations[kind] ? [{ kind, stats: operations[kind] }] : []))
+    return (
+        <>
+            {used.map(({ kind, stats }) => (
+                <div key={kind} className="space-y-1" data-engine-operations={`collision-${kind}`}>
+                    <p className="font-medium">
+                        {resources.collision} · {engines[kind]}
+                    </p>
+                    <Facts
+                        rows={[
+                            ["Consultas", count(stats.count)],
+                            ["Média por consulta", ms(stats.total / stats.count)],
+                            ["Mediana · p95 · pior", three(stats)],
+                            ...bands.flatMap((band): [string, string][] => {
+                                const own = passages[kind].bands[band]
+                                return own ? [[`${sizes[band]} (${count(own.count)})`, three(own)]] : []
+                            }),
+                            ...(passages[kind].indexing ? [[`Preparação do índice (${count(passages[kind].indexing.count)})`, three(passages[kind].indexing)] as [string, string]] : []),
+                        ]}
+                    />
+                </div>
+            ))}
+            {used.length > 0 && (
+                <Facts
+                    rows={[
+                        ["Conferidas com o clássico · divergências", `${count(usage.compared)} · ${count(usage.diverged)}`],
+                        ["Falhas na colisão · retornos ao clássico", `${count(usage.failures)} · ${count(usage.fallbacks)}`],
+                    ]}
+                />
+            )}
+        </>
+    )
+}
+
 function Diagnostics({ engine }: { engine: TableEngine }) {
-    const { runtime, diagnostics, usage } = engine
+    const { runtime, diagnostics, usage, collisionUsage } = engine
     const chosen = useEnginePreferences(),
         state = useSyncExternalStore(runtime.subscribe, runtime.snapshot, runtime.snapshot),
         report = useSyncExternalStore(diagnostics.subscribe, diagnostics.snapshot, diagnostics.snapshot),
-        used = useSyncExternalStore(usage.subscribe, usage.snapshot, usage.snapshot)
+        used = useSyncExternalStore(usage.subscribe, usage.snapshot, usage.snapshot),
+        passed = useSyncExternalStore(collisionUsage.subscribe, collisionUsage.snapshot, collisionUsage.snapshot)
     const measured = mixes.some((mix) => report.frames[mix].draws),
         { heap, heapLimit, heapPeak, wasm, wasmPeak } = report.memory
-    const operations = capabilities.flatMap((capability) =>
+    const operations = (["grid", "measurement"] as const).flatMap((capability) =>
         (["classic", "rust"] as const).flatMap((kind) => {
             const stats = report.operations[capability][kind]
             return stats ? [{ capability, kind, stats }] : []
@@ -138,7 +190,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                 {capabilities.map((capability) => (
                     <Resource key={capability} capability={capability} state={state[capability]} preference={chosen[capability]} load={() => void runtime.request()} retry={() => void runtime.retry()} />
                 ))}
-                {state.grid.phase === "idle" && (chosen.grid !== "classic" || chosen.measurement !== "classic") && (
+                {state.grid.phase === "idle" && capabilities.some((capability) => chosen[capability] !== "classic") && (
                     <Button size="sm" variant="outline" onClick={() => void runtime.request()}>
                         Carregar o motor Rust agora
                     </Button>
@@ -184,6 +236,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                 ) : (
                     <p className="text-xs text-muted-foreground">Nenhuma medição realizada.</p>
                 )}
+                <Passages passages={report.passages} operations={report.operations.collision} usage={passed} />
                 <Facts
                     rows={[
                         ...(["classic", "rust"] as const).map((kind): [string, string] => [

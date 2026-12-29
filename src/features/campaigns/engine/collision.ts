@@ -1,0 +1,107 @@
+import { EngineFailure, type Body, type EngineCore, type Obstacles, type Point } from "@/features/vtt-engine/contracts"
+import type { Diagnostics } from "@/features/vtt-engine/diagnostics"
+import type { EngineRuntime } from "@/features/vtt-engine/runtime"
+import type { Segment } from "../barriers/schema"
+import { decodeWalls, solidWalls, type Wall } from "../vision/scene"
+import { classicCore } from "./classic"
+import type { CollisionUsage } from "./telemetry"
+
+const origin = { x: 0, y: 0 }
+const names = ["collision"] as const
+/** Intervalo mínimo entre duas conferências do Rust com o clássico, em ms. Os dois nunca rodam juntos a cada quadro. */
+export const COMPARE_MS = 1000
+
+/** Paredes que barram o jogador neste andar, vistas pelas ferramentas. */
+export interface Walls {
+    /** Começo e fim do gesto: o motor não muda no meio. */
+    begin(): void
+    end(): void
+    /** Quantos deslocamentos seguidos o grupo consegue fazer a partir de `start`. */
+    prefix(bodies: readonly Body[], path: readonly Point[], cell: number, start?: Point): number
+}
+
+/** Direto no TypeScript: fora da mesa, como na prévia de uma cena, não há motor a escolher. */
+export function classicWalls(segments: Segment[]): Walls {
+    const obstacles = classicCore.collision.prepare(segments)
+    return { begin() {}, end() {}, prefix: (bodies, path, cell, start = origin) => obstacles.prefix(bodies, path, cell, start) }
+}
+export const segmentsOf = (walls?: Wall[], voids?: Wall[]) => decodeWalls(solidWalls({ walls, voids }))
+
+const sameWalls = (a: Wall[] = [], b: Wall[] = []) => a === b || (a.length === b.length && a.every((wall, i) => wall.every((n, j) => n === b[i][j])))
+type Field = { walls?: Wall[]; voids?: Wall[]; count: number; on: (core: EngineCore) => Obstacles; view: Walls }
+
+/**
+ * Colisão da mesa pelo motor escolhido. Recebe só o que a projeção do jogador já traz: coordenadas, sem dizer o que é porta. O índice é
+ * montado uma vez para cada conjunto de paredes e trocado inteiro quando elas mudam.
+ */
+export class TableCollision {
+    private field?: Field
+    private comparedAt = -Infinity
+
+    constructor(
+        private readonly runtime: EngineRuntime,
+        private readonly diagnostics: () => Diagnostics,
+        private readonly usage: CollisionUsage,
+    ) {}
+
+    /** As mesmas paredes devolvem o mesmo objeto, ainda que cheguem noutra lista: o índice só é refeito quando a geometria muda. */
+    readonly walls = (walls?: Wall[], voids?: Wall[]): Walls => this.of(walls, voids).view
+    /** Teste da animação entre dois quadros recebidos. Usa o motor que estiver pronto, sem mandar carregar. */
+    readonly crosses = (walls: Wall[] | undefined, voids: Wall[] | undefined, a: Point, b: Point) => {
+        const field = this.of(walls, voids)
+        return this.runtime.use("collision", (core) => field.on(core).crosses(a, b), true)
+    }
+    private of(walls?: Wall[], voids?: Wall[]) {
+        const held = this.field
+        if (held && sameWalls(held.walls, walls) && sameWalls(held.voids, voids)) {
+            // Guarda as listas novas: a próxima comparação volta a ser por referência.
+            held.walls = walls
+            held.voids = voids
+            return held
+        }
+        const segments = segmentsOf(walls, voids),
+            indexes = new WeakMap<EngineCore, Obstacles>()
+        const on = (core: EngineCore) => {
+            let index = indexes.get(core)
+            if (!index) indexes.set(core, (index = core.collision.prepare(segments)))
+            return index
+        }
+        const field: Field = {
+            walls,
+            voids,
+            count: segments.length,
+            on,
+            view: {
+                // Sem parede não há o que carregar: vale o motor que estiver pronto.
+                begin: () => this.runtime.begin(names, !segments.length),
+                end: () => this.runtime.end(names),
+                prefix: (bodies, path, cell, start = origin) =>
+                    this.runtime.use("collision", (core) => this.prefix(field, core, bodies, path, cell, start), !segments.length),
+            },
+        }
+        return (this.field = field)
+    }
+    private prefix(field: Field, core: EngineCore, bodies: readonly Body[], path: readonly Point[], cell: number, start: Point) {
+        const index = field.on(core),
+            began = performance.now(),
+            built = index.settle(),
+            ready = performance.now(),
+            passed = index.prefix(bodies, path, cell, start),
+            done = performance.now()
+        this.diagnostics().passage(core.kind, field.count, done - ready, built ? ready - began : null)
+        if (core.kind === "rust" && field.count && done - this.comparedAt >= COMPARE_MS) {
+            this.comparedAt = done
+            const agreed = field.on(classicCore).prefix(bodies, path, cell, start) === passed
+            this.usage.compared(agreed)
+            // Vale a resposta do clássico, e o Rust sai de uso até alguém pedir nova tentativa.
+            if (!agreed) throw new EngineFailure("divergence")
+        }
+        return passed
+    }
+    /** Saída da mesa. */
+    release() {
+        this.runtime.end(names)
+        this.field = undefined
+        this.comparedAt = -Infinity
+    }
+}

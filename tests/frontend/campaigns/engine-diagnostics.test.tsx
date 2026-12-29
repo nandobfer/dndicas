@@ -19,6 +19,7 @@ beforeEach(() => {
     localStorage.clear()
     setEnginePreference("grid", "auto")
     setEnginePreference("measurement", "auto")
+    setEnginePreference("collision", "auto")
     load.mockReset().mockImplementation(async () => createWasmCore(fakeExports()))
     engine = new TableEngine(load)
     leave = engine.enter()
@@ -36,7 +37,7 @@ async function open() {
     fireEvent.click(opener)
     return { opener, dialog: await screen.findByRole("dialog", { name: "Diagnóstico" }) }
 }
-const resource = (name: "grid" | "measurement") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
+const resource = (name: "grid" | "measurement" | "collision") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
 const text = () => document.body.textContent
 const measure = () =>
     act(() => {
@@ -64,7 +65,7 @@ it("cada recurso tem a própria preferência, guardada no aparelho e separada do
     await waitFor(() => expect(text()).toContain("Meridiano 1.2.3"))
     expect(resource("grid").getByText("Clássico (TypeScript)")).toBeTruthy()
     fireEvent.click(resource("measurement").getByText("Clássico"))
-    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic" })
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto" })
     measure()
     expect(resource("grid").getByText("Rust (WASM)")).toBeTruthy()
     expect(resource("measurement").getByText("Clássico (TypeScript)")).toBeTruthy()
@@ -92,6 +93,45 @@ it("mostra a amostra, as medições e a memória; Zerar volta ao começo", async
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(text()).toContain("Nenhuma medição realizada."))
     expect(text()).toContain("0 de 0 concluídas")
+})
+it("a colisão tem preferência, custo por faixa, preparação do índice e divergências próprias", async () => {
+    const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>
+    let wrong = false
+    const prefix = (...n: number[]) => (wrong ? n[1] : base.meridiano_collision_prefix(...n))
+    load.mockImplementation(async () => createWasmCore({ ...base, meridiano_collision_prefix: prefix } as unknown as WebAssembly.Exports))
+    await open()
+    expect(resource("collision").getByText("Colisão de tokens")).toBeTruthy()
+    const token = { position: { x: 35, y: 35 }, rotation: 0, circle: true, size: { width: 1, height: 1 } },
+        drag = (walls: [number, number, number, number][]) => act(() => {
+            const view = engine.collision.walls(walls)
+            view.begin()
+            expect(view.prefix([token], [{ x: 140, y: 0 }], 70)).toBe(0)
+            view.end()
+        }),
+        wall: [number, number, number, number] = [105, -70, 105, 140]
+    drag([wall])
+    await waitFor(() => expect(resource("collision").getByText(/Motor Rust disponível\. A troca vale a partir do próximo arraste\./)).toBeTruthy())
+    drag(Array.from({ length: 60 }, () => wall))
+    const rows = (kind: string) => document.querySelector(`[data-engine-operations="collision-${kind}"]`)?.textContent ?? ""
+    await waitFor(() => expect(rows("rust")).toContain("51 a 250 obstáculos (1)"))
+    expect(rows("classic")).toContain("1 a 50 obstáculos (1)")
+    expect(rows("rust")).toContain("Preparação do índice (1)")
+    const row = (label: string) => screen.getByText(label).nextElementSibling?.textContent
+    expect(row("Conferidas com o clássico · divergências")).toBe("1 · 0")
+    // A régua continua sem amostra: as contagens não se misturam.
+    expect(text()).toContain("Nenhuma medição realizada.")
+    wrong = true
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 5_000)
+    drag([wall])
+    vi.mocked(performance.now).mockRestore()
+    await waitFor(() => expect(row("Conferidas com o clássico · divergências")).toBe("2 · 1"))
+    expect(resource("collision").getByText(/O motor Rust respondeu diferente do clássico\./)).toBeTruthy()
+    expect(resource("collision").getByText("Clássico (TypeScript)")).toBeTruthy()
+    wrong = false
+    fireEvent.click(resource("collision").getByRole("button", { name: /Tentar novamente/ }))
+    await waitFor(() => expect(resource("collision").getByText(/Motor Rust disponível/)).toBeTruthy())
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(rows("rust")).toBe(""))
 })
 it("Esc fecha e devolve o foco ao botão", async () => {
     const { opener, dialog } = await open()
