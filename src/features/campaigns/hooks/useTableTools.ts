@@ -305,7 +305,7 @@ export function useTableToolCanvas({
                 // Os revelados por um arraste em curso só são pintados: não entram na lista nem na seleção.
                 for (const item of [...l.drawings.items, ...(l.room?.glimpse?.drawings.filter((d) => !known.has(d.id)) ?? [])]) {
                     const shape = override?.id === item.id ? override.shape : item.shape
-                    if (!override && vision?.current?.hides?.(shape, !known.has(item.id))) continue
+                    if (override?.id !== item.id && vision?.current?.hides?.(shape, !known.has(item.id))) continue
                     if (shape.kind === "measure" && shape.options) {
                         drawVisual(
                             ctx,
@@ -379,7 +379,7 @@ export function useTableToolCanvas({
                     handles = ["edit", "select"].includes(l.tools.mode)
                 for (const item of l.drawings.items) {
                     if (!l.tools.selection.some((r) => r.type === "drawing" && r.id === item.id)) continue
-                    if (!editOverrideRef.current && vision?.current?.hides?.(item.shape, false)) continue
+                    if (editOverrideRef.current?.id !== item.id && vision?.current?.hides?.(item.shape, false)) continue
                     drawDrawingSelection(
                         ctx,
                         editOverrideRef.current?.id === item.id ? editOverrideRef.current.shape : item.shape,

@@ -26,6 +26,8 @@ export interface SightScene {
     /** Muda quando os recortes já entregues deixam de valer. */
     readonly era: number
     readonly watch?: SightWatch
+    /** Solta o que dá para refazer; o próximo recorte prepara tudo de novo. */
+    rest(): void
     release(): void
 }
 
@@ -36,6 +38,7 @@ export function classicSight(): SightScene {
         era: 0,
         walls: (segments) => void (field = classicCore.sight.prepare(segments)),
         area: (...args) => field.area(...args),
+        rest: () => field.release(),
         release() {},
     }
 }
@@ -55,7 +58,9 @@ export class TableSight {
     ) {}
 
     open(): SightScene {
-        let era = 0
+        let era = 0,
+            /** O Rust já entregou algum recorte ainda aproveitado. */
+            painted = false
         const { walls, on, drop } = coreFields<SightField>((core, segments) => core.sight.prepare(segments)),
             watch = this.usage.watch()
         return {
@@ -66,6 +71,11 @@ export class TableSight {
             walls,
             area: (watchers, lamps, rect, step) =>
                 this.runtime.use("sight", (core) => {
+                    // Falha de qualquer tipo, até de outra perspectiva: os recortes anteriores vieram do mesmo motor, e todos são refeitos.
+                    if (core.kind === "classic" && painted && this.runtime.snapshot().sight.phase === "failed") {
+                        painted = false
+                        era++
+                    }
                     const began = performance.now(),
                         tile = on(core).area(watchers, lamps, rect, step),
                         done = performance.now()
@@ -77,14 +87,13 @@ export class TableSight {
                             agreed = classic(part) || classic(rect)
                         this.checks.compared(agreed)
                         watch.checked(performance.now() - done)
-                        if (!agreed) {
-                            era++
-                            throw new EngineFailure("divergence")
-                        }
+                        if (!agreed) throw new EngineFailure("divergence")
                     }
+                    if (core.kind === "rust") painted = true
                     watch.area(core.kind, done - began)
                     return tile
                 }),
+            rest: drop,
             release() {
                 watch.stop()
                 drop()

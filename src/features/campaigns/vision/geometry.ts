@@ -147,6 +147,38 @@ export function field(origin: Point, radius: number, direction: number, angle: n
     const segments = () => walls
     return { origin, radius, distance, polygon, raster, direction, angle, segments }
 }
+/** Folga, em pixels, para nenhum arredondamento de `ray` cair do lado errado. */
+const slack = 0.01
+/**
+ * O campo alcança o recorte inteiro, até `reach`, sem parede no caminho. Só afirma o que é certo: `false` pede a conferência ponto a ponto.
+ * Vale porque a origem e os cantos formam um polígono convexo, e todo raio até o recorte passa dentro dele.
+ */
+export function spans(f: Pick<ReturnType<typeof field>, "origin" | "direction" | "angle" | "segments">, [left, top, width, height]: readonly [number, number, number, number], reach: number) {
+    const { origin: o } = f,
+        corners = [left, left + width].flatMap((x) => [top, top + height].map((y): Point => ({ x, y }))),
+        cos = Math.cos(f.direction * rad),
+        sin = Math.sin(f.direction * rad),
+        limit = Math.cos((f.angle * rad) / 2)
+    // Um cone de mais de meia volta não é convexo.
+    if (f.angle > 180 && f.angle < 360) return false
+    for (const { x, y } of corners) {
+        const dx = x - o.x,
+            dy = y - o.y,
+            r = Math.hypot(dx, dy)
+        if (r > reach - slack || (f.angle < 360 && dx * cos + dy * sin < limit * r + slack)) return false
+    }
+    const hull = [o, ...corners],
+        axes = [{ x: 1, y: 0 }, { x: 0, y: 1 }, ...corners.map((c) => ({ x: o.y - c.y, y: c.x - o.x }))],
+        apart = (a: Point, b: Point, { x, y }: Point) => {
+            const size = Math.hypot(x, y)
+            if (!size) return false
+            const all = hull.map((p) => (p.x * x + p.y * y) / size),
+                from = (a.x * x + a.y * y) / size,
+                to = (b.x * x + b.y * y) / size
+            return Math.min(from, to) > Math.max(...all) + slack || Math.max(from, to) < Math.min(...all) - slack
+        }
+    return f.segments().every(({ a, b }) => axes.some((axis) => apart(a, b, axis)) || apart(a, b, { x: a.y - b.y, y: b.x - a.x }))
+}
 /** Pixel inteiro amostrado pela posição reduzida `index` (o último fica dentro do recorte). */
 export function sample(index: number, step: number, size: number) {
     return Math.min(index * step + (step >> 1), size - 1)

@@ -147,7 +147,7 @@ describe("visão da mesa", () => {
         broken = true
         expect(ask(scene)).toEqual(expected())
         expect(state()).toMatchObject({ phase: "failed", reason: "execution", effective: "classic" })
-        expect([engine.runtime.kind("light"), scene.era]).toEqual(["rust", 0])
+        expect([engine.runtime.kind("light"), scene.era]).toEqual(["rust", 1])
         expect(engine.sightChecks.snapshot()).toMatchObject({ failures: 1, fallbacks: 1, diverged: 0 })
         expect(engine.lightChecks.snapshot()).toMatchObject({ failures: 0, fallbacks: 0 })
         broken = false

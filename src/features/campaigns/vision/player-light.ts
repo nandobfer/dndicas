@@ -68,7 +68,8 @@ export function playerLight({ grid, width, height, items, moved, track, sight: e
         fields = new Map<string, Field>(),
         drawn = new Map<string, Drawn>()
     let vision: Pick<Vision, "scene" | "walls"> | undefined,
-        tree = spatialIndex([]),
+        /** Refeito na leitura seguinte quando as paredes mudam ou a memória é pedida de volta. */
+        tree: ReturnType<typeof spatialIndex> | undefined,
         versions = 0,
         tint = "",
         active: Field[] = [],
@@ -122,6 +123,7 @@ export function playerLight({ grid, width, height, items, moved, track, sight: e
     }
     function read() {
         locateDrawn(items())
+        const walls = (tree ??= spatialIndex(decodeWalls(vision?.walls ?? [])))
         const shifts = moved?.(),
             sources = vision?.scene?.sources ?? [],
             keys = new Set(sources.map((s) => s.key))
@@ -133,17 +135,17 @@ export function playerLight({ grid, width, height, items, moved, track, sight: e
                 before = fields.get(s.key)
             // Tolerância: a posição de quem é conduzido vem de uma soma.
             displaced ||= rotation !== s.rotation || Math.hypot(position.x - s.position.x, position.y - s.position.y) > 1e-6
-            if (before?.signature === signature && before.tree === tree) return before
+            if (before?.signature === signature && before.tree === walls) return before
             const at = { position, rotation },
-                light = s.light && lightField(at, s.light, tree, unit),
-                sight = s.sight && observerField({ ...at, sight: s.sight }, tree, unit),
+                light = s.light && lightField(at, s.light, walls, unit),
+                sight = s.sight && observerField({ ...at, sight: s.sight }, walls, unit),
                 shape = JSON.stringify([light?.segments(), sight?.segments()])
             // Uma porta distante refaz a geometria, mas não muda o que esta fonte alcança.
             const version = before?.signature === signature && before.shape === shape ? before.version : ++versions
             const kept = before?.signature === signature ? before : undefined
             const next: Field = {
                 signature,
-                tree,
+                tree: walls,
                 version,
                 shape,
                 light,
@@ -171,7 +173,16 @@ export function playerLight({ grid, width, height, items, moved, track, sight: e
     let seer: ReturnType<typeof perceive> | undefined
     /** Percepção exata do quadro, sem a resolução da máscara. */
     const percept = () => (seer ??= perceive(viewOf(eyes, active), ""))
-    const revealed = revealer(grid, reach, (p) => percept().sees(p))
+    const revealed = revealer(grid, reach, (p) => percept().sees(p), (rect) => percept().covers(rect))
+    function clear() {
+        surface.release()
+        fields.clear()
+        drawn.clear()
+        eyes = active = []
+        watchers = []
+        lamps = []
+        tree = seer = undefined
+    }
     function paint(frame: Parameters<typeof surface.update>[0]) {
         const { era } = engine,
             area = surface.update(frame)
@@ -184,9 +195,8 @@ export function playerLight({ grid, width, height, items, moved, track, sight: e
         update(next: Pick<Vision, "scene" | "walls"> | undefined) {
             if (next?.walls !== vision?.walls || next?.scene !== vision?.scene) engine.watch?.changed()
             if (next?.walls !== vision?.walls) {
-                const walls = decodeWalls(next?.walls ?? [])
-                tree = spatialIndex(walls)
-                engine.walls(walls)
+                tree = undefined
+                engine.walls(decodeWalls(next?.walls ?? []))
             }
             vision = next && { scene: next.scene, walls: next.walls }
             const ambient = vision?.scene?.ambient
@@ -203,24 +213,18 @@ export function playerLight({ grid, width, height, items, moved, track, sight: e
         shows: (what: Shape | Visual) => ("at" in what ? percept().sees(what.at) : revealed.shows(what)),
         /** Alguma resposta de `shows` ainda pode mudar com tudo parado. */
         unsettled: revealed.pending,
-        /** Algum observador alcança pontos sem luz, e algum pertence a um token fora de `own`. */
-        uses: (own: (id: string) => boolean) => ({
-            dark: eyes.some((f) => f.sight!.dark > 0),
-            shared: (vision?.scene?.sources ?? []).some((s) => s.sight && !(s.id && own(s.id))),
-        }),
+        /** Algum observador alcança pontos sem luz. */
+        dark: () => eyes.some((f) => f.sight!.dark > 0),
         /** Alguma fonte aparece fora da posição confirmada. Com tudo parado, vale a lista de tokens do servidor. */
         moving: () => displaced,
-        /** A memória gráfica foi pedida de volta: o próximo quadro refaz tudo. */
-        rest: surface.release,
+        /** A memória foi pedida de volta: o próximo quadro refaz tudo, com a mesma cena. */
+        rest() {
+            engine.rest()
+            clear()
+        },
         release() {
-            surface.release()
             engine.release()
-            fields.clear()
-            drawn.clear()
-            eyes = active = []
-            watchers = []
-            lamps = []
-            seer = undefined
+            clear()
         },
     }
 }

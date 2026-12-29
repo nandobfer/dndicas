@@ -5,7 +5,8 @@ import type { Grid } from "../maps/schema"
 import type { Point } from "../maps/geometry"
 import type { Shape } from "../tokens/schema"
 import { normal, type Ambient } from "./schema"
-import { field } from "./geometry"
+import { field, spans } from "./geometry"
+import type { Rect } from "./light-channels"
 import type { Eye, Lamp } from "./scene"
 export type Source = Shape & { responsible?: string | null; public: boolean; missing?: boolean }
 export function eligible(t: Source, member: string, shared: boolean) {
@@ -108,12 +109,16 @@ function seer({ observers, lights, base }: Fields, owner: boolean) {
         return seen && lit(p)
     }
 }
+/** Máximo de pontos conferidos num traço. */
+export const LONGEST = 16384
+/** Pontos entre dois vértices, dois por pixel. */
+export const steps = (a: Point, b: Point) => Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2))
 /** Pontos conferidos num traço, dois por pixel. `null` no fim: o traço é longo demais para ser conferido. */
 export function* samples(points: Point[]) {
-    let budget = 16384
+    let budget = LONGEST
     for (const [i, b] of points.entries()) {
         const a = points[i - 1] ?? b,
-            n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2))
+            n = steps(a, b)
         if ((budget -= n) < 0) return yield null
         for (let j = 1; j <= n; j++) yield { x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n }
     }
@@ -126,10 +131,15 @@ export function perceive(fields: Fields, member: string, owner = false) {
         for (const p of samples(points)) if (!p || !sees(p)) return false
         return true
     }
+    /** Todo o recorte é visto, sem conferir ponto a ponto. `false` não quer dizer oculto. */
+    const covers = (rect: Rect) =>
+        owner ||
+        fields.observers.some((o) => o.dark && spans(o, rect, Math.min(o.dark, o.radius))) ||
+        (fields.observers.some((o) => spans(o, rect, o.radius)) && (fields.base > 0 || fields.lights.some((l) => l.power > 0 && spans(l, rect, l.radius))))
     /** O token aparece com o centro em `position`. O próprio personagem aparece mesmo no escuro. */
     const finds = (t: Source, position = t.position) =>
         owner || (t.public && ((t.kind === "character" && member === t.responsible) || sees(position)))
-    return { sample, sees, path, finds }
+    return { sample, sees, covers, path, finds }
 }
 export function perception(items: Source[], segments: Segment[], grid: Grid, ambient: Ambient, member: string, owner = false) {
     const tree = spatialIndex(segments),

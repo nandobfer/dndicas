@@ -3,6 +3,7 @@ import { newShape } from "@/features/campaigns/drawings/geometry"
 import type { Shape } from "@/features/campaigns/drawings/schema"
 import { perception, perceive } from "@/features/campaigns/vision/perception"
 import { revealer, visibleShape } from "@/features/campaigns/vision/visibility"
+import { normal } from "@/features/campaigns/vision/schema"
 import { grid, scenes } from "./light-scenes"
 
 const line = (from: number, to: number, y = 100) => newShape("line", [{ x: from, y }, { x: to, y }])!
@@ -27,7 +28,7 @@ const settle = (own: ReturnType<typeof revealer>, shape: Shape) => {
 
 it.each(scenes)("o navegador mostra exatamente os desenhos que a sala entrega: $name", ({ items, walls, ambient }) => {
     const view = perception(items, walls, grid, ambient, "j"),
-        own = revealer(grid, () => "a", view.sees)
+        own = revealer(grid, () => "a", view.sees, view.covers)
     for (const [i, shape] of shapes.entries()) expect(settle(own, shape), String(i)).toBe(visibleShape({ path: view.path, grid }, shape))
 })
 it.each(scenes)("ver um ponto é o mesmo que ele ter cor: $name", ({ items, walls, ambient }) => {
@@ -35,16 +36,47 @@ it.each(scenes)("ver um ponto é o mesmo que ele ter cor: $name", ({ items, wall
     for (let x = 0; x < 400; x += 7) for (let y = 0; y < 200; y += 7) expect(view.sees({ x, y }), `${x},${y}`).toBe(!!view.sample({ x, y }))
     expect(perceive(view, "gm", true).sees({ x: -1, y: -1 })).toBe(true)
 })
-it("a conferência longa atravessa quadros sem mudar a resposta anterior, e o que mudou longe não a refaz", () => {
-    let clock = 0
+it.each(scenes)("a aprovação de uma vez nunca contradiz a conferência ponto a ponto: $name", ({ items, walls, ambient }) => {
+    const view = perception(items, walls, grid, ambient, "j")
+    for (let x = 0; x < 400; x += 13)
+        for (let y = 0; y < 200; y += 11)
+            for (const [w, h] of [[2, 2], [30, 4], [25, 40]] as const) {
+                if (!view.covers([x, y, w, h])) continue
+                for (let i = 0; i <= w; i++) for (let j = 0; j <= h; j++) expect(view.sees({ x: x + i, y: y + j }), `${x},${y} ${w}x${h} +${i},${j}`).toBe(true)
+            }
+})
+it("um traço longo em área livre aparece no primeiro quadro, e uma parede fina no caminho tira a aprovação", () => {
+    const { items, ambient } = scenes[0],
+        eye = { ...items[0], responsible: "j", rotation: 0, position: { x: 100, y: 100 }, sight: { ...normal, range: 200, dark: 200 } },
+        free = perception([eye], [], grid, ambient, "j"),
+        wall = perception([eye], [{ a: { x: 200, y: 99.9 }, b: { x: 200, y: 100.1 } }], grid, ambient, "j")
+    expect([free.covers([90, 98, 300, 4]), wall.covers([90, 98, 300, 4])]).toEqual([true, false])
+    const own = revealer(grid, () => "a", free.sees, free.covers)
+    own.begin()
+    expect([own.shows(line(90, 390)), own.pending()]).toEqual([true, false])
+})
+it("a conferência longa atravessa quadros com o traço oculto, e o que mudou longe não a refaz", () => {
+    let clock = 0,
+        hole = true
     vi.spyOn(performance, "now").mockImplementation(() => (clock += 1))
-    const sees = vi.fn((p: { x: number }) => p.x < 250.3 || p.x > 250.7),
+    const sees = vi.fn((p: { x: number }) => !hole || p.x < 250.3 || p.x > 250.7),
         keys = { now: "a" },
         own = revealer(grid, () => keys.now, sees),
         long = line(0, 390)
     own.begin()
     // O furo é estreito demais para o olhar esparso.
-    expect([own.shows(long), own.pending()]).toEqual([true, true])
+    expect([own.shows(long), own.pending()]).toEqual([false, true])
+    expect(settle(own, long)).toBe(false)
+    // Aprovado sem o furo; com ele, nenhum quadro seguido de movimento reaproveita a aprovação.
+    hole = false
+    keys.now = "b"
+    expect(settle(own, long)).toBe(true)
+    hole = true
+    for (let i = 0; i < 20; i++) {
+        keys.now = `m${i}`
+        own.begin()
+        expect([own.shows(long), own.pending()]).toEqual([false, true])
+    }
     expect(settle(own, long)).toBe(false)
     sees.mockClear()
     own.begin()

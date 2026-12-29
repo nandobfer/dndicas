@@ -151,8 +151,6 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
     const painted = new Map<string, HTMLCanvasElement>()
     let area: Area | undefined,
         vision: Vision | undefined
-    /** Tokens da própria pessoa, para separar a visão individual da compartilhada. */
-    const own = (id: string) => items().some((t) => t.id === id && t.self)
     const off = control.register("terrain", (ctx, frame) => {
         const source = control.source()
         // Só o fundo do vídeo andou: vale a visão do último quadro inteiro, com os tokens onde estão.
@@ -161,8 +159,13 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
             shade(ctx, area.canvases[LIT]!, area.canvases[NIGHT], area.from, area.rect)
             return
         }
+        const shown = !!area
         area = undefined
-        if (!source || !vision?.scene) return
+        if (!source || !vision?.scene) {
+            // Sem cena, a mesa inteira é coberta neste quadro.
+            if (!vision?.scene) watch?.seen({ ms: 0, reduced: 0, refined: 0, pending: false, painted: shown, shared: false, dark: false })
+            return
+        }
         const began = performance.now()
         try {
             light.read()
@@ -174,7 +177,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         }
         if (!area) return
         const { reduced, refined, pending } = area
-        watch?.seen({ ms: performance.now() - began, reduced, refined, pending, ...light.uses(own) })
+        watch?.seen({ ms: performance.now() - began, reduced, refined, pending, painted: area.painted.length > 0, shared: vision.shared, dark: light.dark() })
         if (area.moved) painted.clear()
         for (const key of area.painted) painted.delete(key)
         drawMap(ctx, source, frame)

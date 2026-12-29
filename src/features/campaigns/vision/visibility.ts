@@ -4,7 +4,7 @@ import type { Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
 import type { Visual } from "../tools/schema"
 import type { Rect } from "./light-channels"
-import { samples } from "./perception"
+import { LONGEST, samples, steps } from "./perception"
 
 /** O que decide se um traço aparece. A sala filtra o que envia por aqui, e o navegador esconde na hora o que saiu da visão. */
 export type Seer = { sees: (p: Point) => boolean; path: (points: Point[]) => boolean; grid: Grid }
@@ -38,14 +38,14 @@ function* glance(points: Point[]) {
     yield points[last]
 }
 type Target = Shape | Exclude<Visual, { at: Point }>
-type Entry = { paths: Point[][]; rect: Rect; key?: string; visible: boolean; rest?: Iterator<Point | null> }
+type Entry = { paths: Point[][]; rect: Rect; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; key?: string; visible: boolean; rest?: Iterator<Point | null> }
 /** Tempo por quadro para as conferências completas, em ms. */
 const SPAN = 1.5
 /**
- * A regra da sala refeita a cada quadro, sem parar o desenho: um olhar esparso esconde na hora o que saiu da visão, e a conferência completa
- * continua de onde parou, com tempo contado. Enquanto ela não termina, vale a resposta anterior ou, na primeira vez, a da sala.
+ * A regra da sala refeita a cada quadro, sem parar o desenho: o traço todo em área livre é aprovado de uma vez, um olhar
+ * esparso descarta barato o que saiu da visão, e a conferência completa continua de onde parou, com tempo contado. Enquanto ela não termina, o traço fica oculto: a aprovação anterior era de outra visão.
  */
-export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Point) => boolean) {
+export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Point) => boolean, covers: (rect: Rect) => boolean = () => false) {
     const known = new WeakMap<Target, Entry>()
     let left = SPAN,
         unsettled = false
@@ -62,7 +62,8 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             right = Math.max(right, p.x)
             bottom = Math.max(bottom, p.y)
         }
-        return { paths, rect: [x - 1, y - 1, right - x + 2, bottom - y + 2], visible: true }
+        const long = paths.some((points) => points.reduce((sum, p, i) => sum + steps(points[i - 1] ?? p, p), 0) > LONGEST)
+        return { paths, long, rect: [x - 1, y - 1, right - x + 2, bottom - y + 2], visible: false }
     }
     return {
         /** Chame quando as posições forem relidas. */
@@ -84,7 +85,8 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             if (own.key !== key) {
                 own.key = key
                 own.rest = undefined
-                if (!key) return settle(false)
+                if (!key || own.long) return settle(false)
+                if (covers(own.rect)) return settle(true)
                 for (const points of own.paths) for (const p of glance(points)) if (!sees(p)) return settle(false)
                 own.rest = all(own.paths)
             }
@@ -103,7 +105,7 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             }
             left -= spent
             unsettled = true
-            return own.visible
+            return false
         },
     }
 }

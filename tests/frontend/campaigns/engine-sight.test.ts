@@ -15,7 +15,7 @@ import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { fakeExports } from "../../backend/vtt-engine/fake-wasm"
 import { grid } from "../../backend/campaigns/light-scenes"
 
-let engine: TableEngine, leave: () => void, clock: number, asked: (readonly Watcher[])[], fail: null | "trap" | "wrong"
+let engine: TableEngine, leave: () => void, clock: number, asked: (readonly Watcher[])[], fail: null | "trap" | "wrong", freed: number
 type Call = { target: string; name: string; args: unknown[] }
 let calls: Call[]
 function context(target: string) {
@@ -34,6 +34,7 @@ function core(base = real()): EngineCore {
                 const field = base.sight.prepare(walls)
                 return {
                     ...field,
+                    release: () => (freed++, field.release()),
                     area: (watchers, ...rest) => {
                         if (fail === "trap") throw new Error("trap")
                         asked.push(watchers)
@@ -49,12 +50,13 @@ function core(base = real()): EngineCore {
 const hero = (x: number, id = "hero", self = true) =>
     ({ ...newToken({ kind: "npc", name: id, npcId: "n" }, id, 1, { x, y: 128 }, 1), color: "#fff", canMove: self, canFrame: false, self }) as unknown as View
 const eye = (x: number, id = "hero", dark = 5): SceneSource => ({ key: `k-${id}`, id, position: { x, y: 128 }, rotation: 0, sight: { range: 40, dark, angle: 360, direction: 0 } })
-const seen = (sources: SceneSource[], walls: Wall[] = []) => ({ shared: false, empty: false, walls, scene: { ambient: { ...daylight, level: "dark" }, sources } }) as Vision
+const seen = (sources: SceneSource[], walls: Wall[] = [], shared = false) => ({ shared, empty: false, walls, scene: { ambient: { ...daylight, level: "dark" }, sources } }) as Vision
 
 beforeEach(() => {
     calls = []
     asked = []
     fail = null
+    freed = 0
     clock = 0
     localStorage.clear()
     setEnginePreference("sight", "auto")
@@ -138,7 +140,7 @@ it("falha e divergência no meio do quadro saem pelo clássico, sem ponto revela
     const right = other.frame()
     expect(lit(wrong.slice(-right.length))).toBe(lit(right))
 })
-it("a divergência refaz também o bloco que ninguém mexeu, pintado pelo Rust antes dela", async () => {
+it.each(["divergence", "trap"] as const)("a falha (%s) refaz também o bloco que ninguém mexeu, pintado pelo Rust antes dela", async (cause) => {
     await engine.runtime.request()
     // A tocha só alcança o segundo bloco.
     const torch = (x: number): SceneSource => ({ key: "k-tocha", id: "tocha", position: { x, y: 128 }, rotation: 0, light: { bright: 1, dim: 0, angle: 360, direction: 0, intensity: 1, color: "#ff8800" } }),
@@ -149,10 +151,12 @@ it("a divergência refaz também o bloco que ninguém mexeu, pintado pelo Rust a
     mesa.items[0] = hero(120)
     mesa.frame()
     expect(engine.runtime.snapshot().sight.phase).toBe("ready")
-    clock += COMPARE_MS
+    if (cause === "trap") fail = "trap"
+    else clock += COMPARE_MS
     mesa.items[1] = hero(410, "tocha", false)
     const after = mesa.frame()
-    expect(engine.runtime.snapshot().sight.reason).toBe("divergence")
+    expect(engine.runtime.snapshot().sight.phase).toBe("failed")
+    expect(engine.sightChecks.snapshot().diverged).toBe(cause === "trap" ? 0 : 1)
     setEnginePreference("sight", "classic")
     const right = mount([...mesa.items], scene).frame()
     expect(lit(after.slice(-right.length))).toBe(lit(right))
@@ -195,7 +199,7 @@ it("sem resposta de nenhum motor, a mesa fica coberta e volta sozinha no quadro 
 })
 it("perder o compartilhamento tira o outro observador no quadro seguinte, sem remontar", async () => {
     await engine.runtime.request()
-    const both = seen([eye(100), eye(400, "aliado")]),
+    const both = seen([eye(100), eye(400, "aliado")], [], true),
         mesa = mount([hero(100), hero(400, "aliado", false)], both)
     mesa.settle()
     expect(engine.sightUsage.snapshot().windows).toEqual({ own: 0, shared: 1 })
@@ -209,8 +213,11 @@ it("perder o compartilhamento tira o outro observador no quadro seguinte, sem re
     expect(engine.sightUsage.snapshot().windows.own).toBe(1)
     // Sem nenhum observador, os blocos voltam ao preto coberto, sem nenhum ponto calculado.
     asked = []
+    const measured = () => engine.sightUsage.snapshot().engines.rust.delays!.count,
+        before = measured()
     mesa.vision.update(seen([]))
     expect(mesa.frame()).toEqual([])
+    expect(measured()).toBe(before + 1)
     expect(calls.some((c) => c.target === "luz" && c.name === "fillRect")).toBe(true)
     expect(asked).toEqual([])
 })
@@ -224,6 +231,33 @@ it("o quadro só do vídeo reaproveita a visão, e não conta como quadro calcul
     expect(calls.filter((c) => c.name === "drawImage").length).toBeGreaterThan(1)
     expect(engine.sightUsage.snapshot().engines.rust.frames?.count).toBe(before)
     expect(mesa.frame().length).toBeGreaterThan(0)
+})
+it("o NPC delegado é visão individual quando o servidor diz que a cena não é compartilhada", () => {
+    const npc = { ...hero(100, "npc", false), kind: "npc" } as View
+    mount([npc], seen([eye(100, "npc")])).settle()
+    expect(engine.sightUsage.snapshot().windows).toEqual({ own: 1, shared: 0 })
+})
+it("ficar sem cena cobre a mesa e conta o atraso, uma vez só", async () => {
+    await engine.runtime.request()
+    const mesa = mount([hero(100)], seen([eye(100)])),
+        delays = () => engine.sightUsage.snapshot().engines.rust.delays!.count
+    mesa.settle()
+    const before = delays()
+    mesa.vision.update(undefined)
+    mesa.frame()
+    mesa.frame()
+    expect(delays()).toBe(before + 1)
+})
+it("no repouso solta também a visão preparada no motor, e a volta sai igual", async () => {
+    await engine.runtime.request()
+    const mesa = mount([hero(100)], seen([eye(100, "hero", 40)], [[180, 0, 180, 256]])),
+        first = lit(mesa.frame())
+    mesa.settle()
+    freed = 0
+    mesa.rest.forEach((callback) => callback())
+    expect(freed).toBeGreaterThan(0)
+    expect(lit(mesa.frame())).toBe(first)
+    expect(engine.runtime.snapshot().sight).toMatchObject({ phase: "ready", effective: "rust" })
 })
 it("devolve a memória gráfica quando pedem e solta tudo ao sair", () => {
     const mesa = mount([hero(100)], seen([eye(100)]))

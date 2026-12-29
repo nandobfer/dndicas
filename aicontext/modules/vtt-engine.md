@@ -116,6 +116,8 @@ A capacidade `sight` responde, por recorte, o que os observadores alcançam e a 
 - **Núcleo**: a visão tem geometria própria. A luz do mestre e a visão não disputam as paredes uma da outra. Trocar as paredes solta observadores e fontes: nada da perspectiva anterior sobra.
 - **Falha** refaz o recorte no clássico antes de pintar. Se nem ele responder, a mesa fica coberta até um quadro válido. Resposta com endereço ou valor de máscara desconhecido é recusada.
 - **Conferência**: como na luz do mestre, um trecho por segundo, na máscara e nos canais. Na divergência, tudo o que o Rust pintou é refeito no mesmo quadro (`era`).
+- **Falha**: qualquer uma (exceção, resposta recusada ou divergência) troca `era`, e os blocos já pintados pelo Rust são refeitos no clássico no mesmo quadro.
+- **Repouso**: `rest` solta os Canvas, a geometria e os buffers da visão no motor. O quadro seguinte refaz tudo com a mesma cena.
 - `classicSight` serve a quem monta a visão fora da mesa.
 
 ## Memória e ciclo de vida (DND-200)
@@ -168,7 +170,7 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 - Em grade e régua, os dois motores nunca rodam juntos. Para comparar, meça, troque o motor e repita.
 - Colisão: custo por consulta separado por motor e por faixa de obstáculos (0, até 50, até 250, até 1.000 e acima), preparação do índice à parte, conferências, divergências e falhas. O tempo da conferência não entra na amostra. **Zerar amostra** limpa tudo.
 - Iluminação: custo por região, por motor e por faixa de fontes e de paredes; luz e desenho por quadro; intervalos acima de 16,67 e 33,33 ms, no total e por faixa (a da região mais complexa do quadro, uma vez por fontes e uma por paredes); resolução menor, refinamentos, conferências e falhas. Um quadro conta uma vez, pelo motor que calculou a última região, e só se calculou alguma: repouso, aba oculta e vídeo ficam fora.
-- Visão: custo por recorte e por quadro que a calculou, sem a conferência; quadros acima de 8 ms; resolução menor e refinamentos; da mudança recebida da sala ao desenho; períodos com visão individual, compartilhada e no escuro; conferências, falhas e medidas perdidas. O movimento do próprio ponteiro já é medido em Movimentação. Nenhum dado diz quem enxerga ou onde.
+- Visão: custo por recorte e por quadro que a calculou, sem a conferência; quadros acima de 8 ms; resolução menor e refinamentos; da mudança recebida da sala ao desenho; períodos com visão individual, compartilhada (o `vision.shared` do servidor) e no escuro; a mudança que só cobre a tela conta como atraso do motor que a pintou, ou como medida perdida; conferências, falhas e medidas perdidas. O movimento do próprio ponteiro já é medido em Movimentação. Nenhum dado diz quem enxerga ou onde.
 - Movimentação: arrastes por motor com um desfecho cada (confirmado, recusado, sem confirmação, falha, cancelado, solto no mesmo lugar), custo por conta e **do ponteiro ao desenho**, que vai do último movimento ao quadro que o mostra. Movimento trocado por outro antes do quadro é contado à parte.
 - Memória: heap do JavaScript (só onde o navegador informa) e memória linear reservada pelo WASM. Nenhuma é a RAM do aparelho. A leitura é refeita quando o núcleo entra ou sai.
 - No aplicativo de Windows, a seção **Dndicas Desktop** soma versão, capacidades e memória dos processos ([desktop.md](desktop.md)). O motor é o mesmo WASM.

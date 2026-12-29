@@ -17,7 +17,7 @@ const rust = () => usage.snapshot().engines.rust
 function frame({ areas = 1, gap = 10, ...patch }: Partial<SightFrame> & { areas?: number; gap?: number } = {}) {
     clock += gap
     for (let i = 0; i < areas; i++) watch.area("rust", 2)
-    watch.seen({ ms: 4, reduced: 0, refined: 0, pending: false, shared: false, dark: false, ...patch })
+    watch.seen({ ms: 4, reduced: 0, refined: 0, pending: false, painted: areas > 0, shared: false, dark: false, ...patch })
     watch.drawn()
 }
 
@@ -56,6 +56,15 @@ it("mede da mudança recebida ao desenho; a que não altera a tela e a substitu�
     frame()
     expect([rust().delays?.count, usage.snapshot().dropped]).toEqual([2, 1])
 })
+it("a mudança que só cobre a tela é medida no motor que a pintou, e vira perda quando nenhum pintou", () => {
+    watch.changed()
+    frame({ areas: 0, painted: true })
+    expect(usage.snapshot().dropped).toBe(1)
+    frame()
+    watch.changed()
+    frame({ areas: 0, painted: true, gap: 40 })
+    expect([rust().delays, rust().frames?.count, usage.snapshot().dropped]).toMatchObject([{ count: 1, worst: 40 }, 1, 1])
+})
 it("com a aba oculta nada é contado, e zerar tira da conta o que estava em curso", () => {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true)
     document.dispatchEvent(new Event("visibilitychange"))
@@ -65,7 +74,7 @@ it("com a aba oculta nada é contado, e zerar tira da conta o que estava em curs
     hidden.mockReturnValue(false)
     watch.changed()
     watch.area("rust", 1)
-    watch.seen({ ms: 1, reduced: 0, refined: 0, pending: false, shared: false, dark: false })
+    watch.seen({ ms: 1, reduced: 0, refined: 0, pending: false, painted: true, shared: false, dark: false })
     usage.clear()
     watch.drawn()
     expect(usage.snapshot()).toMatchObject({ dropped: 0, windows: { own: 0 }, engines: { rust: { frames: null, delays: null } } })

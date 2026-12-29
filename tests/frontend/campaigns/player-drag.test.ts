@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { createElement, type ReactNode } from "react"
-import { renderHook } from "@testing-library/react"
+import { act, renderHook } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { Control } from "@/features/campaigns/components/maps/MapViewport"
@@ -12,6 +12,7 @@ import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteract
 import type { Frame } from "@/features/campaigns/maps/renderer"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Actions } from "@/features/campaigns/tokens/interaction"
+import * as interaction from "@/features/campaigns/tools/interaction"
 import * as renderer from "@/features/campaigns/tokens/renderer"
 import { newToken, type Board, type View } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
@@ -23,6 +24,7 @@ import { grid, size } from "../../backend/campaigns/light-scenes"
 vi.mock("@/lib/api", () => ({ api: {} }))
 vi.mock("@/features/campaigns/tokens/renderer", { spy: true })
 vi.mock("@/features/campaigns/drawings/renderer", { spy: true })
+vi.mock("@/features/campaigns/tools/interaction", { spy: true })
 
 const token = (id: string, x: number, patch: Partial<View> = {}): View => ({
     ...newToken({ kind: "npc", name: id, npcId: "n" }, id, 1, { x, y: 100 }, 1),
@@ -410,8 +412,9 @@ it("de volta à origem no meio do gesto, quem só foi revelado pelo arraste não
 /** Ferramentas da mesa sobre a mesma visão. Devolve os ids dos desenhos pintados. */
 function tools({ control, wrapper, layers, vision }: ReturnType<typeof table>, items: Drawing[], frames: object[] = []) {
     type Args = Parameters<typeof useTableToolCanvas>[0]
-    renderHook(
-        () =>
+    const hook = renderHook(
+        () => {
+            const own = useTableTools(false, "#fff")
             useTableToolCanvas({
                 control,
                 vision,
@@ -422,20 +425,34 @@ function tools({ control, wrapper, layers, vision }: ReturnType<typeof table>, i
                 paused: false,
                 placing: false,
                 working: false,
-                tools: useTableTools(false, "#fff"),
+                tools: own,
                 drawings: { items, blocked: false } as unknown as Args["drawings"],
                 realtime: { frames } as unknown as Args["realtime"],
                 onOpenEditor: vi.fn(),
                 onClear: vi.fn(),
-            }),
+            })
+            return own
+        },
         { wrapper },
     )
-    return () => {
+    const painted = () => {
         const draw = vi.mocked(drawingRenderer.drawDrawings)
         draw.mockClear()
         for (const layer of layers.get("tools")!) layer(blank(), viewport)
         return draw.mock.calls.flatMap(([, list]) => list.map((d) => d.id))
     }
+    const { calls } = vi.mocked(interaction.createToolInteraction).mock
+    return Object.assign(painted, {
+        select: (ids: string[]) => act(() => hook.result.current.select(ids.map((id) => ({ type: "drawing" as const, id })))),
+        /** Prévia da edição de um desenho, como a ferramenta a publica. */
+        edit: (id: string, shape: Drawing["shape"]) => act(() => calls.at(-1)![0]().editPreview(id, shape)),
+        outlined: () => {
+            const draw = vi.mocked(drawingRenderer.drawDrawingSelection)
+            draw.mockClear()
+            for (const layer of layers.get("selection")!) layer(blank(), viewport)
+            return draw.mock.calls.map(([, shape]) => shape)
+        },
+    })
 }
 const near = (id: string): Drawing => ({ ...drawing(id), shape: newShape("line", [{ x: 110, y: 100 }, { x: 130, y: 100 }])! })
 
@@ -464,6 +481,22 @@ it("o desenho que cruza a borda da visão só aparece inteiro, como na sala", ()
     mesa.tool.move({ x: 150, y: 100 }, event("pointermove"))
     mesa.paint()
     expect(painted()).toEqual(["meio"])
+})
+
+it("editar um desenho não mostra os outros que saíram da visão, nem o contorno deles", () => {
+    const mesa = table([hero()]),
+        edited = near("editado"),
+        other = { ...near("outro") },
+        painted = tools(mesa, [edited, other])
+    painted.select(["editado", "outro"])
+    mesa.tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    mesa.tool.move({ x: 310, y: 100 }, event("pointermove"))
+    mesa.paint()
+    expect(painted()).toEqual([])
+    painted.edit("editado", edited.shape)
+    mesa.paint()
+    expect(painted()).toEqual(["editado"])
+    expect(painted.outlined()).toEqual([edited.shape])
 })
 
 it("pinta o desenho revelado sem acrescentá-lo à lista de desenhos", () => {
