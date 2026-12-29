@@ -177,8 +177,7 @@ it("a porta que fecha vale no arraste seguinte, com a geometria nova", async () 
     expect(t.x()).toBe(145)
 })
 
-it("a animação entre dois quadros consulta o motor da mesa e não atravessa a parede", async () => {
-    await engine.runtime.request()
+it("a animação entre dois quadros não atravessa a parede e aparece no Diagnóstico, sem arraste local", async () => {
     const client = new QueryClient(),
         room = new TableSession({ id: "c", me: { userId: "u" }, members: [] } as unknown as Campaign, "s", 1, client, vi.fn()),
         crosses = vi.fn(engine.collision.crosses)
@@ -203,6 +202,18 @@ it("a animação entre dois quadros consulta o motor da mesa e não atravessa a 
     // Do outro lado da parede: salta direto, sem ponto intermediário.
     expect(shown(1_001_001)).toBe(300)
     expect(crosses).toHaveBeenCalledWith([wall], undefined, { x: 100, y: 35 }, { x: 300, y: 35 })
+    frame(3, 320, 1_002_000)
+    // Sem parede no trecho: anda até o destino.
+    expect(shown(1_002_001)).toBeLessThan(320)
+    // Um teste por quadro recebido, com o índice montado uma vez.
+    const { crossings, operations, passages } = engine.diagnostics.snapshot()
+    expect([crossings.bands.small?.count, crossings.indexing?.count]).toEqual([3, 1])
+    // Não se mistura com o arraste, não troca o motor em uso nem manda carregar.
+    expect([operations.collision, passages.classic.indexing]).toEqual([{ classic: null, rust: null }, null])
+    expect(engine.runtime.snapshot().collision.effective).toBeNull()
+    expect(load).not.toHaveBeenCalled()
+    engine.clear()
+    expect(engine.diagnostics.snapshot().crossings.bands.small).toBeNull()
     now.mockRestore()
     client.clear()
 })

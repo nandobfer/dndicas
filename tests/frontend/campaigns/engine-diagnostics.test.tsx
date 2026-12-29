@@ -133,6 +133,17 @@ it("a colisão tem preferência, custo por faixa, preparação do índice e dive
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(rows("rust")).toBe(""))
 })
+it("quem só assiste ao arraste de outra pessoa vê o custo da animação, à parte da colisão", async () => {
+    await engine.runtime.request()
+    await open()
+    act(() => void engine.collision.crosses([[105, -70, 105, 140]], [], { x: 0, y: 0 }, { x: 200, y: 0 }))
+    const rows = () => document.querySelector('[data-engine-operations="crossing"]')?.textContent ?? ""
+    await waitFor(() => expect(rows()).toContain("1 a 50 obstáculos (1)"))
+    expect(rows()).toContain("Clássico (TypeScript)")
+    expect(rows()).toContain("Preparação do índice (1)")
+    expect(document.querySelector('[data-engine-operations^="collision-"]')).toBeNull()
+    expect(resource("collision").getByText("Nenhuma operação ainda")).toBeTruthy()
+})
 it("Esc fecha e devolve o foco ao botão", async () => {
     const { opener, dialog } = await open()
     dialog.focus()

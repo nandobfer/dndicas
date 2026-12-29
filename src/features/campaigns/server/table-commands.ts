@@ -452,8 +452,9 @@ export async function commitTable(
     const transport = live ? "ws" : syncReason(headers.get(SYNC_REASON_HEADER))
     const result = await measureCampaign(tableSignal(kind, cmd.action), () => measure(attempt, (r) => r.repeat), {
         skip: (r) => r.repeat,
-        // A recusa não grava a operação: se a resposta se perde, o mesmo pedido volta e é recusado de novo. Conta uma vez.
-        ignore: async (error) => error instanceof DomainError && error.code === MOVE_BLOCKED && !(await firstOutcome("move-blocked", campaignId, operation)),
+        // A recusa não grava a operação: se a resposta se perde, o mesmo pedido volta e é recusado de novo. Conta uma vez,
+        // sem esperar o banco: a sala segura os quadros de todos até a recusa sair.
+        once: (error) => (error instanceof DomainError && error.code === MOVE_BLOCKED ? firstOutcome("move-blocked", campaignId, operation) : undefined),
     })
     countCommand(transport, result.repeat)
     if (transport === "fallback") await countRecovery({ headers, campaignId, operation }, result.repeat ? "confirmed" : "resent")

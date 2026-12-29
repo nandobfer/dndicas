@@ -4,7 +4,7 @@ import { Activity, Cpu, MemoryStick, RotateCcw, Scale } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { capabilities, ENGINE_ABI, type Capability, type EngineKind, type FailureReason, type Preference } from "@/features/vtt-engine/contracts"
-import { bands, mixes, type Band, type FrameReport, type Mix, type PassageReport, type Stats } from "@/features/vtt-engine/diagnostics"
+import { bands, mixes, type Band, type FrameReport, type Mix, type PassageCosts, type PassageReport, type Stats } from "@/features/vtt-engine/diagnostics"
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
@@ -129,8 +129,16 @@ function Performance({ mix, frames }: { mix: Mix; frames: FrameReport }) {
     )
 }
 
-function Passages({ passages, operations, usage }: { passages: PassageReport; operations: Record<EngineKind, Stats | null>; usage: CollisionReport }) {
-    const count = (value: number) => value.toLocaleString("pt-BR")
+const count = (value: number) => value.toLocaleString("pt-BR")
+const costRows = (costs: PassageCosts) => [
+    ...bands.flatMap((band): [string, string][] => {
+        const own = costs.bands[band]
+        return own ? [[`${sizes[band]} (${count(own.count)})`, three(own)]] : []
+    }),
+    ...(costs.indexing ? [[`Preparação do índice (${count(costs.indexing.count)})`, three(costs.indexing)] as [string, string]] : []),
+]
+function Passages({ passages, crossings, operations, usage }: { passages: PassageReport; crossings: PassageCosts; operations: Record<EngineKind, Stats | null>; usage: CollisionReport }) {
+    const watched = costRows(crossings)
     const used = (["classic", "rust"] as const).flatMap((kind) => (operations[kind] ? [{ kind, stats: operations[kind] }] : []))
     return (
         <>
@@ -144,11 +152,7 @@ function Passages({ passages, operations, usage }: { passages: PassageReport; op
                             ["Consultas", count(stats.count)],
                             ["Média por consulta", ms(stats.total / stats.count)],
                             ["Mediana · p95 · pior", three(stats)],
-                            ...bands.flatMap((band): [string, string][] => {
-                                const own = passages[kind].bands[band]
-                                return own ? [[`${sizes[band]} (${count(own.count)})`, three(own)]] : []
-                            }),
-                            ...(passages[kind].indexing ? [[`Preparação do índice (${count(passages[kind].indexing.count)})`, three(passages[kind].indexing)] as [string, string]] : []),
+                            ...costRows(passages[kind]),
                         ]}
                     />
                 </div>
@@ -160,6 +164,12 @@ function Passages({ passages, operations, usage }: { passages: PassageReport; op
                         ["Falhas na colisão · retornos ao clássico", `${count(usage.failures)} · ${count(usage.fallbacks)}`],
                     ]}
                 />
+            )}
+            {watched.length > 0 && (
+                <div className="space-y-1" data-engine-operations="crossing">
+                    <p className="font-medium">Animação dos arrastes de outras pessoas · {engines.classic}</p>
+                    <Facts rows={watched} />
+                </div>
             )}
         </>
     )
@@ -236,7 +246,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                 ) : (
                     <p className="text-xs text-muted-foreground">Nenhuma medição realizada.</p>
                 )}
-                <Passages passages={report.passages} operations={report.operations.collision} usage={passed} />
+                <Passages passages={report.passages} crossings={report.crossings} operations={report.operations.collision} usage={passed} />
                 <Facts
                     rows={[
                         ...(["classic", "rust"] as const).map((kind): [string, string] => [

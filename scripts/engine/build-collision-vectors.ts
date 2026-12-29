@@ -180,6 +180,36 @@ const crossings = lines.map(({ name, wall, line, expected }) => {
     return { name, wall, line, crosses, projection: { t, x: point.x, y: point.y, distance } }
 })
 
+/**
+ * Travessia com o índice dividido (mais de 12 paredes). No empate, a diferença entre os meios da 6ª e da 7ª parede arredonda para zero, e a
+ * ordem original decide em que metade a 6ª fica: ela está a 1e-9 da linha, e só a caixa dessa metade a alcança.
+ */
+const flip = ([ax, ay, bx, by]: Quad): Quad => [ay, ax, by, bx]
+const tie: Quad[] = [
+    ...Array.from({ length: 5 }, (_, i): Quad => [-30 + i * 2, -1, -29 + i * 2, -1]),
+    [-512, 1e-9, 512, 1e-9],
+    [-1, -1, 1 - 1e-14, -1],
+    ...Array.from({ length: 6 }, (_, i): Quad => [20 + i * 3, 1, 22 + i * 3, 1]),
+]
+const mazes: { name: string; walls: Quad[]; lines: Quad[]; expected?: boolean }[] = [
+    { name: "empate no índice, deitado", walls: tie, lines: [[0, 0, 10, 0]], expected: true },
+    { name: "empate no índice, em pé", walls: tie.map(flip), lines: [[0, 0, 0, 10]], expected: true },
+]
+for (let i = 0; i < 24; i++) {
+    const n = (size: number) => (i % 2 ? Math.round(spread(size)) : spread(size)),
+        near = (size: number): Quad => {
+            const [x, y] = [n(60), n(60)]
+            return [x, y, x + n(size), y + n(size)]
+        }
+    mazes.push({ name: `sorteio ${i + 1}`, walls: Array.from({ length: [13, 40, 200][i % 3] }, () => near(6)), lines: Array.from({ length: 20 }, () => near(12)) })
+}
+const indexed = mazes.map(({ name, walls, lines, expected }) => {
+    const test = segmentTest(spatialIndex(walls.map(seg))),
+        crosses = lines.map((line) => test(seg(line).a, seg(line).b))
+    if (expected !== undefined && crosses.some((c) => c !== expected)) throw new Error(`${name}: esperava ${expected}`)
+    return { name, walls, lines, crosses }
+})
+
 /** O que cada parede com portas ainda tapa, para a passagem e para a visão. */
 const cuts = Object.entries(kinds).flatMap(([kind, patch]) =>
     Object.entries({
@@ -200,5 +230,5 @@ const cuts = Object.entries(kinds).flatMap(([kind, patch]) =>
         }
     }),
 )
-writeFileSync("tests/fixtures/vtt-engine/collision.json", `${JSON.stringify({ passages, crossings, cuts })}\n`)
-console.log({ passages: passages.length, crossings: crossings.length, cuts: cuts.length, blocked: passages.filter((p) => p.passed < p.path.length).length })
+writeFileSync("tests/fixtures/vtt-engine/collision.json", `${JSON.stringify({ passages, crossings, indexed, cuts })}\n`)
+console.log({ passages: passages.length, crossings: crossings.length, indexed: indexed.length, cuts: cuts.length, blocked: passages.filter((p) => p.passed < p.path.length).length })

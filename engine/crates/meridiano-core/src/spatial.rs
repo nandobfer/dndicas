@@ -82,6 +82,29 @@ impl SpatialIndex {
     }
 }
 
+/// Ordenação estável por intercalação. A diferença entre dois meios é feita na mesma ordem de contas do TypeScript, que arredonda e pode
+/// empatar meios diferentes. Assim ela deixa de ser uma ordem total, e a biblioteca padrão pode abortar com uma comparação dessas.
+fn sort(segments: &mut [Segment], before: impl Fn(&Segment, &Segment) -> bool) {
+    let mut from = segments.to_vec();
+    let mut to = from.clone();
+    let mut width = 1;
+    while width < from.len() {
+        for (pair, out) in from.chunks(width * 2).zip(to.chunks_mut(width * 2)) {
+            let (left, right) = pair.split_at(width.min(pair.len()));
+            let (mut l, mut r) = (0, 0);
+            for slot in out {
+                let second = l == left.len() || (r < right.len() && before(&right[r], &left[l]));
+                *slot = if second { right[r] } else { left[l] };
+                r += usize::from(second);
+                l += usize::from(!second);
+            }
+        }
+        std::mem::swap(&mut from, &mut to);
+        width *= 2;
+    }
+    segments.copy_from_slice(&from);
+}
+
 /// Divide ao meio pelo lado mais comprido. A profundidade é o logaritmo da quantidade.
 fn build(segments: &mut [Segment], first: usize, nodes: &mut Vec<Node>) {
     let bounds = Bounds::of(segments);
@@ -90,8 +113,11 @@ fn build(segments: &mut [Segment], first: usize, nodes: &mut Vec<Node>) {
     nodes.push(Node { bounds, skip: 0, first: first as u32, len: if leaf { segments.len() as u32 } else { 0 } });
     if !leaf {
         let wide = bounds.max.x - bounds.min.x >= bounds.max.y - bounds.min.y;
-        let middle = |s: &Segment| if wide { s.a.x + s.b.x } else { s.a.y + s.b.y };
-        segments.sort_unstable_by(|a, b| middle(a).total_cmp(&middle(b)));
+        let ends = |s: &Segment| if wide { (s.a.x, s.b.x) } else { (s.a.y, s.b.y) };
+        sort(segments, |x, y| {
+            let ((xa, xb), (ya, yb)) = (ends(x), ends(y));
+            xa + xb - ya - yb < 0.0
+        });
         let half = segments.len() / 2;
         let (left, right) = segments.split_at_mut(half);
         build(left, first, nodes);

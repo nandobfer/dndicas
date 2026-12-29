@@ -1,6 +1,6 @@
 //! Os mesmos vetores conferidos em TypeScript e no binário WASM (`tests/fixtures/vtt-engine/collision.json`). As decisões não têm folga.
 
-use meridiano_core::{rests, sweep, valid_prefix, Body, Point, Rotation, Segment, SpatialIndex};
+use meridiano_core::{rests, sweep, valid_prefix, Body, Bounds, Point, Rotation, Segment, SpatialIndex};
 use serde_json::Value;
 
 fn num(v: &Value) -> f64 {
@@ -61,6 +61,18 @@ fn travessia_e_projecao() {
         let (own, p) = (wall.project(line.a), &case["projection"]);
         for (a, b) in [(own.t, &p["t"]), (own.point.x, &p["x"]), (own.point.y, &p["y"]), (own.distance, &p["distance"])] {
             assert!((a - num(b)).abs() <= 1e-9 * num(b).abs().max(1.0), "{name}: {a} != {b}");
+        }
+    }
+}
+
+#[test]
+fn travessia_com_o_indice_dividido() {
+    let data = data();
+    for case in list(&data["indexed"]) {
+        let walls = SpatialIndex::new(list(&case["walls"]).iter().map(segment).collect());
+        for (line, expected) in list(&case["lines"]).iter().map(segment).zip(list(&case["crosses"])) {
+            let found = walls.any(&Bounds::around(line.a, line.b, 0.0), |s| s.meets(line.a, line.b));
+            assert_eq!(found, expected.as_bool().unwrap(), "{}: {line:?}", case["name"]);
         }
     }
 }

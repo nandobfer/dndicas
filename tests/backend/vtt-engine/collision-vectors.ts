@@ -8,8 +8,9 @@ type Passage = {
     passed: number; hits: number[][]; rests: boolean[]
 }
 type Crossing = { name: string; wall: Quad; line: Quad; crosses: boolean }
+type Indexed = { name: string; walls: Quad[]; lines: Quad[]; crosses: boolean[] }
 type Cut = { name: string; blocking: Quad[]; sight: Quad[]; voids: Quad[] }
-export const collisions = data as unknown as { passages: Passage[]; crossings: Crossing[]; cuts: Cut[] }
+export const collisions = data as unknown as { passages: Passage[]; crossings: Crossing[]; indexed: Indexed[]; cuts: Cut[] }
 
 export const segment = ([ax, ay, bx, by]: Quad) => ({ a: { x: ax, y: ay }, b: { x: bx, y: by } })
 const point = ([x, y]: [number, number]): Point => ({ x, y })
@@ -27,5 +28,9 @@ export function checkCollision(core: EngineCore) {
     for (const c of collisions.crossings) {
         const { a, b } = segment(c.line)
         expect(core.collision.prepare([segment(c.wall)]).crosses(a, b), c.name).toBe(c.crosses)
+    }
+    for (const c of collisions.indexed) {
+        const index = core.collision.prepare(c.walls.map(segment))
+        expect(c.lines.map(segment).map(({ a, b }) => index.crosses(a, b)), c.name).toEqual(c.crosses)
     }
 }

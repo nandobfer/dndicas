@@ -15,6 +15,7 @@ import { encodeWalls } from "@/features/campaigns/vision/scene"
 import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
 import { normal, daylight } from "@/features/campaigns/vision/schema"
 let responsible: string
+import { countedOutcomes } from "@/features/campaigns/models/counted-outcomes"
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
 import { Drawings } from "@/features/campaigns/models/drawings"
 import { newShape } from "@/features/campaigns/drawings/geometry"
@@ -850,18 +851,25 @@ it("a mesma recusa reenviada conta uma vez em table.move, e o conflito de carimb
     const b = await read(),
         moved = { action: "move", targets: references(b.items), position: { x: 175, y: 35 }, free: true, stamp: b.barriers!.stamp }
     collect()
+    // A conta entra depois da resposta: espera todas as escritas dela.
+    const writes = vi.spyOn(countedOutcomes(), "updateOne")
+    const counted = async () => {
+        await Promise.allSettled(writes.mock.results.map((r) => r.value))
+        await new Promise(setImmediate)
+        return Object.values(since()).reduce((a, n) => a + n, 0)
+    }
+    const start = outcomes("table.move")
+    const since = () => Object.fromEntries(Object.entries(outcomes("table.move")).map(([k, n]) => [k, n - (start[k] ?? 0)]).filter(([, n]) => n))
     try {
-        const start = outcomes("table.move")
-        const since = () => Object.fromEntries(Object.entries(outcomes("table.move")).map(([k, n]) => [k, n - (start[k] ?? 0)]).filter(([, n]) => n))
         const operation = crypto.randomUUID()
         for (let i = 0; i < 3; i++) expect((await (await publishEdit("tokens", moved, operation)).json()).code).toBe(MOVE_BLOCKED)
-        const refused = Object.values(since()).reduce((a, n) => a + n, 0)
-        expect(refused).toBe(1)
+        expect(await counted()).toBe(1)
+        expect(writes).toHaveBeenCalledTimes(3)
         expect((await publishEdit("tokens", moved)).status).toBe(409)
-        expect(Object.values(since()).reduce((a, n) => a + n, 0)).toBe(2)
+        expect(await counted()).toBe(2)
         const stale = await publishEdit("tokens", { ...moved, stamp: "antigo" })
         expect([stale.status, (await stale.json()).code]).toEqual([409, undefined])
-        expect(Object.values(since()).reduce((a, n) => a + n, 0)).toBe(3)
+        expect(await counted()).toBe(3)
         // Encurtada até o último ponto livre, a soltura grava; repetida, não conta nem grava de novo.
         const short = { ...moved, path: [{ x: 20, y: 0 }, { x: 140, y: 0 }] },
             saved = crypto.randomUUID()
@@ -869,7 +877,62 @@ it("a mesma recusa reenviada conta uma vez em table.move, e o conflito de carimb
         expect(since().ok).toBe(1)
         expect((await read()).items[0].position).toEqual({ x: 55, y: 35 })
     } finally {
+        writes.mockRestore()
         telemetry.configure({ enabled: false })
+    }
+})
+it("a recusa por parede e os quadros da sala não esperam a escrita da coleta, nem quando ela falha (DND-191)", async () => {
+    await call(add())
+    await Barriers.create({ campaignId: id, sceneId, live: corridor(), stamp: "s" })
+    snapshotAccess.mockImplementation(async (userId: string) => ({ userId, allowed: true }))
+    const targets = references((await read()).items),
+        scope = { id, sceneId, version: 1, accessVersion: 1 },
+        actor = (id: string) => ({ id, realUserId: id, viewAs: "none", sessionVersion: 1, expires: Date.now() + 60000 }),
+        send = vi.fn()
+    let receive: Parameters<typeof controller>[1], close: (() => void) | undefined
+    vi.mocked(controller).mockImplementationOnce(async (_, onEvent, end) => {
+        receive = onEvent
+        const doc = new Doc()
+        close = () => {
+            end("scene")
+            doc.destroy()
+        }
+        const grant = async (client: number) => ({ id: String(client), token: "", until: Date.now() + 30000, url: "", name: "" })
+        return { send, revoke: vi.fn(), grant, close, doc, flush: async () => {} }
+    })
+    const say = (id: string, m: object) => receive({ id, type: "message", payload: JSON.stringify(m) })
+    const write = Promise.withResolvers<never>()
+    const writes = vi.spyOn(countedOutcomes(), "updateOne").mockReturnValue(write.promise)
+    collect()
+    const total = () => Object.values(outcomes("table.move")).reduce((a, n) => a + n, 0),
+        start = total()
+    try {
+        await admit(scope, actor("gm"), 1, false)
+        await admit(scope, actor("p"), 2, true)
+        for (const id of ["1", "2"]) receive!({ id, type: "join", payload: "" })
+        await vi.waitFor(() => {
+            for (const id of ["1", "2"]) expect(send).toHaveBeenCalledWith(id, expect.objectContaining({ type: "roster" }))
+        })
+        say("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved" })))
+        const { session } = send.mock.calls.find(([id, m]) => id === "1" && m.type === "reserved")![1]
+        const operation = crypto.randomUUID()
+        say("2", { type: "command", kind: "tokens", operation, cmd: { action: "move", targets, position: { x: 175, y: 35 }, free: true, stamp: "s" } })
+        // Chega com o comando em curso: a sala o segura até a recusa.
+        say("1", { type: "frame", session, sequence: 1, value: { action: "move", free: true, targets, position: { x: 40, y: 35 } } })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", { type: "refused", operation, code: MOVE_BLOCKED }))
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame" })))
+        expect(writes).toHaveBeenCalledOnce()
+        expect(total()).toBe(start)
+        write.reject(new Error("tempo esgotado"))
+        // Sem o banco, conta mesmo assim: melhor um desfecho a mais do que esconder a recusa.
+        await vi.waitFor(() => expect(total()).toBe(start + 1))
+        expect(send.mock.calls.filter(([, m]) => m.type === "refused")).toHaveLength(1)
+    } finally {
+        write.reject(new Error("fim"))
+        writes.mockRestore()
+        telemetry.configure({ enabled: false })
+        close?.()
     }
 })
 function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID()) {

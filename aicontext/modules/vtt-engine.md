@@ -39,7 +39,8 @@ A capacidade `collision` responde duas perguntas: quantos deslocamentos seguidos
 
 - `engine.collision.walls(walls, voids)` monta o índice uma vez por conjunto de paredes. Listas iguais, mesmo recebidas de novo, devolvem o mesmo objeto; qualquer mudança troca o índice inteiro.
 - O `tokenTool` prende o motor na primeira consulta do gesto e solta em `reset` ou no desmonte (`release`). Clicar sem arrastar, mover sem paredes e arrastar como mestre não carregam nada.
-- `crosses` serve à animação dos arrastes alheios, com o motor que estiver pronto, sem pedir carregamento.
+- `crosses` serve à animação dos arrastes alheios e responde **sempre no clássico**. Quase na mesma linha de uma parede (1e-8), a resposta depende da metade do índice em que ela caiu, e isso vem do desempate da ordenação do JavaScript, com um comparador que arredonda. O Rust repete a comparação e passa nos vetores com mais de 12 paredes (`indexed`), mas não garante o mesmo desempate em todos os casos. Só troque de motor aqui depois de tornar a ordem do índice igual por construção. A passagem do token não depende disso: a região dela tem folga.
+- Essas consultas aparecem no Diagnóstico como **Animação dos arrastes de outras pessoas**, com índice próprio na conta. Não mudam o motor em uso nem entram na conferência.
 - Uma vez por segundo, no máximo, a resposta do Rust é conferida com a do clássico. Se divergirem, **vale o clássico**, e a colisão sai do Rust (`divergence`) até **Tentar novamente**. Grade e régua continuam.
 - Prévia de cena fora da mesa usa `classicWalls`: não há motor a escolher.
 
@@ -79,7 +80,7 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 
 ## Telemetria
 
-**Nada do `engine.grid` nem do `engine.collision` é publicado.** Com o transporte do navegador em uso, o processo já ocupa as 1.629 séries permitidas, como `budget.test.ts` confere. Tentativas, conclusões (`finished`), conclusões no clássico de gestos abertos no Rust (`recovered`), cancelamentos, falhas e voltas ao clássico são contados por gesto em `EngineUsage` e aparecem só no Diagnóstico. A conclusão é do motor que respondeu pelos **pontos finais**: se a ferramenta soltou antes de o Canvas medi-los, `end` faz essa conta. Por isso o Prognóstico ainda não tem dados desta entrega. Para a colisão, o que já existe é `table.move`: a soltura barrada conta como recusa, uma vez por operação, mesmo reenviada (`firstOutcome("move-blocked")`). Publicar exige abrir espaço na cota ([telemetry.md](telemetry.md)); os contadores saem dali.
+**Nada do `engine.grid` nem do `engine.collision` é publicado.** Com o transporte do navegador em uso, o processo já ocupa as 1.629 séries permitidas, como `budget.test.ts` confere. Tentativas, conclusões (`finished`), conclusões no clássico de gestos abertos no Rust (`recovered`), cancelamentos, falhas e voltas ao clássico são contados por gesto em `EngineUsage` e aparecem só no Diagnóstico. A conclusão é do motor que respondeu pelos **pontos finais**: se a ferramenta soltou antes de o Canvas medi-los, `end` faz essa conta. Por isso o Prognóstico ainda não tem dados desta entrega. Para a colisão, o que já existe é `table.move`: a soltura barrada conta como recusa, uma vez por operação, mesmo reenviada (`firstOutcome("move-blocked")`). A conta usa `once`, de `measureCampaign`: a recusa sai sem esperar o banco, porque a sala segura os quadros de todos até ela. Publicar exige abrir espaço na cota ([telemetry.md](telemetry.md)); os contadores saem dali.
 
 ## Como estender
 

@@ -11,6 +11,8 @@
 | Carregador e sala no Node | `server-collision.test.ts` e `realtime-room.test.ts`, no clássico e no Rust de mentira | Verde |
 | Arraste, grupo, vazio, encaixe, Esc, troca de motor e falha no gesto | `engine-collision.test.ts`, nos dois motores | Verde |
 | Diagnóstico | `engine-diagnostics.test.tsx` | Verde |
+| Travessia com o índice dividido, inclusive com empate na ordenação | `collision.test.ts` e `collision_vectors` | Decisões idênticas nos vetores |
+| Recusa e quadros da sala com a escrita da coleta pendente e depois rejeitada | `tokens.test.ts`, com sala e banco | Verde |
 | Recusa reenviada conta uma vez, soltura encurtada grava uma vez | `tokens.test.ts`, com MongoDB em memória | Verde |
 
 Defeitos provocados de propósito, um por vez, deixaram os testes vermelhos: tolerância trocada, índice antigo mantido no navegador e na sala, conferência desligada, motor solto do gesto, vazio ignorado, recusa contada em dobro e sala sem usar o Rust.
@@ -20,6 +22,7 @@ Defeitos provocados de propósito, um por vez, deixaram os testes vermelhos: tol
 - **Binário WASM real**, com tamanho, memória e a mesma equivalência: job **Motor da mesa (Rust)** no GitHub Actions (`wasm.test.ts`). Aqui não há o alvo `wasm32-unknown-unknown`, e nada foi instalado.
 - **TypeScript do projeto**, suíte completa e orçamento da telemetria: GitHub Actions.
 - **Desempenho.** Não há medição em aparelho real, e nada aqui afirma que o Rust é mais rápido. Use o roteiro abaixo.
+- **Travessia em Rust na mesa.** A animação dos arrastes alheios fica no clássico: o desempate do índice não é igual por construção.
 
 ## Roteiro manual (web e PWA)
 

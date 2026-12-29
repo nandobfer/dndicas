@@ -46,10 +46,19 @@ export class TableCollision {
 
     /** As mesmas paredes devolvem o mesmo objeto, ainda que cheguem noutra lista: o índice só é refeito quando a geometria muda. */
     readonly walls = (walls?: Wall[], voids?: Wall[]): Walls => this.of(walls, voids).view
-    /** Teste da animação entre dois quadros recebidos. Usa o motor que estiver pronto, sem mandar carregar. */
+    /**
+     * Teste da animação entre dois quadros recebidos, sempre no clássico: perto de uma parede quase na mesma linha, a resposta depende de
+     * como a ordenação do JavaScript desempata o índice, e o Rust não a repete em todos os casos. Tem amostra própria no Diagnóstico.
+     */
     readonly crosses = (walls: Wall[] | undefined, voids: Wall[] | undefined, a: Point, b: Point) => {
-        const field = this.of(walls, voids)
-        return this.runtime.use("collision", (core) => field.on(core).crosses(a, b), true)
+        const field = this.of(walls, voids),
+            index = field.on(classicCore),
+            began = performance.now(),
+            built = index.settle(),
+            ready = performance.now(),
+            crossed = index.crosses(a, b)
+        this.diagnostics().crossing(field.count, performance.now() - ready, built ? ready - began : null)
+        return crossed
     }
     private of(walls?: Wall[], voids?: Wall[]) {
         const held = this.field
