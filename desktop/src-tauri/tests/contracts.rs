@@ -1,8 +1,9 @@
 use dndicas_desktop::contracts::{authorize, Caller, DesktopInfo, Refusal, Signal, CAPABILITIES, MAIN_WINDOW};
 use dndicas_desktop::scope::AppScope;
+use dndicas_desktop::update::{channel::Channel, Request};
 use url::Url;
 
-const COMMANDS: [&str; 7] = [
+const COMMANDS: [&str; 13] = [
     "desktop_retry",
     "desktop_info",
     "desktop_external_auth",
@@ -10,16 +11,23 @@ const COMMANDS: [&str; 7] = [
     "desktop_external_link",
     "desktop_diagnostics",
     "desktop_diagnostics_mark",
+    "desktop_update_status",
+    "desktop_update_check",
+    "desktop_update_activity",
+    "desktop_update_request",
+    "desktop_update_cancel_schedule",
+    "desktop_update_acknowledge",
 ];
 
 #[test]
 fn informa_contrato_e_capacidades_sem_dados_do_aparelho() {
-    let info = serde_json::to_value(DesktopInfo::current()).unwrap();
+    let info = serde_json::to_value(DesktopInfo::current(Channel::Beta, "0.3.0-beta.1".into())).unwrap();
     let mut keys: Vec<_> = info.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(keys, ["arch", "capabilities", "channel", "contract", "platform", "version"]);
     assert_eq!(info["contract"], 1);
-    assert_eq!(info["channel"], "teste");
+    assert_eq!(info["channel"], "beta");
+    assert_eq!(info["version"], "0.3.0-beta.1");
     assert_eq!(info["capabilities"], serde_json::json!(CAPABILITIES));
 }
 
@@ -48,6 +56,10 @@ fn argumento_fora_do_contrato_nao_e_aceito() {
     for raw in ["\"TableUsable\"", "\"apagar-tudo\"", "1", "null"] {
         assert!(serde_json::from_str::<Signal>(raw).is_err(), "{raw}");
     }
+    assert_eq!(serde_json::from_str::<Request>("\"install-now\"").unwrap(), Request::InstallNow);
+    for raw in ["\"downgrade\"", r#"{"install-now":"https://exemplo.com/a.exe"}"#] {
+        assert!(serde_json::from_str::<Request>(raw).is_err(), "{raw}");
+    }
     assert_eq!(serde_json::to_string(&Refusal::TooMany).unwrap(), r#"{"code":"too-many"}"#);
 }
 
@@ -68,4 +80,21 @@ fn permissoes_cobrem_exatamente_os_comandos_registrados() {
     assert_eq!(platform.matches("#[tauri::command").count(), COMMANDS.len());
     assert_eq!(platform.matches("check(&window, &shell, Caller::").count(), COMMANDS.len());
     assert_eq!(permissions.matches("\"allow-").count(), COMMANDS.len());
+}
+
+/// O plugin de atualização instala o que mandarem: a página só fala com os comandos próprios, sem endereço nem arquivo.
+#[test]
+fn a_pagina_nao_alcanca_o_plugin_de_atualizacao() {
+    let platform = include_str!("../src/platform/windows.rs");
+    for text in [include_str!("../permissions/desktop.toml"), include_str!("../capabilities/bootstrap.json"), platform] {
+        assert!(!text.contains("\"updater:"));
+    }
+    let commands = platform.split_once("fn desktop_update_status").unwrap().1;
+    for word in ["url:", "path:", "bytes:", "version:", "key:", "channel:"] {
+        assert!(!commands.contains(word), "{word}");
+    }
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(conf["identifier"], Channel::Test.identifier());
+    assert_eq!(conf["plugins"]["updater"], serde_json::json!({ "pubkey": "", "requireSignedVersion": true }));
+    assert_eq!(conf["bundle"]["windows"]["allowDowngrades"], false);
 }

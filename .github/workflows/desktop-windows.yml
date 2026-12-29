@@ -1,6 +1,6 @@
 name: Dndicas Desktop (Windows)
 
-# Compila e verifica o instalador de teste. Não publica, não cria release e não faz parte do deploy do site.
+# Compila e verifica o instalador de teste e a atualização para uma versão seguinte, com chaves descartáveis. Não publica, não cria release e não faz parte do deploy do site.
 # O repositório é público: o instalador só vira artefato criptografado, para quem tem a chave privada do certificado
 # em `vars.DESKTOP_TEST_CERTIFICATE`. Sem essa variável, ficam só o relatório e o checksum. Veja aicontext/modules/desktop.md.
 on:
@@ -22,7 +22,7 @@ jobs:
   installer:
     name: Instalador Windows x64
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -53,6 +53,23 @@ jobs:
         working-directory: desktop/src-tauri
         run: cargo test --locked
 
+      - name: Gerar chaves descartáveis de atualização
+        shell: bash
+        env:
+          UPDATE_URL: ${{ vars.DESKTOP_TEST_UPDATE_URL }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/chaves"
+          for name in teste outra; do
+            pnpm exec tauri signer generate --ci -p "" -w "$RUNNER_TEMP/chaves/$name.key" > /dev/null
+          done
+          {
+            echo "DNDICAS_DESKTOP_CHANNEL=teste"
+            echo "DNDICAS_DESKTOP_UPDATE_KEY=$(cat "$RUNNER_TEMP/chaves/teste.key.pub")"
+            echo "DNDICAS_OTHER_UPDATE_KEY=$(cat "$RUNNER_TEMP/chaves/outra.key.pub")"
+            # Sem a variável, um domínio reservado que nunca responde: esta instalação não encontra atualizações.
+            echo "DNDICAS_DESKTOP_UPDATE_URL=${UPDATE_URL:-https://atualizacao.invalid/desktop/atualizacao.json}"
+          } >> "$GITHUB_ENV"
+
       - name: Compilar o instalador
         env:
           # Vazia: usa o site de produção, definido em `build.rs`.
@@ -61,6 +78,40 @@ jobs:
 
       - name: Instalar, conferir e desinstalar
         run: node scripts/desktop/verify.mjs
+
+      - name: Compilar a versão seguinte
+        shell: bash
+        env:
+          DNDICAS_DESKTOP_URL: ${{ vars.DESKTOP_TEST_URL }}
+        run: |
+          bundle=desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis
+          mkdir -p "$RUNNER_TEMP/anterior" "$RUNNER_TEMP/seguinte"
+          mv "$bundle"/*-setup.exe "$RUNNER_TEMP/anterior/instalador.exe"
+          version="$(node scripts/desktop/distribution.mjs teste proxima "$RUNNER_TEMP/seguinte.json")"
+          pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis --config "$RUNNER_TEMP/seguinte.json" -- --locked
+          mv "$bundle"/*-setup.exe "$RUNNER_TEMP/seguinte/instalador.exe"
+          echo "NEXT_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Assinar a versão seguinte
+        shell: bash
+        run: |
+          printf -- '- Atualização de teste.\n' > "$RUNNER_TEMP/novidades.md"
+          TAURI_SIGNING_PRIVATE_KEY_PATH="$RUNNER_TEMP/chaves/teste.key" node scripts/desktop/manifest.mjs teste "$NEXT_VERSION" \
+            "$RUNNER_TEMP/seguinte/instalador.exe" "$RUNNER_TEMP/novidades.md" "$RUNNER_TEMP/atualizacao" "$DNDICAS_DESKTOP_UPDATE_URL"
+
+      - name: Apagar as chaves
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/chaves"
+
+      - name: Conferir assinatura, adulteração e canal
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: DNDICAS_UPDATE_FOLDER="$RUNNER_TEMP/atualizacao" cargo test --locked --test update_package -- --ignored
+
+      - name: Atualizar entre as versões
+        shell: bash
+        run: node scripts/desktop/verify-update.mjs "$RUNNER_TEMP/anterior/instalador.exe" "$RUNNER_TEMP/seguinte/instalador.exe"
 
       - name: Proteger o instalador
         id: protect
@@ -74,8 +125,10 @@ jobs:
           fi
           printf '%s\n' "$CERTIFICATE" > "$RUNNER_TEMP/destinatario.pem"
           mkdir -p desktop-protected
+          # O instalador e a atualização assinada para ele, para conferir o ciclo completo à mão.
+          tar -cf "$RUNNER_TEMP/teste.tar" --force-local -C "$RUNNER_TEMP" anterior atualizacao
           openssl cms -encrypt -binary -stream -aes256 -outform DER \
-            -in desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe \
+            -in "$RUNNER_TEMP/teste.tar" \
             -out desktop-protected/instalador.cms "$RUNNER_TEMP/destinatario.pem"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 

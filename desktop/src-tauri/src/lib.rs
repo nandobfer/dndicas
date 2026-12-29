@@ -6,4 +6,5 @@ pub mod contracts;
 pub mod diagnostics;
 pub mod navigation;
 pub mod scope;
+pub mod update;
 pub mod window;

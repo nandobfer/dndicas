@@ -45,10 +45,12 @@ use dndicas_desktop::{
     diagnostics::{Diagnostics, Report, Sample},
     navigation::{classify, external_link, may_ask, Destination, LinkGate, Permission},
     scope::AppScope,
+    update::{activity::Hold, channel::Channel, install::Mode, Request, Status},
     window::{fit, load_outcome, read_placement, webview_supported, Action, Area, Failure, LoadState, Page, Placement},
 };
 
-const TITLE: &str = "Dndicas Desktop (teste)";
+use super::updater::{self, Updater};
+
 const WEBVIEW_MISSING: &str = "O Dndicas Desktop precisa do Microsoft Edge WebView2 atualizado.\n\nInstale ou atualize o \"WebView2 Runtime\" pelo site da Microsoft e abra o aplicativo de novo.";
 const WEBVIEW_CLOSED: &str = "O WebView2 foi encerrado e o Dndicas Desktop precisa fechar. Abra o aplicativo de novo.";
 const START_FAILED: &str =
@@ -57,7 +59,7 @@ const PLACEMENT_FILE: &str = "janela.json";
 const DENIALS_EVERY_TICKS: u64 = 5;
 const LAUNCHES_FILE: &str = "aberturas.txt";
 
-struct Shell {
+pub struct Shell {
     scope: AppScope,
     since: Instant,
     folder: PathBuf,
@@ -66,6 +68,7 @@ struct Shell {
     links: Mutex<LinkGate>,
     diagnostics: Mutex<Diagnostics>,
     placement: Mutex<Option<Placement>>,
+    pub updater: Updater,
 }
 
 impl Shell {
@@ -75,12 +78,17 @@ impl Shell {
 }
 
 /// Um pânico em outro ponto não deve derrubar a janela inteira.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// `build.rs` já recusou qualquer outro valor.
+pub fn channel() -> Channel {
+    Channel::parse(env!("DNDICAS_DESKTOP_CHANNEL")).unwrap_or(Channel::Test)
+}
+
 fn alert(message: &str) {
-    unsafe { MessageBoxW(None, &HSTRING::from(message), &HSTRING::from(TITLE), MB_OK | MB_ICONERROR) };
+    unsafe { MessageBoxW(None, &HSTRING::from(message), &HSTRING::from(channel().title()), MB_OK | MB_ICONERROR) };
 }
 
 pub fn run() {
@@ -90,6 +98,8 @@ pub fn run() {
     }
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
+        // Só a API em Rust é usada: nenhuma permissão deste plugin é dada a uma página.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             desktop_retry,
             desktop_info,
@@ -97,7 +107,13 @@ pub fn run() {
             desktop_external_auth_end,
             desktop_external_link,
             desktop_diagnostics,
-            desktop_diagnostics_mark
+            desktop_diagnostics_mark,
+            desktop_update_status,
+            desktop_update_check,
+            desktop_update_activity,
+            desktop_update_request,
+            desktop_update_cancel_schedule,
+            desktop_update_acknowledge
         ])
         .setup(move |app| Ok(setup(app, since)?))
         .run(tauri::generate_context!());
@@ -108,6 +124,9 @@ pub fn run() {
 
 fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error::Error>> {
     let scope = AppScope::parse(env!("DNDICAS_DESKTOP_URL"))?;
+    if app.config().identifier != channel().identifier() {
+        return Err("a identidade do pacote não é a deste canal".into());
+    }
     let folder = app.path().app_local_data_dir()?;
     fs::create_dir_all(&folder)?;
     let launches =
@@ -121,6 +140,7 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
     }
     app.add_capability(capability)?;
 
+    let updater = Updater::new(&folder, app.package_info().version.clone())?;
     app.manage(Shell {
         scope,
         since,
@@ -130,11 +150,12 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
         links: Mutex::default(),
         diagnostics: Mutex::new(Diagnostics::new(launches)),
         placement: Mutex::default(),
+        updater,
     });
 
     let handle = app.handle().clone();
     let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-        .title(TITLE)
+        .title(channel().title())
         .inner_size(1280.0, 800.0)
         .min_inner_size(480.0, 360.0)
         .visible(false)
@@ -151,6 +172,7 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
         .on_page_load(|window, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
                 let shell = window.state::<Shell>();
+                shell.updater.committed();
                 match classify(&shell.scope, payload.url()) {
                     Destination::Site => lock(&shell.load).committed(Page::Site),
                     Destination::Bootstrap => lock(&shell.load).committed(Page::Bootstrap),
@@ -164,7 +186,13 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
     let handle = app.handle().clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => remember(&handle),
-        WindowEvent::CloseRequested { .. } => save(&handle),
+        WindowEvent::CloseRequested { api, .. } => {
+            save(&handle);
+            if handle.state::<Shell>().updater.intercepts_exit() {
+                api.prevent_close();
+                updater::start_leaving(&handle, Mode::OnExit);
+            }
+        }
         _ => {}
     });
     watch(&window)?;
@@ -178,6 +206,7 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
             let shell = handle.state::<Shell>();
             let action = lock(&shell.load).tick(shell.now());
             act(&handle, action);
+            updater::tick(&handle, tick);
             let active = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
             if lock(&shell.diagnostics).sample_due(active, shell.now()) {
                 sample(&window);
@@ -211,6 +240,7 @@ fn navigating(app: &AppHandle, url: &Url) -> bool {
         Destination::Blocked => return false,
     };
     lock(&shell.load).started(page, url, shell.now());
+    shell.updater.navigated();
     true
 }
 
@@ -273,7 +303,9 @@ unsafe fn bind(core: &ICoreWebView2, app: &AppHandle) -> windows::core::Result<(
         args.Cancel(&mut cancelled)?;
         args.NavigationId(&mut navigation)?;
         if !cancelled.as_bool() {
-            lock(&handle.state::<Shell>().load).identified(navigation);
+            let shell = handle.state::<Shell>();
+            lock(&shell.load).identified(navigation);
+            shell.updater.identified(navigation);
         }
         Ok(())
     }));
@@ -303,6 +335,7 @@ unsafe fn bind(core: &ICoreWebView2, app: &AppHandle) -> windows::core::Result<(
             args.HttpStatusCode(&mut http)?;
         }
         let shell = handle.state::<Shell>();
+        shell.updater.completed(navigation);
         let action = lock(&shell.load).completed(navigation, load_outcome(success.as_bool(), http, error.0), shell.now());
         act(&handle, action);
         Ok(())
@@ -328,7 +361,9 @@ unsafe fn bind(core: &ICoreWebView2, app: &AppHandle) -> windows::core::Result<(
         let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
         args.ProcessFailedKind(&mut kind)?;
         if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
-            let action = lock(&handle.state::<Shell>().load).crashed();
+            let shell = handle.state::<Shell>();
+            shell.updater.navigated();
+            let action = lock(&shell.load).crashed();
             act(&handle, action);
         } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
             save(&handle);
@@ -416,7 +451,7 @@ fn remember(app: &AppHandle) {
     }
 }
 
-fn save(app: &AppHandle) {
+pub fn save(app: &AppHandle) {
     let maximized = app.get_webview_window(MAIN_WINDOW).is_some_and(|window| window.is_maximized().unwrap_or(false));
     let shell = app.state::<Shell>();
     let placement = *lock(&shell.placement);
@@ -485,7 +520,7 @@ fn desktop_retry(window: WebviewWindow, shell: State<'_, Shell>) -> Result<(), R
 #[tauri::command(async)]
 fn desktop_info(window: WebviewWindow, shell: State<'_, Shell>) -> Result<DesktopInfo, Refusal> {
     check(&window, &shell, Caller::Site)?;
-    Ok(DesktopInfo::current())
+    Ok(DesktopInfo::current(channel(), window.app_handle().package_info().version.to_string()))
 }
 
 #[tauri::command(async)]
@@ -526,4 +561,46 @@ fn desktop_diagnostics_mark(window: WebviewWindow, shell: State<'_, Shell>, sign
     check(&window, &shell, Caller::Site)?;
     lock(&shell.diagnostics).mark(signal, shell.now());
     Ok(())
+}
+
+#[tauri::command(async)]
+fn desktop_update_status(window: WebviewWindow, shell: State<'_, Shell>) -> Result<Status, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    Ok(shell.updater.status())
+}
+
+#[tauri::command(async)]
+fn desktop_update_check(window: WebviewWindow, shell: State<'_, Shell>) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    shell.updater.check()
+}
+
+#[tauri::command(async)]
+fn desktop_update_activity(
+    window: WebviewWindow,
+    shell: State<'_, Shell>,
+    page: u64,
+    probe: Option<u64>,
+    holds: Vec<Hold>,
+) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    shell.updater.report(page, probe, holds)
+}
+
+#[tauri::command(async)]
+fn desktop_update_request(window: WebviewWindow, shell: State<'_, Shell>, request: Request) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    shell.updater.request(window.app_handle(), request)
+}
+
+#[tauri::command(async)]
+fn desktop_update_cancel_schedule(window: WebviewWindow, shell: State<'_, Shell>) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    shell.updater.cancel_schedule()
+}
+
+#[tauri::command(async)]
+fn desktop_update_acknowledge(window: WebviewWindow, shell: State<'_, Shell>) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    shell.updater.acknowledge()
 }

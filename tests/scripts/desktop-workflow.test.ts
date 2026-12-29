@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
+import { tauriOverlay } from "../../scripts/desktop/distribution.mjs"
 import { expectedInstall, machineOf, X64 } from "../../scripts/desktop/installer.mjs"
 
 const workflow = readFileSync(".github/workflows/desktop-windows.yml", "utf8")
@@ -21,6 +22,17 @@ describe("workflow do instalador (DND-193)", () => {
         expect(workflow).not.toContain("continue-on-error")
         expect(step("Instalar, conferir e desinstalar")).toContain("node scripts/desktop/verify.mjs")
         expect(workflow.indexOf("pnpm desktop:build")).toBeLessThan(workflow.indexOf("verify.mjs"))
+    })
+
+    it("a atualização usa chaves descartáveis, apagadas antes de os arquivos serem usados (DND-196)", () => {
+        expect(step("Gerar chaves descartáveis")).toContain("signer generate")
+        expect(step("Compilar o instalador")).not.toContain("PRIVATE_KEY")
+        expect(step("Assinar a versão seguinte")).toContain('TAURI_SIGNING_PRIVATE_KEY_PATH="$RUNNER_TEMP/chaves/teste.key"')
+        expect(step("Apagar as chaves")).toMatch(/if: always\(\)[\s\S]*rm -rf "\$RUNNER_TEMP\/chaves"/)
+        const order = ["pnpm desktop:build", "Assinar a versão seguinte", "Apagar as chaves", "--test update_package", "verify-update.mjs", "upload-artifact"].map((text) => workflow.indexOf(text))
+        expect(order).toEqual([...order].sort((a, b) => a - b))
+        expect(order[0]).toBeGreaterThan(0)
+        expect(step("Proteger o instalador")).not.toContain("chaves")
     })
 
     it("o instalador só sai criptografado", () => {
@@ -48,10 +60,17 @@ describe("conferência do instalador", () => {
         expect(() => machineOf(pe(0x8664).fill(0, 0x80, 0x84))).toThrow()
     })
 
-    it("a versão de teste tem identidade própria e não leva atualizador", () => {
-        expect(expectedInstall(tauri, cargo)).toEqual({ version: "0.1.0", product: "Dndicas Desktop Teste", executable: "dndicas-desktop.exe", installer: "Dndicas Desktop Teste_0.1.0_x64-setup.exe" })
+    it("a configuração padrão é a de teste, com atualização assinada e sem volta de versão", () => {
+        const expected = { channel: "teste", version: "0.2.0", product: "Dndicas Desktop Teste", executable: "dndicas-desktop.exe", installer: "Dndicas Desktop Teste_0.2.0_x64-setup.exe" }
+        expect(expectedInstall(tauri, cargo)).toEqual(expected)
+        expect(expectedInstall(tauri, cargo, tauriOverlay("beta", "0.3.0-beta.1"))).toMatchObject({ channel: "beta", version: "0.3.0-beta.1", installer: "Dndicas Desktop Beta_0.3.0-beta.1_x64-setup.exe" })
         expect(() => expectedInstall({ ...tauri, version: "9.9.9" }, cargo)).toThrow(/diverge/)
-        expect(() => expectedInstall({ ...tauri, identifier: "br.com.dndicas.desktop" }, cargo)).toThrow(/próprios/)
-        expect(() => expectedInstall({ ...tauri, plugins: { updater: {} } }, cargo)).toThrow(/atualizador/)
+        expect(() => expectedInstall({ ...tauri, identifier: "br.com.dndicas.desktop" }, cargo)).toThrow(/de teste/)
+        expect(() => expectedInstall(tauri, cargo, { ...tauriOverlay("estavel", "0.2.0"), productName: "Dndicas Desktop Beta" })).toThrow(/mesmo canal/)
+        for (const updater of [undefined, { pubkey: "" }, { pubkey: "", requireSignedVersion: true, allowDowngrades: true }, { pubkey: "", requireSignedVersion: true, dangerousInsecureTransportProtocol: true }]) {
+            expect(() => expectedInstall({ ...tauri, plugins: { updater } }, cargo)).toThrow(/atualizador/)
+        }
+        expect(() => expectedInstall({ ...tauri, bundle: { ...tauri.bundle, createUpdaterArtifacts: true } }, cargo)).toThrow(/não assina/)
+        expect(() => expectedInstall({ ...tauri, bundle: { ...tauri.bundle, windows: {} } }, cargo)).toThrow(/anteriores/)
     })
 })
