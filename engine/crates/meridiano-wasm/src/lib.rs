@@ -6,15 +6,20 @@
 
 use std::cell::RefCell;
 
+use meridiano_core::map::{Plan, View, MAX_REGIONS};
 use meridiano_core::{Diagonal, Grid, Point, Rotation, Scale, Snap, Trail, MAX_POINTS};
 
 pub const ABI: u32 = 1;
-/// Versão de cada capacidade, na ordem dos códigos: 0 é `grid`, 1 é `measurement`. Zero quer dizer ausente.
-const CAPABILITIES: [u32; 2] = [1, 1];
+/// Versão de cada capacidade, na ordem dos códigos: 0 é `grid`, 1 é `measurement`, 2 é `map`. Zero quer dizer ausente.
+const CAPABILITIES: [u32; 3] = [1, 1, 1];
 
 /// Entrada: pares `x, y` a partir do início. Saída de `meridiano_measure_path`: total em `OUT` e um valor por trecho em seguida.
 pub const OUT: usize = MAX_POINTS * 2;
 const LEN: usize = OUT + MAX_POINTS;
+/// Saída de `meridiano_map_plan`: nível, regiões visíveis e total; em seguida, `MAP_FIELDS` números por região.
+pub const MAP_HEAD: usize = 3;
+pub const MAP_FIELDS: usize = 6;
+const _: () = assert!(MAP_HEAD + MAP_FIELDS * MAX_REGIONS <= LEN);
 
 struct Setup {
     grid: Option<Grid>,
@@ -31,6 +36,7 @@ thread_local! {
     // À parte e só com zeros: assim estas listas não ocupam espaço no arquivo baixado.
     static MEMORY: RefCell<Memory> = const { RefCell::new(Memory { buffer: [0.0; LEN], trail: Trail::new(), path: Trail::new() }) };
     static SETUP: RefCell<Setup> = const { RefCell::new(Setup { grid: None, scale: None }) };
+    static PLAN: RefCell<Plan> = const { RefCell::new(Plan::new()) };
 }
 
 /// Nenhuma função exportada chama outra com o estado emprestado.
@@ -179,5 +185,37 @@ pub extern "C" fn meridiano_trail_reach(x: f64, y: f64) -> i32 {
     with(|memory, setup| {
         let Some(reach) = setup.scale.and_then(|scale| memory.trail.reach(&scale, Point::new(x, y))) else { return 0 };
         emit(memory, reach.segment, reach.total)
+    })
+}
+
+/// Regiões do mapa para a câmera atual. `previous`: nível em uso, ou negativo se não há. Não toca em grade, escala nem trajetória.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn meridiano_map_plan(
+    width: f64,
+    height: f64,
+    x: f64,
+    y: f64,
+    zoom: f64,
+    view_width: f64,
+    view_height: f64,
+    density: f64,
+    previous: i32,
+) -> i32 {
+    let view = View { width, height, x, y, zoom, view_width, view_height, density };
+    PLAN.with_borrow_mut(|plan| {
+        if !plan.update(&view, u32::try_from(previous).ok()) {
+            return 0;
+        }
+        with(|memory, _| {
+            let regions = plan.regions();
+            memory.buffer[0] = f64::from(plan.level);
+            memory.buffer[1] = plan.visible as f64;
+            memory.buffer[2] = regions.len() as f64;
+            for (out, r) in memory.buffer[MAP_HEAD..].chunks_exact_mut(MAP_FIELDS).zip(regions) {
+                out.copy_from_slice(&[r.col, r.row, r.x, r.y, r.width, r.height]);
+            }
+        });
+        1
     })
 }

@@ -11,6 +11,7 @@ import { COVER, LIT, NIGHT, playerLight } from "./player-light"
 import type { Grid } from "../maps/schema"
 import { daylight, type Vision } from "./schema"
 import type { TableSession } from "../table/realtime/session"
+import { drawMap } from "../maps/map-source"
 import { memoryLayer } from "../exploration/renderer"
 import { context, shade, VEIL } from "./light-mask"
 
@@ -101,7 +102,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         if (!area) return
         if (area.moved) painted.clear()
         for (const key of area.painted) painted.delete(key)
-        ctx.drawImage(source, 0, 0, width, height)
+        drawMap(ctx, source, frame)
         shade(ctx, area.canvases[LIT]!, area.canvases[NIGHT], area.from, area.rect)
         if (area.pending) control.invalidate()
     })

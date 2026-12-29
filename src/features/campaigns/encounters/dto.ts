@@ -13,6 +13,7 @@ export interface EncounterSceneDto extends Dimensions {
     name: string
     grid: Grid
     image: string
+    thumbnail?: string
     /** Está na mesa agora. */
     live: boolean
     /** O mapa mudou depois que as posições foram marcadas. */

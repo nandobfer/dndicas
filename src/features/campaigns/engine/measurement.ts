@@ -9,6 +9,8 @@ import { measurePath, type MeasureMode, type PathMeasure } from "../tools/measur
 import type { Visual } from "../tools/schema"
 import { snapPoint } from "../tools/snapping"
 import { classicCore } from "./classic"
+import { MapEngine } from "./map"
+import { mapUsage } from "./map-telemetry"
 import { EngineUsage } from "./telemetry"
 
 const finite = (p: Point) => Number.isFinite(p.x) && Number.isFinite(p.y)
@@ -29,6 +31,8 @@ type Step = Partial<Record<Capability, EngineKind>> & { painted?: boolean }
 export class TableEngine {
     readonly usage = new EngineUsage()
     readonly runtime: EngineRuntime
+    /** Mapas da mesa e da Preparação aberta sobre ela, no mesmo núcleo. */
+    readonly maps: MapEngine
     readonly diagnostics: Diagnostics
     private ruler?: Ruler
     private measuring = false
@@ -53,8 +57,10 @@ export class TableEngine {
             preference: (capability) => enginePreferences()[capability],
             onOperation: (capability, kind, ms) => this.diagnostics.operation(capability, kind, ms),
             onCore: () => this.diagnostics.remeasure(),
-            onFailure: this.usage.failure,
+            // A volta de um mapa ao TypeScript é contada na abertura dele.
+            onFailure: (failure) => failure.capabilities.some((c) => c !== "map") && this.usage.failure(failure),
         })
+        this.maps = new MapEngine(this.runtime)
         this.diagnostics = new Diagnostics(
             () => {
                 const step = this.painting
@@ -66,7 +72,7 @@ export class TableEngine {
             () => this.runtime.memory(),
         )
     }
-    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição ou pelo Diagnóstico. */
+    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande ou o Diagnóstico. */
     enter() {
         const leave = this.diagnostics.enter()
         return () => {
@@ -189,6 +195,7 @@ export class TableEngine {
     }
     readonly clear = () => {
         this.usage.clear()
+        mapUsage.clear()
         this.diagnostics.clear()
     }
 }

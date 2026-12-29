@@ -1,6 +1,7 @@
 import type { EngineCore, GridParams, Point, Reach, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
 import { cellAtPoint, gridToWorld, worldToGrid } from "../maps/geometry"
 import { initialGrid, type Grid } from "../maps/schema"
+import { planRegions } from "../maps/regions"
 import { measurePath, measureStep } from "../tools/measurements"
 import { snapPoint } from "../tools/snapping"
 
@@ -22,6 +23,7 @@ export const classicCore: EngineCore = {
         cell: (g, p) => cellAtPoint(gridOf(g), p),
         snap: (g, p, mode, zoom) => snapPoint(gridOf(g), p, mode, zoom),
     },
+    map: { plan: planRegions },
     measurement: {
         path,
         trail(scale): Trail {

@@ -5,6 +5,9 @@ import type { Preview } from "../../scenes/schema"
 import type { Camera } from "../../maps/geometry"
 import type { Tool } from "../../maps/renderer"
 import { attachMap } from "../../maps/interaction"
+import type { MapSource } from "../../maps/map-source"
+import { isWhole, type MapState, type OpenedMap } from "../../maps/progressive-loader"
+import { useMapEngine } from "../../hooks/useTableEngine"
 export type Control = ReturnType<typeof attachMap>
 export function MapViewport({
     map,
@@ -17,6 +20,7 @@ export function MapViewport({
     coords,
     onControl,
     ready,
+    whole,
     autoFocus = false,
     dice,
     veiled = false,
@@ -37,74 +41,90 @@ export function MapViewport({
     veiled?: boolean
     /** Abre preenchendo a área; sem borda nem canto arredondado, porque o mapa vai até as bordas da tela. */
     cover?: boolean
-    ready: (loaded: boolean) => void
+    /** Há uma imagem utilizável, ainda que só a miniatura. */
+    ready?: (loaded: boolean) => void
+    /** O original foi lido inteiro. Use para confirmar algo sobre a imagem: a miniatura não basta. */
+    whole?: (loaded: boolean) => void
 }) {
     const canvas = useRef<HTMLCanvasElement>(null),
         back = useRef<HTMLCanvasElement>(null),
         [retry, again] = useState(0),
-        [state, update] = useState("loading")
+        [state, update] = useState<MapState>("loading"),
+        maps = useMapEngine()
     const inputs = useRef({ grid, tool })
-    const notify = useRef(onControl)
+    const notify = useRef(onControl),
+        complete = useRef(whole)
     useLayoutEffect(() => {
         notify.current = onControl
-    }, [onControl])
+        complete.current = whole
+    }, [onControl, whole])
     useEffect(() => {
         inputs.current = { grid, tool }
         control.current?.update(grid, tool)
     }, [grid, tool, control])
-    const { width, height, image } = map
+    const { width, height, image, thumbnail } = map,
+        video = !!map.video
+    const opened = useRef<OpenedMap>(undefined)
     useEffect(() => {
-        if (state !== "failed") return
-        const reconnect = () => again((n) => n + 1)
+        if (state !== "failed" && state !== "degraded") return
+        const reconnect = () => (state === "failed" ? again((n) => n + 1) : opened.current?.retry())
         window.addEventListener("online", reconnect)
         return () => window.removeEventListener("online", reconnect)
     }, [state])
     useEffect(() => {
-        const el = canvas.current!,
-            img = new Image()
-        let active = true
-        img.src = image
-        void img
-            .decode()
-            .then(() => {
-                if (!active) return
-                control.current = attachMap(
-                    el,
-                    { width, height },
-                    img,
-                    inputs.current.grid,
-                    inputs.current.tool,
-                    camera,
-                    change,
-                    (p, z) => {
-                        if (zoom.current) zoom.current.textContent = `${+(100 * z).toFixed(1)}%`
-                        if (coords.current) coords.current.textContent = `X: ${p.x.toFixed(1)}   Y: ${p.y.toFixed(1)}`
-                    },
-                    (available) => {
-                        update(available ? "ready" : "failed")
-                        ready(available)
-                    },
-                    { back: back.current, veiled, cover },
-                )
-                notify.current?.(control.current)
-                ready(true)
-                update("ready")
-                if (autoFocus) el.focus({ preventScroll: true })
-            })
-            .catch(() => {
-                if (active) {
-                    update("failed")
-                    ready(false)
+        const el = canvas.current!
+        let latest: MapState = "loading"
+        function attach(source: MapSource) {
+            const next = attachMap(
+                el,
+                { width, height },
+                source,
+                inputs.current.grid,
+                inputs.current.tool,
+                camera,
+                change,
+                (p, z) => {
+                    if (zoom.current) zoom.current.textContent = `${+(100 * z).toFixed(1)}%`
+                    if (coords.current) coords.current.textContent = `X: ${p.x.toFixed(1)}   Y: ${p.y.toFixed(1)}`
+                },
+                (available) => {
+                    update(available ? latest : "failed")
+                    ready?.(available)
+                    complete.current?.(available && isWhole(latest))
+                },
+                { back: back.current, veiled, cover },
+            )
+            control.current = next
+            notify.current?.(next)
+            ready?.(true)
+            if (autoFocus) el.focus({ preventScroll: true })
+        }
+        function report(next: MapState, source: MapSource) {
+            if (next === "cancelled") return
+            latest = next
+            if (next === "failed") ready?.(false)
+            else if (next !== "loading" && !control.current) {
+                try {
+                    attach(source)
+                } catch {
+                    latest = "failed"
+                    ready?.(false)
                 }
-            })
+            }
+            if (latest !== "loading") complete.current?.(isWhole(latest))
+            update(latest)
+        }
+        const current = maps.open({ width, height, image, thumbnail, video }, cover ? "table" : "preparation", report, () => control.current?.invalidate())
+        opened.current = current
         return () => {
-            active = false
             if (control.current) notify.current?.(null)
             control.current?.destroy()
             control.current = null
-            img.removeAttribute("src")
+            current.destroy()
+            opened.current = undefined
         }
-    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, retry, ready, veiled, cover])
+    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover])
+    const waiting = state === "loading" || state === "failed"
     return (
         <div className={`relative min-w-0 flex-1 overflow-hidden bg-slate-950 ${cover ? "" : "rounded-xl"}`}>
             <canvas key={`map-${retry}`} ref={back} aria-hidden data-map-ground className="pointer-events-none absolute inset-0 size-full" />
@@ -112,22 +132,25 @@ export function MapViewport({
                 key={retry}
                 ref={canvas}
                 aria-label="Mapa"
-                aria-busy={state !== "ready"}
+                aria-busy={waiting}
                 tabIndex={0}
                 className={`absolute inset-0 size-full touch-none outline-none ${tool === "move" ? "cursor-grab active:cursor-grabbing" : tool === "select" ? "cursor-default" : "cursor-crosshair"}`}
             />
             <div data-map-overlay="dice" className="pointer-events-none absolute inset-0">{dice}</div>
-            {state !== "ready" ? (
+            {waiting ? (
                 <div className="absolute inset-0 grid place-items-center">
                     {state === "failed" ? (
-                        <Button
-                            onClick={() => {
-                                update("loading")
-                                again(retry + 1)
-                            }}
-                        >
-                            Falha ao abrir. Tentar novamente
-                        </Button>
+                        <div role="alert" className="grid justify-items-center gap-2 text-center">
+                            <p>Não foi possível abrir o mapa.</p>
+                            <Button
+                                onClick={() => {
+                                    update("loading")
+                                    again(retry + 1)
+                                }}
+                            >
+                                Tentar novamente
+                            </Button>
+                        </div>
                     ) : (
                         "Carregando mapa…"
                     )}
@@ -139,6 +162,23 @@ export function MapViewport({
                         : "Segure Shift para mover livremente"}
                 </div>
             ) : null}
+            {!waiting && state !== "ready" && (
+                <div
+                    role="status"
+                    className={`pointer-events-none absolute inset-x-2 mx-auto flex w-fit max-w-full items-center gap-2 rounded-lg bg-black/70 px-3 py-1 text-xs text-white/90 ${cover ? "top-[calc(var(--table-top,0px)_+_0.5rem)]" : "top-2"} ${state === "degraded" ? "" : "animate-in fade-in-0 fill-mode-backwards delay-500 motion-reduce:animate-none"}`}
+                >
+                    {state === "degraded" ? (
+                        <>
+                            O mapa está em qualidade reduzida.
+                            <Button size="sm" variant="ghost" className="pointer-events-auto" onClick={() => opened.current?.retry()}>
+                                Tentar novamente
+                            </Button>
+                        </>
+                    ) : (
+                        "Refinando mapa…"
+                    )}
+                </div>
+            )}
         </div>
     )
 }

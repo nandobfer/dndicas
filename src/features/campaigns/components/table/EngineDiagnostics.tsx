@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { AnimatePresence } from "framer-motion"
-import { Activity, Cpu, MemoryStick, RotateCcw, Scale } from "lucide-react"
+import { Activity, Cpu, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { capabilities, ENGINE_ABI, type Capability, type EngineKind, type FailureReason, type Preference } from "@/features/vtt-engine/contracts"
@@ -8,9 +8,18 @@ import { mixes, type FrameReport, type Mix, type Stats } from "@/features/vtt-en
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
+import { mapModes, mapOrigins, mapUsage, type MapMode, type MapOrigin, type MapUsageReport } from "../../engine/map-telemetry"
 import { TableWindow, WindowError, WindowSection } from "../window"
 
-const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória" }
+const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", map: "Mapas e imagens" }
+/** O mapa troca de motor ao abrir; grade e régua, ao começar um gesto. */
+const waits: Record<Capability, { ready: string; idle: string }> = {
+    grid: { ready: "A troca vale a partir da próxima medição.", idle: "O motor Rust carrega na primeira medição." },
+    measurement: { ready: "A troca vale a partir da próxima medição.", idle: "O motor Rust carrega na primeira medição." },
+    map: { ready: "A troca vale a partir do próximo mapa aberto.", idle: "O motor Rust carrega ao abrir um mapa grande." },
+}
+const origins: Record<MapOrigin, string> = { table: "Mesa", preparation: "Preparação" }
+const modes: Record<MapMode, string> = { direct: "Clássico (imagem inteira)", typescript: "Progressivo · TypeScript", rust: "Progressivo · Rust (WASM)" }
 const engines: Record<EngineKind, string> = { classic: "Clássico (TypeScript)", rust: "Rust (WASM)" }
 const mixLabels: Record<Mix, string> = { ...engines, mixed: "Um motor em cada recurso", none: "Sem operação de motor" }
 const options = [
@@ -86,8 +95,8 @@ function Resource({
                         : state.phase === "loading"
                           ? "Carregando o motor Rust…"
                           : state.phase === "ready"
-                            ? "Motor Rust disponível. A troca vale a partir da próxima medição."
-                            : "O motor Rust carrega na primeira medição."}
+                            ? `Motor Rust disponível. ${waits[capability].ready}`
+                            : waits[capability].idle}
                 </p>
             )}
         </div>
@@ -114,12 +123,42 @@ function Performance({ mix, frames }: { mix: Mix; frames: FrameReport }) {
     )
 }
 
+/** Aberturas de mapas, por onde aconteceram e pelo caminho que as atendeu. */
+function Maps({ usage }: { usage: MapUsageReport }) {
+    const rows = mapOrigins.flatMap((origin) => mapModes.map((mode) => ({ origin, mode, data: usage[origin].modes[mode] })).filter(({ data }) => data.opened))
+    const running = mapOrigins.reduce((sum, origin) => sum + usage[origin].started - mapModes.reduce((n, mode) => n + usage[origin].modes[mode].opened, 0), 0)
+    return (
+        <WindowSection title="Mapas" Icon={MapIcon} aside={running > 0 && <span className="text-xs text-muted-foreground">Abrindo…</span>}>
+            {!rows.length && <p className="text-xs text-muted-foreground">Nenhum mapa aberto desde o início da amostra.</p>}
+            {rows.map(({ origin, mode, data }) => (
+                <div key={`${origin}-${mode}`} className="space-y-1" data-engine-maps={`${origin}-${mode}`}>
+                    <p className="font-medium">
+                        {origins[origin]} · {modes[mode]}
+                    </p>
+                    <Facts
+                        rows={[
+                            ["Aberturas concluídas", `${data.completed} de ${data.opened}`],
+                            ["Até o mapa utilizável (mediana · p95 · pior)", data.usable ? three(data.usable) : "—"],
+                            ["Até a qualidade final (mediana · p95 · pior)", data.refined ? three(data.refined) : "—"],
+                            ["Pico das regiões preparadas", mib(data.peak)],
+                            ["Canceladas", data.cancelled],
+                            ["Falhas · recuperações", `${data.failed} · ${data.recovered}`],
+                        ]}
+                    />
+                </div>
+            ))}
+            <p className="text-xs text-muted-foreground">O pico é uma estimativa das regiões guardadas pela mesa. A imagem decodificada pelo navegador e a placa de vídeo ficam fora.</p>
+        </WindowSection>
+    )
+}
+
 function Diagnostics({ engine }: { engine: TableEngine }) {
     const { runtime, diagnostics, usage } = engine
     const chosen = useEnginePreferences(),
         state = useSyncExternalStore(runtime.subscribe, runtime.snapshot, runtime.snapshot),
         report = useSyncExternalStore(diagnostics.subscribe, diagnostics.snapshot, diagnostics.snapshot),
-        used = useSyncExternalStore(usage.subscribe, usage.snapshot, usage.snapshot)
+        used = useSyncExternalStore(usage.subscribe, usage.snapshot, usage.snapshot),
+        opened = useSyncExternalStore(mapUsage.subscribe, mapUsage.snapshot, mapUsage.snapshot)
     const measured = mixes.some((mix) => report.frames[mix].draws),
         { heap, heapLimit, heapPeak, wasm, wasmPeak } = report.memory
     const operations = capabilities.flatMap((capability) =>
@@ -138,7 +177,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                 {capabilities.map((capability) => (
                     <Resource key={capability} capability={capability} state={state[capability]} preference={chosen[capability]} load={() => void runtime.request()} retry={() => void runtime.retry()} />
                 ))}
-                {state.grid.phase === "idle" && (chosen.grid !== "classic" || chosen.measurement !== "classic") && (
+                {state.grid.phase === "idle" && capabilities.some((capability) => chosen[capability] !== "classic") && (
                     <Button size="sm" variant="outline" onClick={() => void runtime.request()}>
                         Carregar o motor Rust agora
                     </Button>
@@ -156,6 +195,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                     <Performance key={mix} mix={mix} frames={report.frames[mix]} />
                 ))}
             </WindowSection>
+            <Maps usage={opened} />
             <WindowSection
                 title="Comparação"
                 Icon={Scale}

@@ -1,4 +1,4 @@
-import { capabilities, failureReason, type Capability, type EngineCore, type EngineKind, type FailureReason, type Preference } from "./contracts"
+import { capabilities, failureReason, gestureCapabilities, type Capability, type EngineCore, type EngineKind, type FailureReason, type Preference } from "./contracts"
 
 export type CapabilityState = {
     /** `idle`: ninguém pediu o Rust ainda. `failed`: em recuperação, até alguém pedir nova tentativa. */
@@ -21,7 +21,7 @@ export type RuntimeOptions = {
     onFailure?: (failure: { capabilities: Capability[]; loading: boolean; fallback: boolean }) => void
 }
 const idle: CapabilityState = { phase: "idle", reason: null, effective: null }
-const blank: RuntimeState = { grid: idle, measurement: idle, version: null }
+const blank: RuntimeState = { grid: idle, measurement: idle, map: idle, version: null }
 
 /**
  * Escolhe o motor de cada capacidade e troca para o clássico quando o Rust falha. A escolha fica presa do começo ao fim do gesto:
@@ -62,9 +62,9 @@ export class EngineRuntime {
         if (!passive) void this.request()
         return classic
     }
-    /** Começo de um gesto: fixa o motor de cada capacidade. */
+    /** Começo de um gesto: fixa o motor da grade e da régua. O mapa fica de fora, nos dois sentidos. */
     begin() {
-        this.pinned = Object.fromEntries(capabilities.map((c) => [c, this.pick(c)]))
+        this.pinned = Object.fromEntries(gestureCapabilities.map((c) => [c, this.pick(c)]))
     }
     end() {
         this.pinned = undefined
@@ -113,7 +113,7 @@ export class EngineRuntime {
         try {
             return this.timed(capability, core, run)
         } catch (error) {
-            if (this.pinned) this.pinned[capability] = this.options.classic
+            if (this.pinned?.[capability]) this.pinned[capability] = this.options.classic
             this.set([capability], { phase: "failed", reason: failureReason(error) })
             this.options.onFailure?.({ capabilities: [capability], loading: false, fallback: true })
             return this.timed(capability, this.options.classic, run)

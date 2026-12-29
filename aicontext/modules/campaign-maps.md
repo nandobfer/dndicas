@@ -20,6 +20,30 @@ Toda mutação usa `X-Operation` (UUID de `randomId` mantido na repetição) e, 
 
 `server/map-assets.ts`: PNG/JPEG/WebP estáticos, até 32 MiB, 8192 por lado e 32 milhões de pixels; dimensão após orientação EXIF. O proxy passante do Next exclui o caminho de mapas para evitar a cópia limitada do corpo. Sharp gera WebP de até 512 × 384; original intacto. Objetos privados `campaigns/<id>/maps/<assetId>/{original,thumbnail}`. A operação é consultada antes do upload e dentro da transação serializada pela escrita na campanha. Tentativas simultâneas podem preparar arquivos distintos; só a vencedora confirma o asset. Compensação disputa `pending` com a confirmação `ready`. No próximo upload da campanha, recuperar até cinco sobras de mais de 24 h. Nunca apagar assets confirmados. Índices em `ensureCampaignIndexes`.
 
+## Abertura por etapas (DND-192)
+
+`MapViewport` abre pelo `MapEngine` ([motor](vtt-engine.md)) e só chama `attachMap` uma vez por abertura. A partir daí a fonte melhora sozinha e pede `invalidate`: câmera, gesto, foco e camadas não são refeitos.
+
+| Estado | O que a pessoa vê |
+|---|---|
+| `loading` | "Carregando mapa…" |
+| `preview` | Miniatura no tamanho do mapa, já utilizável |
+| `refining` | O original chegou; "Refinando mapa…" até a tela ficar na qualidade certa |
+| `ready` | Mapa pronto. Mudar a câmera refina sem voltar a avisar |
+| `degraded` | O original falhou: fica a miniatura, com **Tentar novamente** |
+| `failed` | Nada abriu: "Não foi possível abrir o mapa." |
+
+- **Quem desenha o terreno usa `drawMap`** (`maps/map-source.ts`), nunca `ctx.drawImage` direto: a fonte pode ser imagem, vídeo ou progressiva.
+- **`ready` e `whole` são diferentes.** `ready` diz que há imagem utilizável; `whole`, que o original foi lido. O editor só salva e adota revisão com `whole`: a miniatura não confirma calibração.
+- **Regiões** (`maps/region-cache.ts`): blocos de 512 px por nível, feitos com `createImageBitmap`. O espaço é reservado antes de decodificar, com teto de 64 blocos (24 em tela de toque ou aparelho com até 4 GB). Região visível que não cabe é desenhada do original, e isso não é falha. No nível nativo não há cópia: o original é recortado direto.
+- **Sem worker:** `createImageBitmap` já é assíncrono, e levar o original a um worker duplicaria a imagem.
+- **Volta ao original inteiro** se o navegador não tem `createImageBitmap`, ignora o tamanho pedido, falha num recorte, ou se o arquivo não tem as dimensões registradas.
+- **Troca de mapa:** `destroy` cancela as leituras, fecha os bitmaps e descarta o que chegar depois, mesmo que o endereço volte a ser o mesmo.
+- A densidade escolhe o nível e nunca move coordenada. A orientação EXIF é aplicada pelo navegador, uma vez; a miniatura já sai girada do servidor.
+- O original ainda precisa chegar inteiro para a qualidade máxima. Não há pirâmide guardada no S3.
+
+Todo DTO com `image` de mapa deve levar `thumbnail` da **mesma versão**. Sem ela, o mapa abre só pelo original.
+
 ## Mapas em vídeo (DND-107)
 
 `image` continua existindo em todo mapa: num vídeo, é a imagem estática do instante escolhido pelo mestre, usada em miniaturas, lembranças, IA e como reserva. `video` é opcional.

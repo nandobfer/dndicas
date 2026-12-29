@@ -5,6 +5,7 @@
 
 pub mod geometry;
 pub mod grid;
+pub mod map;
 pub mod measurement;
 
 pub use geometry::{hypot, round_half_up, Point, Rotation};

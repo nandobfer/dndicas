@@ -130,7 +130,7 @@ describe("escolha do motor", () => {
     let runtime: EngineRuntime
     beforeEach(() => {
         vi.clearAllMocks()
-        preference = { grid: "auto", measurement: "auto" }
+        preference = { grid: "auto", measurement: "auto", map: "auto" }
         loads = []
         runtime = new EngineRuntime({
             classic: classicCore,
@@ -159,9 +159,9 @@ describe("escolha do motor", () => {
         expect(runtime.snapshot()).toMatchObject({ version: "1.2.3", grid: { phase: "ready", effective: "rust" }, measurement: { effective: "classic" } })
         expect(onFailure).not.toHaveBeenCalled()
     })
-    it("nos dois recursos em Clássico, e no que só é exibido, nada é baixado", () => {
+    it("com tudo em Clássico, e no que só é exibido, nada é baixado", () => {
         runtime.use("measurement", cell, true)
-        preference = { grid: "classic", measurement: "classic" }
+        preference = { grid: "classic", measurement: "classic", map: "classic" }
         runtime.begin()
         runtime.use("grid", cell)
         expect(loads).toHaveLength(0)
@@ -180,6 +180,23 @@ describe("escolha do motor", () => {
         expect(runtime.kind("grid")).toBe("classic")
         expect(runtime.kind("measurement")).toBe("rust")
     })
+    it("o mapa não entra no gesto: nem o começo da régua o fixa, nem a falha dele mexe nela", async () => {
+        const view = { width: 1500, height: 700, x: 0, y: 0, zoom: 0.5, viewWidth: 400, viewHeight: 400, density: 1 },
+            plan = (core: EngineCore) => core.map.plan(view, null).level
+        let broken = false
+        const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>
+        runtime.begin()
+        await ready(createWasmCore({ ...base, meridiano_map_plan: (...n: number[]) => (broken ? 0 : base.meridiano_map_plan(...n)) } as never))
+        runtime.use("grid", cell)
+        expect(runtime.use("map", plan)).toBe(1)
+        expect(runtime.snapshot()).toMatchObject({ grid: { effective: "classic" }, map: { effective: "rust" } })
+        runtime.end()
+        runtime.begin()
+        broken = true
+        expect(runtime.use("map", plan)).toBe(1)
+        runtime.use("grid", cell)
+        expect(runtime.snapshot()).toMatchObject({ grid: { phase: "ready", effective: "rust" }, map: { phase: "failed", reason: "result", effective: "classic" } })
+    })
     it("a falha no meio do gesto refaz a conta na hora, uma vez, e só naquele recurso", async () => {
         await ready(createWasmCore(fakeExports({ meridiano_grid_cell: () => { throw new Error("trap") } })))
         runtime.begin()
@@ -193,7 +210,7 @@ describe("escolha do motor", () => {
         const first = runtime.request()
         loads[0].reject(new EngineFailure("network"))
         await first
-        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement"], loading: true, fallback: false }]])
+        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement", "map"], loading: true, fallback: false }]])
         runtime.begin()
         runtime.use("grid", cell)
         runtime.end()

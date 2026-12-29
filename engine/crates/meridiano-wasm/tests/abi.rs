@@ -18,7 +18,7 @@ fn write(points: &[(f64, f64)]) {
 fn a_interface_configura_responde_e_recusa() {
     assert_eq!(meridiano_abi(), ABI);
     assert_eq!(meridiano_version(), 1 << 8);
-    assert_eq!([0, 1, 2].map(|code| meridiano_capability(code)), [1, 1, 0]);
+    assert_eq!([0, 1, 2, 3].map(|code| meridiano_capability(code)), [1, 1, 1, 0]);
 
     // Sem configuração não há resposta.
     assert_eq!(meridiano_grid_snap(0.0, 0.0, 0, 1.0), 0);
@@ -79,4 +79,28 @@ fn cada_thread_tem_o_proprio_estado() {
             });
         }
     });
+}
+
+#[test]
+fn o_mapa_nao_mexe_na_grade_nem_na_trajetoria() {
+    assert_eq!(meridiano_grid_set(0.0, 0.0, 70.0, 1.0, 0.0), 1);
+    assert_eq!(meridiano_measure_set(0.0, 0.0, 70.0, 1.0, 0.0, 1, 1.5, 0), 1);
+    assert_eq!(meridiano_trail_push(0.0, 0.0), 1);
+
+    assert_eq!(meridiano_map_plan(1500.0, 700.0, 0.0, 0.0, 0.5, 400.0, 400.0, 1.0, -1), 1);
+    assert_eq!((read(0), read(1), read(2)), (1.0, 1.0, 2.0));
+    let region = |i: usize| std::array::from_fn::<f64, MAP_FIELDS, _>(|n| read(MAP_HEAD + i * MAP_FIELDS + n));
+    assert_eq!(region(0), [0.0, 0.0, 0.0, 0.0, 1024.0, 700.0]);
+    assert_eq!(region(1), [1.0, 0.0, 1024.0, 0.0, 476.0, 700.0]);
+
+    // O maior plano cabe no buffer, e o que não serve é recusado.
+    assert_eq!(meridiano_map_plan(8192.0, 8192.0, 0.0, 0.0, 1.0, 8192.0, 8192.0, 1.0, -1), 1);
+    assert_eq!((read(0), read(1), read(2)), (0.0, 256.0, 256.0));
+    assert_eq!(meridiano_map_plan(0.0, 700.0, 0.0, 0.0, 0.5, 400.0, 400.0, 1.0, -1), 0);
+    assert_eq!(meridiano_map_plan(1500.0, 700.0, f64::NAN, 0.0, 0.5, 400.0, 400.0, 1.0, -1), 0);
+
+    assert_eq!(meridiano_trail_reach(70.0, 0.0), 1);
+    assert_eq!((read(0), read(1)), (1.5, 1.5));
+    assert_eq!(meridiano_grid_cell(71.0, 0.0), 1);
+    assert_eq!((read(0), read(1)), (1.0, 0.0));
 }

@@ -22,7 +22,7 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         memory,
         meridiano_abi: () => 1,
         meridiano_version: () => (1 << 16) | (2 << 8) | 3,
-        meridiano_capability: (code: number) => Number(code < 2),
+        meridiano_capability: (code: number) => Number(code < 3),
         meridiano_max_points: () => 1024,
         meridiano_buffer: () => 1024,
         meridiano_grid_set: (x: number, y: number, size: number, cos: number, sin: number) => {
@@ -55,6 +55,11 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         meridiano_trail_reach: (x: number, y: number) => {
             const { segment, total } = trail!.reach({ x, y })
             return emit(segment, total)
+        },
+        meridiano_map_plan: (width: number, height: number, x: number, y: number, zoom: number, viewWidth: number, viewHeight: number, density: number, previous: number) => {
+            const { level, visible, regions } = classicCore.map.plan({ width, height, x, y, zoom, viewWidth, viewHeight, density }, previous < 0 ? null : previous)
+            buffer.set([level, visible, regions.length, ...regions.flatMap((r) => [r.col, r.row, r.x, r.y, r.width, r.height])])
+            return 1
         },
         ...patch,
     } as unknown as WebAssembly.Exports

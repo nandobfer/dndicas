@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { beforeAll, describe, expect, it } from "vitest"
 import { capabilityVersions, ENGINE_ABI, type EngineCore } from "@/features/vtt-engine/contracts"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
-import { checkVectors } from "./vectors"
+import { checkMapVectors, checkVectors } from "./vectors"
 
 /**
  * O binário de verdade, gerado por `pnpm engine:build`. Quem garante que ele existe é o job do motor no CI, com `MERIDIANO_REQUIRED`;
@@ -20,9 +20,12 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
     it("o manifesto, a aplicação e o binário falam a mesma versão", () => {
         expect(manifest).toMatchObject({ name: "meridiano", abi: ENGINE_ABI, capabilities: capabilityVersions })
         expect(manifest.version).toBe(core.version)
-        expect([core.problem("grid"), core.problem("measurement")]).toEqual([null, null])
+        expect([core.problem("grid"), core.problem("measurement"), core.problem("map")]).toEqual([null, null, null])
     })
-    it("responde exatamente o mesmo que o TypeScript", () => checkVectors(core))
+    it("responde exatamente o mesmo que o TypeScript", () => {
+        checkVectors(core)
+        checkMapVectors(core)
+    })
     it("é pequeno e reserva pouca memória", () => {
         expect(bytes.length).toBeLessThan(64 * 1024)
         expect(core.memory()).toBeLessThanOrEqual(512 * 1024)
