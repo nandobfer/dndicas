@@ -95,6 +95,7 @@ export function MapViewport({
         const el = canvas.current!
         let latest: MapState = "loading",
             surface: Handle | undefined
+        const visible = () => el.clientWidth > 0 && el.clientHeight > 0
         function attach(source: MapSource) {
             const next = attachMap(
                 el,
@@ -139,7 +140,7 @@ export function MapViewport({
                     ready?.(false)
                 }
             }
-            if (latest !== "loading") complete.current?.(isWhole(latest))
+            complete.current?.(isWhole(latest))
             update(latest)
         }
         const current = maps.open(
@@ -147,15 +148,20 @@ export function MapViewport({
             cover ? "table" : "preparation",
             report,
             () => control.current?.invalidate(),
-            () => !document.hidden && el.clientWidth > 0,
+            () => !document.hidden && visible(),
             () => {
-                if (!control.current?.rest()) return false
+                // Sem controle, o mapa ainda não apareceu: não há Canvas a esvaziar, só a leitura a cancelar.
+                if (control.current ? !control.current.rest() : visible()) return false
                 surface?.resize(0)
                 return true
             },
         )
         opened.current = current
+        // O desenho também retoma a leitura, mas não existe antes do primeiro controle nem passa por ela quando o vídeo está na tela.
+        const observer = new ResizeObserver(() => visible() && current.wake())
+        observer.observe(el)
         return () => {
+            observer.disconnect()
             if (control.current) notify.current?.(null)
             control.current?.destroy()
             control.current = null

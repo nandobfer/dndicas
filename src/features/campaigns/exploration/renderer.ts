@@ -26,6 +26,7 @@ const UPGRADES = 4
 const COARSEST = 4
 /** Parte do orçamento que as lembranças da tela procuram ocupar: o resto fica para as regiões do mapa. */
 const SHARE = 0.5
+type Part = { img: HTMLCanvasElement; revision: number; scale: number; /** Máscara guardada enquanto o bloco veio da miniatura do mapa. */ mask?: HTMLImageElement }
 /** `still`: imagem estática do mapa, escurecida aqui nos pontos que o servidor informa. */
 export function memoryLayer(room: TableSession, paint: () => void, map: Dimensions, still: () => MapSource | undefined, track?: Track) {
     let state: Manifest | undefined,
@@ -34,19 +35,25 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         busy = false,
         retry: ReturnType<typeof setTimeout> | undefined,
         retries = 0
-    const images = new Map<string, { img: HTMLCanvasElement; revision: number; scale: number; /** Máscara guardada enquanto o bloco veio da miniatura do mapa. */ mask?: HTMLImageElement }>()
+    const images = new Map<string, Part>()
     /** Lugar de cada bloco no orçamento, desde antes do pedido. Sem ele, o bloco não é pedido nem guardado: fica coberto. */
     const places = new Map<string, Handle>()
-    const weigh = (img: HTMLCanvasElement) => img.width * img.height * 4
+    /** A máscara guardada tem o tamanho do bloco e ocupa outro tanto. */
+    const weigh = ({ img, mask }: Pick<Part, "img" | "mask">) => img.width * img.height * 4 * (mask ? 2 : 1)
     function sizeAt(key: string, scale: number) {
         const [x, y] = key.split(":").map(Number)
         return Math.ceil(Math.min(256, map.width - x) / scale) * Math.ceil(Math.min(256, map.height - y) / scale) * 4
+    }
+    /** O que o bloco ocupará quando chegar: da miniatura, a máscara também fica guardada. */
+    function costAt(key: string, scale: number) {
+        const source = still()
+        return sizeAt(key, scale) * (source && !isDetailed(source) ? 2 : 1)
     }
     function admit(key: string, scale: number) {
         if (!track) return true
         const part = images.get(key),
             // A lembrança anterior ocupa o lugar dela até a nova chegar.
-            bytes = Math.max(sizeAt(key, scale), part ? weigh(part.img) : 0),
+            bytes = Math.max(costAt(key, scale), part ? weigh(part) : 0),
             own = places.get(key)
         if (own) return own.resize(bytes)
         const held = track("exploration", bytes, () => {
@@ -65,7 +72,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
     function settle(keys: string[]) {
         for (const key of keys) {
             const part = images.get(key)
-            if (part) places.get(key)?.resize(weigh(part.img))
+            if (part) places.get(key)?.resize(weigh(part))
             else drop(key)
         }
     }
@@ -99,9 +106,9 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
                     // Cedeu o lugar enquanto era pedido.
                     if (track && !places.has(key)) return
                     const [x, y] = key.split(":").map(Number)
-                    const tile = remember(source, map, x, y, img)
-                    if (places.get(key)?.resize(weigh(tile)) === false) return
-                    images.set(key, { img: tile, revision: manifest.parts[key], scale, ...(isDetailed(source) ? {} : { mask: img }) })
+                    const part: Part = { img: remember(source, map, x, y, img), revision: manifest.parts[key], scale, ...(isDetailed(source) ? {} : { mask: img }) }
+                    if (places.get(key)?.resize(weigh(part)) === false) return
+                    images.set(key, part)
                 }),
             )
             if (!signal.aborted) retries = 0
@@ -144,6 +151,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
                 [x, y] = key.split(":").map(Number)
             part.img = remember(source, map, x, y, part.mask!)
             part.mask = undefined
+            places.get(key)?.resize(weigh(part))
         }
         if (old.length > UPGRADES) paint()
     }
@@ -178,8 +186,13 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
     /** Pede o que falta na maior resolução que cabe. O que não couber em nenhuma fica coberto e é tentado de novo no próximo desenho. */
     function request(manifest: Manifest, { keys, scale }: ReturnType<typeof region>) {
         const target = track?.limit ? track.limit() * SHARE : Infinity
+        // O bloco já refeito do original não guarda máscara, mesmo que o mapa tenha voltado à miniatura.
+        const cost = (key: string, at: number) => {
+            const part = images.get(key)
+            return part && !part.mask && part.revision === manifest.parts[key] ? sizeAt(key, at) : costAt(key, at)
+        }
         let step = scale
-        while (step < COARSEST && keys.reduce((sum, key) => sum + sizeAt(key, step), 0) > target) step *= 2
+        while (step < COARSEST && keys.reduce((sum, key) => sum + cost(key, step), 0) > target) step *= 2
         for (let at = step; at <= COARSEST; at *= 2) {
             const batch: string[] = []
             let full = false

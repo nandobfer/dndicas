@@ -138,8 +138,13 @@ it("o Canvas perdido denuncia falta de memória, e cada quadro atualiza o que el
 })
 it("sob falta de memória, só o mapa fora da tela esvazia o Canvas, sem refazer o controle", () => {
     render(view())
-    const { empty } = opened[0] as unknown as { empty: () => boolean }
+    const { empty } = opened[0] as unknown as { empty: () => boolean },
+        area = screen.getByLabelText("Mapa")
+    // Ainda sem controle, vale a área do Canvas: à vista, a leitura segue.
+    Object.defineProperties(area, { clientWidth: { configurable: true, value: 800 }, clientHeight: { configurable: true, value: 600 } })
     expect(empty()).toBe(false)
+    Object.defineProperty(area, "clientWidth", { configurable: true, value: 0 })
+    expect(empty()).toBe(true)
     opened[0].go("ready")
     const rest = vi.fn(() => false)
     Object.assign(controls[0], { rest })
@@ -150,7 +155,9 @@ it("sob falta de memória, só o mapa fora da tela esvazia o Canvas, sem refazer
     expect(surface.resize).toHaveBeenCalledExactlyOnceWith(0)
     // Na volta, a imagem é lida de novo no mesmo mapa.
     opened[0].go("loading")
+    expect(whole).toHaveBeenLastCalledWith(false)
     opened[0].go("ready")
+    expect(whole).toHaveBeenLastCalledWith(true)
     expect(m.attach).toHaveBeenCalledOnce()
     expect(controls[0].destroy).not.toHaveBeenCalled()
 })

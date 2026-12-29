@@ -209,3 +209,40 @@ it("sem lugar algum, o bloco não é pedido e continua coberto", () => {
     expect(get).not.toHaveBeenCalled()
     expect(drawImage).not.toHaveBeenCalled()
 })
+it("enquanto só há a miniatura, a máscara guardada também ocupa a cota, e sai dela quando o original chega", async () => {
+    const { remember } = await import("@/features/campaigns/vision/light-mask"),
+        block = 256 * 256 * 4
+    let scale = 1
+    vi.mocked(remember).mockImplementation(() => ({ width: 256 / scale, height: 256 / scale }) as HTMLCanvasElement)
+    vi.stubGlobal("Image", class { async decode() {} })
+    get.mockReset().mockImplementation(async (_: string, { params }: { params: { keys: string; scale: number } }) => {
+        scale = params.scale
+        return { data: { data: Object.fromEntries(params.keys.split(",").map((key) => [key, "imagem"])) } }
+    })
+    // Cabem quatro blocos inteiros, mas não com as máscaras deles.
+    const table = new TableResources(() => ({ bytes: 6 * block, concurrency: 4 })),
+        source = { detailed: false, image: undefined, paint: vi.fn() },
+        size = { width: 512, height: 512 },
+        layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, vi.fn(), size, () => source, table.scope(Rank.seen).track),
+        steady = async () => {
+            for (let i = 0; i < 8; i++) {
+                layer.draw({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D, { map: size, view: size, camera: { x: 0, y: 0, zoom: 1 } } as Frame)
+                expect(table.used).toBeLessThanOrEqual(table.budget.bytes)
+                await new Promise((next) => setTimeout(next))
+            }
+        }
+    try {
+        layer.update({ scope: "a", revision: 1, parts: { "0:0": 1, "0:256": 1, "256:0": 1, "256:256": 1 } })
+        // Original pendente ou recusado: o custo dobrado continua contado.
+        await steady()
+        expect(get.mock.calls.map(([, { params }]) => params.scale)).toEqual([2])
+        expect(table.used).toBe(4 * (block / 4) * 2)
+        source.detailed = true
+        get.mockReturnValue(new Promise(() => {}))
+        layer.draw({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D, { map: size, view: size, camera: { x: 0, y: 0, zoom: 0.5 } } as Frame)
+        expect(table.used).toBe(4 * (block / 4))
+    } finally {
+        layer.reset()
+        vi.unstubAllGlobals()
+    }
+})

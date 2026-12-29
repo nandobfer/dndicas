@@ -13,6 +13,7 @@ Testes executados por arquivo, com rede, Canvas, heap e binário simulados.
 | Regiões e carregamento sobre o orçamento comum | `map-region-cache.test.ts`, `map-progressive-loader.test.ts` |
 | Lembranças e regiões numa cota pequena | `table-resources.test.ts`, `exploration-reconnect.test.tsx` |
 | Janela minimizada entrega Canvas e original; volta sem perder a câmera | `region-store.test.ts`, `map-interaction.test.ts`, `map-progressive-loader.test.ts` |
+| Janela restaurada: o original é lido, desenhado sem gesto, e só então o editor salva | `map-editor-restore.test.tsx` |
 | Regiões voltam a ser preparadas após a recuperação | `map-progressive-loader.test.ts` |
 | Falha na coleta e troca de motor no meio da abertura | `table-resources.test.ts` |
 | Canvas perdido denuncia falta de memória | `map-viewport.test.tsx` |

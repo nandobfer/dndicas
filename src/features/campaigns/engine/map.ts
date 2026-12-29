@@ -39,7 +39,7 @@ export class MapEngine {
     /**
      * `retain` identifica a cena para a volta rápida; sem ele, nada fica guardado ao fechar. `shown` diz se o mapa está na tela: escondido,
      * ele cede memória primeiro. `empty` solta os Canvas de um mapa sem área na tela, como o de uma janela minimizada, e diz se conseguiu:
-     * só aí a imagem decodificada também sai, porque o próximo desenho a lê de novo.
+     * só aí a imagem decodificada também sai, ou a leitura dela é cancelada. Quem abre chama `wake` quando a área volta.
      */
     open(
         file: MapFile & { video: boolean; retain?: string },
@@ -77,12 +77,13 @@ export class MapEngine {
         const unsubscribe = this.runtime.subscribe(() => last && last !== engine() && invalidate())
         // Com mais ou menos memória, o que se prepara em volta da tela muda.
         const unwatch = resources.budget.subscribe(invalidate)
-        const { retry, rest, destroy } = openMap(file, { progressive, plan, engine, opening, report, invalidate, scope, retain })
+        const { retry, rest, wake, destroy } = openMap(file, { progressive, plan, engine, opening, report, invalidate, scope, retain })
         scope.relief.add(() => shown() || rest(empty()))
         let closed = false
         return {
             retry,
             rest,
+            wake,
             track: scope.track,
             destroy() {
                 if (closed) return
