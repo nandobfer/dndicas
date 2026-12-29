@@ -260,6 +260,65 @@ it.each([true, false])("falar com a fonte ainda calada é recusado, e a volta de
     await vi.waitFor(() => expect(raw.enabled).toBe(true))
     expect(pub.isMuted).toBe(false)
 })
+it.each(["publicação", "troca"])("falar com a fonte calada durante a %s é recusado, mesmo que ela volte antes de terminar", async (step) => {
+    const { mic, tracks, pub, p, gate, replaceTrack, interrupted } = publisher()
+    const tx = new Transmission((on) => void mic.set(on).catch(() => tx.interrupt()))
+    interrupted.mockImplementation(() => tx.interrupt())
+    tx.configure(true, true)
+    const pending = Promise.withResolvers<void>()
+    const [first, second] = tracks
+    const raw = step === "troca" ? second : first
+    if (step === "publicação")
+        p.publishTrack.mockImplementationOnce(async (mediaStreamTrack) => {
+            await pending.promise
+            pub.track = { mediaStreamTrack, replaceTrack }
+        })
+    tx.press("global")
+    await vi.waitFor(() => expect(p.publishTrack).toHaveBeenCalled())
+    if (step === "troca") {
+        await mic.set(true)
+        gate.wait = pending.promise
+        void mic.select("b")
+        await vi.waitFor(() => expect(replaceTrack).toHaveBeenCalled())
+    }
+    pub.unmute.mockClear()
+    raw.muted = true
+    raw.dispatchEvent(new Event("mute"))
+    tx.release("global")
+    tx.press("global")
+    raw.muted = false
+    raw.dispatchEvent(new Event("unmute"))
+    pending.resolve()
+    await vi.waitFor(() => expect(pub.isMuted).toBe(true))
+    // Um `set(false)` aqui invalidaria o pedido que o teste procura: só deixa a fila esvaziar.
+    await new Promise((done) => setTimeout(done))
+    expect(pub.unmute).not.toHaveBeenCalled()
+    expect([raw.enabled, pub.isMuted, tx.wanted]).toEqual([false, true, false])
+    tx.release("global")
+    tx.press("global")
+    await vi.waitFor(() => expect(raw.enabled).toBe(true))
+    expect(pub.isMuted).toBe(false)
+})
+it("depois de uma troca que falhou, a entrada anterior calada também recusa a fala na hora", async () => {
+    const { mic, tracks, pub, replaceTrack } = publisher()
+    await mic.set(true)
+    replaceTrack.mockRejectedValueOnce(Error("sender"))
+    await expect(mic.select("b")).rejects.toThrow("sender")
+    pub.unmute.mockClear()
+    const muting = Promise.withResolvers<void>()
+    pub.mute.mockImplementationOnce(async () => {
+        await muting.promise
+        pub.isMuted = true
+    })
+    tracks[0].muted = true
+    tracks[0].dispatchEvent(new Event("mute"))
+    const press = mic.set(true)
+    tracks[0].muted = false
+    muting.resolve()
+    await expect(press).rejects.toThrow()
+    expect(pub.unmute).not.toHaveBeenCalled()
+    expect(tracks[0].enabled).toBe(false)
+})
 it("entrada nova que já chega calada não é publicada nem derruba a que está falando", async () => {
     const { mic, tracks, pub, p, replaceTrack } = publisher()
     tracks[0].muted = tracks[2].muted = true

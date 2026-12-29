@@ -13,6 +13,8 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
         generation = 0,
         disposed = false
     let queue = Promise.resolve()
+    // Última entrada capturada e a escolha que ela atende, já antes de a publicação terminar.
+    let latest: { raw: MediaStreamTrack; id: string } | undefined
     // A sala pode já ter removido as publicações ao notificar Disconnected.
     const owned = new Set<MediaStreamTrack>()
     const publication = () => participant.getTrackPublication(source)
@@ -37,7 +39,10 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
             t.enabled = false
         })
     }
+    const silent = () => new Error("Fonte sem áudio")
     function set(enabled: boolean, choice = target) {
+        // Vale a fonte no momento do pedido: na fila, ela poderia voltar antes da vez dele e abrir a fala sozinha.
+        if (mic && enabled && !wanted && latest?.id === choice && owned.has(latest.raw) && latest.raw.muted) return Promise.reject(silent())
         const request = ++generation
         wanted = enabled
         target = choice
@@ -51,7 +56,7 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
         // Fonte calada pelo sistema: aceitar o pedido deixaria a fala armada para quando ela voltasse.
         const refuse = async (quiet: boolean) => {
             if (quiet) await mute()
-            if (!stale()) throw new Error("Fonte sem áudio")
+            if (!stale()) throw silent()
         }
         const work = queue.then(async () => {
             if (stale()) return
@@ -90,6 +95,8 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
                 return refuse(!!track && !track.mediaStreamTrack.enabled)
             }
             owned.add(raw)
+            const previous = latest,
+                captured = (latest = { raw, id: next })
             const ended = () => {
                 if (disposed || publication()?.track?.mediaStreamTrack !== raw) return
                 owned.delete(raw)
@@ -134,7 +141,7 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
                     raw.stop()
                     return
                 }
-                device = raw.getSettings().deviceId || next
+                device = captured.id = raw.getSettings().deviceId || next
                 // Sem escolha, o padrão do sistema passa a ser o aparelho que ele entregou: religar não troca a faixa.
                 if (target === next) target = device
                 // Uma troca anterior pode ter deixado a publicação muda.
@@ -144,6 +151,7 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
             } catch (e) {
                 raw.stop()
                 owned.delete(raw)
+                latest = previous
                 throw e
             }
         })
