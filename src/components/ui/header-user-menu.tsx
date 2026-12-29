@@ -8,11 +8,12 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ChevronDown, LogOut, MessageSquare, User } from "lucide-react"
+import { ChevronDown, Download, LogOut, MessageSquare, User } from "lucide-react"
 import { cn } from "@/core/utils"
 import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
-import { isDesktop, useDesktop } from "@/features/desktop/runtime"
+import { hasCapability, isDesktop, useDesktop } from "@/features/desktop/runtime"
+import { showUpdates } from "@/features/desktop/updates"
 import { signOutDesktop } from "@/features/desktop/session"
 import { APP_VERSION } from "@/lib/config/version"
 import { withBasePath } from '@/lib/base-path'
@@ -107,6 +108,12 @@ export function HeaderUserMenu() {
                         Feedback
                     </Link>
                 </GlassDropdownMenuItem>
+                {hasCapability("desktop.updates", desktop) && (
+                    <GlassDropdownMenuItem onSelect={() => showUpdates(true)}>
+                        <Download aria-hidden />
+                        Atualizações
+                    </GlassDropdownMenuItem>
+                )}
                 <GlassDropdownMenuSeparator />
                 <GlassDropdownMenuItem
                     disabled={isSigningOut}

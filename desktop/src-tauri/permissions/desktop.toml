@@ -8,6 +8,13 @@ permissions = [
     "allow-desktop-external-link",
     "allow-desktop-diagnostics",
     "allow-desktop-diagnostics-mark",
+    "allow-desktop-update-status",
+    "allow-desktop-update-check",
+    "allow-desktop-update-activity",
+    "allow-desktop-update-request",
+    "allow-desktop-update-cancel-schedule",
+    "allow-desktop-update-cancel-exit",
+    "allow-desktop-update-acknowledge",
 ]
 
 [[set]]

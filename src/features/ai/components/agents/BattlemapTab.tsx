@@ -10,6 +10,7 @@ import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { battlemapHooks, useAiProviderStatuses } from "../../hooks/useAi"
 import { defaults, battlemapSettings, type BattlemapSettings } from "../../battlemaps"
 import { ProviderModelCard } from "./ProviderModelCard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 const stages = {
     plan: {
@@ -35,6 +36,7 @@ export function BattlemapTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean
     const p = useForm({ defaultValues: defaults.plan }),
         v = useForm({ defaultValues: defaults.vision })
     const dirty = p.formState.isDirty || v.formState.isDirty
+    useUpdateHold("editing", dirty)
     const enabled = {
         plan: useWatch({ control: p.control, name: "enabled" }),
         vision: useWatch({ control: v.control, name: "enabled" }),

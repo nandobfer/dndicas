@@ -20,6 +20,7 @@ import { GridSettings } from "./GridSettings"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { CoveredWindows } from "../table/CoveredWindows"
 import { reveal, showWindow, useCoverable, useWindowLayer } from "../table/window-layer"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 export type { Control } from "./MapViewport"
 const tools = [
@@ -92,6 +93,7 @@ export default function MapEditorWindow({
     const invalidFields = Object.keys(invalid)
     const changed = JSON.stringify(grid) !== JSON.stringify(base.grid)
     const dirty = name !== base.name || changed || approve || invalidFields.length > 0
+    useUpdateHold("map", dirty || busy)
     const displayed = current ?? base
     function report(key: string, text?: string) {
         validate((prev) => {

@@ -23,6 +23,7 @@ import type { Scene } from "../../scenes/schema"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
 import { UnitField } from "../window"
 import { PassageForm } from "./PassageForm"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 const units = [
     { value: "m", label: "Metros" },
@@ -66,6 +67,7 @@ export function PlaceEditorWindow({
         busy = places.busy,
         valid = placeInput.safeParse(draft).success,
         live = !!base && base.floors.length > 1 && base.floors.every((f) => published.includes(f.sceneId))
+    useUpdateHold("map", dirty || passageDirty || busy)
     function requestClose(finish: () => void) {
         if (busy) return
         if (dirty || passageDirty) ask(() => finish)

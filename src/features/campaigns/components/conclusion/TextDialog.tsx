@@ -15,6 +15,7 @@ import type { ConclusionItemDto } from "../../conclusion/types"
 import type { ConclusionActions } from "../../hooks/useConclusion"
 import { journalHref } from "../../journal/links"
 import { DialogActions, FormError, GuardedModal } from "../closing/ClosingDialog"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 export interface TextStart {
     section: ConclusionSection
@@ -34,6 +35,7 @@ export function TextDialog({ campaignId, start, items, npcs, actions, onClose }:
     const [npc, setNpc] = useState("")
     const busy = actions.isPending
     const dirty = body !== base.body || title !== (base.title || first) || npc !== ""
+    useUpdateHold("editing", dirty || busy)
     const item = items.find((row) => row.id === base.id)
     const picking = section === "npc" && !start.item && base.id === null
     const target: ConclusionSubject | null = picking ? (npc ? { kind: "npc", id: npc } : null) : subject ? { kind: subject.kind, id: subject.id } : null

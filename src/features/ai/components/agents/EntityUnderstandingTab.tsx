@@ -16,6 +16,7 @@ import { useAiProviderStatuses, useEntityUnderstandingSettings, useSaveEntityUnd
 import { FeatureFormShell } from "../FeatureFormShell"
 import { AgentMemoriesLink } from "@/features/engramind/components/AgentMemoriesLink"
 import { InstructionsCard } from "./InstructionsCard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /**
  * Aba "Entender com IA": provedor e modelo (os que executam ferramentas, como o Agente Opex),
@@ -27,6 +28,7 @@ export function EntityUnderstandingTab({ onDirtyChange }: { onDirtyChange: (dirt
     const { providers } = useAiProviderStatuses()
     const form = useForm<EntityUnderstandingSettings>({ resolver: zodResolver(entityUnderstandingSettingsSchema), mode: "onChange", defaultValues: DEFAULT_ENTITY_UNDERSTANDING_SETTINGS })
     const dirty = form.formState.isDirty
+    useUpdateHold("editing", dirty)
     const enabled = useWatch({ control: form.control, name: "enabled" })
 
     useEffect(() => {

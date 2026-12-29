@@ -62,6 +62,7 @@ import {
 } from "../types/classes.types"
 import { useCreateClass, useUpdateClass } from "../api/classes-queries"
 import { GlassSwitch } from "@/components/ui/glass-switch"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 // ── Shared Constants ─────────────────────────────────────────────────────────
 
@@ -278,6 +279,7 @@ export function ClassFormModal({ characterClass, isOpen, onClose, onSuccess }: C
         resolver: zodResolver(createClassSchema) as any,
         defaultValues: buildClassFormDefaults(characterClass),
     })
+    useUpdateHold("editing", isOpen && isDirty)
 
     const {
         fields: subclassFields,

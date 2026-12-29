@@ -28,6 +28,7 @@ it("mostra versão, capacidades e medições, e diz Indisponível no que não fo
     expect(value("Memória privada do aplicativo (pico)")).toBe("50 MB (60 MB)")
     expect(value("Memória privada do WebView2 (pico)")).toBe("Indisponível")
     expect(value("Quedas · retomadas · sem retomada")).toBe("1 · 1 · 0")
+    expect(value("Atualizações")).toBe("Disponível")
 })
 
 it("falha da coleta e resposta inválida não quebram a janela", async () => {
@@ -40,4 +41,16 @@ it("contrato incompatível é explicado", async () => {
     expect(await screen.findByText(/não é compatível/)).toBeTruthy()
     expect(value("Contrato do aplicativo · do site")).toBe("2 · 1")
     expect(value("Links no navegador")).toBe("Indisponível")
+})
+
+it("mostra os indicadores locais das atualizações", async () => {
+    await open({})
+    const { startUpdates } = await import("@/features/desktop/updates")
+    const stop = startUpdates()
+    await screen.findByText("Falhas de atualização")
+    expect(value("Falhas de atualização")).toBe("2")
+    expect(value("Atualizações adiadas · respostas descartadas")).toBe("3 · 0")
+    expect(value("Última verificação · último download")).toBe("0,4 s · 9 s")
+    expect(value("Duração da instalação confirmada")).toBe("95 s")
+    stop()
 })

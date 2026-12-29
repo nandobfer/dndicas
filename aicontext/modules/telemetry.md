@@ -57,7 +57,7 @@ nem outra instância: a chave do SDK é uma só por processo.
   A DND-180 (duração real das execuções) pediu 13 na Preparação, e o limite subiu para 1.626, com 4.471 das 4.500 amostras no teste.
   A DND-181 (o que a rodada resolveu e o que falta) pediu 3 na Preparação, e o limite subiu para 1.629, com 4.474 das 4.500 amostras no teste. **A folga é pequena.**
   A DND-190, a DND-191 e a DND-194 (motor da mesa) não publicaram nada: com um lote do navegador, as séries do SDK completam as 1.629. A contagem fica no [Diagnóstico](vtt-engine.md). A DND-195 (luz do mestre) também: `engine.light` é só local, e o Prognóstico ainda não tem agregados dela; `campaigns.table.render`, `table.edit` e `table.move` seguem valendo. A DND-192 (mapas grandes) seguiu o mesmo caminho: `engine.map` é só local. `campaigns.table.open` e `campaigns.table.scene` continuam valendo com o mapa utilizável, agora possível já com a miniatura; o refinamento não gera outra abertura.
-  A DND-193 (Dndicas Desktop) também não publicou nada, pelo mesmo motivo. Os indicadores ficam no computador ([desktop.md](desktop.md)).
+  A DND-193 (Dndicas Desktop) e a DND-196 (`desktop.update`) também não publicaram nada, pelo mesmo motivo. Os indicadores ficam no computador ([desktop.md](desktop.md)).
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 

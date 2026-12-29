@@ -10,6 +10,7 @@ import { GlassCard as Card, GlassCardContent as CardContent } from "@/components
 import { campaignStructurerHooks, useAiProviderStatuses } from "../../hooks/useAi"
 import { defaults, campaignStructurerSettings, type CampaignStructurerSettings } from "../../campaign-structurer"
 import { ProviderModelCard } from "./ProviderModelCard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 const limits = [
     { name: "attempts", label: "Tentativas por etapa", min: 1, max: 5 },
@@ -27,6 +28,7 @@ export function CampaignStructurerTab({ onDirtyChange }: { onDirtyChange: (dirty
     const model = useForm({ defaultValues: structurer })
     const options = useForm({ defaultValues: rest })
     const dirty = model.formState.isDirty || options.formState.isDirty
+    useUpdateHold("editing", dirty)
     const enabled = useWatch({ control: model.control, name: "enabled" })
     useEffect(() => {
         onDirtyChange(dirty)

@@ -17,6 +17,7 @@ import { campaignRoutes } from "../../routes"
 import { StoryAfterPlay } from "../conclusion/StoryChoice"
 import { PreparationLoading } from "../preparation/PreparationSkeletons"
 import { ClosingSources } from "./ClosingSources"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /** O que veio depois de salvar: a revisão, que pode ainda estar esperando as transcrições. */
 export function ReviewStep({ campaignId, dto, newTab, ended, onClose }: { campaignId: string; dto: ClosingDto; /** Na mesa, a revisão abre em outra aba do navegador. */ newTab?: boolean; /** A partida acabou de terminar: também é a hora de decidir sobre a história. */ ended?: boolean; onClose: () => void }) {
@@ -136,6 +137,7 @@ function ClosingForm({ campaignId, dto, selection, recheck, notesStatus, newTab,
     const { id } = dto.play
     const busy = actions.isPending
     const dirty = !saved && !same(value, inputOf(base, base.elapsed))
+    useUpdateHold("editing", dirty || busy)
     useEffect(() => onGuard({ dirty, busy }), [onGuard, dirty, busy])
     const live = dto.recordings.some((recording) => !recording.endedAt)
     const disabled = busy || !dto.canEdit

@@ -2,6 +2,7 @@
 
 import { useContext, useEffect, useLayoutEffect, useState } from "react"
 import { PreparationCloseGuard } from "../table/PreparationWindow"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /**
  * Segura o fechamento da janela da mesa e da página enquanto há texto não salvo. Devolve o fechamento à espera da resposta do
@@ -9,6 +10,7 @@ import { PreparationCloseGuard } from "../table/PreparationWindow"
  */
 export function useUnsavedGuard(dirty: boolean) {
     const [leaving, setLeaving] = useState<(() => void) | null>(null)
+    useUpdateHold("preparation", dirty)
     const guard = useContext(PreparationCloseGuard)
     useLayoutEffect(() => {
         if (!guard || !dirty) return

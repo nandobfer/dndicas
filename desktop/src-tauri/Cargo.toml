@@ -1,6 +1,6 @@
 [package]
 name = "dndicas-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "Dndicas Desktop"
 edition = "2021"
 rust-version = "1.89"
@@ -18,18 +18,36 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+base64 = "0.22"
+minisign-verify = "0.3"
+semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 url = "2"
 
+[dev-dependencies]
+minisign = "0.11"
+
 [target.'cfg(windows)'.dependencies]
+# O mesmo cliente do plugin de atualização, com o TLS do Windows.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
 tauri = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy"] }
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = [
+    "Networking_Connectivity",
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [build-dependencies]
+semver = "1"
 url = "2"
 
 [target.'cfg(windows)'.build-dependencies]

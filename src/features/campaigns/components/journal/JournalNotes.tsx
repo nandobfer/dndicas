@@ -23,6 +23,7 @@ import { JournalMarkdownEditor } from "./editor/JournalMarkdownEditor"
 import { StackedDetails } from "./entity/entity-context"
 import { EntryPicker, type PickedEntry } from "./EntryPicker"
 import { JournalBody } from "./JournalBody"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /** Minhas notas: pessoais, com a opção de compartilhar com o mestre; o mestre também lê as compartilhadas (só leitura). */
 export function JournalNotes({ campaignId, color, owner }: { campaignId: string; color: string; owner: boolean }) {
@@ -96,6 +97,7 @@ function NoteEditor({ campaignId, note, owner, onClose }: { campaignId: string; 
     const [conflict, setConflict] = useState(false)
     const [discard, setDiscard] = useState(false)
     const changed = title !== (note?.title ?? "") || body !== (note?.body ?? "") || (entry?.id ?? null) !== (note?.entry?.id ?? null) || shared !== (note?.sharedWithMaster ?? false)
+    useUpdateHold("journal", changed)
     const pending = actions.createNote.isPending || actions.updateNote.isPending
     const close = () => (changed ? setDiscard(true) : onClose())
     const save = () => {

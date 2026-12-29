@@ -2,6 +2,7 @@ import { Suspense } from "react"
 import { Analytics } from "@/lib/observability/Analytics"
 import type { Metadata, Viewport } from "next";
 import { DesktopProvider } from '@/features/desktop/components/DesktopProvider'
+import { DesktopUpdates } from '@/features/desktop/components/DesktopUpdates'
 import { ServiceWorkerRegistrar } from '@/features/pwa/components/ServiceWorkerRegistrar'
 import { BACKGROUND, NAME } from '@/features/pwa/constants'
 import { iconUrl } from '@/features/pwa/version'
@@ -61,6 +62,7 @@ export default async function RootLayout({
                             <GlassTooltipProvider>
                                 <WindowProvider>
                                     {children}
+                                    <DesktopUpdates />
                                     <Toaster mobileOffset={toastMobileOffset} />
                                 </WindowProvider>
                             </GlassTooltipProvider>

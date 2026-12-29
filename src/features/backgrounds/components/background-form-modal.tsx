@@ -31,6 +31,7 @@ import {
 } from "../types/backgrounds.types"
 import { useCreateBackground, useUpdateBackground } from "../api/backgrounds-queries"
 import { useFeat } from "@/features/feats/hooks/useFeats"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 // ── Shared Constants ─────────────────────────────────────────────────────────
 
@@ -85,6 +86,7 @@ export function BackgroundFormModal({ background, isOpen, onClose, onSuccess }: 
             traits: background?.traits ?? []
         }
     })
+    useUpdateHold("editing", isOpen && isDirty)
 
     const {
         fields: traitFields,

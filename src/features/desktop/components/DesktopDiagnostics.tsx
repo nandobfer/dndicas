@@ -3,9 +3,12 @@
 import { useEffect, useState } from "react"
 import { AppWindow } from "lucide-react"
 import { WindowSection } from "@/features/campaigns/components/window"
+import { Button } from "@/core/ui/button"
 import { APP_VERSION } from "@/lib/config/version"
 import { DESKTOP_CONTRACT, type DesktopCapability, type DesktopReport } from "../contracts"
 import { hasCapability, readDesktopReport, useDesktop } from "../runtime"
+import type { UpdateStatus } from "../update-contract"
+import { showUpdates, useDesktopUpdates } from "../updates"
 
 const REFRESH_MS = 5_000
 const UNAVAILABLE = "Indisponível"
@@ -14,6 +17,7 @@ const labels: Record<DesktopCapability, string> = {
     "desktop.externalAuth": "Login pelo navegador",
     "desktop.externalLinks": "Links no navegador",
     "desktop.diagnostics": "Diagnóstico do aplicativo",
+    "desktop.updates": "Atualizações",
 }
 
 const seconds = (ms: number | null | undefined) => (ms == null ? "Ainda não medido" : `${(ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`)
@@ -35,10 +39,21 @@ function Rows({ rows }: { rows: [string, string][] }) {
     )
 }
 
+const updateRows = ({ report }: UpdateStatus): [string, string][] => [
+    ["Verificações · versões encontradas", `${report.checks} · ${report.detected}`],
+    ["Downloads iniciados · concluídos", `${report.downloadsStarted} · ${report.downloadsCompleted}`],
+    ["Instalações pedidas · confirmadas", `${report.installsRequested} · ${report.installsConfirmed}`],
+    ["Atualizações adiadas · respostas descartadas", `${report.deferrals} · ${report.lost}`],
+    ["Falhas de atualização", Object.values(report.failures).reduce((sum, value) => sum + value, 0).toLocaleString("pt-BR")],
+    ["Última verificação · último download", `${seconds(report.checkMs)} · ${seconds(report.downloadMs)}`],
+    ["Duração da instalação confirmada", seconds(report.installMs)],
+]
+
 /** Instalação e consumo do Dndicas Desktop neste computador. Nada é enviado. Fora do aplicativo, não aparece. */
 export function DesktopDiagnostics() {
     const desktop = useDesktop()
     const measured = hasCapability("desktop.diagnostics", desktop)
+    const { status: updates } = useDesktopUpdates()
     const [report, setReport] = useState<DesktopReport | null>()
     useEffect(() => {
         if (!measured) return
@@ -72,6 +87,14 @@ export function DesktopDiagnostics() {
             />
             {desktop.status === "incompatible" && (
                 <p className="text-xs text-amber-300">Esta instalação não é compatível com a versão atual do site. Os recursos do aplicativo ficam desligados; a mesa funciona como no navegador.</p>
+            )}
+            {hasCapability("desktop.updates", desktop) && (
+                <>
+                    {updates && <Rows rows={updateRows(updates)} />}
+                    <Button size="sm" variant="outline" onClick={() => showUpdates(true)}>
+                        Abrir atualizações
+                    </Button>
+                </>
             )}
             {measured &&
                 (report ? (
