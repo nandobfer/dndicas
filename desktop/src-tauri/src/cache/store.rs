@@ -27,6 +27,9 @@ const NONCE: usize = 12;
 const SEAL: usize = 16;
 const OVERHEAD: u64 = (MAGIC.len() + NONCE + SEAL) as u64;
 
+/// Quanto se escreve por vez, para a medição do espaço não esperar o arquivo inteiro.
+const CHUNK: usize = 1024 * 1024;
+
 type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 type Space = Box<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 
@@ -69,6 +72,8 @@ pub struct MapCache {
     folder: PathBuf,
     ports: Ports,
     state: Mutex<State>,
+    /// Ninguém escreve provisório durante a medição do espaço. Quem a segura não pede `state`: a ordem é `state`, depois `disk`.
+    disk: Mutex<()>,
 }
 
 /// Gravação cifrada em arquivo provisório, à espera de `commit`. Abandonada, apaga o provisório e devolve o lugar reservado.
@@ -186,7 +191,7 @@ impl MapCache {
         }
         let mut state = State { index, generation: 1, context: None, reserved: HashMap::new(), doomed: Vec::new(), broken: false, counts };
         state.persist(&folder);
-        Ok(Self { folder, ports, state: Mutex::new(state) })
+        Ok(Self { folder, ports, state: Mutex::new(state), disk: Mutex::new(()) })
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -195,13 +200,23 @@ impl MapCache {
 
     fn limit(&self, state: &State) -> Option<u64> {
         // Os provisórios já saíram do espaço livre e continuam na reserva: sem devolvê-los aqui, contariam em dobro.
-        // Medidos antes do livre: o que for escrito entre um e outro só diminui o limite.
+        // As duas medidas são do mesmo instante: a escrita espera.
+        let _still = self.disk.lock().unwrap_or_else(PoisonError::into_inner);
         let staged: u64 = state.reserved.keys().filter_map(|file| fs::metadata(self.temp(file)).ok()).map(|file| file.len()).sum();
         (self.ports.free)(&self.folder).map(|free| budget::limit(free, state.index.bytes() + staged))
     }
 
     fn temp(&self, file: &str) -> PathBuf {
         self.folder.join(format!("{file}.parte"))
+    }
+
+    fn write_temp(&self, path: &Path, sealed: &[u8]) -> io::Result<()> {
+        let mut file = File::create(path)?;
+        for part in sealed.chunks(CHUNK) {
+            let _writing = self.disk.lock().unwrap_or_else(PoisonError::into_inner);
+            file.write_all(part)?;
+        }
+        file.sync_all()
     }
 
     /// Candidato para este lugar. Outra conta ou outro acesso à mesma campanha apaga o que era do anterior.
@@ -323,9 +338,8 @@ impl MapCache {
             place,
             generation: header.generation,
         };
-        let written = encrypt(&key, &seal_context(&staged.place, &staged.entry.tag), body).is_some_and(|sealed| {
-            File::create(&staged.temp).and_then(|mut file| file.write_all(&sealed).and_then(|()| file.sync_all())).is_ok()
-        });
+        let written = encrypt(&key, &seal_context(&staged.place, &staged.entry.tag), body)
+            .is_some_and(|sealed| self.write_temp(&staged.temp, &sealed).is_ok());
         if !written {
             self.lock().counts.fault(Fault::Write);
             return Err(Refusal::Failed);

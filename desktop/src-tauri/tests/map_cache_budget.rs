@@ -2,11 +2,22 @@
 
 mod cache_support;
 
-use std::sync::atomic::Ordering;
+use std::{
+    fs,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
 
 use cache_support::*;
 use dndicas_desktop::{
-    cache::budget::{limit, CEILING, MAX_ENTRIES, MAX_IDLE_MS, RESERVE, SHARE},
+    cache::{
+        budget::{limit, CEILING, MAX_ENTRIES, MAX_IDLE_MS, RESERVE, SHARE},
+        store::{MapCache, Ports},
+    },
     contracts::Refusal,
 };
 
@@ -189,4 +200,52 @@ fn o_provisorio_pela_metade_devolve_so_o_que_ja_escreveu() {
     assert_eq!(stage("b").err(), Some(Refusal::Failed), "falta um byte");
     lab.free.store(room - size / 2, Ordering::SeqCst);
     assert!(stage("b").unwrap().is_some());
+}
+
+#[test]
+fn a_gravacao_que_avanca_durante_a_medicao_nao_conta_em_dobro() {
+    const SIZE: usize = 3 * 1024 * 1024;
+    /// O que os arquivos da pasta ocupam, de verdade.
+    fn used(folder: &std::path::Path) -> u64 {
+        fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .filter(|file| file.file_name() != "indice.json")
+            .filter_map(|file| file.metadata().ok())
+            .map(|file| file.len())
+            .sum()
+    }
+    let lab = Lab::new();
+    let asked = Arc::new(AtomicU64::new(0));
+    let (count, folder) = (asked.clone(), lab.folder.clone());
+    // Cabem dois e meio.
+    let room = RESERVE + SIZE as u64 * 5 / 2;
+    let free = move |_: &std::path::Path| {
+        // Segunda consulta: os provisórios já foram medidos. Dá à primeira gravação a chance de terminar antes de o livre ser lido.
+        if count.fetch_add(1, Ordering::SeqCst) == 1 {
+            let created =
+                || fs::read_dir(&folder).unwrap().flatten().any(|file| file.path().extension().is_some_and(|kind| kind == "parte"));
+            while !created() {
+                thread::yield_now();
+            }
+            let since = Instant::now();
+            while used(&folder) < SIZE as u64 && since.elapsed() < Duration::from_millis(500) {
+                thread::yield_now();
+            }
+        }
+        Some(room - used(&folder))
+    };
+    let cache = MapCache::open(lab.folder.clone(), Ports { now: Box::new(|| 1), free: Box::new(free) }).unwrap();
+    let generation = cache.find(&at("a")).unwrap().generation;
+    let stage = |slot: &str| cache.stage(header(slot, "\"1\"", generation), vec![7; SIZE]);
+    thread::scope(|scope| {
+        let first = scope.spawn(|| stage("a"));
+        while asked.load(Ordering::SeqCst) == 0 {
+            thread::yield_now();
+        }
+        let second = stage("b").expect("a segunda também cabe").unwrap();
+        cache.commit(first.join().unwrap().unwrap().unwrap()).unwrap();
+        cache.commit(second).unwrap();
+    });
+    assert_eq!((cache.status().files, cache.status().faults.space), (2, 0));
 }
