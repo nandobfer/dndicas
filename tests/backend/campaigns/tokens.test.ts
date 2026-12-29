@@ -859,7 +859,7 @@ it("a mesma recusa reenviada conta uma vez em table.move, e o conflito de carimb
         return Object.values(since()).reduce((a, n) => a + n, 0)
     }
     const start = outcomes("table.move")
-    const since = () => Object.fromEntries(Object.entries(outcomes("table.move")).map(([k, n]) => [k, n - (start[k] ?? 0)]).filter(([, n]) => n))
+    const since = (): Record<string, number> => Object.fromEntries(Object.entries(outcomes("table.move")).map(([k, n]) => [k, n - (start[k] ?? 0)]).filter(([, n]) => n))
     try {
         const operation = crypto.randomUUID()
         for (let i = 0; i < 3; i++) expect((await (await publishEdit("tokens", moved, operation)).json()).code).toBe(MOVE_BLOCKED)

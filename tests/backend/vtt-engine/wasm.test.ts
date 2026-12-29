@@ -13,10 +13,11 @@ import { checkVectors } from "./vectors"
 const path = "public/engine/manifest.json"
 describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano compilado", () => {
     let core: EngineCore, manifest: { abi: number; version: string; file: string; capabilities: object }, bytes: Buffer
+    const load = async () => createWasmCore((await WebAssembly.instantiate(new Uint8Array(bytes), {})).instance.exports)
     beforeAll(async () => {
         manifest = JSON.parse(readFileSync(path, "utf8"))
         bytes = readFileSync(`public/engine/${manifest.file}`)
-        core = createWasmCore((await WebAssembly.instantiate(new Uint8Array(bytes), {})).instance.exports)
+        core = await load()
     })
 
     it("o manifesto, a aplicação e o binário falam a mesma versão", () => {
@@ -44,9 +45,10 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
             ends = [{ x: 0, y: 0 }, { x: 10, y: 0 }] as const
         expect([wall.crosses(...ends), open.crosses(...ends), wall.crosses(...ends)]).toEqual([true, false, true])
     })
-    it("é pequeno e reserva pouca memória", () => {
+    it("é pequeno e reserva pouca memória", async () => {
         expect(bytes.length).toBeLessThan(64 * 1024)
-        expect(core.memory()).toBeLessThanOrEqual(512 * 1024)
+        // Instância nova: a memória não encolhe, e a dos testes acima já cresceu com o teto de paredes.
+        expect((await load()).memory()).toBeLessThanOrEqual(512 * 1024)
     })
     it("recusa valores inválidos e continua respondendo", () => {
         const grid = { x: 0, y: 0, size: 70, rotation: 0 }
