@@ -215,8 +215,7 @@ describe("pedidos de travessia", () => {
             bar = placeBar(rect, frame, of.touch),
             { top, right, bottom, width, tight } = placeRequests(rect, bar, space),
             most = Math.max(REQUESTS_LEAST_HEIGHT, space.height + 8 - top - bottom)
-        // O botão tem 44 px de altura, e não ocupa a lista toda.
-        return { rect, bar, tight, most, list: { x: space.width - right - width, y: top, width, height: tight ? 44 : most } }
+        return { rect, bar, tight, list: { x: space.width - right - width, y: top, width, height: most } }
     }
     it("no lugar padrão, a lista abre à esquerda do painel, sem cobrir nada dele", () => {
         const { rect, list } = requests(defaults.panel, shape(3), area)
@@ -239,30 +238,35 @@ describe("pedidos de travessia", () => {
                 for (const of of [shape(1, 0, touch), shape(0, 3, touch), shape(8, 2, touch)])
                     for (const dockX of ["left", "right", undefined] as const)
                         for (const dockY of ["top", "bottom", undefined] as const) {
-                            const { bar, list, tight, most } = requests({ x: space.width / 3, y: space.height / 3, dockX, dockY, orientation, collapsed }, of, space)
+                            const { bar, list, tight } = requests({ x: space.width / 3, y: space.height / 3, dockX, dockY, orientation, collapsed }, of, space)
+                            // Sem lugar, os pedidos vão para o cabeçalho, e só numa área baixa.
+                            if (tight) {
+                                expect(space.height).toBeLessThanOrEqual(190)
+                                continue
+                            }
                             expect(cross(bar, list), JSON.stringify({ orientation, collapsed, of, dockX, dockY, bar, list })).toBe(false)
-                            // O pedido continua legível, ou vira um botão inteiro.
-                            expect(list.width).toBeGreaterThanOrEqual(tight ? 44 : 130)
-                            expect(most).toBeGreaterThanOrEqual(tight ? 44 : 64)
+                            // O pedido continua legível.
+                            expect(list.width).toBeGreaterThanOrEqual(130)
                             expect(list.x).toBeGreaterThanOrEqual(-0.01)
                         }
     })
-    it("painel recolhido no meio da base, em 440 × 75 px: sem espaço para a lista, o botão fica ao lado da barra", () => {
-        const { rect, bar, list, tight } = requests({ ...defaults.panel, collapsed: true, dockX: undefined, dockY: "bottom", x: 128 }, shape(0, 3, true), { width: 440, height: 75 })
-        expect(rect).toEqual({ x: 128, y: 29, width: 184, height: 46 })
-        expect(tight).toBe(true)
-        expect(cross(bar, list)).toBe(false)
-        expect(list).toMatchObject({ width: 44, height: 44 })
+    it.each([
+        ["recolhido no meio da base", { width: 440, height: 75 }, { collapsed: true, dockX: undefined, dockY: "bottom", x: 128 }, { x: 128, y: 29, width: 184, height: 46 }],
+        ["aberto em linha, de ponta a ponta", { width: 310, height: 75 }, { orientation: "horizontal" }, { x: 0, y: 0, width: 310, height: 46 }],
+    ] as const)("painel %s: sem espaço em volta da barra, a lista não abre sobre a mesa", (_, space, patch, bar) => {
+        const spot = requests({ ...defaults.panel, ...patch }, shape(0, 2, true), space)
+        expect(spot.bar).toEqual(bar)
+        expect(spot.tight).toBe(true)
     })
-    it("em nenhuma posição de nenhuma área pequena a lista ou o botão cruza a barra", () => {
-        for (let width = 346; width <= 620; width += 7)
+    it("em nenhuma posição de nenhuma área pequena a lista cruza a barra", () => {
+        for (let width = 200; width <= 620; width += 14)
             for (let height = 48; height <= 240; height += 9)
-                for (const collapsed of [false, true])
+                for (const patch of [{}, { collapsed: true }, { orientation: "horizontal" }] as const)
                     for (const of of [shape(0, 2, true), shape(8, 0, true)])
                         for (let x = 0; x <= width; x += 31)
                             for (let y = 0; y <= height; y += 13) {
-                                const { bar, list, most, tight } = requests(free({ x, y, collapsed }), of, { width, height })
-                                if (cross(bar, list) || list.x < 0 || most < list.height) expect.fail(JSON.stringify({ width, height, collapsed, of, x, y, bar, list, most, tight }))
+                                const { bar, list, tight } = requests(free({ x, y, ...patch }), of, { width, height })
+                                if (!tight && cross(bar, list)) expect.fail(JSON.stringify({ width, height, patch, of, x, y, bar, list }))
                             }
     })
 })

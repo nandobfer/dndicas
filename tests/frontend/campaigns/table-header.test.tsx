@@ -1,12 +1,20 @@
 /** @vitest-environment happy-dom */
 import { useState } from "react"
-import { fireEvent, screen } from "@testing-library/react"
+import { act, fireEvent, screen } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
 import { renderWithQueryClient } from "../test-utils"
 import { WindowProvider } from "@/core/context/window-context"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
 import type { Campaign } from "@/features/campaigns/types"
 
+const m = vi.hoisted(() => ({ floors: undefined as unknown, onTight: (() => {}) as (tight: boolean) => void }))
+vi.mock("@/features/campaigns/hooks/useCampaignFloors", async (original) => ({ ...(await original<object>()), useCampaignFloors: () => ({ state: m.floors, busy: false, visit: vi.fn(), send: vi.fn() }) }))
+vi.mock("@/features/campaigns/components/call/TableCallOverlay", () => ({
+    TableCallOverlay({ onTight }: { onTight: (tight: boolean) => void }) {
+        m.onTight = onTight
+        return null
+    },
+}))
 vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({
     useCampaignResource: () => ({ data: { activeScene: { id: "s", name: "Torre" } } }),
 }))
@@ -38,6 +46,23 @@ it.each(["owner", "player"])("mostra os ícones de ações disponíveis para %s"
         expect(screen.queryByText("Cenas")).toBeNull()
         expect(screen.queryByText("Compartilhar meu cursor")).toBeNull()
     }
+})
+
+it("os pedidos de travessia saem da mesa para o cabeçalho quando não cabem em volta dos vídeos, e voltam", () => {
+    const campaign = { id: "c", me: { id: "m", role: "owner" }, members: [] } as unknown as Campaign
+    m.floors = { floors: [{ id: "s", name: "Torre", elevation: 0 }], current: "s", requests: [{ operation: "op", memberId: "p", tokens: ["hero"], from: "s", to: "t" }] }
+    renderWithQueryClient(<CampaignTable campaign={campaign} paused={false} presence={null} />)
+    const list = () => screen.queryByRole("region", { name: "Pedido de participante" }),
+        menu = () => screen.queryByRole("button", { name: "Pedidos de travessia: 1" })
+    expect([!!list(), !!menu()]).toEqual([true, false])
+    act(() => m.onTight(true))
+    expect([!!list(), !!menu()]).toEqual([false, true])
+    // Dentro do cabeçalho, fora da área dos vídeos, e com o aviso no ícone da faixa recolhida.
+    expect(menu()!.closest("[data-table-actions]")).not.toBeNull()
+    expect(document.getElementById("campaign-table-alerts")!.textContent).toContain("Pedidos de travessia: 1")
+    act(() => m.onTight(false))
+    expect([!!list(), !!menu()]).toEqual([true, false])
+    m.floors = undefined
 })
 
 it("Som e Preparação trazem a própria janela à frente e mantêm a outra aberta", () => {

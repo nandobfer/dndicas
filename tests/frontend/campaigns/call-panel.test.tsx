@@ -287,15 +287,13 @@ it("avisa a mesa onde os pedidos de travessia cabem, só ao fim do gesto, e limp
     await waitFor(() => expect(spot("width")).toBe(""))
     view.unmount()
 })
-it("em 440 × 75 px, com a barra no meio da base, avisa que só cabe o botão dos pedidos", async () => {
+it("em 440 × 75 px, com a barra no meio da base, avisa que não cabe a lista de pedidos", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), addEventListener() {}, removeEventListener() {} }))
     size = { width: 440, height: 75 }
     open(["a", "b"], { panel: { ...defaults.panel, collapsed: true, dockX: undefined, dockY: "bottom", x: 128 } })
     const spot = (side: string) => parseFloat(screen.getByTestId("mesa").style.getPropertyValue(`--requests-${side}`))
     expect(box(panel())).toEqual({ x: 128, y: 29, width: 184, height: 46 })
     expect(onTight).toHaveBeenLastCalledWith(true)
-    // No canto direito: de 396 a 440 px, com a barra terminando em 312.
-    expect([spot("width"), spot("right"), spot("top")]).toEqual([44, 0, 0])
     expect(spot("least")).toBe(REQUESTS_LEAST_HEIGHT)
     // Encostado, sobra lugar para a lista.
     drag(grip(), -128, 0)

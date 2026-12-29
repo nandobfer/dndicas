@@ -1,69 +1,97 @@
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
-import { DoorOpen } from "lucide-react"
+import { Check, DoorOpen, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/core/ui/popover"
+import {
+    GlassDropdownMenu,
+    GlassDropdownMenuContent,
+    GlassDropdownMenuGroup,
+    GlassDropdownMenuItem,
+    GlassDropdownMenuLabel,
+    GlassDropdownMenuTrigger,
+} from "@/components/ui/glass-dropdown-menu"
 import { fadeUp } from "@/components/motion/presets"
 import type { CampaignFloors } from "../../hooks/useCampaignFloors"
 import type { Campaign } from "../../types"
+import { useHeaderAlert } from "../../table/header-alerts"
 
-/** Pedidos de travessia para o mestre, de qualquer andar que ele esteja vendo. Ficam à direita, abaixo do botão de voltar do "Ver como", e rolam quando não cabem acima dos controles da base. Os `--requests-*` vêm do painel de vídeos, para os pedidos não cobrirem a barra dele. Com `tight` não cabe a lista em volta dela, e um botão abre os pedidos. */
-export function FloorRequests({ campaign, floors: { state, busy, send }, tight = false }: { campaign: Campaign; floors: CampaignFloors; tight?: boolean }) {
+/** Pedidos de travessia para o mestre, de qualquer andar que ele esteja vendo. Ficam à direita, abaixo do botão de voltar do "Ver como", e rolam quando não cabem acima dos controles da base. Os `--requests-*` vêm do painel de vídeos, para os pedidos não cobrirem a barra dele. */
+export function FloorRequests({ campaign, floors: { state, busy, send } }: { campaign: Campaign; floors: CampaignFloors }) {
     const reduced = useReducedMotion()
     if (campaign.me.role !== "owner" || !state) return null
     const name = (id?: string) => state.floors.find((f) => f.id === id)?.name ?? "outro andar"
-    const count = state.requests.length
-    const cards = (
-        <AnimatePresence initial={false}>
-            {state.requests.map((r) => (
-                <motion.section
-                    key={r.operation}
-                    aria-label={`Pedido de ${campaign.members.find((m) => m.id === r.memberId)?.name ?? "participante"}`}
-                    variants={reduced ? undefined : fadeUp}
-                    initial={reduced ? false : "hidden"}
-                    animate={reduced ? undefined : "visible"}
-                    exit={reduced ? undefined : "exit"}
-                    className="shrink-0 space-y-2 rounded-2xl border border-primary/50 bg-slate-950/90 p-3 text-sm text-white shadow-xl backdrop-blur-xl"
-                >
-                    <p className="flex items-start gap-2">
-                        <DoorOpen className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-                        <span className="min-w-0 break-words">
-                            <strong>{campaign.members.find((m) => m.id === r.memberId)?.name ?? "Participante"}</strong> quer levar {r.tokens.join(", ")} por{" "}
-                            {r.passage ?? "uma passagem"}: {name(r.from)} → {name(r.to)}
-                        </span>
-                    </p>
-                    <div className="flex flex-wrap justify-end gap-2">
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => send({ action: "refuse", target: r.operation })}>
-                            Recusar
-                        </Button>
-                        <Button size="sm" disabled={busy} onClick={() => send({ action: "approve", target: r.operation })}>
-                            Liberar
-                        </Button>
-                    </div>
-                </motion.section>
-            ))}
-        </AnimatePresence>
-    )
     return (
         <div className="pointer-events-auto absolute right-[calc(var(--table-right,0px)_+_0.5rem_+_var(--requests-right,0px))] top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem_+_var(--requests-top,0px))] z-40 flex w-[var(--requests-width,18rem)] max-w-[calc(100%_-_var(--table-left,0px)_-_var(--table-right,0px)_-_1rem)] max-h-[max(var(--requests-least,4rem),calc(100%_-_var(--table-top,0px)_-_var(--table-watch,0px)_-_var(--table-floor,0px)_-_0.5rem_-_var(--requests-top,0px)_-_var(--requests-bottom,0px)))] flex-col gap-2 overflow-y-auto overscroll-contain" aria-live="polite">
-            {!tight ? (
-                cards
-            ) : count > 0 ? (
-                <Popover>
-                    <PopoverTrigger className="flex h-11 w-full shrink-0 items-center justify-center gap-0.5 rounded-xl border border-primary/50 bg-slate-950/90 text-xs font-semibold text-white shadow-xl backdrop-blur-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary">
-                        <DoorOpen className="size-4 shrink-0 text-primary" aria-hidden />
-                        <span aria-hidden>{count}</span>
-                        <span className="sr-only">{count === 1 ? "1 pedido de travessia" : `${count} pedidos de travessia`}</span>
-                    </PopoverTrigger>
-                    <PopoverContent
-                        data-touch-targets
-                        aria-label="Pedidos de travessia"
-                        collisionPadding={8}
-                        className="flex max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw_-_1rem)] flex-col gap-2 overflow-y-auto overscroll-contain p-2"
+            <AnimatePresence initial={false}>
+                {state.requests.map((r) => (
+                    <motion.section
+                        key={r.operation}
+                        aria-label={`Pedido de ${campaign.members.find((m) => m.id === r.memberId)?.name ?? "participante"}`}
+                        variants={reduced ? undefined : fadeUp}
+                        initial={reduced ? false : "hidden"}
+                        animate={reduced ? undefined : "visible"}
+                        exit={reduced ? undefined : "exit"}
+                        className="shrink-0 space-y-2 rounded-2xl border border-primary/50 bg-slate-950/90 p-3 text-sm text-white shadow-xl backdrop-blur-xl"
                     >
-                        {cards}
-                    </PopoverContent>
-                </Popover>
-            ) : null}
+                        <p className="flex items-start gap-2">
+                            <DoorOpen className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+                            <span className="min-w-0 break-words">
+                                <strong>{campaign.members.find((m) => m.id === r.memberId)?.name ?? "Participante"}</strong> quer levar {r.tokens.join(", ")} por{" "}
+                                {r.passage ?? "uma passagem"}: {name(r.from)} → {name(r.to)}
+                            </span>
+                        </p>
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <Button size="sm" variant="ghost" disabled={busy} onClick={() => send({ action: "refuse", target: r.operation })}>
+                                Recusar
+                            </Button>
+                            <Button size="sm" disabled={busy} onClick={() => send({ action: "approve", target: r.operation })}>
+                                Liberar
+                            </Button>
+                        </div>
+                    </motion.section>
+                ))}
+            </AnimatePresence>
         </div>
+    )
+}
+
+/** Os mesmos pedidos no cabeçalho, para quando a lista cobriria a barra do painel de vídeos. O ícone do cabeçalho avisa que eles existem. */
+export function FloorRequestsMenu({ campaign, floors: { state, busy, send } }: { campaign: Campaign; floors: CampaignFloors }) {
+    const requests = campaign.me.role === "owner" ? (state?.requests ?? []) : []
+    useHeaderAlert("floor-requests", requests.length > 0 && `Pedidos de travessia: ${requests.length}`)
+    if (!state || !requests.length) return null
+    const name = (id?: string) => state.floors.find((f) => f.id === id)?.name ?? "outro andar"
+    return (
+        <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline">
+                    <DoorOpen className="text-primary" />
+                    Pedidos de travessia: {requests.length}
+                </Button>
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent
+                align="start"
+                collisionPadding={8}
+                className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-72 overflow-auto overscroll-contain bg-slate-950/90"
+            >
+                {requests.map((r) => {
+                    const who = campaign.members.find((m) => m.id === r.memberId)?.name ?? "Participante"
+                    return (
+                        <GlassDropdownMenuGroup key={r.operation} aria-label={`Pedido de ${who}`}>
+                            <GlassDropdownMenuLabel className="break-words font-normal">
+                                <strong>{who}</strong> quer levar {r.tokens.join(", ")} por {r.passage ?? "uma passagem"}: {name(r.from)} → {name(r.to)}
+                            </GlassDropdownMenuLabel>
+                            <GlassDropdownMenuItem className="min-h-11" disabled={busy} onSelect={() => send({ action: "approve", target: r.operation })}>
+                                <Check />
+                                Liberar
+                            </GlassDropdownMenuItem>
+                            <GlassDropdownMenuItem className="min-h-11" disabled={busy} onSelect={() => send({ action: "refuse", target: r.operation })}>
+                                <X />
+                                Recusar
+                            </GlassDropdownMenuItem>
+                        </GlassDropdownMenuGroup>
+                    )
+                })}
+            </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
     )
 }

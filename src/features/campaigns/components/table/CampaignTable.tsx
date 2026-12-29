@@ -35,7 +35,7 @@ import type { TableSignals } from "../../table/telemetry"
 import { useCampaignFloors } from "../../hooks/useCampaignFloors"
 import { EmptyTable } from "./EmptyTable"
 import { FloorCurtain } from "../floors/FloorCurtain"
-import { FloorRequests } from "../floors/FloorRequests"
+import { FloorRequests, FloorRequestsMenu } from "../floors/FloorRequests"
 import { FloorSwitcher } from "../floors/FloorSwitcher"
 import { HistoryButton, SceneLessHistory } from "../dice/TableDiceHistory"
 
@@ -111,6 +111,7 @@ export default function CampaignTable({
                 compact={compact}
             >
                 <FloorSwitcher campaign={campaign} floors={floors} />
+                {tight && <FloorRequestsMenu campaign={campaign} floors={floors} />}
                 {!table.lost && <CampaignSound campaign={campaign} room={room} paused={disconnected} />}
                 <RecordingPanel compact />
                 {room && (
@@ -151,7 +152,7 @@ export default function CampaignTable({
                 <TableQuality />
             </TableHeader>
             <TableCallOverlay onTight={setTight} />
-            <FloorRequests campaign={campaign} floors={floors} tight={tight} />
+            {!tight && <FloorRequests campaign={campaign} floors={floors} />}
             <FloorCurtain table={table.data} />
             {reconnecting && (
                 <div className="pointer-events-none absolute inset-x-0 top-[calc(var(--table-top)_+_0.5rem)] z-40 flex justify-center px-4">

@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FloorCurtain } from "@/features/campaigns/components/floors/FloorCurtain"
-import { FloorRequests } from "@/features/campaigns/components/floors/FloorRequests"
+import { FloorRequests, FloorRequestsMenu } from "@/features/campaigns/components/floors/FloorRequests"
 import { FloorSwitcher } from "@/features/campaigns/components/floors/FloorSwitcher"
 import { PassageBar } from "@/features/campaigns/components/floors/PassageBar"
 import { PlaceEditorWindow } from "@/features/campaigns/components/floors/PlaceEditorWindow"
@@ -16,6 +16,7 @@ import { crossings, crossLabel } from "@/features/campaigns/floors/view"
 import { useCampaignFloors, type CampaignFloors } from "@/features/campaigns/hooks/useCampaignFloors"
 import type { CampaignPlaces } from "@/features/campaigns/hooks/useCampaignPlaces"
 import type { Scene, Table } from "@/features/campaigns/scenes/schema"
+import { useHeaderAlerts } from "@/features/campaigns/table/header-alerts"
 import { changes } from "@/features/campaigns/tokens/inspector-draft"
 import type { View } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
@@ -169,25 +170,31 @@ it("o pedido chega só ao mestre, com origem e destino, e pode ser liberado ou r
     fireEvent.click(within(card).getByRole("button", { name: "Recusar" }))
     expect(floors.send.mock.calls.map(([a]) => a.action)).toEqual(["approve", "refuse"])
 })
-it("sem espaço para a lista, um botão conta os pedidos e os abre para responder", async () => {
+it("no cabeçalho, um menu conta os pedidos, avisa no ícone e deixa responder a cada um", async () => {
     const request = (operation: string) => ({ operation, status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" })
     const floors = floorsOf(state({ requests: [request("op1"), request("op2")] }))
-    const view = render(<FloorRequests campaign={master} floors={floors} tight />)
-    expect(screen.queryByRole("region")).toBeNull()
-    const button = screen.getByRole("button", { name: "2 pedidos de travessia" })
-    // O aviso chega ao leitor de tela, como o da lista.
-    expect(button.closest("[aria-live=polite]")).not.toBeNull()
-    fireEvent.click(button)
-    const popup = await screen.findByRole("dialog", { name: "Pedidos de travessia" })
-    expect(popup).toHaveAttribute("data-touch-targets")
-    fireEvent.click(within(within(popup).getAllByRole("region", { name: "Pedido de Ana" })[1]!).getByRole("button", { name: "Liberar" }))
-    expect(floors.send).toHaveBeenCalledWith({ action: "approve", target: "op2" })
-    // Com espaço de novo, a lista volta. Sem pedidos, não sobra botão.
-    view.rerender(<FloorRequests campaign={master} floors={floors} />)
-    expect(screen.getAllByRole("region", { name: "Pedido de Ana" })).toHaveLength(2)
-    expect(screen.queryByRole("button", { name: /travessia/ })).toBeNull()
-    view.rerender(<FloorRequests campaign={master} floors={floorsOf(state())} tight />)
+    const Alerts = () => <output>{useHeaderAlerts().map(({ text }) => text).join()}</output>
+    const menu = (campaign: Campaign, on: CampaignFloors) => (
+        <>
+            <Alerts />
+            <FloorRequestsMenu campaign={campaign} floors={on} />
+        </>
+    )
+    const view = render(menu(player, floors))
     expect(screen.queryByRole("button")).toBeNull()
+    expect(screen.getByRole("status").textContent).toBe("")
+    view.rerender(menu(master, floors))
+    expect(screen.getByRole("status").textContent).toBe("Pedidos de travessia: 2")
+    for (const [action, name] of [["approve", "Liberar"], ["refuse", "Recusar"]] as const) {
+        fireEvent.pointerDown(screen.getByRole("button", { name: "Pedidos de travessia: 2" }), { button: 0, ctrlKey: false })
+        const second = (await screen.findAllByRole("group", { name: "Pedido de Ana" }))[1]!
+        expect(second.textContent).toContain("Ana quer levar hero por uma passagem: Térreo → Torre")
+        fireEvent.click(within(second).getByRole("menuitem", { name }))
+        expect(floors.send).toHaveBeenLastCalledWith({ action, target: "op2" })
+    }
+    view.rerender(menu(master, floorsOf(state())))
+    expect(screen.queryByRole("button")).toBeNull()
+    expect(screen.getByRole("status").textContent).toBe("")
 })
 it("o pedido desce para baixo do botão de voltar à visão do mestre", () => {
     const back = vi.fn()
