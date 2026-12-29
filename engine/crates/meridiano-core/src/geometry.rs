@@ -11,6 +11,21 @@ impl Point {
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }
+    pub fn plus(self, other: Self) -> Self {
+        Self::new(self.x + other.x, self.y + other.y)
+    }
+    pub fn minus(self, other: Self) -> Self {
+        Self::new(self.x - other.x, self.y - other.y)
+    }
+    pub fn times(self, k: f64) -> Self {
+        Self::new(self.x * k, self.y * k)
+    }
+    pub fn dot(self, other: Self) -> f64 {
+        self.x * other.x + self.y * other.y
+    }
+    pub fn length(self) -> f64 {
+        hypot(self.x, self.y)
+    }
 }
 
 /// Seno e cosseno já calculados. Quem embarca o núcleo no navegador passa os do próprio JavaScript: assim o resultado é idêntico

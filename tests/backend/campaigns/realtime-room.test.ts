@@ -11,6 +11,18 @@ vi.mock("@/features/campaigns/barriers/collision", async (importOriginal) => {
     return { ...original, validPrefix: vi.fn(original.validPrefix) }
 })
 import { validPrefix } from "@/features/campaigns/barriers/collision"
+import { EngineFailure, type EngineCore } from "@/features/vtt-engine/contracts"
+import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
+import { fakeExports } from "../vtt-engine/fake-wasm"
+// Sem o binário a sala responde no clássico. O caso que pede o Rust liga um núcleo que conta as consultas.
+const loadCore = vi.hoisted(() => vi.fn<() => Promise<EngineCore>>())
+vi.mock("@/features/vtt-engine/server/wasm-loader", () => ({ loadServerCore: loadCore }))
+const rustPrefix = vi.fn<(...n: number[]) => number>()
+function rustRoom() {
+    const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>
+    rustPrefix.mockImplementation(base.meridiano_collision_prefix)
+    loadCore.mockImplementation(async () => createWasmCore({ ...base, meridiano_collision_prefix: rustPrefix } as unknown as WebAssembly.Exports))
+}
 let geometry: ReturnType<typeof corridor> | undefined
 let campaignRevision = 1
 let moved = false
@@ -216,6 +228,8 @@ const send = vi.fn(),
 const message = (id: string, m: unknown) => receive({ id, type: "message", payload: JSON.stringify(m) })
 let editing: PromiseWithResolvers<void> | undefined
 beforeEach(() => {
+    loadCore.mockReset().mockRejectedValue(new EngineFailure("artifact"))
+    rustPrefix.mockReset()
     editing = undefined
     moved = false
     observerMoves = false
@@ -1044,10 +1058,13 @@ async function corridorGesture() {
     }
     return { step, clock }
 }
-it("valida só o trecho novo a partir do último ponto aceito e responde com contagem absoluta", async () => {
+it.each(["clássico", "Rust"])("valida só o trecho novo a partir do último ponto aceito e responde com contagem absoluta (%s)", async (motor) => {
+    if (motor === "Rust") rustRoom()
     const { step, clock } = await corridorGesture()
     try {
         const call = () => vi.mocked(validPrefix).mock.calls.at(-1)!
+        // O teste curto do carregamento também consulta o binário: conta só o que a sala pedir daqui em diante.
+        rustPrefix.mockClear()
         expect(await step([10, 20, 30])).toMatchObject({ type: "allowed", count: 3, delta: { x: 30, y: 0 } })
         expect(call()[1]).toHaveLength(4)
         expect(call()[4]).toEqual({ x: 0, y: 0 })
@@ -1082,11 +1099,13 @@ it("valida só o trecho novo a partir do último ponto aceito e responde com con
         // Cliente antigo (caminho inteiro, sem `from`) continua funcionando.
         expect(await step([10, 20, 30, 40, 50, 55, 60, 50, 30, 20])).toMatchObject({ type: "allowed", count: 10 })
         expect(call()[4]).toEqual({ x: 30, y: 0 })
+        expect(rustPrefix.mock.calls.length > 0).toBe(motor === "Rust")
     } finally {
         clock.mockRestore()
     }
 })
-it.each([true, false])("uma mudança nas paredes durante o arraste confere o caminho de novo (porta fechada=%s)", async (shut) => {
+it.each([[true, "clássico"], [false, "clássico"], [true, "Rust"], [false, "Rust"]])("uma mudança nas paredes durante o arraste confere o caminho de novo (porta fechada=%s, %s)", async (shut, motor) => {
+    if (motor === "Rust") rustRoom()
     beyond = true
     // Parede longa, com o vão da porta entre y = -140 e y = 210.
     const base = corridor(true)

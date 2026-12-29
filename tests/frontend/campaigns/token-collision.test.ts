@@ -8,7 +8,7 @@ import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
 import { TableSession } from "@/features/campaigns/table/realtime/session"
 import { QueryClient } from "@tanstack/react-query"
 import type { Campaign } from "@/features/campaigns/types"
-import { spatialIndex } from "@/features/campaigns/barriers/collision"
+import { classicWalls } from "@/features/campaigns/engine/collision"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 
 const t = {
@@ -18,7 +18,7 @@ const t = {
     canFrame: false,
 }
 /** Parede vertical de `y` entre 0 e 100; o token de 70 encosta nela com o centro em `x - 35`. */
-const wall = (x: number) => spatialIndex([{ a: { x, y: 0 }, b: { x, y: 100 } }])
+const wall = (x: number) => classicWalls([{ a: { x, y: 0 }, b: { x, y: 100 } }])
 function setup(editor?: import("@/features/campaigns/table/editor/interaction").Editor, walls?: ReturnType<typeof wall>) {
     const actions = {
         editor,

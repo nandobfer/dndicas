@@ -3,11 +3,17 @@
 //! Cada conta repete a ordem das operações da implementação TypeScript em `src/features/campaigns`, que é a referência. Reordenar uma
 //! soma muda o último bit do resultado e, em cima de uma linha da grade, a célula escolhida.
 
+pub mod collision;
 pub mod geometry;
 pub mod grid;
 pub mod map;
 pub mod measurement;
+pub mod segments;
+pub mod spatial;
 
+pub use collision::{group_passes, rests, sweep, valid_prefix, Body};
 pub use geometry::{hypot, round_half_up, Point, Rotation};
 pub use grid::{Grid, Snap};
 pub use measurement::{Diagonal, Scale, Trail, MAX_POINTS};
+pub use segments::Segment;
+pub use spatial::{Bounds, SpatialIndex};

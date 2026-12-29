@@ -1,5 +1,6 @@
 import { withBasePath } from "@/lib/base-path"
-import { ENGINE_ABI, EngineFailure, type EngineCore } from "./contracts"
+import { EngineFailure, type EngineCore } from "./contracts"
+import { manifestFile } from "./manifest"
 import { createWasmCore } from "./wasm-adapter"
 
 /** Prazo do carregamento inteiro. Até lá a mesa segue no motor clássico. */
@@ -17,11 +18,7 @@ async function download(path: string, signal: AbortSignal, cache?: RequestCache)
 /** Nome do binário publicado. Lido de novo a cada carregamento: depois de uma atualização, o arquivo antigo já não existe. */
 async function manifest(signal: AbortSignal) {
     const response = await download("manifest.json", signal, "no-cache")
-    const data: unknown = await response.json().catch(() => null)
-    const { abi, file } = (data ?? {}) as { abi?: unknown; file?: unknown }
-    if (typeof abi !== "number" || typeof file !== "string" || !/^meridiano\.[0-9a-f]{16}\.wasm$/.test(file)) throw new EngineFailure("artifact")
-    if (abi !== ENGINE_ABI) throw new EngineFailure("version")
-    return file
+    return manifestFile(await response.json().catch(() => null))
 }
 
 async function instantiate(response: Response) {

@@ -16,14 +16,14 @@ import {
     touchToken,
     transformLabel,
 } from "./geometry"
-import { validPrefix, type spatialIndex } from "../barriers/collision"
+import type { Walls } from "../engine/collision"
 import { followers, leaders } from "./groups"
 import { newToken, references, type Command, type Origin, type Transform, type View } from "./schema"
 export type Actions = {
     draft?: boolean
     stamp?: string
-    /** Paredes e portas fechadas do andar, já indexadas. Ausentes para o mestre. */
-    walls?: ReturnType<typeof spatialIndex>
+    /** Paredes e portas fechadas do andar. Ausentes para o mestre. */
+    walls?: Walls
     privateTool?: boolean
     warnPath?: () => void
     editor?: Editor
@@ -82,7 +82,15 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         local: [],
         destination: [],
     }
+    /** Paredes já consultadas neste gesto: o motor fica preso até ele acabar. */
+    let checking: Walls | undefined
+    /** Solta o motor preso ao gesto, sem redesenhar. */
+    const release = () => {
+        checking?.end()
+        checking = undefined
+    }
     const reset = () => {
+        release()
         last = undefined
         streaming = undefined
         measuring = false
@@ -114,7 +122,9 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
     /** A sala confere o mesmo trecho; aqui o token (e a visão dele) para na parede sem esperar a resposta. */
     function clear(tokens: View[], from: Point, to: Point) {
         const { walls, owner, grid } = read()
-        return !walls || !stamp || owner || validPrefix(tokens, [to], grid.size, walls, from) === 1
+        if (!walls || !stamp || owner) return true
+        if (!checking) (checking = walls).begin()
+        return walls.prefix(tokens, [to], grid.size, from) === 1
     }
     /**
      * Parada na parede depois de `count` pontos: o encaixe pode cair de volta na célula de origem ou do outro lado da
@@ -436,6 +446,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         tool,
         state,
         reset,
+        release,
         /** Há um gesto de token em curso, e não um arraste da câmera. */
         engaged: () => !!start,
         /** Gesto das alças em curso: a luz e a visão seguem a forma confirmada até soltar. */

@@ -1,4 +1,6 @@
 import type { EngineCore, GridParams, Point, Reach, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
+import { spatialIndex, validPrefix } from "../barriers/collision"
+import { segmentTest } from "../vision/scene"
 import { cellAtPoint, gridToWorld, worldToGrid } from "../maps/geometry"
 import { initialGrid, type Grid } from "../maps/schema"
 import { planRegions } from "../maps/regions"
@@ -22,6 +24,22 @@ export const classicCore: EngineCore = {
         toGrid: (g, p) => worldToGrid(gridOf(g), p),
         cell: (g, p) => cellAtPoint(gridOf(g), p),
         snap: (g, p, mode, zoom) => snapPoint(gridOf(g), p, mode, zoom),
+    },
+    collision: {
+        prepare(segments) {
+            let tree: ReturnType<typeof spatialIndex> | undefined
+            const index = () => (tree ??= spatialIndex(segments))
+            return {
+                settle() {
+                    if (tree) return false
+                    index()
+                    return true
+                },
+                prefix: (bodies, path, cell, start) => validPrefix(bodies, path, cell, index(), start),
+                crosses: (a, b) => segmentTest(index())(a, b),
+                release: () => void (tree = undefined),
+            }
+        },
     },
     map: { plan: planRegions },
     measurement: {

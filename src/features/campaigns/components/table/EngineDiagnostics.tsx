@@ -4,19 +4,28 @@ import { Activity, Cpu, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lu
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { capabilities, ENGINE_ABI, type Capability, type EngineKind, type FailureReason, type Preference } from "@/features/vtt-engine/contracts"
-import { mixes, type FrameReport, type Mix, type Stats } from "@/features/vtt-engine/diagnostics"
+import { bands, mixes, type Band, type FrameReport, type Mix, type PassageCosts, type PassageReport, type Stats } from "@/features/vtt-engine/diagnostics"
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
 import { mapModes, mapOrigins, mapUsage, type MapMode, type MapOrigin, type MapUsageReport } from "../../engine/map-telemetry"
+import type { CollisionReport } from "../../engine/telemetry"
 import { TableWindow, WindowError, WindowSection } from "../window"
 
-const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", map: "Mapas e imagens" }
-/** O mapa troca de motor ao abrir; grade e régua, ao começar um gesto. */
-const waits: Record<Capability, { ready: string; idle: string }> = {
-    grid: { ready: "A troca vale a partir da próxima medição.", idle: "O motor Rust carrega na primeira medição." },
-    measurement: { ready: "A troca vale a partir da próxima medição.", idle: "O motor Rust carrega na primeira medição." },
-    map: { ready: "A troca vale a partir do próximo mapa aberto.", idle: "O motor Rust carrega ao abrir um mapa grande." },
+const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens", map: "Mapas e imagens" }
+/** Em que momento o recurso trabalha: é quando a troca passa a valer. */
+const moments: Record<Capability, { next: string; first: string }> = {
+    grid: { next: "da próxima medição", first: "na primeira medição" },
+    measurement: { next: "da próxima medição", first: "na primeira medição" },
+    collision: { next: "do próximo arraste", first: "no primeiro arraste de jogador em mapa com paredes" },
+    map: { next: "do próximo mapa aberto", first: "ao abrir um mapa grande" },
+}
+const sizes: Record<Band, string> = {
+    none: "Sem obstáculos",
+    small: "1 a 50 obstáculos",
+    medium: "51 a 250 obstáculos",
+    large: "251 a 1.000 obstáculos",
+    huge: "Mais de 1.000 obstáculos",
 }
 const origins: Record<MapOrigin, string> = { table: "Mesa", preparation: "Preparação" }
 const modes: Record<MapMode, string> = { direct: "Clássico (imagem inteira)", typescript: "Progressivo · TypeScript", rust: "Progressivo · Rust (WASM)" }
@@ -36,6 +45,7 @@ const failures: Record<FailureReason, string> = {
     capability: "Esta capacidade não está disponível nesta versão.",
     execution: "O motor Rust parou de responder.",
     result: "O motor Rust devolveu uma resposta inválida.",
+    divergence: "O motor Rust respondeu diferente do clássico.",
 }
 
 const number = (value: number, digits: number) => value.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -95,8 +105,8 @@ function Resource({
                         : state.phase === "loading"
                           ? "Carregando o motor Rust…"
                           : state.phase === "ready"
-                            ? `Motor Rust disponível. ${waits[capability].ready}`
-                            : waits[capability].idle}
+                            ? `Motor Rust disponível. A troca vale a partir ${moments[capability].next}.`
+                            : `O motor Rust carrega ${moments[capability].first}.`}
                 </p>
             )}
         </div>
@@ -153,16 +163,64 @@ function Maps({ usage }: { usage: MapUsageReport }) {
     )
 }
 
+const count = (value: number) => value.toLocaleString("pt-BR")
+const costRows = (costs: PassageCosts) => [
+    ...bands.flatMap((band): [string, string][] => {
+        const own = costs.bands[band]
+        return own ? [[`${sizes[band]} (${count(own.count)})`, three(own)]] : []
+    }),
+    ...(costs.indexing ? [[`Preparação do índice (${count(costs.indexing.count)})`, three(costs.indexing)] as [string, string]] : []),
+]
+function Passages({ passages, crossings, operations, usage }: { passages: PassageReport; crossings: PassageCosts; operations: Record<EngineKind, Stats | null>; usage: CollisionReport }) {
+    const watched = costRows(crossings)
+    const used = (["classic", "rust"] as const).flatMap((kind) => (operations[kind] ? [{ kind, stats: operations[kind] }] : []))
+    return (
+        <>
+            {used.map(({ kind, stats }) => (
+                <div key={kind} className="space-y-1" data-engine-operations={`collision-${kind}`}>
+                    <p className="font-medium">
+                        {resources.collision} · {engines[kind]}
+                    </p>
+                    <Facts
+                        rows={[
+                            ["Consultas", count(stats.count)],
+                            ["Média por consulta", ms(stats.total / stats.count)],
+                            ["Mediana · p95 · pior", three(stats)],
+                            ...costRows(passages[kind]),
+                        ]}
+                    />
+                </div>
+            ))}
+            {used.length > 0 && (
+                <Facts
+                    rows={[
+                        ["Conferidas com o clássico · divergências", `${count(usage.compared)} · ${count(usage.diverged)}`],
+                        ["Falhas na colisão · retornos ao clássico", `${count(usage.failures)} · ${count(usage.fallbacks)}`],
+                    ]}
+                />
+            )}
+            {watched.length > 0 && (
+                <div className="space-y-1" data-engine-operations="crossing">
+                    <p className="font-medium">Animação dos arrastes de outras pessoas · {engines.classic}</p>
+                    <Facts rows={watched} />
+                </div>
+            )}
+        </>
+    )
+}
+
 function Diagnostics({ engine }: { engine: TableEngine }) {
-    const { runtime, diagnostics, usage } = engine
+    const { runtime, diagnostics, usage, collisionUsage } = engine
     const chosen = useEnginePreferences(),
         state = useSyncExternalStore(runtime.subscribe, runtime.snapshot, runtime.snapshot),
         report = useSyncExternalStore(diagnostics.subscribe, diagnostics.snapshot, diagnostics.snapshot),
         used = useSyncExternalStore(usage.subscribe, usage.snapshot, usage.snapshot),
+        passed = useSyncExternalStore(collisionUsage.subscribe, collisionUsage.snapshot, collisionUsage.snapshot),
         opened = useSyncExternalStore(mapUsage.subscribe, mapUsage.snapshot, mapUsage.snapshot)
     const measured = mixes.some((mix) => report.frames[mix].draws),
         { heap, heapLimit, heapPeak, wasm, wasmPeak } = report.memory
-    const operations = capabilities.flatMap((capability) =>
+    // A colisão tem o próprio quadro, em `Passages`.
+    const operations = capabilities.filter((capability) => capability !== "collision").flatMap((capability) =>
         (["classic", "rust"] as const).flatMap((kind) => {
             const stats = report.operations[capability][kind]
             return stats ? [{ capability, kind, stats }] : []
@@ -225,6 +283,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                 ) : (
                     <p className="text-xs text-muted-foreground">Nenhuma medição realizada.</p>
                 )}
+                <Passages passages={report.passages} crossings={report.crossings} operations={report.operations.collision} usage={passed} />
                 <Facts
                     rows={[
                         ...(["classic", "rust"] as const).map((kind): [string, string] => [

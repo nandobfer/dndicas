@@ -1,14 +1,14 @@
 /** Contrato entre a mesa e os motores. Puro: sem React, sem navegador e sem regra de Campanhas. */
-export const capabilities = ["grid", "measurement", "map"] as const
-/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `map`: regiões e níveis de um mapa grande. */
+export const capabilities = ["grid", "measurement", "collision", "map"] as const
+/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. */
 export type Capability = (typeof capabilities)[number]
 /** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e não o gesto. */
-export const gestureCapabilities = ["grid", "measurement"] as const satisfies readonly Capability[]
+export const gestureCapabilities = ["grid", "measurement", "collision"] as const satisfies readonly Capability[]
 
 /** Forma da interface com o binário. Sobe junto com `ABI` em `engine/crates/meridiano-wasm/src/lib.rs`. */
 export const ENGINE_ABI = 1
 /** Versão que a aplicação espera de cada capacidade. A posição em `capabilities` é o código dela no binário. */
-export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, map: 1 }
+export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1 }
 
 export type EngineKind = "classic" | "rust"
 export const preferences = ["auto", "classic", "rust"] as const
@@ -52,7 +52,25 @@ export interface MapPlanner {
     plan(view: MapView, previous: number | null): MapPlan
 }
 
-export type FailureReason = "unsupported" | "network" | "timeout" | "artifact" | "version" | "capability" | "execution" | "result"
+export type Segment = { a: Point; b: Point }
+/** Um token: elipse (`circle`) ou retângulo, com o tamanho em células. */
+export type Body = { position: Point; rotation: number; circle: boolean; size: { width: number; height: number } }
+/** Paredes de um andar, já indexadas. Não diz de que tipo são nem quais são portas. */
+export interface Obstacles {
+    /** Deixa o índice pronto e informa se precisou montá-lo. As consultas fazem isso sozinhas; à parte, dá para medir o custo. */
+    settle(): boolean
+    /** Quantos deslocamentos seguidos o grupo inteiro consegue fazer. `start`: deslocamento já conferido de onde o primeiro parte. */
+    prefix(bodies: readonly Body[], path: readonly Point[], cell: number, start: Point): number
+    /** A reta entre os dois pontos encosta numa parede. */
+    crosses(a: Point, b: Point): boolean
+    release(): void
+}
+export interface CollisionEngine {
+    prepare(segments: Segment[]): Obstacles
+}
+
+/** `divergence`: respondeu diferente do clássico na conferência por amostra. */
+export type FailureReason = "unsupported" | "network" | "timeout" | "artifact" | "version" | "capability" | "execution" | "result" | "divergence"
 export class EngineFailure extends Error {
     constructor(
         readonly reason: FailureReason,
@@ -70,6 +88,7 @@ export interface EngineCore {
     readonly version: string | null
     readonly grid: GridEngine
     readonly measurement: MeasurementEngine
+    readonly collision: CollisionEngine
     readonly map: MapPlanner
     /** Por que a capacidade não pode ser usada neste núcleo, ou `null` se pode. */
     problem(capability: Capability): FailureReason | null

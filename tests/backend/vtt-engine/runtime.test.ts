@@ -130,7 +130,7 @@ describe("escolha do motor", () => {
     let runtime: EngineRuntime
     beforeEach(() => {
         vi.clearAllMocks()
-        preference = { grid: "auto", measurement: "auto", map: "auto" }
+        preference = { grid: "auto", measurement: "auto", collision: "auto", map: "auto" }
         loads = []
         runtime = new EngineRuntime({
             classic: classicCore,
@@ -161,7 +161,7 @@ describe("escolha do motor", () => {
     })
     it("com tudo em Clássico, e no que só é exibido, nada é baixado", () => {
         runtime.use("measurement", cell, true)
-        preference = { grid: "classic", measurement: "classic", map: "classic" }
+        preference = { grid: "classic", measurement: "classic", collision: "classic", map: "classic" }
         runtime.begin()
         runtime.use("grid", cell)
         expect(loads).toHaveLength(0)
@@ -197,6 +197,17 @@ describe("escolha do motor", () => {
         runtime.use("grid", cell)
         expect(runtime.snapshot()).toMatchObject({ grid: { phase: "ready", effective: "rust" }, map: { phase: "failed", reason: "result", effective: "classic" } })
     })
+    it("o gesto só carrega e só prende as capacidades que usa", async () => {
+        preference = { grid: "classic", measurement: "classic", collision: "auto", map: "auto" }
+        runtime.begin(["grid", "measurement"])
+        runtime.begin(["collision"], true)
+        expect(loads).toHaveLength(0)
+        await ready()
+        runtime.end(["grid", "measurement"])
+        expect(runtime.kind("collision")).toBe("classic")
+        runtime.end(["collision"])
+        expect(runtime.kind("collision")).toBe("rust")
+    })
     it("a falha no meio do gesto refaz a conta na hora, uma vez, e só naquele recurso", async () => {
         await ready(createWasmCore(fakeExports({ meridiano_grid_cell: () => { throw new Error("trap") } })))
         runtime.begin()
@@ -210,7 +221,7 @@ describe("escolha do motor", () => {
         const first = runtime.request()
         loads[0].reject(new EngineFailure("network"))
         await first
-        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement", "map"], loading: true, fallback: false }]])
+        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement", "collision", "map"], loading: true, fallback: false }]])
         runtime.begin()
         runtime.use("grid", cell)
         runtime.end()

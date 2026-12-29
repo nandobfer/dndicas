@@ -58,7 +58,30 @@ export type Report = {
     moving: boolean
     frames: Record<Mix, FrameReport>
     operations: Record<Capability, Record<EngineKind, Stats | null>>
+    /** Colisão por quantidade de paredes, com a montagem do índice à parte. */
+    passages: PassageReport
+    /** Teste da animação dos arrastes alheios, sempre no clássico. Não entra em `operations`. */
+    crossings: PassageCosts
     memory: Memory
+}
+
+/** Faixas pela quantidade de trechos de parede do andar. */
+export const bands = ["none", "small", "medium", "large", "huge"] as const
+export type Band = (typeof bands)[number]
+export const bandOf = (segments: number): Band =>
+    segments === 0 ? "none" : segments <= 50 ? "small" : segments <= 250 ? "medium" : segments <= 1000 ? "large" : "huge"
+export type PassageCosts = { bands: Record<Band, Stats | null>; indexing: Stats | null }
+export type PassageReport = Record<EngineKind, PassageCosts>
+class Passages {
+    readonly bands = Object.fromEntries(bands.map((band) => [band, new Sample()])) as Record<Band, Sample>
+    readonly indexing = new Sample()
+    add(segments: number, ms: number, indexing: number | null) {
+        this.bands[bandOf(segments)].add(ms)
+        if (indexing !== null) this.indexing.add(indexing)
+    }
+    report(): PassageCosts {
+        return { bands: Object.fromEntries(bands.map((band) => [band, this.bands[band].stats()])) as PassageCosts["bands"], indexing: this.indexing.stats() }
+    }
 }
 
 type Heap = { usedJSHeapSize?: number; jsHeapSizeLimit?: number }
@@ -72,6 +95,8 @@ const peak = (a: number | null, b: number | null) => (a === null ? b : b === nul
 export class Diagnostics {
     private frames!: Record<Mix, Frames>
     private operations!: Record<Capability, Record<EngineKind, Sample>>
+    private passages!: Record<EngineKind, Passages>
+    private crossings!: Passages
     private peaks = { heap: null as number | null, wasm: null as number | null }
     private moving = false
     private movedAt = 0
@@ -94,6 +119,8 @@ export class Diagnostics {
     private blank() {
         this.frames = { classic: new Frames(), rust: new Frames(), mixed: new Frames(), none: new Frames() }
         this.operations = Object.fromEntries(capabilities.map((c) => [c, { classic: new Sample(), rust: new Sample() }])) as typeof this.operations
+        this.passages = { classic: new Passages(), rust: new Passages() }
+        this.crossings = new Passages()
         this.peaks = { heap: null, wasm: null }
     }
     readonly snapshot = () => (this.report ??= this.read())
@@ -178,6 +205,17 @@ export class Diagnostics {
         this.operations[capability][kind].add(ms)
         this.changed()
     }
+    /** Uma consulta de colisão. `indexing`: tempo de montar o índice, quando ela precisou dele. */
+    readonly passage = (kind: EngineKind, segments: number, ms: number, indexing: number | null) => {
+        this.operations.collision[kind].add(ms)
+        this.passages[kind].add(segments, ms, indexing)
+        this.changed()
+    }
+    /** Um teste da animação entre dois quadros recebidos. */
+    readonly crossing = (segments: number, ms: number, indexing: number | null) => {
+        this.crossings.add(segments, ms, indexing)
+        this.changed()
+    }
     /** O núcleo entrou ou saiu: a memória reservada mudou sem que nada tenha sido medido. */
     readonly remeasure = () => this.changed(true)
     readonly clear = () => {
@@ -213,6 +251,8 @@ export class Diagnostics {
             operations: Object.fromEntries(
                 capabilities.map((c) => [c, { classic: this.operations[c].classic.stats(), rust: this.operations[c].rust.stats() }]),
             ) as Report["operations"],
+            passages: { classic: this.passages.classic.report(), rust: this.passages.rust.report() },
+            crossings: this.crossings.report(),
             memory: { heap, heapLimit: known(memory?.jsHeapSizeLimit), wasm, heapPeak: this.peaks.heap, wasmPeak: this.peaks.wasm },
         }
     }

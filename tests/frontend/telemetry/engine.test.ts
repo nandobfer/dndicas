@@ -85,6 +85,15 @@ it("medição recebida e áreas não contam; Zerar limpa", () => {
     tool.finish(at(50), event())
     expect(counts()).toEqual([0, 0, 0])
 })
+it("falha só da colisão não entra na conta da régua, e a contagem não leva dados da cena", () => {
+    engine.usage.failure({ capabilities: ["collision"], fallback: true })
+    engine.collisionUsage.failure({ capabilities: ["collision"], fallback: true })
+    engine.collisionUsage.failure({ capabilities: ["grid"], fallback: true })
+    expect(engine.usage.snapshot()).toMatchObject({ failures: 0, fallbacks: 0 })
+    expect(engine.collisionUsage.snapshot()).toEqual({ compared: 0, diverged: 0, failures: 1, fallbacks: 1 })
+    engine.clear()
+    expect(engine.collisionUsage.snapshot().failures).toBe(0)
+})
 it("falha ao carregar conta uma vez para os dois recursos e não é retorno ao clássico", async () => {
     leave()
     engine = new TableEngine(async () => {
