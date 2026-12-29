@@ -5,6 +5,7 @@ import { loadServerCore } from "@/features/vtt-engine/server/wasm-loader"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { checkCollision } from "./collision-vectors"
 import { checkMovement } from "./movement-vectors"
+import { checkLight } from "./light-vectors"
 import { checkMapVectors, checkVectors } from "./vectors"
 
 /**
@@ -24,13 +25,42 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
     it("o manifesto, a aplicação e o binário falam a mesma versão", () => {
         expect(manifest).toMatchObject({ name: "meridiano", abi: ENGINE_ABI, capabilities: capabilityVersions })
         expect(manifest.version).toBe(core.version)
-        expect(capabilities.map((c) => core.problem(c))).toEqual([null, null, null, null, null])
+        expect(capabilities.map((c) => core.problem(c))).toEqual(capabilities.map(() => null))
     })
     it("responde exatamente o mesmo que o TypeScript", () => {
         checkVectors(core)
         checkMapVectors(core)
     })
     it("decide a colisão exatamente como o TypeScript", () => checkCollision(core))
+    it("ilumina exatamente como o TypeScript, canal por canal", () => checkLight(core))
+    it("a luz de uma mesa cheia cabe na memória e sobrevive ao crescimento dela", async () => {
+        const own = await load(),
+            walls = Array.from({ length: 2500 }, (_, i) => ({ a: { x: i % 256, y: 40 + (i % 7) }, b: { x: (i % 256) + 3, y: 44 } })),
+            lamps = Array.from({ length: 60 }, (_, i) => ({ origin: { x: i * 4 + 0.5, y: 20.5 }, radius: 60, bright: 30, power: 1, color: [1, 0.7, 0.4], direction: 0, angle: 360 })),
+            tone = { base: 0, level: 0.42, floor: 0.42, color: [1, 1, 1] },
+            field = own.light.prepare(walls)
+        const first = field.master(lamps, tone, [0, 0, 64, 64], 1).data
+        const { data } = field.master(lamps, tone, [0, 0, 256, 256], 1)
+        expect(data.every((value, i) => i % 4 !== 3 || value === 255)).toBe(true)
+        expect(field.master(lamps, tone, [0, 0, 64, 64], 1).data).toEqual(first)
+        // O índice espacial continua respondendo depois do crescimento.
+        expect(own.collision.prepare([{ a: { x: 5, y: -5 }, b: { x: 5, y: 5 } }]).crosses({ x: 0, y: 0 }, { x: 10, y: 0 })).toBe(true)
+        // Cada fonte guarda as sombras das paredes ao alcance dela.
+        expect(own.memory()).toBeLessThanOrEqual(32 * 1024 * 1024)
+        field.release()
+    })
+    it("recusa o recorte cuja área dá a volta em 32 bits, na luz do mestre e na mistura", async () => {
+        const { exports } = (await WebAssembly.instantiate(new Uint8Array(bytes), {})).instance,
+            own = createWasmCore(exports),
+            raw = exports as unknown as Record<string, (...n: number[]) => number>
+        // Deixa paredes, fonte e ambiente configurados: a recusa só pode vir da área.
+        own.light.prepare([]).master([{ origin: { x: 1, y: 1 }, radius: 5, bright: 5, power: 1, color: [1, 1, 1], direction: 0, angle: 360 }], { base: 0, level: 0.42, floor: 0.42, color: [1, 1, 1] }, [0, 0, 8, 8], 1)
+        for (const name of ["meridiano_light_master", "meridiano_light_channels"]) {
+            expect(raw[name](0, 0, 8, 8, 1), name).not.toBe(0)
+            expect(raw[name](0, 0, 65536, 65536, 1), name).toBe(0)
+            expect(raw[name](0, 0, 8, 8, 1), name).not.toBe(0)
+        }
+    })
     it("desloca, encaixa e interpola exatamente como o TypeScript", () => checkMovement(core))
     it("uma mesa cheia cabe na memória, e a geometria carregada continua valendo", () => {
         const wall = core.collision.prepare([{ a: { x: 5, y: -5 }, b: { x: 5, y: 5 } }]),

@@ -88,6 +88,35 @@ class Passages {
     }
 }
 
+/** Leitura para uma janela: refeita quando algo muda, no máximo duas vezes por segundo com ela aberta. Fechada, só é invalidada. */
+export class Feed<T> {
+    private report?: T
+    private refresh?: ReturnType<typeof setTimeout>
+    private readonly listeners = new Set<() => void>()
+    constructor(private readonly read: () => T) {}
+    readonly snapshot = () => (this.report ??= this.read())
+    readonly subscribe = (notify: () => void) => {
+        this.listeners.add(notify)
+        return () => {
+            this.listeners.delete(notify)
+            if (this.listeners.size || this.refresh === undefined) return
+            clearTimeout(this.refresh)
+            this.refresh = undefined
+            // Sem a atualização cancelada, a leitura guardada ficaria velha ao reabrir.
+            this.report = undefined
+        }
+    }
+    changed(now = false) {
+        if (now) {
+            clearTimeout(this.refresh)
+            this.refresh = undefined
+            this.report = undefined
+            this.listeners.forEach((notify) => notify())
+        } else if (!this.listeners.size) this.report = undefined
+        else this.refresh ??= setTimeout(() => this.changed(true), REFRESH_MS)
+    }
+}
+
 type Heap = { usedJSHeapSize?: number; jsHeapSizeLimit?: number }
 const known = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null)
 const peak = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.max(a, b))
@@ -113,9 +142,9 @@ export class Diagnostics {
     private owed = false
     private waits = 0
     private idle?: ReturnType<typeof setTimeout>
-    private refresh?: ReturnType<typeof setTimeout>
-    private report?: Report
-    private readonly listeners = new Set<() => void>()
+    private readonly feed = new Feed(() => this.read())
+    readonly snapshot = this.feed.snapshot
+    readonly subscribe = this.feed.subscribe
 
     constructor(
         /** Motores do movimento que este quadro mostra pela primeira vez. `null`: o redesenho veio de outra coisa. */
@@ -134,25 +163,8 @@ export class Diagnostics {
         this.steering = undefined
         this.peaks = { heap: null, wasm: null }
     }
-    readonly snapshot = () => (this.report ??= this.read())
-    readonly subscribe = (notify: () => void) => {
-        this.listeners.add(notify)
-        return () => {
-            this.listeners.delete(notify)
-            if (this.listeners.size) return
-            clearTimeout(this.refresh)
-            this.refresh = undefined
-        }
-    }
-    /** Avisa a janela aberta no máximo duas vezes por segundo. Fechada, só invalida a leitura. */
-    private changed(now = false) {
-        if (now) {
-            clearTimeout(this.refresh)
-            this.refresh = undefined
-            this.report = undefined
-            this.listeners.forEach((notify) => notify())
-        } else if (!this.listeners.size) this.report = undefined
-        else this.refresh ??= setTimeout(() => this.changed(true), REFRESH_MS)
+    private changed(now?: boolean) {
+        this.feed.changed(now)
     }
     /** Liga a escuta da página. Devolve a saída, que encerra o que estiver aberto. */
     enter() {

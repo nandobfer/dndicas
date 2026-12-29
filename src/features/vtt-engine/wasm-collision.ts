@@ -12,21 +12,26 @@ type Name = (typeof collisionExports)[number]
 const SEGMENT = 4
 const BODY = 7
 
+/** Espaço de escrita no binário com pelo menos `length` números. `reserve` devolve o endereço, que muda quando o espaço cresce. */
+export function wasmInput(memory: WebAssembly.Memory, reserve: (length: number) => number) {
+    let input = new Float64Array(0)
+    return (length: number) => {
+        // A vista esvazia quando a memória do núcleo cresce.
+        if (input.length >= length && input.length) return input
+        const size = Math.max(length, 1),
+            address = reserve(size) >>> 0
+        if (!address || address % 8 || address + size * 8 > memory.buffer.byteLength) throw new EngineFailure("result")
+        return (input = new Float64Array(memory.buffer, address, size))
+    }
+}
+
 /**
  * Colisão no binário. As paredes são escritas uma vez e ficam indexadas lá dentro; cada consulta leva só os tokens e os deslocamentos.
  * O núcleo guarda um conjunto de paredes por vez: se outro tomou o lugar, este é escrito de novo na próxima consulta.
  */
 export function createWasmCollision(call: (name: Name, ...values: number[]) => number, memory: WebAssembly.Memory): CollisionEngine {
-    let input = new Float64Array(0),
-        resident: Obstacles | undefined
-    /** Espaço de escrita com pelo menos `length` números. A vista esvazia quando a memória do núcleo cresce. */
-    const room = (length: number) => {
-        if (input.length >= length && input.length) return input
-        const size = Math.max(length, 1),
-            address = call("meridiano_collision_buffer", size) >>> 0
-        if (!address || address % 8 || address + size * 8 > memory.buffer.byteLength) throw new EngineFailure("result")
-        return (input = new Float64Array(memory.buffer, address, size))
-    }
+    let resident: Obstacles | undefined
+    const room = wasmInput(memory, (length) => call("meridiano_collision_buffer", length))
     const write = (bodies: readonly Body[], path: readonly Point[]) => {
         const view = room(bodies.length * BODY + path.length * 2)
         let at = 0

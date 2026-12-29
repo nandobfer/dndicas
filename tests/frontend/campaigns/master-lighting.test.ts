@@ -67,6 +67,8 @@ function mount(ambient: Ambient | undefined, items: View[], [width, height] = [1
 }
 beforeEach(() => {
     calls = []
+    // O limite de tempo por quadro é conferido em `light-surface.test.ts`: aqui vale só o orçamento de pontos.
+    vi.spyOn(performance, "now").mockReturnValue(0)
     vi.stubGlobal(
         "ImageData",
         class {

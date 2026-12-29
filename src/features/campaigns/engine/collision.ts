@@ -4,7 +4,7 @@ import type { EngineRuntime } from "@/features/vtt-engine/runtime"
 import type { Segment } from "../barriers/schema"
 import { decodeWalls, solidWalls, type Wall } from "../vision/scene"
 import { classicCore } from "./classic"
-import type { CollisionUsage } from "./telemetry"
+import type { CheckedUsage } from "./telemetry"
 
 const origin = { x: 0, y: 0 }
 const names = ["collision"] as const
@@ -41,7 +41,7 @@ export class TableCollision {
     constructor(
         private readonly runtime: EngineRuntime,
         private readonly diagnostics: () => Diagnostics,
-        private readonly usage: CollisionUsage,
+        private readonly usage: CheckedUsage,
     ) {}
 
     /** As mesmas paredes devolvem o mesmo objeto, ainda que cheguem noutra lista: o índice só é refeito quando a geometria muda. */

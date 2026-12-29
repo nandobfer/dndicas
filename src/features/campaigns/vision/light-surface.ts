@@ -2,6 +2,8 @@ import type { Frame } from "../maps/renderer"
 import type { Rect } from "./light-channels"
 
 export const block = 256
+/** Milissegundos de cálculo por quadro antes de reduzir a resolução do seguinte. */
+export const LIGHT_LIMIT = 8
 /** Pixels de cada Canvas de luz. O Safari do iOS não desenha acima de 16.777.216, e o mapa pode ter 32 milhões. */
 const surface = 8000000,
     /** Menor resolução com a luz em movimento: um ponto a cada 16 pixels do mapa. */
@@ -25,6 +27,9 @@ export type Area = {
     painted: string[]
     /** Os Canvas foram trocados e o conteúdo anterior, copiado. */
     moved: boolean
+    /** Blocos calculados nesta chamada em resolução menor que a da tela, e os que chegaram a ela com a luz parada. */
+    reduced: number
+    refined: number
     /** Ainda há bloco em resolução reduzida: peça outro quadro. */
     pending: boolean
 }
@@ -226,6 +231,8 @@ export function lightSurface({ width, height, layers, budget, single, limit, key
             corner: [ox, oy],
             painted,
             moved: !fits,
+            reduced: step > want ? changed.length : 0,
+            refined: refined.length,
             pending: step > want || refined.length < coarse.length,
         }
     }

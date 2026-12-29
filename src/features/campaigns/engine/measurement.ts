@@ -10,10 +10,12 @@ import type { Visual } from "../tools/schema"
 import { snapPoint } from "../tools/snapping"
 import { classicCore } from "./classic"
 import { TableCollision } from "./collision"
+import { TableLight } from "./light"
+import { LightUsage } from "./light-telemetry"
 import { MapEngine } from "./map"
 import { mapUsage } from "./map-telemetry"
 import { TableMovement } from "./movement"
-import { CollisionUsage, EngineUsage, MovementUsage } from "./telemetry"
+import { CheckedUsage, EngineUsage, MovementUsage } from "./telemetry"
 
 /** Capacidades que o gesto de medir prende. A colisão e a movimentação têm o próprio gesto. */
 const measuring = ["grid", "measurement"] as const
@@ -34,7 +36,11 @@ type Step = Partial<Record<Capability, EngineKind>> & { painted?: boolean }
  */
 export class TableEngine {
     readonly usage = new EngineUsage()
-    readonly collisionUsage = new CollisionUsage()
+    readonly collisionUsage = new CheckedUsage("collision")
+    readonly lightChecks = new CheckedUsage("light")
+    readonly lightUsage = new LightUsage()
+    /** Luz do mestre, na mesa e na Preparação aberta sobre ela. */
+    readonly light: TableLight
     readonly movementUsage = new MovementUsage()
     readonly collision: TableCollision
     readonly movement: TableMovement
@@ -63,17 +69,18 @@ export class TableEngine {
             classic: classicCore,
             load,
             preference: (capability) => enginePreferences()[capability],
-            // A colisão e a movimentação se registram sozinhas: a conferência com o clássico não entra no custo.
-            onOperation: (capability, kind, ms) => capability !== "collision" && capability !== "movement" && this.diagnostics.operation(capability, kind, ms),
+            // A colisão e a movimentação se registram sozinhas: a conferência com o clássico não entra no custo. A luz também.
+            onOperation: (capability, kind, ms) => capability !== "collision" && capability !== "movement" && capability !== "light" && this.diagnostics.operation(capability, kind, ms),
             onCore: () => this.diagnostics.remeasure(),
             onFailure: (failure) => {
-                // A volta de um mapa ao TypeScript é contada na abertura dele.
-                this.usage.failure({ ...failure, capabilities: failure.capabilities.filter((c) => c !== "map") })
+                this.usage.failure(failure)
                 this.collisionUsage.failure(failure)
                 this.movementUsage.failure(failure)
+                this.lightChecks.failure(failure)
             },
         })
         this.collision = new TableCollision(this.runtime, () => this.diagnostics, this.collisionUsage)
+        this.light = new TableLight(this.runtime, this.lightUsage, this.lightChecks)
         this.maps = new MapEngine(this.runtime)
         this.movement = new TableMovement(this.runtime, () => this.diagnostics, this.movementUsage)
         this.diagnostics = new Diagnostics(
@@ -87,7 +94,7 @@ export class TableEngine {
             () => this.runtime.memory(),
         )
     }
-    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste de token ou o Diagnóstico. */
+    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste de token, a primeira luz acesa do mestre ou o Diagnóstico. */
     enter() {
         const leave = this.diagnostics.enter()
         return () => {
@@ -213,6 +220,8 @@ export class TableEngine {
     readonly clear = () => {
         this.usage.clear()
         this.collisionUsage.clear()
+        this.lightChecks.clear()
+        this.lightUsage.clear()
         mapUsage.clear()
         this.movementUsage.clear()
         this.diagnostics.clear()
