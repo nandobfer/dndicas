@@ -45,7 +45,7 @@ use dndicas_desktop::{
     diagnostics::{Diagnostics, Report, Sample},
     navigation::{classify, external_link, may_ask, Destination, LinkGate, Permission},
     scope::AppScope,
-    window::{fit, load_outcome, read_placement, webview_supported, Action, Area, LoadState, Page, Placement},
+    window::{fit, load_outcome, read_placement, webview_supported, Action, Area, Failure, LoadState, Page, Placement},
 };
 
 const TITLE: &str = "Dndicas Desktop (teste)";
@@ -223,12 +223,28 @@ fn act(app: &AppHandle, action: Action) {
             return;
         }
         Action::OpenSite => lock(&shell.load).retry(shell.scope.home()),
-        Action::ShowFailure(failure) => {
-            lock(&shell.diagnostics).page_failed();
-            let Ok(url) = Url::parse(&format!("http://tauri.localhost/index.html?falha={}", failure.code())) else { return };
-            url
+        Action::ShowFailure { failure, step } => {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || show_failure(&handle, failure, step));
+            return;
         }
     };
+    open(app, target);
+}
+
+/// Na thread da janela, a mesma dos avisos do WebView2: nenhuma navegação é registrada entre a conferência e a troca de página.
+fn show_failure(app: &AppHandle, failure: Failure, step: u64) {
+    let shell = app.state::<Shell>();
+    if !lock(&shell.load).still_applies(step) {
+        return;
+    }
+    lock(&shell.diagnostics).page_failed();
+    if let Ok(url) = Url::parse(&format!("http://tauri.localhost/index.html?falha={}", failure.code())) {
+        open(app, url);
+    }
+}
+
+fn open(app: &AppHandle, target: Url) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.navigate(target);
     }

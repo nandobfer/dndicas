@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { encode } from "next-auth/jwt"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { makeRequest, readJson } from "../helpers/http"
@@ -38,9 +38,9 @@ const proof = randomBytes(32).toString("base64url")
 const challenge = createHash("sha256").update(proof).digest("base64url")
 const begin = async () => (await post("start", { challenge })).body.data!
 
-/** Conta escolhida no Google, na sessão isolada do desktop. */
-async function choose(userId: string, cookie = "dndicas-desktop.session") {
-    mocks.incoming.cookies.set(cookie, await encode({ token: { id: userId, sub: userId, name: "Ana", email: "ana@example.com", status: "active", sessionVersion: 0 }, secret: "segredo-de-teste" }))
+/** Conta escolhida no Google, na sessão isolada do desktop. Cada chamada é um login novo, salvo com o mesmo `login`. */
+async function choose(userId: string, cookie = "dndicas-desktop.session", login: string = randomUUID()) {
+    mocks.incoming.cookies.set(cookie, await encode({ token: { id: userId, sub: userId, name: "Ana", email: "ana@example.com", status: "active", sessionVersion: 0, desktopLogin: login }, secret: "segredo-de-teste" }))
 }
 
 type Shown = { identity: { name: string; confirmation: string } | null }
@@ -126,14 +126,37 @@ describe("rotas de login do desktop (DND-193)", () => {
         expect(mocks.recordAudit.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ entidadeId: first.reference }))
     })
 
-    it("a confirmação vence junto com a sessão isolada", async () => {
+    it("entrar de novo com a mesma conta em outra aba invalida a confirmação já exibida", async () => {
         const login = await begin()
         const userId = await mocks.seedUser()
         await choose(userId)
+        const before = (await page(login.reference))!
+        await choose(userId)
+        for (const decision of ["approve", "deny"]) {
+            const refused = await decide(login.reference, decision, before.confirmation)
+            expect([refused.status, refused.body.code]).toEqual([409, "IDENTITY_CHANGED"])
+        }
+        expect((await post("status", { reference: login.reference, proof })).body.data).toEqual({ status: "pending" })
+        expect((await decide(login.reference)).status).toBe(200)
+    })
+
+    it("o cookie reemitido no mesmo login não invalida a confirmação", async () => {
+        const login = await begin()
+        const userId = await mocks.seedUser()
+        await choose(userId, undefined, "mesmo-login")
+        const { confirmation } = (await page(login.reference))!
+        await choose(userId, undefined, "mesmo-login")
+        expect((await decide(login.reference, "approve", confirmation)).status).toBe(200)
+    })
+
+    it("a confirmação vence junto com a sessão isolada", async () => {
+        const login = await begin()
+        const userId = await mocks.seedUser()
+        await choose(userId, undefined, "mesmo-login")
         const { confirmation } = (await page(login.reference))!
         vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60_000 })
         try {
-            await choose(userId)
+            await choose(userId, undefined, "mesmo-login")
             expect((await decide(login.reference, "approve", confirmation)).body.code).toBe("IDENTITY_CHANGED")
         } finally {
             vi.useRealTimers()

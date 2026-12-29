@@ -109,6 +109,17 @@ describe("Google isolado da sessão do navegador", () => {
         expect(options.pages).toEqual({ signIn: `/desktop/auth?pedido=${reference}`, error: `/desktop/auth?pedido=${reference}` })
     })
 
+    it("cada login isolado tem um identificador próprio, que as leituras da sessão preservam", async () => {
+        const id = await mocks.seedUser()
+        const options = await flow(new NextRequest(`${ORIGIN}/api/auth/callback/google?state=abc`, { headers: { cookie: `dndicas-desktop.state=${await state("abc")}` } }), ["callback", "google"])
+        type Params = Parameters<NonNullable<NonNullable<typeof options.callbacks>["jwt"]>>[0]
+        const signed = () => options.callbacks!.jwt!({ token: {}, user: { id, status: "active" }, account: null } as Params)
+        const [first, second] = [await signed(), await signed()]
+        expect(first).toMatchObject({ id, desktopLogin: expect.any(String) })
+        expect(second.desktopLogin).not.toBe(first.desktopLogin)
+        expect((await (await buildAuthOptions()).callbacks!.jwt!({ token: { ...first } } as Params)).desktopLogin).toBe(first.desktopLogin)
+    })
+
     it("o retorno só é do desktop com o state assinado igual ao recebido", async () => {
         const back = (query: string, cookie: string) => flow(new NextRequest(`${ORIGIN}/api/auth/callback/google?state=${query}`, { headers: { cookie: `dndicas-desktop.state=${cookie}` } }), ["callback", "google"])
         expect((await back("abc", await state("abc"))).cookies?.sessionToken?.name).toBe("dndicas-desktop.session")

@@ -18,6 +18,20 @@ fn placement(x: i32, y: i32, width: u32, height: u32) -> Placement {
     Placement { area: Area { x, y, width, height }, maximized: false }
 }
 
+fn failure(action: Action) -> Option<Failure> {
+    match action {
+        Action::ShowFailure { failure, .. } => Some(failure),
+        _ => None,
+    }
+}
+
+fn step(action: Action) -> u64 {
+    match action {
+        Action::ShowFailure { step, .. } => step,
+        other => panic!("esperava uma falha, veio {other:?}"),
+    }
+}
+
 #[test]
 fn abre_a_tela_local_depois_o_site() {
     let mut load = LoadState::default();
@@ -34,7 +48,7 @@ fn abre_a_tela_local_depois_o_site() {
 fn falha_mostra_a_recuperacao_e_volta_ao_mesmo_endereco() {
     let mut load = LoadState::default();
     load.started(Page::Site, &table(), 0);
-    assert_eq!(load.completed(1, Outcome::Failed(Failure::Network), 0), Action::ShowFailure(Failure::Network));
+    assert_eq!(failure(load.completed(1, Outcome::Failed(Failure::Network), 0)), Some(Failure::Network));
     load.started(Page::Bootstrap, &home(), 1);
     load.committed(Page::Bootstrap);
     assert_eq!(load.completed(1, Outcome::Loaded, 0), Action::None, "espera a pessoa em vez de tentar em laço");
@@ -48,7 +62,7 @@ fn site_sem_resposta_vence_uma_vez() {
     let mut load = LoadState::default();
     load.started(Page::Site, &home(), 100);
     assert_eq!(load.tick(99 + LOAD_TIMEOUT_MS), Action::None);
-    assert_eq!(load.tick(100 + LOAD_TIMEOUT_MS), Action::ShowFailure(Failure::Timeout));
+    assert_eq!(failure(load.tick(100 + LOAD_TIMEOUT_MS)), Some(Failure::Timeout));
     assert_eq!(load.tick(200 + LOAD_TIMEOUT_MS), Action::None);
     load.started(Page::Bootstrap, &home(), 0);
     assert_eq!(load.completed(1, Outcome::Dropped, 0), Action::None, "fim tardio da navegação vencida");
@@ -60,7 +74,7 @@ fn navegacao_trocada_nao_e_falha_e_queda_da_pagina_e() {
     load.started(Page::Site, &table(), 0);
     load.committed(Page::Site);
     assert_eq!(load.completed(1, Outcome::Dropped, 0), Action::None);
-    assert_eq!(load.crashed(), Action::ShowFailure(Failure::Crash));
+    assert_eq!(failure(load.crashed()), Some(Failure::Crash));
     assert_eq!(load.retry(home()), table());
 }
 
@@ -81,9 +95,36 @@ fn conexao_abortada_com_o_site_aberto_oferece_nova_tentativa() {
     let mut load = reloading();
     assert_eq!(load.completed(2, load_outcome(false, 0, 9), 20), Action::None);
     assert_eq!(load.tick(19 + DOWNLOAD_GRACE_MS), Action::None);
-    assert_eq!(load.tick(20 + DOWNLOAD_GRACE_MS), Action::ShowFailure(Failure::Network));
+    assert_eq!(failure(load.tick(20 + DOWNLOAD_GRACE_MS)), Some(Failure::Network));
     assert_eq!(load.tick(21 + DOWNLOAD_GRACE_MS), Action::None);
     assert_eq!(load.retry(home()), table());
+}
+
+#[test]
+fn falha_decidida_nao_interrompe_navegacao_mais_recente() {
+    let mut load = reloading();
+    load.completed(2, Outcome::Aborted, 20);
+    let old = step(load.tick(20 + DOWNLOAD_GRACE_MS));
+    assert!(load.still_applies(old), "sem nada novo, a recuperação aparece");
+    // A pessoa volta no histórico antes de a decisão ser aplicada. O número do WebView2 ainda nem chegou.
+    load.started(Page::Site, &home(), 2_030);
+    assert!(!load.still_applies(old));
+    load.identified(3);
+    assert!(!load.still_applies(old));
+    assert_eq!(
+        load.completed(3, Outcome::Failed(Failure::Network), 2_040),
+        Action::ShowFailure { failure: Failure::Network, step: old + 1 }
+    );
+    assert!(load.still_applies(old + 1), "a falha da navegação nova continua valendo");
+}
+
+#[test]
+fn site_que_aparece_no_limite_do_prazo_fica_na_tela() {
+    let mut load = LoadState::default();
+    load.started(Page::Site, &home(), 0);
+    let late = step(load.tick(LOAD_TIMEOUT_MS));
+    load.committed(Page::Site);
+    assert!(!load.still_applies(late));
 }
 
 #[test]
@@ -109,7 +150,7 @@ fn download_nao_e_falha_em_qualquer_ordem_dos_avisos() {
     let mut other = reloading();
     other.downloading(&home(), 15);
     assert_eq!(other.completed(2, Outcome::Aborted, 20), Action::None);
-    assert_eq!(other.tick(60_000), Action::ShowFailure(Failure::Network), "download de outro endereço não explica a queda");
+    assert_eq!(failure(other.tick(60_000)), Some(Failure::Network), "download de outro endereço não explica a queda");
 }
 
 #[test]

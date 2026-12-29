@@ -73,7 +73,11 @@ pub enum Page {
 pub enum Action {
     None,
     OpenSite,
-    ShowFailure(Failure),
+    /// Só vale enquanto [`LoadState::still_applies`] confirmar o `step`: a decisão pode ser aplicada depois, em outra thread.
+    ShowFailure {
+        failure: Failure,
+        step: u64,
+    },
     /// O site está na tela.
     Ready,
 }
@@ -93,6 +97,8 @@ pub struct LoadState {
     aborted: Option<u64>,
     /// Último download do endereço atual.
     download: Option<u64>,
+    /// Avança quando uma navegação começa ou o site aparece. Não é o número do WebView2 porque esse só chega depois do início.
+    step: u64,
 }
 
 impl Default for LoadState {
@@ -106,6 +112,7 @@ impl Default for LoadState {
             navigation: None,
             aborted: None,
             download: None,
+            step: 0,
         }
     }
 }
@@ -113,6 +120,7 @@ impl Default for LoadState {
 impl LoadState {
     /// Navegação autorizada começou.
     pub fn started(&mut self, target: Page, url: &Url, now: u64) {
+        self.step += 1;
         self.target = target;
         self.aborted = None;
         self.download = None;
@@ -141,6 +149,7 @@ impl LoadState {
     pub fn committed(&mut self, page: Page) {
         self.shown = page;
         if page == Page::Site {
+            self.step += 1;
             self.waiting = None;
         }
     }
@@ -184,7 +193,12 @@ impl LoadState {
         self.waiting = None;
         self.aborted = None;
         self.failed = true;
-        Action::ShowFailure(failure)
+        Action::ShowFailure { failure, step: self.step }
+    }
+
+    /// `false` quando outra navegação começou, ou o site apareceu, depois da decisão de mostrar a falha.
+    pub fn still_applies(&self, step: u64) -> bool {
+        self.step == step
     }
 
     /// Volta ao endereço em que a pessoa estava, inclusive campanha e mesa.

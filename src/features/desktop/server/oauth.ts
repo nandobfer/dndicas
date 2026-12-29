@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { NextAuthOptions } from "next-auth"
 import { getServerSession } from "next-auth"
 import { decode, encode } from "next-auth/jwt"
@@ -81,7 +82,7 @@ export async function withDesktopFlow(request: NextRequest, [action, provider]: 
 
     const reference = referenceIn(starting ? request.headers.get("referer") : request.cookies.get(NAMES.callbackUrl)?.value)
     const page = withBasePath(reference ? desktopAuthPage(reference) : DESKTOP_AUTH_PATH)
-    const signIn = options.callbacks?.signIn
+    const { signIn, jwt } = options.callbacks ?? {}
     return {
         ...options,
         providers: options.providers.filter(({ id }) => id === "google"),
@@ -91,6 +92,12 @@ export async function withDesktopFlow(request: NextRequest, [action, provider]: 
         pages: { signIn: page, error: page },
         callbacks: {
             ...options.callbacks,
+            async jwt(params) {
+                const token = (await jwt?.(params)) ?? params.token
+                // `user` só vem na conclusão do login. O `jti` do Auth.js não serve: ele muda a cada reemissão do cookie.
+                if (params.user) token.desktopLogin = randomUUID()
+                return token
+            },
             async signIn(params) {
                 const result = (await signIn?.(params)) ?? true
                 if (typeof result !== "string") return result
@@ -107,28 +114,38 @@ export interface DesktopIdentity {
     name: string
     email: string
     image: string | null
+    /** Login que abriu a sessão isolada: entrar de novo, mesmo com a mesma conta, gera outro. */
+    login: string
 }
 
 /** Conta escolhida no Google para esta autorização. Nunca a sessão comum do navegador. */
 export async function desktopIdentity(): Promise<DesktopIdentity | null> {
-    const session = await getServerSession({ ...authOptions, cookies: isolatedCookies(true) })
+    let login: unknown
+    const callbacks: NextAuthOptions["callbacks"] = {
+        ...authOptions.callbacks,
+        async session(params) {
+            login = params.token.desktopLogin
+            return (await authOptions.callbacks?.session?.(params)) ?? params.session
+        },
+    }
+    const session = await getServerSession({ ...authOptions, callbacks, cookies: isolatedCookies(true) })
     const user = session?.user
-    if (!user?.id || user.status !== "active") return null
-    return { id: user.id, name: user.name || user.username || "Sua conta", email: user.email ?? "", image: user.image ?? null }
+    if (!user?.id || user.status !== "active" || typeof login !== "string") return null
+    return { id: user.id, name: user.name || user.username || "Sua conta", email: user.email ?? "", image: user.image ?? null, login }
 }
 
 const CONFIRMATION = "dndicas-desktop.confirmation"
 
 /**
- * Prova de que a página mostrou esta conta para esta tentativa. A sessão isolada é uma só por navegador, e outra aba pode
- * trocá-la depois. Vale uma vez porque a tentativa decidida não volta a ficar pendente.
+ * Prova de que a página mostrou esta conta, neste login, para esta tentativa. A sessão isolada é uma só por navegador, e
+ * outra aba pode trocá-la depois, inclusive pela mesma conta. Vale uma vez porque a tentativa decidida não volta a ficar pendente.
  */
-export const signConfirmation = (reference: string, userId: string) => encode({ token: { reference, userId }, secret: secretOf(), salt: CONFIRMATION, maxAge: MAX_AGE })
+export const signConfirmation = (reference: string, { id, login }: DesktopIdentity) => encode({ token: { reference, userId: id, login }, secret: secretOf(), salt: CONFIRMATION, maxAge: MAX_AGE })
 
-export async function confirms(token: string, reference: string, userId: string): Promise<boolean> {
+export async function confirms(token: string, reference: string, { id, login }: DesktopIdentity): Promise<boolean> {
     try {
         const shown = await decode({ token, secret: secretOf(), salt: CONFIRMATION })
-        return shown?.reference === reference && shown.userId === userId
+        return shown?.reference === reference && shown.userId === id && shown.login === login
     } catch {
         return false
     }

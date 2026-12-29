@@ -17,7 +17,7 @@ export const POST = withRoute(async ({ req }) => {
     const identity = await desktopIdentity()
     if (!identity) throw new DomainError(401, "Entre com o Google de novo para confirmar.", "UNAUTHENTICATED")
     const { reference, decision, confirmation } = body.data
-    if (!(await confirms(confirmation, reference, identity.id))) throw new DomainError(409, "A conta escolhida mudou em outra aba ou esta confirmação venceu. Recarregue a página e confira a conta.", "IDENTITY_CHANGED")
+    if (!(await confirms(confirmation, reference, identity))) throw new DomainError(409, "O login com o Google mudou em outra aba ou esta confirmação venceu. Recarregue a página e confira a conta.", "IDENTITY_CHANGED")
     if (decision === "approve") await approveLogin(reference, identity.id)
     else await denyLogin(reference, identity.id)
     return clearDesktopIdentity(ok({ decision }, NO_STORE))
