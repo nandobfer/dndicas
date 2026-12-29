@@ -75,6 +75,24 @@ describe("adaptador da composição", () => {
         // Sem quadro anterior, ou com outra escala, não há o que aproveitar.
         for (const before of [null, { ...view, zoom: 2 }, { ...view, density: 2 }, { ...view, width: 41 }]) expect(() => answering(good).plan(before, moved, [])).toThrow(result)
     })
+    it("recusa o plano que não refaz o que foi descoberto ou alterado, ou que refaz algo duas vezes", () => {
+        const right = { ...view, x: 10 },
+            down = { ...view, x: 10, y: 5 },
+            dirty: ComposeRect[] = [[20.5, 10, 4, 4]]
+        const cases: [string, ComposeView, ComposeRect[], number[]][] = [
+            ["faixa do lado errado, com a área certa", right, [], [0, 10, 0, 1, 30, 0, 10, 30]],
+            ["parado, com algo alterado e nenhuma região", view, dirty, [0, 0, 0, 0]],
+            ["alteração coberta pela metade", view, dirty, [0, 0, 0, 1, 21, 10, 4, 4]],
+            ["alteração esquecida ao andar", right, dirty, [0, 10, 0, 1, 0, 0, 10, 30]],
+            ["só uma das duas faixas, com área de sobra", down, [], [0, 10, 5, 2, 0, 0, 10, 30, 10, 10, 30, 5]],
+            ["regiões sobrepostas longe do que mudou", view, [], [0, 0, 0, 2, 5, 5, 4, 4, 6, 6, 4, 4]],
+            ["faixas sobrepostas no canto", down, [], [0, 10, 5, 2, 0, 0, 10, 30, 0, 0, 40, 5]],
+        ]
+        for (const [name, now, changed, values] of cases) expect(() => answering(values).plan(view, now, changed), name).toThrow(result)
+        expect(answering([0, 0, 0, 1, 20, 10, 5, 4]).plan(view, view, dirty).rects).toEqual([[20, 10, 5, 4]])
+        // Fora do Canvas, não há o que refazer.
+        expect(answering([0, 0, 0, 0]).plan(view, view, [[50, 0, 5, 5], [3, 3, 0, 5]]).rects).toEqual([])
+    })
     it("recusa entrada que o binário não aceita", () => {
         const { compose } = createWasmCore(fakeExports({ meridiano_compose_plan: () => 0 }))
         expect(() => compose.plan(view, view, [])).toThrow(result)

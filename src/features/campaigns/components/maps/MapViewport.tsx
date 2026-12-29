@@ -116,8 +116,9 @@ export function MapViewport({
                     if (zoom.current) zoom.current.textContent = `${+(100 * z).toFixed(1)}%`
                     if (coords.current) coords.current.textContent = `X: ${p.x.toFixed(1)}   Y: ${p.y.toFixed(1)}`
                 },
-                (available) => {
-                    if (!available) maps.resources.strain("context")
+                (available, reason) => {
+                    // Erro em uma camada não é falta de memória.
+                    if (!available && reason !== "draw") maps.resources.strain("context")
                     update(available ? latest : "failed")
                     ready?.(available)
                     complete.current?.(available && isWhole(latest))

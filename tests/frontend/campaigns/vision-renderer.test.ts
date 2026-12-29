@@ -2,8 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Graph } from "@/features/campaigns/barriers/schema"
 import type { Control } from "@/features/campaigns/components/maps/MapViewport"
-import type { Description } from "@/features/campaigns/maps/invalidation"
+import * as exploration from "@/features/campaigns/exploration/renderer"
+import type { Box, Description } from "@/features/campaigns/maps/invalidation"
 import type { Frame } from "@/features/campaigns/maps/renderer"
+import type { TableSession } from "@/features/campaigns/table/realtime/session"
 import { newToken, type View } from "@/features/campaigns/tokens/schema"
 import { darken, VEIL } from "@/features/campaigns/vision/light-mask"
 import { mountVision } from "@/features/campaigns/vision/renderer"
@@ -29,7 +31,7 @@ function context(target: string) {
 }
 const view = { width: 512, height: 256 }
 /** Os mesmos dois passos do Canvas da mesa: descrever as camadas e, se for o caso, pintá-las. */
-function mount(graph: Graph | undefined, items: View[]) {
+function mount(graph: Graph | undefined, items: View[], room: TableSession | null = null) {
     const layers = new Map<string, { layer: Layer; describe: (frame: Frame) => Description }>(),
         invalidate = vi.fn(),
         map = document.createElement("img")
@@ -39,7 +41,7 @@ function mount(graph: Graph | undefined, items: View[]) {
         source: () => map,
         still: () => map,
     } as unknown as Control
-    const vision = mountVision(control, graph, grid, view.width, view.height, () => items, null)
+    const vision = mountVision(control, graph, grid, view.width, view.height, () => items, room)
     const at = (ground: boolean) => ({ camera: { x: 0, y: 0, zoom: 1 }, grid, view, map: view, ground }) as unknown as Frame
     const describe = () => {
         calls = []
@@ -92,6 +94,17 @@ describe("visão do jogador na composição", () => {
         expect(mask.boxes).toEqual(terrain.boxes)
         mesa.paint()
         expect(lights()).toBe(0)
+    })
+    it("a lembrança que chega refaz também o que a suavização alcança em volta dela", () => {
+        const draw = vi.fn(() => [] as Box[])
+        vi.spyOn(exploration, "memoryLayer").mockReturnValue({ draw, update: vi.fn(), reset: vi.fn(), destroy: vi.fn() })
+        const mesa = mount(undefined, [hero(100)], { movedSources: () => new Map(), frames: () => [] } as unknown as TableSession)
+        mesa.vision.update(seen())
+        mesa.settle()
+        draw.mockReturnValue([[256, 0, 256, 256]])
+        const { terrain, mask } = mesa.describe()
+        expect(terrain.boxes).toEqual([])
+        expect(mask.boxes).toEqual([[254, -2, 260, 260]])
     })
     it("sem visão válida, a mesa fica coberta por inteiro até ela voltar", () => {
         const mesa = mount(undefined, [hero(100)])

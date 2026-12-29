@@ -31,6 +31,8 @@ type Drag = {
 }
 /** Distância, em pixels de tela, a partir da qual o botão pressionado deixa de ser um clique. */
 const CLICK_SLOP = 3
+/** Quadros refeitos por conta própria depois de um erro, antes de avisar que o mapa parou. */
+const RETRIES = 3
 export function attachMap(
     canvas: HTMLCanvasElement,
     map: Dimensions,
@@ -41,7 +43,8 @@ export function attachMap(
     memory: { current: Camera | null },
     commit: (g: Grid) => void,
     status: (p: Point, zoom: number) => void,
-    availability: (ready: boolean) => void,
+    /** `draw`: um erro que se repetiu no desenho, com o Canvas inteiro. O próximo quadro que der certo devolve o mapa. */
+    availability: (ready: boolean, reason?: "draw") => void,
     options?: RendererOptions & {
         /** Sem câmera guardada, abre preenchendo a área em vez de mostrar o mapa inteiro. */
         cover?: boolean
@@ -77,6 +80,8 @@ export function attachMap(
         ground = false,
         /** Quando o quadro pendente foi pedido. */
         asked = 0,
+        /** Quadros seguidos interrompidos por erro. */
+        failures = 0,
         capturing = false,
         // Botão esquerdo que ainda pode terminar em clique. Até lá a câmera não anda; passou do limite uma vez, não volta a valer.
         press: { id: number; start: Point; world: Point } | undefined,
@@ -100,13 +105,22 @@ export function attachMap(
         raf = 0
         if (lost.size || !visible()) return
         memory.current = frame.camera
-        if (ground) {
-            ground = false
-            return renderer.drawBack(frame)
-        }
         const start = performance.now()
-        renderer.draw(frame, damages.take(), asked)
+        try {
+            if (ground) {
+                ground = false
+                return renderer.drawBack(frame)
+            }
+            renderer.draw(frame, damages.take(), asked)
+        } catch (error) {
+            // O quadro ficou pela metade e ninguém mais pode pedir outro.
+            if (++failures <= RETRIES) paint()
+            else if (failures === RETRIES + 1) availability(false, "draw")
+            throw error
+        }
         const ms = performance.now() - start
+        if (failures > RETRIES) availability(true)
+        failures = 0
         for (const notify of drawn) notify(ms)
         status(screenToWorld(frame.camera, frame.pointer), frame.camera.zoom)
     }
@@ -536,8 +550,8 @@ export function attachMap(
     for (const target of options?.back ? [canvas, options.back] : [canvas]) {
         target.addEventListener(
             "contextlost",
-            (e) => {
-                e.preventDefault()
+            () => {
+                // Ao contrário do WebGL, no Canvas 2D cancelar este evento impede o navegador de restaurar o contexto.
                 lost.add(target)
                 canvas.setAttribute("aria-label", "Renderização interrompida")
                 canvas.style.opacity = ".3"
@@ -551,6 +565,7 @@ export function attachMap(
                 lost.delete(target)
                 renderer.reset()
                 if (lost.size) return
+                failures = 0
                 canvas.style.opacity = ""
                 canvas.setAttribute("aria-label", "Mapa")
                 availability(true)

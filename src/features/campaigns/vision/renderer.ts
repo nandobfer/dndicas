@@ -12,7 +12,7 @@ import { cssColor, masterFloor, masterTone } from "./master-light"
 import { touches, type Rect } from "./light-channels"
 import { lampOf } from "./perception"
 import { litLamp } from "./scene"
-import { block, LIGHT_LIMIT, lightSurface, paintedBoxes, type Area, type Layer } from "./light-surface"
+import { block, LIGHT_LIMIT, lightSurface, paintedBoxes, smoothed, type Area, type Layer } from "./light-surface"
 import { COVER, LIT, NIGHT, playerLight } from "./player-light"
 import type { Grid } from "../maps/schema"
 import { daylight, type Ambient, type Vision } from "./schema"
@@ -233,7 +233,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         cover.globalCompositeOperation = "source-atop"
         const remembered = memory.draw(cover, frame, painted)
         cover.restore()
-        return { full: glimpsed.full, boxes: [...(glimpsed.boxes ?? []), ...remembered] }
+        return { full: glimpsed.full, boxes: [...(glimpsed.boxes ?? []), ...smoothed(remembered, scale)] }
     })
     const end = control.register(
         "mask",

@@ -75,7 +75,7 @@ export function createSurface(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasE
         plan(frame: Frame, boxes: readonly Box[], plan: ComposeScene["plan"]): ComposePlan | null {
             const now = at(frame),
                 dirty = last && fits(now) ? onCanvas(boxes, now) : null
-            return last && dirty && plan(last, now, dirty)
+            return last && dirty ? plan(last, now, dirty) : null
         },
         /**
          * `draw` recebe o contexto em pixels de CSS. Sem `plan`, o quadro é refeito inteiro. `asked`: pinte mesmo sem nada a mostrar, porque

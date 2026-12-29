@@ -181,3 +181,14 @@ it("só a mesa publicada aproveita o quadro anterior: a Preparação desenha tud
     opened[1].go("ready")
     expect(given()).toBeUndefined()
 })
+
+it("erro repetido no desenho mostra a falha, com nova tentativa, sem contar como falta de memória", () => {
+    render(view())
+    opened[0].go("ready")
+    const availability = m.attach.mock.calls[0][8] as (available: boolean, reason?: "draw") => void
+    act(() => availability(false, "draw"))
+    expect(resources.strain).not.toHaveBeenCalled()
+    expect(ready).toHaveBeenLastCalledWith(false)
+    fireEvent.click(screen.getByRole("button", { name: /Tentar novamente/ }))
+    expect(opened).toHaveLength(2)
+})

@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { classicCore } from "@/features/campaigns/engine/classic"
-import type { Composed, ComposeScene } from "@/features/campaigns/maps/composition"
+import { createSurface, type Composed, type ComposeScene } from "@/features/campaigns/maps/composition"
 import { damageLog, type Box, type Change } from "@/features/campaigns/maps/invalidation"
 import { createRenderer, type Frame } from "@/features/campaigns/maps/renderer"
 import { initialGrid } from "@/features/campaigns/maps/schema"
@@ -195,4 +195,15 @@ describe("recuperação da composição", () => {
         expect(scene.interrupt).toHaveBeenCalledOnce()
         expect(scene.close).toHaveBeenCalledOnce()
     })
+})
+
+it("sem quadro anterior, ou depois de descartá-lo, o plano é nulo", () => {
+    const { canvas } = pixelCanvas(),
+        plan = vi.fn(),
+        surface = createSurface(canvas.getContext("2d")!, canvas, false)
+    expect(surface.plan(view(), [], plan)).toBeNull()
+    surface.paint(view(), () => {})
+    surface.reset()
+    expect(surface.plan(view(), [], plan)).toBeNull()
+    expect(plan).not.toHaveBeenCalled()
 })

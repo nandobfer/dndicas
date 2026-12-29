@@ -13,6 +13,8 @@
 | Lembranças trocadas, removidas ou de outra perspectiva são refeitas | `exploration-renderer.test.ts` | Verde |
 | Região que chega refaz só o trecho dela | `map-progressive-loader.test.ts` | Verde |
 | Perda de qualquer um dos dois Canvas | `map-interaction.test.ts` | Verde |
+| Erro passageiro ou persistente em uma camada, sem novo gesto | `map-interaction.test.ts` e `map-viewport.test.tsx` | Verde |
+| Divisa de blocos de luz em zoom de 16×, com interpolação simulada | `light-seams.test.ts` | Idêntico ao inteiro |
 | O marcador acompanha a câmera sem o ponteiro se mover | `table-tool-marker.test.tsx` | Verde |
 | Contagem local e `campaigns.table.render` sem duplicação | `engine-compose-telemetry.test.ts` e `table-signals.test.ts` | Verde |
 
