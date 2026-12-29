@@ -229,7 +229,7 @@ fn act(app: &AppHandle, action: Action) {
             return;
         }
     };
-    open(app, target);
+    navigate_window(app, target);
 }
 
 /// Na thread da janela, a mesma dos avisos do WebView2: nenhuma navegação é registrada entre a conferência e a troca de página.
@@ -240,11 +240,11 @@ fn show_failure(app: &AppHandle, failure: Failure, step: u64) {
     }
     lock(&shell.diagnostics).page_failed();
     if let Ok(url) = Url::parse(&format!("http://tauri.localhost/index.html?falha={}", failure.code())) {
-        open(app, url);
+        navigate_window(app, url);
     }
 }
 
-fn open(app: &AppHandle, target: Url) {
+fn navigate_window(app: &AppHandle, target: Url) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.navigate(target);
     }
