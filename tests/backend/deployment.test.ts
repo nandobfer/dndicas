@@ -36,6 +36,16 @@ function deploy(env: Record<string, string> = {}, ref = digest, cwd = process.cw
 }
 
 describe('publicação do Dndicas', () => {
+    it('reserva os nomes de produção para o overlay e aceita a origem HTTPS do teste atrás do proxy', () => {
+        const base = readFileSync('docker-compose.yaml', 'utf8');
+        const production = readFileSync(overlay, 'utf8');
+        expect(base).not.toMatch(/^\s*(container_name|image):/m);
+        expect(base).toContain('OPEX_PREVIEW_URL=${DNDICAS_PREVIEW_ORIGIN:-${OPEX_PREVIEW_URL:-}}');
+        expect(production).toContain('container_name: dndicas');
+        expect(production).toContain('image: nandoburgos/dndicas:latest');
+        expect(readFileSync('.dockerignore', 'utf8').split(/\r?\n/)).toContain('.env');
+    });
+
     it('usa a base do servidor e o overlay do checkout em todos os comandos Compose', () => {
         const host = mkdtempSync(join(tmpdir(), 'dndicas deploy-'));
         try {

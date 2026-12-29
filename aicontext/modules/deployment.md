@@ -53,6 +53,19 @@ em `http://127.0.0.1:4005/` (30 tentativas, até 5 s por requisição, intervalo
 Só então o job `Promote latest` promove o mesmo digest a `latest` no Docker Hub. Se o healthcheck falhar,
 o job falha sem rollback automático: confira o container e seus logs antes de intervir.
 
+## Ambiente de teste de épico
+
+O Compose base usa os nomes de imagem e container gerados por projeto. O overlay de produção
+reserva `nandoburgos/dndicas:latest` e o container `dndicas` para o deploy por digest.
+O arquivo `.env` é lido em runtime e fica fora do contexto do build.
+
+Quando o Opex anuncia o endereço HTTP da porta reservada e há um proxy HTTPS na frente,
+configure `DNDICAS_PREVIEW_ORIGIN`, `AUTH_URL` e `NEXT_PUBLIC_APP_URL` com a mesma origem
+HTTPS de teste. O Compose usa essa origem em `OPEX_PREVIEW_URL` no container, sem mudar a
+porta de verificação do Opex. Sem a substituição, vale o marcador original. O banco e as chaves
+devem ser exclusivos do teste. A coleta exige habilitação na publicação e em Integrações →
+Telemetria no Dndicas ([contrato](../../docs/campaigns/dnd-207/contrato-agregados.md)).
+
 ## Prometheus em produção
 
 O deploy da `main` aplica o overlay automaticamente, sem copiar arquivos para o host. O serviço

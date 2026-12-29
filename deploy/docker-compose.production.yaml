@@ -1,6 +1,8 @@
 # Sobrepor ao docker-compose.yaml apenas na produção. A porta 9464 fica interna.
 services:
   dndicas:
+    image: nandoburgos/dndicas:latest
+    container_name: dndicas
     environment:
       # O estágio final da imagem não herda os argumentos do build.
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:?Informe o projeto Compose}
