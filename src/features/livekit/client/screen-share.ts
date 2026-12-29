@@ -20,8 +20,10 @@ export function screenShare(room: Room, source: Track.Source) {
         if (track) await unpublish(track)
     }
     async function start() {
-        await stop()
-        const request = generation
+        const stopping = stop(),
+            request = generation
+        await stopping
+        if (request !== generation) return
         let track: MediaStreamTrack
         try {
             const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })

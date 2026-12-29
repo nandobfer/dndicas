@@ -1,18 +1,23 @@
 //! Atalho global da fala. Todo registro acontece na thread da janela, a mesma do Windows para os atalhos: os pedidos ficam em fila e
 //! a trava do estado nunca espera por essa thread.
 
-use std::sync::mpsc;
+use std::{sync::mpsc, thread, time::Duration};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::{
+    Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT},
+    WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+};
 
 use dndicas_desktop::{
-    audio::{AudioStatus, Keys, Shortcut},
+    audio::{AudioStatus, Hold, Keys, Modifier, Notice, Shortcut},
     contracts::{Refusal, MAIN_WINDOW},
 };
 
 use super::windows::{lock, Shell};
+
+const MODIFIERS_EVERY: Duration = Duration::from_millis(20);
 
 struct Plugin<'a>(&'a AppHandle);
 
@@ -32,8 +37,38 @@ impl Keys for Plugin<'_> {
 
 /// A soltura chega por uma thread do plugin; a ordem para a página vem da sequência.
 fn changed(app: &AppHandle, id: u32, held: bool) {
-    let notice = lock(&app.state::<Shell>().audio).changed(id, held);
-    let Some(detail) = notice.and_then(|notice| serde_json::to_string(&notice).ok()) else { return };
+    let Some(notice) = lock(&app.state::<Shell>().audio).changed(id, held) else { return };
+    tell(app, notice);
+    if held {
+        let app = app.clone();
+        thread::spawn(move || watch_modifiers(&app, notice));
+    }
+}
+
+/// Vive só enquanto a pressão durar.
+fn watch_modifiers(app: &AppHandle, press: Notice) {
+    loop {
+        let hold = lock(&app.state::<Shell>().audio).check(press, down);
+        match hold {
+            Hold::Held => thread::sleep(MODIFIERS_EVERY),
+            Hold::Released(notice) => return tell(app, notice),
+            Hold::Over => return,
+        }
+    }
+}
+
+fn down(modifier: Modifier) -> bool {
+    let key = match modifier {
+        Modifier::Ctrl => VK_CONTROL,
+        Modifier::Alt => VK_MENU,
+        Modifier::Shift => VK_SHIFT,
+    };
+    // O bit mais alto diz que a tecla está apertada agora.
+    unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
+}
+
+fn tell(app: &AppHandle, notice: Notice) {
+    let Ok(detail) = serde_json::to_string(&notice) else { return };
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('dndicas-desktop-audio', {{ detail: {detail} }}))"));
     }

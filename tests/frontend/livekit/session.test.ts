@@ -202,3 +202,54 @@ it("a queda fecha o microfone antes de o SDK republicar, e falar durante ela nã
     ac.abort()
     vi.unstubAllGlobals()
 })
+
+it("Somente áudio fecha a porta da tela antes de a câmera terminar, e reabre ao voltar", async () => {
+    const camera = Promise.withResolvers<unknown>(),
+        display = vi.fn()
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(() => camera.promise), getDisplayMedia: display } })
+    const ac = new AbortController(),
+        s = session(ac.signal, vi.fn(), vi.fn())
+    await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
+    const { localParticipant } = mock.room.mock.lastCall![0]
+    localParticipant.publishTrack = vi.fn()
+    const opening = s.toggleCamera()
+    await vi.waitFor(() => expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalled())
+    const choice = Promise.withResolvers<unknown>()
+    display.mockReturnValueOnce(choice.promise)
+    const early = s.share(true)
+    await vi.waitFor(() => expect(display).toHaveBeenCalledOnce())
+    const only = s.audioOnly(true)
+    await s.share(true)
+    await s.toggleCamera()
+    const stop = vi.fn()
+    choice.resolve({ getVideoTracks: () => [{ stop }] })
+    await early
+    camera.resolve({ getTracks: () => [{ stop }] })
+    await Promise.all([opening, only])
+    await s.share(true)
+    expect(stop).toHaveBeenCalledTimes(2)
+    expect(display).toHaveBeenCalledOnce()
+    expect(localParticipant.publishTrack).not.toHaveBeenCalled()
+    await s.audioOnly(false)
+    display.mockRejectedValueOnce({ name: "NotAllowedError" })
+    await s.share(true)
+    expect(display).toHaveBeenCalledTimes(2)
+    ac.abort()
+    vi.unstubAllGlobals()
+})
+it("fonte calada pelo sistema não aparece como transmissão", async () => {
+    const update = vi.fn(),
+        ac = new AbortController(),
+        s = session(ac.signal, update, vi.fn())
+    await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
+    const room = mock.room.mock.lastCall![0]
+    const raw = { muted: false }
+    room.localParticipant.isMicrophoneEnabled = true
+    room.localParticipant.getTrackPublication = (source: string) => (source === "mic" ? { track: { mediaStreamTrack: raw } } : undefined)
+    room.emit("TrackUnmuted")
+    expect(update.mock.lastCall![0].peers[0].mic).toBe(true)
+    raw.muted = true
+    room.emit("TrackUnmuted")
+    expect(update.mock.lastCall![0].peers[0].mic).toBe(false)
+    ac.abort()
+})

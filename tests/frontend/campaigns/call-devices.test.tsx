@@ -150,3 +150,103 @@ it("silêncio de fora interrompe a captura, o próprio mudo não, e religar usa 
     expect(interrupted).toHaveBeenCalledOnce()
     expect(raw.enabled).toBe(false)
 })
+
+/** Publicação que se comporta como a do SDK: a faixa que entra é religada conforme o mudo. */
+function publisher() {
+    const raw = (deviceId: string) => Object.assign(new EventTarget(), { readyState: "live", enabled: true, stop: vi.fn(), getSettings: () => ({ deviceId }) })
+    const tracks = [raw("a"), raw("b"), raw("c")]
+    const media = vi.fn()
+    for (const track of tracks) media.mockResolvedValueOnce({ getTracks: () => [track] })
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: media } })
+    const gate = { wait: Promise.resolve() }
+    const pub = {
+        isMuted: false,
+        isEnabled: true,
+        track: undefined as undefined | { mediaStreamTrack: (typeof tracks)[0]; replaceTrack: (next: (typeof tracks)[0]) => Promise<void> },
+        mute: vi.fn(async () => {
+            pub.isMuted = true
+            pub.track!.mediaStreamTrack.enabled = false
+        }),
+        unmute: vi.fn(async () => {
+            pub.isMuted = false
+            pub.track!.mediaStreamTrack.enabled = true
+        }),
+    }
+    const replaceTrack = vi.fn(async (next: (typeof tracks)[0]) => {
+        await gate.wait
+        pub.track!.mediaStreamTrack = next
+        next.enabled = !pub.isMuted
+        // O SDK ainda retoma o envio antes de devolver a troca.
+        enabled.push(next.enabled)
+    })
+    const enabled: boolean[] = []
+    const p = {
+        getTrackPublication: () => (pub.track ? pub : undefined),
+        publishTrack: vi.fn(async (mediaStreamTrack: (typeof tracks)[0]) => void (pub.track = { mediaStreamTrack, replaceTrack })),
+        unpublishTrack: vi.fn(),
+    }
+    const interrupted = vi.fn(),
+        changed = vi.fn()
+    const mic = capture({ localParticipant: p } as unknown as Room, "microphone" as Track.Source, "audioinput", vi.fn(), interrupted, changed)
+    return { mic, tracks, pub, p, gate, replaceTrack, enabled, interrupted, changed }
+}
+it("soltar durante a troca de microfone não deixa o SDK abrir a entrada nova", async () => {
+    const { mic, tracks, pub, p, gate, replaceTrack, enabled } = publisher()
+    await mic.set(true)
+    const swap = Promise.withResolvers<void>()
+    gate.wait = swap.promise
+    const change = mic.select("b")
+    await vi.waitFor(() => expect(replaceTrack).toHaveBeenCalled())
+    const release = mic.set(false)
+    swap.resolve()
+    await Promise.all([change, release])
+    expect(enabled).toEqual([false])
+    expect(tracks[1].enabled).toBe(false)
+    await mic.set(true)
+    expect(tracks[1].enabled).toBe(true)
+    expect(pub.isMuted).toBe(false)
+    expect(p.publishTrack).toHaveBeenCalledOnce()
+    expect(p.unpublishTrack).not.toHaveBeenCalled()
+})
+it("duas trocas seguidas durante a fala terminam na última, com a fala no ar", async () => {
+    const { mic, tracks, pub } = publisher()
+    await mic.set(true)
+    await Promise.all([mic.select("b"), mic.select("c")])
+    expect(mic.device()).toBe(pub.track!.mediaStreamTrack.getSettings().deviceId)
+    expect(pub.track!.mediaStreamTrack.enabled).toBe(true)
+    expect(pub.isMuted).toBe(false)
+    expect(tracks[0].stop).toHaveBeenCalled()
+})
+it("fonte calada pelo sistema encerra a fala e só volta com um pedido novo", async () => {
+    const { mic, tracks, pub, interrupted, changed } = publisher()
+    await mic.set(true)
+    tracks[0].dispatchEvent(new Event("mute"))
+    expect(interrupted).toHaveBeenCalledOnce()
+    expect(changed).toHaveBeenCalledOnce()
+    expect(tracks[0].enabled).toBe(false)
+    await vi.waitFor(() => expect(pub.isMuted).toBe(true))
+    tracks[0].dispatchEvent(new Event("unmute"))
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(tracks[0].enabled).toBe(false)
+    expect(pub.unmute).not.toHaveBeenCalled()
+    await mic.set(true)
+    expect(tracks[0].enabled).toBe(true)
+})
+it("mostra a saída preferida quando a troca automática termina depois da lista", async () => {
+    const { call, used } = hardware([input("default", "audiooutput"), input("caixa", "audiooutput")])
+    const routed = Promise.withResolvers<void>()
+    call.select.mockImplementationOnce(async (kind, id) => {
+        await routed.promise
+        used[kind] = id
+    })
+    const preferred = { audioinput: "", audiooutput: "caixa" },
+        warn = vi.fn()
+    const { result } = renderHook(() => {
+        const devices = useCallDevices(call as unknown as Parameters<typeof useCallDevices>[0], warn, false, false, preferred)
+        return { devices: devices.devices, shown: devices.selected("audiooutput") }
+    })
+    await waitFor(() => expect(result.current.devices).toHaveLength(2))
+    expect(result.current.shown).toBe("default")
+    routed.resolve()
+    await waitFor(() => expect(result.current.shown).toBe("caixa"))
+})

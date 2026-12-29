@@ -1,7 +1,7 @@
 import type { Room, Track } from "livekit-client"
 
 // Faixas fornecidas pela aplicação: o SDK não reinicia a captura em outra entrada ao perder hardware.
-export function capture(room: Room, source: Track.Source, kind: "audioinput" | "videoinput", lost: () => void, interrupted: () => void = () => {}) {
+export function capture(room: Room, source: Track.Source, kind: "audioinput" | "videoinput", lost: () => void, interrupted: () => void = () => {}, changed: () => void = () => {}) {
     const participant = room.localParticipant
     const mic = kind === "audioinput"
     let device = "",
@@ -9,6 +9,7 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
         target = "",
         wanted = false,
         muting = 0,
+        replacing = false,
         generation = 0,
         disposed = false
     let queue = Promise.resolve()
@@ -45,6 +46,8 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
             owned.forEach((t) => {
                 t.enabled = false
             })
+        // Ao terminar uma troca, o SDK religa a faixa nova conforme o mudo da publicação: ele não pode esperar na fila.
+        if (!enabled && replacing) void mute().catch(() => {})
         const work = queue.then(async () => {
             if (stale()) return
             const next = target
@@ -84,10 +87,27 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
                 lost()
             }
             raw.addEventListener("ended", ended, { once: true })
+            if (mic) {
+                // O sistema calou a fonte sem encerrar a faixa, e o SDK voltaria a enviar sozinho quando ela voltasse.
+                raw.addEventListener("mute", () => {
+                    if (disposed || !owned.has(raw)) return
+                    if (wanted) {
+                        void set(false).catch(() => {})
+                        interrupted()
+                    }
+                    changed()
+                })
+                raw.addEventListener("unmute", () => owned.has(raw) && changed())
+            }
             try {
                 if (track && track.mediaStreamTrack.readyState === "live") {
                     const old = track.mediaStreamTrack
-                    await track.replaceTrack(raw, { userProvidedTrack: true })
+                    replacing = true
+                    try {
+                        await track.replaceTrack(raw, { userProvidedTrack: true })
+                    } finally {
+                        replacing = false
+                    }
                     old.stop()
                     owned.delete(old)
                 } else {
@@ -106,6 +126,8 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
                 device = raw.getSettings().deviceId || next
                 // Sem escolha, o padrão do sistema passa a ser o aparelho que ele entregou: religar não troca a faixa.
                 if (target === next) target = device
+                // Uma troca anterior pode ter deixado a publicação muda.
+                if (!stale() && publication()?.isMuted) await publication()?.unmute()
                 if (stale()) await mute()
                 if (raw.readyState === "ended") ended()
             } catch (e) {

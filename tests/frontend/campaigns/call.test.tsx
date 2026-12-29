@@ -19,6 +19,15 @@ vi.mock("@/lib/api", () => ({
     unwrapApi: (x: unknown) => x,
 }))
 let update: (s: Snapshot) => void, end: (reason: string) => void
+vi.mock("@/features/campaigns/components/call/CallSettingsWindow", async () => {
+    const { useCall } = await import("@/features/campaigns/components/call/CampaignCallProvider")
+    return {
+        CallSettingsWindow: () => {
+            const call = useCall()
+            return <button onClick={() => call.changeSilenced(true)}>Silenciar</button>
+        },
+    }
+})
 vi.mock("@/features/livekit/client/session", async (orig) => ({
     ...(await orig<typeof import("@/features/livekit/client/session")>()),
     session: (signal: AbortSignal, u: typeof update, e: typeof end) => {
@@ -119,4 +128,28 @@ it("mantém somente um elemento de áudio e solta as faixas ao desmontar", async
     v.unmount()
     expect(audio.detach).toHaveBeenCalledTimes(1)
     expect(mock.stop).toHaveBeenCalled()
+})
+it("renovar o acesso mantém o mudo pedido; só a pessoa o tira", async () => {
+    localStorage.setItem("call:audio:a", JSON.stringify({ ptt: true }))
+    const v = renderWithQueryClient(<CampaignCall campaign={campaign} />)
+    const hold = () => {
+        fireEvent.keyDown(window, { code: "KeyM" })
+        fireEvent.keyUp(window, { code: "KeyM" })
+    }
+    click("Entrar na chamada")
+    await screen.findByText("Conectado")
+    hold()
+    expect(mock.microphone).toHaveBeenCalledWith(true)
+    click("Configurar chamada")
+    click("Silenciar")
+    mock.microphone.mockClear()
+    v.rerender(<CampaignCall campaign={{ ...campaign, accessVersion: 2 }} />)
+    await waitFor(() => expect(mock.connect).toHaveBeenCalledTimes(2))
+    await screen.findByText("Conectado")
+    hold()
+    expect(mock.microphone).not.toHaveBeenCalledWith(true)
+    click("Tirar o microfone do mudo")
+    hold()
+    expect(mock.microphone).toHaveBeenCalledWith(true)
+    localStorage.clear()
 })

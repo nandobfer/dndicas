@@ -56,7 +56,7 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
                                     title={screen}
                                     aria-label={screen}
                                     variant={me.screen ? "default" : "outline"}
-                                    disabled={c.sharing || c.snapshot?.reconnecting || c.only}
+                                    disabled={(c.busy && !me.screen) || c.sharing || c.snapshot?.reconnecting || c.only}
                                     onClick={() => void c.changeSharing()}
                                 >
                                     {me.screen ? <MonitorX /> : <MonitorUp />}

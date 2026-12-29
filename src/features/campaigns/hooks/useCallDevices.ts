@@ -31,6 +31,8 @@ export function useCallDevices(
         }
     }, [call, recovery])
     const [revision, refresh] = useState(0)
+    // O aparelho em uso vem da chamada, que não avisa quando a troca termina.
+    const [, repaint] = useState(0)
     const { audioinput, audiooutput } = preferred
     useEffect(() => {
         if (!call || !navigator.mediaDevices?.enumerateDevices) return
@@ -63,12 +65,15 @@ export function useCallDevices(
                         lost(kind)
                         if (kind === "audiooutput") await call.select(kind, "default")
                         else await call.disconnectInput(kind)
+                        repaint((n) => n + 1)
                         if (stale()) return
                     }
                     if (!isAudio(kind)) continue
                     // O aparelho preferido voltou. A entrada espera a fala terminar, e escolher não abre o microfone.
-                    if (wanted[kind] && wanted[kind] !== call.device(kind) && present(wanted[kind]) && !(kind === "audioinput" && mic))
+                    if (wanted[kind] && wanted[kind] !== call.device(kind) && present(wanted[kind]) && !(kind === "audioinput" && mic)) {
                         await call.select(kind, wanted[kind])
+                        repaint((n) => n + 1)
+                    }
                     if (items.some((d) => d.kind === kind && d.deviceId)) recovery.recovered(kind)
                 }
             } catch {

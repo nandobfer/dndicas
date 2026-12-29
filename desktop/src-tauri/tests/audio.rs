@@ -1,4 +1,4 @@
-use dndicas_desktop::audio::{Audio, Keys, Notice, Registration, Shortcut};
+use dndicas_desktop::audio::{Audio, Hold, Keys, Modifier, Notice, Registration, Shortcut};
 use dndicas_desktop::contracts::Refusal;
 
 #[derive(Default)]
@@ -67,6 +67,28 @@ fn pressao_e_soltura_avisam_uma_vez_e_em_ordem() {
     assert_eq!(audio.changed(id, true), None, "repetição da tecla");
     assert_eq!(audio.status(true).registration, Some(Registration { id, held: true }));
     assert_eq!(audio.changed(id, false), Some(Notice { id, sequence: 2, held: false }));
+}
+
+#[test]
+fn soltar_qualquer_modificador_antes_da_tecla_encerra_a_fala() {
+    let (mut keys, mut audio) = (Fake::default(), Audio::default());
+    let id = audio.register(&mut keys, 0, shortcut("Ctrl+Shift+KeyM")).unwrap();
+    for up in [Modifier::Ctrl, Modifier::Shift] {
+        let press = audio.changed(id, true).unwrap();
+        assert_eq!(audio.check(press, |key| key != Modifier::Alt), Hold::Held, "Alt não faz parte da combinação");
+        let Hold::Released(notice) = audio.check(press, |key| key != up) else { panic!("continuou transmitindo") };
+        assert_eq!((notice.held, notice.sequence), (false, press.sequence + 1));
+        assert_eq!(audio.status(true).registration, Some(Registration { id, held: false }));
+        assert_eq!(audio.check(press, |_| true), Hold::Over);
+        assert_eq!(audio.changed(id, false), None, "a tecla principal sobe depois");
+    }
+    let old = audio.changed(id, true).unwrap();
+    audio.changed(id, false);
+    audio.changed(id, true);
+    assert_eq!(audio.check(old, |_| false), Hold::Over, "a conferência antiga não solta a pressão nova");
+    let alone = audio.register(&mut keys, 0, shortcut("F9")).unwrap();
+    let press = audio.changed(alone, true).unwrap();
+    assert_eq!(audio.check(press, |_| false), Hold::Held);
 }
 
 #[test]

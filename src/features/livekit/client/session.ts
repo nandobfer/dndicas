@@ -39,7 +39,9 @@ export function session(
     let outputSelection = false
     let mic: ReturnType<typeof capture> | undefined, camera: ReturnType<typeof capture> | undefined, screen: ReturnType<typeof screenShare> | undefined
     let reconnecting = () => false
-    let only = false
+    let only = false,
+        // A mudança para Somente áudio começou: nenhuma imagem nova entra.
+        closing = false
     let refresh = () => {}
     let lost: (kind: MediaDeviceKind) => void = () => {}
     function close() {
@@ -83,7 +85,7 @@ export function session(
                 interrupted()
                 lost("audioinput")
             }
-            mic = capture(r, Track.Source.Microphone, "audioinput", missing, () => interrupted())
+            mic = capture(r, Track.Source.Microphone, "audioinput", missing, () => interrupted(), () => refresh())
             screen = screenShare(r, Track.Source.ScreenShare)
             camera = capture(r, Track.Source.Camera, "videoinput", () => lost("videoinput"))
             const subscribe = () => {
@@ -113,7 +115,7 @@ export function session(
                         identity: p.identity,
                         local: p === r.localParticipant,
                         speaking: p.isSpeaking,
-                        mic: p.isMicrophoneEnabled,
+                        mic: p.isMicrophoneEnabled && !(p === r.localParticipant && p.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack.muted),
                         video: !only && p.isCameraEnabled ? p.getTrackPublication(Track.Source.Camera)?.track : undefined,
                         screen: only ? undefined : p.getTrackPublication(Track.Source.ScreenShare)?.track,
                         audio: audio instanceof RemoteAudioTrack ? audio : undefined,
@@ -177,10 +179,15 @@ export function session(
             refresh()
         },
         microphone: (value: boolean) => (value && reconnecting() ? undefined : mic?.set(value)),
-        share: (on: boolean) => (on ? (only || reconnecting() ? undefined : screen?.start()) : screen?.stop()),
+        share: (on: boolean) => (on ? (only || closing || reconnecting() ? undefined : screen?.start()) : screen?.stop()),
         async audioOnly(value: boolean) {
-            if (value) await Promise.all([camera?.set(false), screen?.stop()])
-            only = value
+            closing = value
+            try {
+                if (value) await Promise.all([camera?.set(false), screen?.stop()])
+                only = value
+            } finally {
+                closing = false
+            }
             refresh()
         },
         get outputSelection() {
@@ -203,7 +210,7 @@ export function session(
             } else await (kind === "audioinput" ? mic : camera)?.select(id)
         },
         async toggleCamera() {
-            if (room && !only) await camera?.set(!room.localParticipant.isCameraEnabled)
+            if (room && !only && !closing) await camera?.set(!room.localParticipant.isCameraEnabled)
         },
         async listen() {
             // Solicite as duas liberações no próprio gesto, antes de qualquer await.

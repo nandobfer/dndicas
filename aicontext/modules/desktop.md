@@ -137,6 +137,7 @@ O microfone, os aparelhos e o LiveKit continuam na página ([livekit.md](livekit
 - **Um registro por vez**, só pela janela principal e só durante a chamada. `desktop_audio_register` troca a combinação e devolve um número; `desktop_audio_unregister` só age sobre esse número; `desktop_audio_status` diz o que está registrado. Nenhuma permissão do plugin de atalhos é dada à página.
 - **Combinação:** `Ctrl+Alt+Shift+Tecla`, com o código da tecla. Tecla de escrita exige Ctrl ou Alt; F1 a F24, Insert, Pause e ScrollLock podem ficar sozinhas. `shortcut.ts` e `audio.rs` são conferidos contra a mesma lista (`tests/fixtures/shortcuts.json`).
 - **Avisos** (`dndicas-desktop-audio`) levam o número do registro e uma sequência: os antigos são descartados. Com o atalho apertado, a página confere o estado a cada segundo, para que um aviso perdido não deixe a fala aberta.
+- **Soltar qualquer tecla da combinação encerra a fala.** O plugin só vigia a principal; `watch_modifiers` confere Ctrl, Alt e Shift durante a pressão.
 - **Descarte no Rust**, sem depender do React: troca de documento, queda do WebView2 e fim da janela.
 - Todo registro acontece na thread da janela. Não chame o plugin com a trava de `Shell::audio` a partir de outra thread: a pressão da tecla espera por ela.
 - **Segundo plano:** `watchForeground` considera as janelas destacadas e as perguntas nativas do aplicativo. Sair de uma auxiliar para outro programa também solta a tecla M.

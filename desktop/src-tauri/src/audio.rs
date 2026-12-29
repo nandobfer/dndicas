@@ -30,6 +30,29 @@ impl Shortcut {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub fn modifiers(&self) -> impl Iterator<Item = Modifier> + '_ {
+        [("Ctrl", Modifier::Ctrl), ("Alt", Modifier::Alt), ("Shift", Modifier::Shift)]
+            .into_iter()
+            .filter(|(name, _)| self.0.split('+').any(|part| part == *name))
+            .map(|(_, modifier)| modifier)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Modifier {
+    Ctrl,
+    Alt,
+    Shift,
+}
+
+/// Resultado de conferir os modificadores de uma pressão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    Held,
+    Released(Notice),
+    /// A pressão já terminou ou deu lugar a outra.
+    Over,
 }
 
 fn alone(key: &str) -> bool {
@@ -142,6 +165,18 @@ impl Audio {
         active.held = held;
         self.sequence += 1;
         Some(Notice { id, sequence: self.sequence, held })
+    }
+
+    /// O plugin só percebe a soltura da tecla principal. Soltar um modificador também desfaz a combinação.
+    pub fn check(&mut self, press: Notice, down: impl Fn(Modifier) -> bool) -> Hold {
+        let Some(active) = self.active.as_ref().filter(|active| active.id == press.id && active.held && self.sequence == press.sequence)
+        else {
+            return Hold::Over;
+        };
+        if active.shortcut.modifiers().all(down) {
+            return Hold::Held;
+        }
+        self.changed(press.id, false).map_or(Hold::Over, Hold::Released)
     }
 
     pub fn status(&self, foreground: bool) -> AudioStatus {

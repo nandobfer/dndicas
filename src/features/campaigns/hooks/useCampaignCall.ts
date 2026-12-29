@@ -85,8 +85,6 @@ export function useCampaignCall(campaign: Campaign) {
         const ac = new AbortController(),
             { signal } = ac
         set(undefined)
-        silence(false)
-        tx.mute(false)
         share(false)
         roster(new Map())
         warn("")
@@ -195,7 +193,8 @@ export function useCampaignCall(campaign: Campaign) {
             if (device === "áudio") await call?.listen()
             else if (device === "câmera") await call?.toggleCamera()
             else {
-                const on = !me?.mic
+                // Com a fonte calada pelo sistema, o microfone pedido ainda não está no ar, e o clique desiste dele.
+                const on = !me?.mic && !wanted
                 if (on) silence(false)
                 tx.open(on)
                 await opening.current
@@ -279,6 +278,9 @@ export function useCampaignCall(campaign: Campaign) {
         names,
         enter: () => {
             entering.current = telemetry.start("campaigns.call.join")
+            // O mudo vale até a pessoa tirar: renovar o acesso passa pelo efeito da chamada, mas não por aqui.
+            silence(false)
+            tx.mute(false)
             join(true)
         },
         leave: () => {

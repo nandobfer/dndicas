@@ -34,5 +34,5 @@ O site aberto pelo aplicativo precisa ter esta entrega. Use duas contas, uma del
 ## Limites conhecidos
 
 - Com um programa aberto como administrador à frente, o Windows pode não entregar o atalho. Conferir em V04.
-- A soltura é percebida em até 50 ms, o intervalo do plugin de atalhos.
+- A soltura da tecla principal é percebida em até 50 ms, o intervalo do plugin de atalhos, e a de Ctrl, Alt ou Shift em cerca de 20 ms. Conferir em V05 soltando cada tecla primeiro.
 - Combinação que o Windows reserva para si é recusada como conflito ou falha, com o mesmo aviso.
