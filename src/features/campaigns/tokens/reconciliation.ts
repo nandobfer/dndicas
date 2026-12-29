@@ -2,7 +2,7 @@ import type { Board, View, Command } from "./schema"
 import { add } from "../maps/geometry"
 import { followers } from "./groups"
 import type { Preview } from "../server/token-realtime"
-import type { Glimpse } from "../vision/scene"
+import type { Glimpse, Revealed } from "../vision/scene"
 import { resolveTokenOrder } from "./geometry"
 export function latestBoard(prev: Board | undefined, next: Board) {
     if (prev?.vision && (prev.sequence ?? 0) > (next.sequence ?? 0)) return prev
@@ -24,7 +24,7 @@ export class DrawnTokens {
     private list: View[] = []
     private readonly places = new Map<string, number>()
     private readonly groups = new Map<string, string[]>()
-    private revealed: View[] = []
+    private revealed: Revealed[] = []
     private moved = new Set<number>()
     private source?: { items: View[]; glimpse?: Glimpse; shape: string }
     private last?: { frames: Frames; local: View[] }

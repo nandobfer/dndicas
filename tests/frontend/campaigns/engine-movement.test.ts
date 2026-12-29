@@ -78,7 +78,7 @@ describe.each(["classic", "rust"] as const)("arraste no motor %s", (motor) => {
         expect(t.goal()).toEqual({ a: 105, b: 175.5 })
         t.up(100, 40, false)
         expect(t.actions.commit).toHaveBeenCalledOnce()
-        expect(t.actions.commit.mock.calls[0][0]).toMatchObject({ action: "move", targets: [{ id: "a", revision: 1 }] })
+        expect(vi.mocked(t.actions.commit).mock.calls[0][0]).toMatchObject({ action: "move", targets: [{ id: "a", revision: 1 }] })
         expect(t.state.local).toEqual([])
     })
     it("Shift solta livre", () => {
