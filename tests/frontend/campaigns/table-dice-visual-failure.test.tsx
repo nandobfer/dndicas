@@ -21,9 +21,12 @@ vi.mock("@/lib/api", () => ({ api: { get: vi.fn(async () => ({ data: { data: { i
 // Só o motor é falso: a superfície, os prazos e a recuperação são os reais.
 const initialize = vi.fn<() => Promise<void>>()
 const animate = vi.fn<(notation: string) => Promise<void>>()
+const disableShadows = vi.fn()
 class Engine {
     diceList: object[] = []
     initialize = initialize
+    enableShadows = vi.fn()
+    disableShadows = disableShadows
     detachFromGroups = vi.fn()
     clearDice() {
         this.diceList.length = 0
@@ -106,12 +109,14 @@ beforeEach(() => {
     resetDiceBoxPoolForTests()
     initialize.mockReset().mockResolvedValue(undefined)
     animate.mockReset()
+    disableShadows.mockReset()
     globalThis.__DNDICAS_DICE_BOX_LOADER__ = () => Engine as unknown as DiceBoxConstructor
 })
 afterEach(() => {
     cleanup()
     resetDiceBoxPoolForTests()
     globalThis.__DNDICAS_DICE_BOX_LOADER__ = undefined
+    vi.unstubAllGlobals()
     vi.useRealTimers()
 })
 
@@ -317,4 +322,95 @@ it("falta de memória: o palco conclui, a prévia vira miniatura e nenhum motor 
     cleanup()
     expect(release).toHaveBeenCalledTimes(track.mock.calls.length)
     engine.resources.leave()
+})
+
+it("reduzir movimento com a mesa aberta conclui a rolagem no ar, troca a prévia e vale para as próximas", async () => {
+    let still = false
+    const listeners = new Set<() => void>()
+    vi.stubGlobal("matchMedia", (query: string) => ({
+        get matches() {
+            return still && query === "(prefers-reduced-motion: reduce)"
+        },
+        addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+        removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    }))
+    animate.mockReturnValue(new Promise(() => {}))
+    await setup()
+    fireEvent.click(screen.getByRole("button", { name: "Expandir dados" }))
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar d6" }))
+    await advance(0)
+    const thumbnail = () => document.querySelector('[data-unit] [style*="d6-body.png"]')
+    expect(thumbnail()).toBeNull()
+    const live = entry(1, 7),
+        next = entry(2, 12)
+    await receive(live)
+    expect(card(live)).toHaveTextContent("Rolando…")
+    act(() => {
+        still = true
+        listeners.forEach((listener) => listener())
+    })
+    expectOfficial(live)
+    expect(thumbnail()).toBeTruthy()
+    await receive(next, live)
+    expectOfficial(next)
+    expect(cards()).toHaveLength(2)
+    expect(animate).toHaveBeenCalledOnce()
+    expect(getDiceBoxPoolStats().inUse).toBe(0)
+})
+
+it("quadros lentos da composição reduzem a rolagem seguinte, que aparece uma vez com o total oficial", async () => {
+    let finish!: () => void
+    animate.mockReturnValueOnce(new Promise((resolve) => (finish = resolve))).mockResolvedValue(undefined)
+    // Sem o núcleo Rust, a mesa compõe no clássico.
+    const engine = new TableEngine(() => new Promise(() => {}))
+    await setup("owner", { engine })
+    const scene = engine.compose.open(),
+        slow = async () => {
+            for (let i = 0; i < 20; i++) {
+                scene.begin(true)
+                await advance(60)
+                act(() => scene.done(4, 60, [{ full: true, regions: 1, area: 10, reused: 0 }]))
+            }
+        }
+    const first = entry(1, 7),
+        next = entry(2, 12)
+    await receive(first)
+    expect(card(first)).toHaveClass("backdrop-blur-lg")
+    await slow()
+    expect(card(first)).toHaveTextContent("Rolando…")
+    finish()
+    await advance(0)
+    expectOfficial(first)
+    expect(disableShadows).not.toHaveBeenCalled()
+    await receive(next)
+    await receive(next)
+    expect(disableShadows).toHaveBeenCalledOnce()
+    expect(card(next)).not.toHaveClass("backdrop-blur-lg")
+    expectOfficial(next)
+    expect(cards()).toHaveLength(2)
+    expect(animate).toHaveBeenCalledTimes(2)
+    expect(engine.diceUsage.snapshot()).toMatchObject({ eligible: 2, reductions: 1, outcomes: { animated: 2 } })
+    scene.close()
+    engine.dice.reset()
+})
+
+it("com o motor ainda carregando, quadros lentos do mapa não são atribuídos aos dados", async () => {
+    initialize.mockReturnValue(new Promise(() => {}))
+    const engine = new TableEngine(() => new Promise(() => {}))
+    await setup("owner", { engine })
+    const scene = engine.compose.open(),
+        row = entry(1, 7)
+    await receive(row)
+    for (let i = 0; i < 20; i++) {
+        scene.begin(true)
+        await advance(60)
+        act(() => scene.done(4, 60, [{ full: true, regions: 1, area: 10, reused: 0 }]))
+    }
+    expect(card(row)).toHaveTextContent("Rolando…")
+    expect(engine.dice.level()).toBe("full")
+    expect(engine.diceUsage.snapshot()).toMatchObject({ reductions: 0, peakGroups: 0, frames: { classic: { full: { rolling: null, still: { count: 20 } } } } })
+    await advance(VISUAL_TIMEOUT_MS)
+    expectOfficial(row)
+    scene.close()
+    engine.dice.reset()
 })

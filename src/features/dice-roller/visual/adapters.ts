@@ -177,7 +177,8 @@ export function adapter(engine: Engine, box: Runtime, table = false) {
         if (baseColors) box.DiceFactory?.applyColorSet?.(baseColors)
         fitResting()
     }
-    function roll(result: DiceRollResponse, color?: string) {
+    /** `appeared`: os dados deste resultado entraram no palco. */
+    function roll(result: DiceRollResponse, color?: string, appeared?: () => void) {
         const expanded = expandVisualResult(result)
         const notation = physicalNotation(expanded, true)
         if (!notation) return Promise.reject(new Error("Rolagem sem faces oficiais."))
@@ -219,7 +220,7 @@ export function adapter(engine: Engine, box: Runtime, table = false) {
                     for (const die of dice) box.removeDie(die)
                     releaseMeshes(box, dice)
                     draw()
-                }
+                } else if (groups.get(id) === dice) appeared?.()
                 spawned()
             }
             const options = concurrent ? { theme, removal: { style: "none" }, onSpawned: capture }

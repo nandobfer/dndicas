@@ -73,6 +73,7 @@ function Stage({ d }: { d: TableDice }) {
             table: true,
             idleMs,
             held,
+            appeared: (rollId) => effects.started(rollId),
             removed: (rollId) => effects.removed(rollId),
             // Falha só do visual: `settled` libera o número oficial mesmo sem faces.
             error: () => {},

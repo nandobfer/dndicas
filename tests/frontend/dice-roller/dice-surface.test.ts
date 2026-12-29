@@ -316,5 +316,40 @@ describe("superfície de dados", () => {
             expect(release).toHaveBeenCalledExactlyOnceWith(true)
             surface.dispose()
         })
+        it("com o motor a caminho, avisa os dados só quando aparecem", async () => {
+            vi.useFakeTimers()
+            let arrive!: (lease: Lease) => void
+            const { surface, events, pending } = lazy(() => new Promise(resolve => (arrive = resolve))),
+                appeared = vi.fn(),
+                diceList: { getFaceValue: () => { value: number } }[] = []
+            Object.assign(events, { appeared })
+            surface.roll(blue)
+            await vi.advanceTimersByTimeAsync(3000)
+            expect(appeared).not.toHaveBeenCalled()
+            arrive({ release: vi.fn(), box: { diceList, initialize: async () => {}, detachFromGroups: vi.fn(), roll: (_, options) => {
+                diceList.push({ getFaceValue: () => ({ value: 7 }) })
+                ;(options as { onSpawned(): void }).onSpawned()
+                return new Promise<void>(resolve => pending.push(resolve))
+            } } })
+            await flush()
+            expect(appeared).toHaveBeenCalledExactlyOnceWith("blue")
+            surface.dispose()
+        })
+        it("concluir com o motor a caminho descarta o que chegar depois", async () => {
+            vi.useFakeTimers()
+            let arrive!: (lease: Lease) => void
+            const { surface, events } = lazy(() => new Promise(resolve => (arrive = resolve))),
+                release = vi.fn(),
+                roll = vi.fn()
+            surface.roll(blue, { dwellMs: 100 })
+            expect(surface.rest()).toBe(false)
+            surface.conclude()
+            expect(events.settled).toHaveBeenCalledOnce()
+            arrive({ release, box: { initialize: async () => {}, roll } })
+            await flush()
+            expect(release).toHaveBeenCalledExactlyOnceWith(true)
+            expect(roll).not.toHaveBeenCalled()
+            surface.dispose()
+        })
     })
 })

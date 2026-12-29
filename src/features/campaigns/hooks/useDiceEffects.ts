@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
-import { useReducedMotion } from "framer-motion"
+import { useMediaQuery } from "@/hooks/useMediaQuery"
 import type { Control } from "../components/maps/MapViewport"
 import { DiceEffects, lowest, type DiceLevel } from "../engine/dice-effects"
 import type { Handle } from "../engine/resources"
@@ -15,7 +15,8 @@ export function useDiceEffects() {
         [own] = useState(() => new DiceEffects()),
         effects = engine?.dice ?? own,
         { quality, effects: allowed, limited } = useQuality(),
-        still = !!useReducedMotion(),
+        // O `useReducedMotion` do Framer Motion só lê a preferência ao montar.
+        still = useMediaQuery("(prefers-reduced-motion: reduce)"),
         adapted = useSyncExternalStore(effects.subscribe, effects.level, effects.level)
     /** A escolha e a memória. A fluidez entra depois e só limita o que ainda vai rolar. */
     const ceiling: DiceLevel = still || !allowed.dice ? "numeric" : allowed.blur ? "full" : "economic"

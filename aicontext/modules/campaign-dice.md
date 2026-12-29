@@ -42,11 +42,11 @@ A apresentação tem três níveis, só neste aparelho. O resultado, o históric
 | Econômico | 3D sem sombras, um lançamento de até 20 dados por vez | Modelos sem transição | Selo e total, sem brilho animado nem desfoque |
 | Numérico | Total na hora, sem pedir motor | Miniaturas | Estático |
 
-- **Teto** (`hooks/useDiceEffects.ts`): Baixa e movimento reduzido dão numérico; Média, econômico; Alta, completo. Falta de memória entra pelo mesmo caminho (`limitQuality`).
-- **Fluidez** (`engine/dice-effects.ts`): usa os quadros da [composição](vtt-engine.md#composição-da-mesa-dnd-203) enquanto há dados no ar. Lentidão sustentada desce um nível; 15 s sem ela sobem um, e a espera dobra se ela voltar logo. O que está no ar termina como começou. Os limites ficam todos nesse arquivo.
+- **Teto** (`hooks/useDiceEffects.ts`): Baixa e movimento reduzido dão numérico; Média, econômico; Alta, completo. Falta de memória entra pelo mesmo caminho (`limitQuality`). A preferência do sistema é lida por `useMediaQuery`, que acompanha a mudança com a mesa aberta; o `useReducedMotion` do Framer Motion só lê ao montar.
+- **Fluidez** (`engine/dice-effects.ts`): usa os quadros da [composição](vtt-engine.md#composição-da-mesa-dnd-203) enquanto há dados no ar. O lugar é reservado na admissão, mas os quadros só contam depois que os dados aparecem (`appeared`): a espera pelo motor não é custo deles. Lentidão sustentada desce um nível, também quando os quadros são tão lentos que não enchem a janela; 15 s sem ela sobem um, e a espera dobra se ela voltar logo. O que está no ar termina como começou. Os limites ficam todos nesse arquivo.
 - **Sem lugar:** o lançamento inteiro mostra o total na hora. Não crie fila: o resultado já é conhecido. Modelos já revelados saem antes, e o cartão deles fica.
 - **Conclusão única** (`dice/presentation.ts`): fim da animação, prazo, falha, contexto perdido e queda para o numérico passam por `settled`, uma vez por `rollId`. Todo caminho novo deve passar por ali.
-- **Motor sob demanda:** o palco oficial pede o motor na primeira rolagem e o devolve ao pool após 5 s vazio. Sob falta de memória, os motores parados são **descartados**, e não devolvidos. A prévia cede o dela e fica em miniaturas até a próxima composição.
+- **Motor sob demanda:** o palco oficial pede o motor na primeira rolagem e o devolve ao pool após 5 s vazio. Sob falta de memória, os motores parados são **descartados**, e não devolvidos, inclusive o que ainda estava a caminho. A prévia cede o dela e fica em miniaturas até a próxima composição.
 
 Cobertura e roteiro: [validação](../../docs/campaigns/validacao-dnd-205.md).
 

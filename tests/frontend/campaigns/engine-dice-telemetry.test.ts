@@ -65,9 +65,10 @@ it("compara só quadros equivalentes da mesma cena e avisa quando faltam", () =>
     expect(usage.snapshot().frames.rust.partial).toEqual({ rolling: null, still: null, extra: null })
 })
 it("Zerar no meio de uma rolagem não a conta pela metade nem a atrapalha", () => {
-    const { shows, usage, reveal } = stage(),
+    const { shows, usage, reveal, effects } = stage(),
         a = row()
     shows.play(a, 5000, "full", "preference")
+    effects.started(a.result.rollId)
     usage.clear()
     expect(usage.snapshot()).toMatchObject({ eligible: 0, groups: 1, peakGroups: 1 })
     shows.settled(a.result.rollId, [7])

@@ -15,6 +15,7 @@ export function mountPreview(host: HTMLElement, status: (state: "ready" | "faile
     let lease: SharedDiceBox | undefined, box: PreviewBox | undefined, visual: ReturnType<typeof adapter> | undefined
     let frame = 0,
         disposed = false,
+        discard = false,
         color = "",
         targets: Target[] = [],
         reduced = false
@@ -25,6 +26,8 @@ export function mountPreview(host: HTMLElement, status: (state: "ready" | "faile
         item.mesh.material.forEach((m) => m.dispose())
     }
     function dispose(invalid = false) {
+        // Vale também para o motor que ainda vai chegar.
+        discard ||= invalid
         if (disposed) return
         disposed = true
         cancelAnimationFrame(frame)
@@ -109,7 +112,7 @@ export function mountPreview(host: HTMLElement, status: (state: "ready" | "faile
         // A prévia retorna ao pool ao limpar. Repor a reserva em cada clique
         // descartaria o motor aquecido e baixaria o pacote de sons novamente.
         const next = acquireWarmDiceBox(false) ?? (await getSharedDiceBox(false))
-        if (disposed) return releaseSharedDiceBox(next)
+        if (disposed) return releaseSharedDiceBox(next, discard)
         clearTimeout(timeout)
         lease = next
         box = next.box as PreviewBox

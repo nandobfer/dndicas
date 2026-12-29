@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { ComposedFrame } from "@/features/campaigns/engine/compose"
-import { DICE_LIMITS, DICE_RECOVER_MS, DiceEffects } from "@/features/campaigns/engine/dice-effects"
+import { DICE_LIMITS, DICE_RECOVER_MS, DiceEffects, type DiceLevel } from "@/features/campaigns/engine/dice-effects"
 import { DiceUsage } from "@/features/campaigns/engine/dice-telemetry"
 
 let effects: DiceEffects, usage: DiceUsage, hidden: boolean
@@ -24,7 +24,12 @@ function frames(count: number, waited: number, extra: Partial<ComposedFrame> = {
         effects.frame({ kind: "rust", ms: 3, waited, moved: true, full: false, ...extra })
     }
 }
-const roll = (id: string, dice = 1) => effects.admit(id, dice, "full")
+/** Pede lugar e, com ele, põe os dados na tela. */
+function roll(id: string, dice = 1, ceiling: DiceLevel = "full") {
+    const admitted = effects.admit(id, dice, ceiling)
+    effects.started(id)
+    return admitted
+}
 /** Rola, trava a mesa e retira os dados. */
 function strain(id: string) {
     const { level } = roll(id)
@@ -88,7 +93,7 @@ it("não recupera com a página oculta nem com a mesa ainda lenta", () => {
     expect(effects.level()).toBe("full")
 })
 it("com o teto econômico, a lentidão leva direto ao numérico", () => {
-    expect(effects.admit("a", 1, "economic").level).toBe("economic")
+    expect(roll("a", 1, "economic").level).toBe("economic")
     frames(30, 60)
     expect(effects.level()).toBe("numeric")
 })
@@ -119,4 +124,42 @@ it("sair da mesa volta ao começo sem contar recuperação", () => {
     expect(changed).toHaveBeenCalledOnce()
     expect(usage.snapshot().recoveries).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
+})
+it.each([
+    [700, 700],
+    [1200, 1200],
+    [2500, 2500],
+    [700, 60],
+])("um quadro a cada %i ms, com espera de %i ms, também reduz", (gap, waited) => {
+    roll("a")
+    frames(1, waited, {}, gap)
+    expect(effects.level()).toBe("full")
+    frames(3, waited, {}, gap)
+    expect(effects.level()).toBe("economic")
+})
+it("trancos separados por mesa parada ou por quadros bons não somam", () => {
+    roll("a")
+    frames(5, 900, {}, 3000)
+    expect(effects.level()).toBe("full")
+    frames(5, 17)
+    for (let i = 0; i < 5; i++) {
+        frames(1, 900)
+        frames(5, 17)
+    }
+    expect(effects.level()).toBe("full")
+})
+it("à espera do motor, o lugar está reservado, mas os quadros não são dos dados", () => {
+    effects.admit("a", 40, "full")
+    expect(effects.admit("b", 1, "full").level).toBe("numeric")
+    frames(30, 60)
+    expect(effects.level()).toBe("full")
+    expect(usage.snapshot()).toMatchObject({ groups: 0, peakGroups: 0 })
+    expect(usage.snapshot().frames.rust.partial).toMatchObject({ rolling: null, still: { count: 30 } })
+    effects.started("a")
+    frames(1, 60)
+    expect(effects.level()).toBe("full")
+    expect(usage.snapshot()).toMatchObject({ groups: 1, dice: 40, frames: { rust: { partial: { rolling: { count: 1 } } } } })
+    effects.removed("a")
+    effects.started("a")
+    expect(usage.snapshot().groups).toBe(0)
 })

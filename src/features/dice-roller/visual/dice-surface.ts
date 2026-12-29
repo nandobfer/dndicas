@@ -18,6 +18,8 @@ export interface SurfaceEvents {
     table?: boolean
     /** Pega o motor só na primeira rolagem e o devolve depois deste tempo sem nada no palco. Sem valor, o motor fica com o palco. */
     idleMs?: number
+    /** Os dados deste resultado entraram no palco. Antes disso o motor ainda estava a caminho. */
+    appeared?: (rollId: string) => void
     /** Os modelos deste resultado saíram do palco. Pode chegar mais de uma vez. */
     removed?: (rollId: string) => void
     /** Bytes estimados do Canvas do palco. Zero sem motor. */
@@ -128,7 +130,7 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
         try { if (alone) visual.shadows(!launch.options.economic) } catch { fail(); return }
         launch.start = performance.now()
         events.started?.(launch.result)
-        visual.roll(launch.result, launch.options.color).then(faces => settle(launch, faces), () => failLaunch(launch))
+        visual.roll(launch.result, launch.options.color, () => events.appeared?.(launch.result.rollId)).then(faces => settle(launch, faces), () => failLaunch(launch))
     }
 
     function resize() {
@@ -190,9 +192,9 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
         try { visual?.clear() } catch { fail() }
     }
 
-    /** Falta memória: descarta o motor se nada está no ar. Os resultados já revelados perdem só os modelos. */
+    /** Falta memória: descarta o motor, mesmo a caminho, se nada está no ar. Os resultados já revelados perdem só os modelos. */
     function rest() {
-        if (!lease || standby || [...launches.values()].some(launch => !launch.settled)) return false
+        if ((!lease && !loading) || standby || [...launches.values()].some(launch => !launch.settled)) return false
         release(true)
         return true
     }
