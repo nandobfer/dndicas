@@ -121,13 +121,12 @@ export class DiceEffects {
         this.run = { frames: 0, since: 0, waited: 0, last: 0 }
     }
     /** Lentidão que se sustenta, pela maioria dos quadros da janela ou pela soma dos que vieram em sequência. Um só nunca basta. */
-    private strained(slow: boolean, waited: number) {
-        const at = performance.now(),
-            asked = at - waited
+    private strained(slow: boolean, waited: number, askedAt: number) {
+        const at = performance.now()
         this.frames = this.frames.filter((frame) => at - frame.at < DICE_WINDOW_MS)
         this.frames.push({ at, slow })
         // A mesa parada entre dois pedidos quebra a sequência.
-        if (!slow || asked - this.run.last > COMPOSE_PERIOD_MS) this.run = { frames: 0, since: asked, waited: 0, last: at }
+        if (!slow || askedAt - this.run.last > COMPOSE_PERIOD_MS) this.run = { frames: 0, since: askedAt, waited: 0, last: at }
         if (slow) this.run = { ...this.run, frames: this.run.frames + 1, waited: this.run.waited + waited, last: at }
         const { frames, since, waited: total } = this.run
         if ((frames > 1 && total >= DICE_WINDOW_MS) || (frames > 2 && at - since >= DICE_WINDOW_MS)) return true
@@ -139,12 +138,12 @@ export class DiceEffects {
         this.usage?.scene()
     }
     /** Um quadro concluído da mesa. Parada, ela não produz nenhum. */
-    frame({ kind, ms, waited, moved, full }: ComposedFrame) {
+    frame({ kind, ms, waited, askedAt, moved, full }: ComposedFrame) {
         // Pedido antes da virada e concluído depois: a espera não é só de um dos lados.
-        if (performance.now() - waited < this.turnedAt) return
+        if (askedAt < this.turnedAt) return
         const moving = [...this.stage.values()].filter((group) => group.moving)
         if (moved) this.usage?.frame(kind, full, moving.length > 0, waited)
-        if (!this.strained(ms > FRAME_60 || waited > SLOW_WAIT_MS, waited)) return
+        if (!this.strained(ms > FRAME_60 || waited > SLOW_WAIT_MS, waited, askedAt)) return
         if (!moving.length) {
             // A mesa está lenta sem os dados: não é hora de devolver efeito.
             if (this.now !== "full") this.arm()

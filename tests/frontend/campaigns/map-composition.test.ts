@@ -90,6 +90,14 @@ describe("composição incremental igual ao desenho completo", () => {
         }
         expect([front.copies(), back.copies()]).toEqual([5, 5])
     })
+    it("informa a hora em que o quadro foi pedido, e não a do desenho", () => {
+        const { renderer, scene } = composed(),
+            done = vi.spyOn(scene, "done"),
+            asked = performance.now() - 50
+        renderer.draw(view(), undefined, asked)
+        expect(done).toHaveBeenCalledExactlyOnceWith(expect.any(Number), expect.any(Number), expect.any(Array), asked)
+        expect(done.mock.calls[0][1]).toBeGreaterThanOrEqual(50)
+    })
     it("deslocamento fracionário, maior do que a tela ou com outro zoom refaz tudo", () => {
         const { step, front } = composed()
         step(undefined)

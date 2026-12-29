@@ -369,7 +369,7 @@ it("quadros lentos da composição reduzem a rolagem seguinte, que aparece uma v
             for (let i = 0; i < 20; i++) {
                 scene.begin(true)
                 await advance(60)
-                act(() => scene.done(4, 60, [{ full: true, regions: 1, area: 10, reused: 0 }]))
+                act(() => scene.done(4, 60, [{ full: true, regions: 1, area: 10, reused: 0 }], performance.now() - 60))
             }
         }
     const first = entry(1, 7),
@@ -404,7 +404,7 @@ it("com o motor ainda carregando, quadros lentos do mapa não são atribuídos a
     for (let i = 0; i < 20; i++) {
         scene.begin(true)
         await advance(60)
-        act(() => scene.done(4, 60, [{ full: true, regions: 1, area: 10, reused: 0 }]))
+        act(() => scene.done(4, 60, [{ full: true, regions: 1, area: 10, reused: 0 }], performance.now() - 60))
     }
     expect(card(row)).toHaveTextContent("Rolando…")
     expect(engine.dice.level()).toBe("full")

@@ -10,7 +10,7 @@ Tudo com relógio simulado e motor 3D de mentira. Nenhuma tela foi aberta.
 | Quadros de 700 ms a 2,5 s também reduzem; trancos separados não somam | `engine-dice-effects.test.ts` | Verde |
 | Quadros lentos da composição reduzem a rolagem seguinte no palco oficial | `table-dice-visual-failure.test.tsx` | Verde |
 | À espera do motor, os quadros do mapa não contam como dos dados | `engine-dice-effects.test.ts` e `table-dice-visual-failure.test.tsx` | Verde |
-| Quadro que atravessa a entrada ou a saída dos dados não conta | `engine-dice-effects.test.ts` | Verde |
+| Quadro que atravessa a entrada ou a saída dos dados não conta, mesmo com a conferência entre motores no meio | `engine-dice-effects.test.ts`, `engine-compose.test.ts` e `map-composition.test.ts` | Verde |
 | Reduzir movimento com a mesa aberta conclui a rolagem e troca a prévia | `table-dice-visual-failure.test.tsx` | Verde |
 | Motor que chega depois do descarte não volta ao pool | `dice-preview-surface.test.ts` e `dice-surface.test.ts` | Verde |
 | Volta gradual, com espera maior quando a lentidão retorna | `engine-dice-effects.test.ts` | Verde |

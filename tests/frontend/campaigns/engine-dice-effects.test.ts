@@ -21,7 +21,7 @@ afterEach(() => {
 function frames(count: number, waited: number, extra: Partial<ComposedFrame> = {}, gap = Math.max(16, waited)) {
     for (let i = 0; i < count; i++) {
         vi.advanceTimersByTime(gap)
-        effects.frame({ kind: "rust", ms: 3, waited, moved: true, full: false, ...extra })
+        effects.frame({ kind: "rust", ms: 3, waited, askedAt: performance.now() - waited, moved: true, full: false, ...extra })
     }
 }
 /** Pede lugar e, com ele, põe os dados na tela. */

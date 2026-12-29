@@ -6,8 +6,8 @@ import type { ComposeUsage } from "./compose-telemetry"
 import { COMPARE_MS } from "./light"
 import type { CheckedUsage } from "./telemetry"
 
-/** Um quadro concluído e válido. `ms`: o desenho. `waited`: do pedido ao fim. `moved`: a câmera andou. `full`: nada veio do quadro anterior. */
-export type ComposedFrame = { kind: EngineKind; ms: number; waited: number; moved: boolean; full: boolean }
+/** Um quadro concluído e válido. `ms`: o desenho. `waited`: do pedido ao fim, sem a conferência. `askedAt`: a hora do pedido. `moved`: a câmera andou. `full`: nada veio do quadro anterior. */
+export type ComposedFrame = { kind: EngineKind; ms: number; waited: number; askedAt: number; moved: boolean; full: boolean }
 /** Quem acompanha a fluidez da mesa. Uma falha dele nunca chega ao desenho. */
 export type ComposeObserver = { scene(): void; frame(frame: ComposedFrame): void }
 
@@ -68,12 +68,12 @@ export class TableCompose {
                     },
                     true,
                 ),
-            done: (total, asked, surfaces) => {
+            done: (total, asked, surfaces, askedAt) => {
                 const kind = this.runtime.kind("compose"),
                     ms = total - checking,
                     waited = asked - checking
                 if (!this.usage.composed(kind, ms, waited, surfaces)) return
-                this.observe((observer) => observer.frame({ kind, ms, waited, moved: moving, full: surfaces.every(({ full }) => full) }))
+                this.observe((observer) => observer.frame({ kind, ms, waited, askedAt, moved: moving, full: surfaces.every(({ full }) => full) }))
             },
             interrupt: () => this.usage.interrupt(),
             close: leave,
