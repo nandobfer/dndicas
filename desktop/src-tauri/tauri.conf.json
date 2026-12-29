@@ -1,0 +1,30 @@
+{
+    "$schema": "https://schema.tauri.app/config/2",
+    "productName": "Dndicas Desktop Teste",
+    "identifier": "br.com.dndicas.desktop.teste",
+    "build": { "frontendDist": "../bootstrap" },
+    "app": {
+        "windows": [],
+        "security": {
+            "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost",
+            "capabilities": ["bootstrap"]
+        }
+    },
+    "bundle": {
+        "active": true,
+        "targets": ["nsis"],
+        "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+        "publisher": "Dndicas",
+        "shortDescription": "Dndicas Desktop (versão de teste)",
+        "createUpdaterArtifacts": false,
+        "windows": {
+            "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+            "minimumWebview2Version": "111.0.0.0",
+            "nsis": {
+                "installMode": "currentUser",
+                "languages": ["PortugueseBR"],
+                "installerIcon": "icons/icon.ico"
+            }
+        }
+    }
+}

@@ -1,15 +1,14 @@
 /** Contrato entre a mesa e os motores. Puro: sem React, sem navegador e sem regra de Campanhas. */
-export const capabilities = ["grid", "measurement", "collision", "movement"] as const
-/**
- * `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes.
- * `movement`: posições de quem é arrastado, aqui ou por outra pessoa.
- */
+export const capabilities = ["grid", "measurement", "collision", "map", "movement"] as const
+/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. `movement`: posições de quem é arrastado, aqui ou por outra pessoa. */
 export type Capability = (typeof capabilities)[number]
+/** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e não o gesto. */
+export const gestureCapabilities = ["grid", "measurement", "collision", "movement"] as const satisfies readonly Capability[]
 
 /** Forma da interface com o binário. Sobe junto com `ABI` em `engine/crates/meridiano-wasm/src/lib.rs`. */
 export const ENGINE_ABI = 1
 /** Versão que a aplicação espera de cada capacidade. A posição em `capabilities` é o código dela no binário. */
-export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, movement: 1 }
+export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1, movement: 1 }
 
 export type EngineKind = "classic" | "rust"
 export const preferences = ["auto", "classic", "rust"] as const
@@ -37,6 +36,20 @@ export interface Trail {
 export interface MeasurementEngine {
     path(scale: ScaleParams, points: readonly Point[]): { segments: number[]; total: number }
     trail(scale: ScaleParams): Trail
+}
+
+/** Lado de um bloco, em pixels guardados, e teto de regiões por plano. Os mesmos de `meridiano-core/src/map.rs`. */
+export const MAP_BLOCK = 512
+export const MAX_MAP_REGIONS = 256
+/** Mapa em pixels orientados, câmera em pixels de CSS e densidade do Canvas. A densidade só escolhe o nível: não move coordenada. */
+export type MapView = { width: number; height: number; x: number; y: number; zoom: number; viewWidth: number; viewHeight: number; density: number }
+/** Recorte em pixels do mapa. */
+export type MapRegion = { col: number; row: number; x: number; y: number; width: number; height: number }
+/** As `visible` primeiras regiões estão na tela, do centro para fora; as demais são a volta delas. */
+export type MapPlan = { level: number; visible: number; regions: MapRegion[] }
+export interface MapPlanner {
+    /** `previous`: nível em uso, para não alternar na fronteira entre dois. Lança `EngineFailure` com entrada inválida. */
+    plan(view: MapView, previous: number | null): MapPlan
 }
 
 export type Segment = { a: Point; b: Point }
@@ -111,6 +124,7 @@ export interface EngineCore {
     readonly grid: GridEngine
     readonly measurement: MeasurementEngine
     readonly collision: CollisionEngine
+    readonly map: MapPlanner
     readonly movement: MovementEngine
     /** Por que a capacidade não pode ser usada neste núcleo, ou `null` se pode. */
     problem(capability: Capability): FailureReason | null

@@ -57,7 +57,7 @@ describe.each([["clássico", () => classicCore], ["adaptador WASM", () => create
 
 describe("adaptador da movimentação", () => {
     it("um binário sem movimentação continua servindo ao resto", () => {
-        const old = createWasmCore(fakeExports({ meridiano_capability: (code: number) => Number(code < 3), meridiano_movement_apply: undefined }))
+        const old = createWasmCore(fakeExports({ meridiano_capability: (code: number) => Number(code < 4), meridiano_movement_apply: undefined }))
         expect((["grid", "measurement", "collision", "movement"] as const).map((c) => old.problem(c))).toEqual([null, null, null, "capability"])
     })
     it("o teste curto pega um binário que responde errado", () => {

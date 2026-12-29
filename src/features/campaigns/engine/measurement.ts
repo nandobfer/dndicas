@@ -10,6 +10,8 @@ import type { Visual } from "../tools/schema"
 import { snapPoint } from "../tools/snapping"
 import { classicCore } from "./classic"
 import { TableCollision } from "./collision"
+import { MapEngine } from "./map"
+import { mapUsage } from "./map-telemetry"
 import { TableMovement } from "./movement"
 import { CollisionUsage, EngineUsage, MovementUsage } from "./telemetry"
 
@@ -37,6 +39,8 @@ export class TableEngine {
     readonly collision: TableCollision
     readonly movement: TableMovement
     readonly runtime: EngineRuntime
+    /** Mapas da mesa e da Preparação aberta sobre ela, no mesmo núcleo. */
+    readonly maps: MapEngine
     readonly diagnostics: Diagnostics
     private ruler?: Ruler
     private measuring = false
@@ -60,15 +64,17 @@ export class TableEngine {
             load,
             preference: (capability) => enginePreferences()[capability],
             // A colisão e a movimentação se registram sozinhas: a conferência com o clássico não entra no custo.
-            onOperation: (capability, kind, ms) => (capability === "grid" || capability === "measurement") && this.diagnostics.operation(capability, kind, ms),
+            onOperation: (capability, kind, ms) => capability !== "collision" && capability !== "movement" && this.diagnostics.operation(capability, kind, ms),
             onCore: () => this.diagnostics.remeasure(),
             onFailure: (failure) => {
-                this.usage.failure(failure)
+                // A volta de um mapa ao TypeScript é contada na abertura dele.
+                this.usage.failure({ ...failure, capabilities: failure.capabilities.filter((c) => c !== "map") })
                 this.collisionUsage.failure(failure)
                 this.movementUsage.failure(failure)
             },
         })
         this.collision = new TableCollision(this.runtime, () => this.diagnostics, this.collisionUsage)
+        this.maps = new MapEngine(this.runtime)
         this.movement = new TableMovement(this.runtime, () => this.diagnostics, this.movementUsage)
         this.diagnostics = new Diagnostics(
             () => {
@@ -81,7 +87,7 @@ export class TableEngine {
             () => this.runtime.memory(),
         )
     }
-    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, com o primeiro arraste de token ou pelo Diagnóstico. */
+    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste de token ou o Diagnóstico. */
     enter() {
         const leave = this.diagnostics.enter()
         return () => {
@@ -207,6 +213,7 @@ export class TableEngine {
     readonly clear = () => {
         this.usage.clear()
         this.collisionUsage.clear()
+        mapUsage.clear()
         this.movementUsage.clear()
         this.diagnostics.clear()
     }

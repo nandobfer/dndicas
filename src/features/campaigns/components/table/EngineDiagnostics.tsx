@@ -1,22 +1,25 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { AnimatePresence } from "framer-motion"
-import { Activity, Cpu, MemoryStick, RotateCcw, Scale } from "lucide-react"
+import { Activity, Cpu, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
+import { DesktopDiagnostics } from "@/features/desktop/components/DesktopDiagnostics"
 import { capabilities, ENGINE_ABI, type Capability, type EngineKind, type FailureReason, type Preference } from "@/features/vtt-engine/contracts"
 import { bands, mixes, type Band, type FrameReport, type Mix, type PassageCosts, type PassageReport, type Stats } from "@/features/vtt-engine/diagnostics"
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
+import { mapModes, mapOrigins, mapUsage, type MapMode, type MapOrigin, type MapUsageReport } from "../../engine/map-telemetry"
 import type { CollisionReport, MovementReport, MoveOutcome } from "../../engine/telemetry"
 import { TableWindow, WindowError, WindowSection } from "../window"
 
-const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens", movement: "Movimentação de tokens" }
+const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens", map: "Mapas e imagens", movement: "Movimentação de tokens" }
 /** Em que momento o recurso trabalha: é quando a troca passa a valer. */
 const moments: Record<Capability, { next: string; first: string }> = {
     grid: { next: "da próxima medição", first: "na primeira medição" },
     measurement: { next: "da próxima medição", first: "na primeira medição" },
     collision: { next: "do próximo arraste", first: "no primeiro arraste de jogador em mapa com paredes" },
+    map: { next: "do próximo mapa aberto", first: "ao abrir um mapa grande" },
     movement: { next: "do próximo arraste", first: "no primeiro arraste de token" },
 }
 const sizes: Record<Band, string> = {
@@ -26,6 +29,8 @@ const sizes: Record<Band, string> = {
     large: "251 a 1.000 obstáculos",
     huge: "Mais de 1.000 obstáculos",
 }
+const origins: Record<MapOrigin, string> = { table: "Mesa", preparation: "Preparação" }
+const modes: Record<MapMode, string> = { direct: "Clássico (imagem inteira)", typescript: "Progressivo · TypeScript", rust: "Progressivo · Rust (WASM)" }
 const engines: Record<EngineKind, string> = { classic: "Clássico (TypeScript)", rust: "Rust (WASM)" }
 const mixLabels: Record<Mix, string> = { ...engines, mixed: "Um motor em cada recurso", none: "Sem operação de motor" }
 const options = [
@@ -127,6 +132,36 @@ function Performance({ mix, frames }: { mix: Mix; frames: FrameReport }) {
                 ]}
             />
         </div>
+    )
+}
+
+/** Aberturas de mapas, por onde aconteceram e pelo caminho que as atendeu. */
+function Maps({ usage }: { usage: MapUsageReport }) {
+    const rows = mapOrigins.flatMap((origin) => mapModes.map((mode) => ({ origin, mode, data: usage[origin].modes[mode] })).filter(({ data }) => data.opened || data.failed))
+    const waiting = mapOrigins.reduce((sum, origin) => sum + usage[origin].waiting, 0)
+    const running = mapOrigins.reduce((sum, origin) => sum + usage[origin].started - usage[origin].waiting - mapModes.reduce((n, mode) => n + usage[origin].modes[mode].opened, 0), 0)
+    return (
+        <WindowSection title="Mapas" Icon={MapIcon} aside={running + waiting > 0 && <span className="text-xs text-muted-foreground">{running > 0 ? "Abrindo…" : "Aguardando nova tentativa"}</span>}>
+            {!rows.length && <p className="text-xs text-muted-foreground">Nenhum mapa aberto desde o início da amostra.</p>}
+            {rows.map(({ origin, mode, data }) => (
+                <div key={`${origin}-${mode}`} className="space-y-1" data-engine-maps={`${origin}-${mode}`}>
+                    <p className="font-medium">
+                        {origins[origin]} · {modes[mode]}
+                    </p>
+                    <Facts
+                        rows={[
+                            ["Aberturas concluídas", `${data.completed} de ${data.opened}`],
+                            ["Até o mapa utilizável (mediana · p95 · pior)", data.usable ? three(data.usable) : "—"],
+                            ["Até a qualidade final (mediana · p95 · pior)", data.refined ? three(data.refined) : "—"],
+                            ["Pico das regiões preparadas", mib(data.peak)],
+                            ["Canceladas", data.cancelled],
+                            ["Falhas · recuperações", `${data.failed} · ${data.recovered}`],
+                        ]}
+                    />
+                </div>
+            ))}
+            <p className="text-xs text-muted-foreground">O pico é uma estimativa das regiões guardadas pela mesa. A imagem decodificada pelo navegador e a placa de vídeo ficam fora.</p>
+        </WindowSection>
     )
 }
 
@@ -235,10 +270,12 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
         report = useSyncExternalStore(diagnostics.subscribe, diagnostics.snapshot, diagnostics.snapshot),
         used = useSyncExternalStore(usage.subscribe, usage.snapshot, usage.snapshot),
         passed = useSyncExternalStore(collisionUsage.subscribe, collisionUsage.snapshot, collisionUsage.snapshot),
-        dragged = useSyncExternalStore(movementUsage.subscribe, movementUsage.snapshot, movementUsage.snapshot)
+        dragged = useSyncExternalStore(movementUsage.subscribe, movementUsage.snapshot, movementUsage.snapshot),
+        opened = useSyncExternalStore(mapUsage.subscribe, mapUsage.snapshot, mapUsage.snapshot)
     const measured = mixes.some((mix) => report.frames[mix].draws),
         { heap, heapLimit, heapPeak, wasm, wasmPeak } = report.memory
-    const operations = (["grid", "measurement"] as const).flatMap((capability) =>
+    // Colisão e movimentação têm o próprio quadro, em `Passages` e `Movements`.
+    const operations = capabilities.filter((capability) => capability !== "collision" && capability !== "movement").flatMap((capability) =>
         (["classic", "rust"] as const).flatMap((kind) => {
             const stats = report.operations[capability][kind]
             return stats ? [{ capability, kind, stats }] : []
@@ -272,6 +309,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                     <Performance key={mix} mix={mix} frames={report.frames[mix]} />
                 ))}
             </WindowSection>
+            <Maps usage={opened} />
             <WindowSection
                 title="Comparação"
                 Icon={Scale}
@@ -323,6 +361,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                 />
                 <p className="text-xs text-muted-foreground">Nenhum destes valores é a memória total do navegador ou do aparelho.</p>
             </WindowSection>
+            <DesktopDiagnostics />
         </>
     )
 }

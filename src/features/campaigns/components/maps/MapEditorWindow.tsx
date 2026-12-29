@@ -292,7 +292,7 @@ export default function MapEditorWindow({
                                     map={displayed}
                                     grid={compare && current ? current.grid : grid}
                                     tool={compare ? "move" : tool}
-                                    ready={ready}
+                                    whole={ready}
                                     onControl={mount}
                                     change={change}
                                     camera={camera}

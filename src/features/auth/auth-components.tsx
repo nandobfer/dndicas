@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { getProviders, signIn } from "next-auth/react"
 import { AnimatePresence, motion } from "framer-motion"
+import { toast } from "sonner"
 import { Check, Copy, KeyRound, Loader2, LogOut, Trash2, User, UserCircle } from "lucide-react"
 import { Button } from "@/core/ui/button"
 import { Input } from "@/core/ui/input"
@@ -12,12 +13,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/cor
 import { Checkbox } from "@/core/ui/checkbox"
 import { GlassImageUploader } from "@/components/ui/glass-image-uploader"
 import { useAuth } from "@/core/hooks/useAuth"
+import { DesktopGoogleSignIn } from "@/features/desktop/components/DesktopGoogleSignIn"
+import { claimLogin, releaseLogin, useLoginMethod } from "@/features/desktop/login-lock"
+import { isDesktop, useDesktop } from "@/features/desktop/runtime"
+import { leavePage, signOutDesktop } from "@/features/desktop/session"
 import { notifyAuthSessionChanged } from "./auth-session-events"
 import { BASE_PATH, withBasePath } from '@/lib/base-path'
 
 // Auth.js recebe a URL pública. O router do Next acrescenta o prefixo por conta própria.
 function authDestination(value: string, publicPath: boolean) {
-    if (!BASE_PATH) return value
+    if (!BASE_PATH && !isDesktop()) return value
     const home = publicPath ? withBasePath('/') : '/'
     try {
         const url = new URL(value, window.location.origin)
@@ -53,6 +58,10 @@ export function UserButton({ afterSignOutUrl = "/" }: { afterSignOutUrl?: string
         if (isSigningOut) return
         setIsSigningOut(true)
         try {
+            if (isDesktop()) {
+                if (!(await signOutDesktop(() => authSignOut(withBasePath('/sign-in'))))) toast.error("Você continua conectado", { description: "Não foi possível sair agora. Confira a sua internet e tente de novo." })
+                return
+            }
             await authSignOut(authDestination(afterSignOutUrl, true))
             router.replace(authDestination(afterSignOutUrl, false))
             router.refresh()
@@ -108,28 +117,41 @@ function signInErrorMessage(code: string | null): string | null {
     return null
 }
 
+function GoogleButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
+    return (
+        <Button type="button" variant="outline" className="h-10 w-full border-[#dadce0] bg-white text-sm font-medium text-[#3c4043] shadow-sm hover:bg-[#f8fafd] hover:text-[#202124] disabled:opacity-70" onClick={onClick} disabled={disabled}>
+            <GoogleIcon />
+            Entrar com Google
+        </Button>
+    )
+}
+
 export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAvailable = false }: { routing?: string; fallbackRedirectUrl?: string; forceRedirectUrl?: string; forgotPasswordAvailable?: boolean }) {
     const router = useRouter()
     const searchParams = useSearchParams()
     const [identifier, setIdentifier] = React.useState("")
     const [password, setPassword] = React.useState("")
-    const [isSubmitting, setIsSubmitting] = React.useState(false)
+    const method = useLoginMethod()
+    const isSubmitting = method === "password"
     const callbackUrl = forceRedirectUrl || searchParams.get("callbackUrl") || fallbackRedirectUrl || "/"
     const [error, setError] = React.useState<string | null>(() => signInErrorMessage(searchParams.get("error")))
 
     async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault()
+        if (!claimLogin("password")) return
         setError(null)
-        setIsSubmitting(true)
 
-        const result = await signIn("credentials", {
-            identifier,
-            password,
-            redirect: false,
-            callbackUrl: authDestination(callbackUrl, true),
-        })
-
-        setIsSubmitting(false)
+        let result: Awaited<ReturnType<typeof signIn>>
+        try {
+            result = await signIn("credentials", {
+                identifier,
+                password,
+                redirect: false,
+                callbackUrl: authDestination(callbackUrl, true),
+            })
+        } finally {
+            releaseLogin()
+        }
 
         if (!result || result.error) {
             setError("Email, usuário ou senha inválidos. Confira seus dados e tente novamente.")
@@ -137,6 +159,8 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAv
         }
 
         notifyAuthSessionChanged("signed-in")
+        // No aplicativo, a página inteira recomeça: nada da conta anterior fica em memória.
+        if (isDesktop()) return leavePage(authDestination(callbackUrl, false))
         router.push(authDestination(result.url || callbackUrl, false))
         router.refresh()
     }
@@ -147,6 +171,7 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAv
 
     // O login com Google depende da integração "Autenticação" (Integrações).
     const googleEnabled = useGoogleProviderEnabled()
+    const inDesktop = useDesktop().status !== "absent"
 
     return (
         <Card className="w-full max-w-md border-white/10 bg-black/40 text-white shadow-2xl backdrop-blur-xl">
@@ -170,7 +195,7 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAv
                         )}
                     </div>
                     {error && <p className="text-sm text-red-300">{error}</p>}
-                    <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90" disabled={isSubmitting}>{isSubmitting ? "Entrando..." : "Entrar"}</Button>
+                    <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90" disabled={method !== null}>{isSubmitting ? "Entrando..." : "Entrar"}</Button>
                     {googleEnabled && (
                         <>
                             <div className="relative py-1">
@@ -181,10 +206,7 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAv
                                     <span className="bg-black px-2 text-white/40">ou</span>
                                 </div>
                             </div>
-                            <Button type="button" variant="outline" className="h-10 w-full border-[#dadce0] bg-white text-sm font-medium text-[#3c4043] shadow-sm hover:bg-[#f8fafd] hover:text-[#202124] disabled:opacity-70" onClick={handleGoogleSignIn} disabled={isSubmitting}>
-                                <GoogleIcon />
-                                Entrar com Google
-                            </Button>
+                            {inDesktop ? <DesktopGoogleSignIn destination={authDestination(callbackUrl, false)} disabled={method !== null} Trigger={GoogleButton} /> : <GoogleButton onClick={handleGoogleSignIn} disabled={isSubmitting} />}
                         </>
                     )}
                     <p className="text-center text-sm text-white/50">

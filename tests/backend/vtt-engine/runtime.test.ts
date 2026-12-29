@@ -130,7 +130,7 @@ describe("escolha do motor", () => {
     let runtime: EngineRuntime
     beforeEach(() => {
         vi.clearAllMocks()
-        preference = { grid: "auto", measurement: "auto", collision: "auto", movement: "auto" }
+        preference = { grid: "auto", measurement: "auto", collision: "auto", map: "auto", movement: "auto" }
         loads = []
         runtime = new EngineRuntime({
             classic: classicCore,
@@ -161,7 +161,7 @@ describe("escolha do motor", () => {
     })
     it("com tudo em Clássico, e no que só é exibido, nada é baixado", () => {
         runtime.use("measurement", cell, true)
-        preference = { grid: "classic", measurement: "classic", collision: "classic", movement: "classic" }
+        preference = { grid: "classic", measurement: "classic", collision: "classic", map: "classic", movement: "classic" }
         runtime.begin()
         runtime.use("grid", cell)
         expect(loads).toHaveLength(0)
@@ -180,8 +180,25 @@ describe("escolha do motor", () => {
         expect(runtime.kind("grid")).toBe("classic")
         expect(runtime.kind("measurement")).toBe("rust")
     })
+    it("o mapa não entra no gesto: nem o começo da régua o fixa, nem a falha dele mexe nela", async () => {
+        const view = { width: 1500, height: 700, x: 0, y: 0, zoom: 0.5, viewWidth: 400, viewHeight: 400, density: 1 },
+            plan = (core: EngineCore) => core.map.plan(view, null).level
+        let broken = false
+        const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>
+        runtime.begin()
+        await ready(createWasmCore({ ...base, meridiano_map_plan: (...n: number[]) => (broken ? 0 : base.meridiano_map_plan(...n)) } as never))
+        runtime.use("grid", cell)
+        expect(runtime.use("map", plan)).toBe(1)
+        expect(runtime.snapshot()).toMatchObject({ grid: { effective: "classic" }, map: { effective: "rust" } })
+        runtime.end()
+        runtime.begin()
+        broken = true
+        expect(runtime.use("map", plan)).toBe(1)
+        runtime.use("grid", cell)
+        expect(runtime.snapshot()).toMatchObject({ grid: { phase: "ready", effective: "rust" }, map: { phase: "failed", reason: "result", effective: "classic" } })
+    })
     it("o gesto só carrega e só prende as capacidades que usa", async () => {
-        preference = { grid: "classic", measurement: "classic", collision: "auto", movement: "auto" }
+        preference = { grid: "classic", measurement: "classic", collision: "auto", map: "auto", movement: "auto" }
         runtime.begin(["grid", "measurement"])
         runtime.begin(["collision"], true)
         expect(loads).toHaveLength(0)
@@ -204,7 +221,7 @@ describe("escolha do motor", () => {
         const first = runtime.request()
         loads[0].reject(new EngineFailure("network"))
         await first
-        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement", "collision", "movement"], loading: true, fallback: false }]])
+        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement", "collision", "map", "movement"], loading: true, fallback: false }]])
         runtime.begin()
         runtime.use("grid", cell)
         runtime.end()

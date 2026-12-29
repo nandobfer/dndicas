@@ -1,0 +1,4 @@
+# O alvo Windows fica de fora: a compilação do aplicativo é feita no Windows do GitHub Actions. Aqui rodam só os testes das políticas.
+[toolchain]
+channel = "1.98.0"
+profile = "minimal"

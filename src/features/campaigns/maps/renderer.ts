@@ -1,5 +1,5 @@
 import type { Dimensions, Grid } from "./schema"
-import type { MapSource } from "../vision/light-mask"
+import { drawMap, type MapSource } from "./map-source"
 import {
     add,
     cellAtPoint,
@@ -44,6 +44,9 @@ export interface Renderer {
     register: (slot: (typeof order)[number], layer: Layer) => () => void
     destroy: () => void
 }
+/** Pixels do Canvas por pixel de CSS, com o teto da qualidade e o da área. */
+export const resolution = ({ view: v, density }: Pick<Frame, "view" | "density">) =>
+    Math.min(devicePixelRatio || 1, density ?? Infinity, Math.sqrt(16000000 / (v.width * v.height)))
 function drawGrid(ctx: CanvasRenderingContext2D, { camera: c, grid: g, view: v, map: m }: Frame) {
     if (!g.enabled || g.size * c.zoom < 3 || !g.opacity) return
     const corners = [0, v.width].flatMap((x) => [0, v.height].map((y) => worldToGrid(g, screenToWorld(c, { x, y }))))
@@ -142,9 +145,10 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled }: Rend
     let image: MapSource | undefined
     const layers = new Map<string, Set<Layer>>()
     /** Ajusta a resolução interna e devolve o contexto na escala da câmera. */
-    function prepare(ctx: CanvasRenderingContext2D, { camera: c, view: v, density }: Frame, opaque: boolean) {
-        const target = ctx.canvas ?? canvas,
-            d = Math.min(devicePixelRatio || 1, density ?? Infinity, Math.sqrt(16000000 / (v.width * v.height)))
+    function prepare(ctx: CanvasRenderingContext2D, frame: Frame, opaque: boolean) {
+        const { camera: c, view: v } = frame,
+            target = ctx.canvas ?? canvas,
+            d = resolution(frame)
         const w = Math.round(v.width * d),
             h = Math.round(v.height * d)
         if (target.width !== w || target.height !== h) {
@@ -172,7 +176,7 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled }: Rend
     }
     function map(ctx: CanvasRenderingContext2D, frame: Frame) {
         prepare(ctx, frame, true)
-        if (image && !veiled) ctx.drawImage(image, 0, 0, frame.map.width, frame.map.height)
+        if (image && !veiled) drawMap(ctx, image, frame)
         paint(ctx, frame, ground)
     }
     return {

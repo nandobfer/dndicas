@@ -6,6 +6,7 @@
 pub mod collision;
 pub mod geometry;
 pub mod grid;
+pub mod map;
 pub mod measurement;
 pub mod movement;
 pub mod segments;

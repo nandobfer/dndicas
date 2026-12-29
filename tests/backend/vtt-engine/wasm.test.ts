@@ -5,7 +5,7 @@ import { loadServerCore } from "@/features/vtt-engine/server/wasm-loader"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { checkCollision } from "./collision-vectors"
 import { checkMovement } from "./movement-vectors"
-import { checkVectors } from "./vectors"
+import { checkMapVectors, checkVectors } from "./vectors"
 
 /**
  * O binário de verdade, gerado por `pnpm engine:build`. Quem garante que ele existe é o job do motor no CI, com `MERIDIANO_REQUIRED`;
@@ -24,9 +24,12 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
     it("o manifesto, a aplicação e o binário falam a mesma versão", () => {
         expect(manifest).toMatchObject({ name: "meridiano", abi: ENGINE_ABI, capabilities: capabilityVersions })
         expect(manifest.version).toBe(core.version)
-        expect(capabilities.map((c) => core.problem(c))).toEqual([null, null, null, null])
+        expect(capabilities.map((c) => core.problem(c))).toEqual([null, null, null, null, null])
     })
-    it("responde exatamente o mesmo que o TypeScript", () => checkVectors(core))
+    it("responde exatamente o mesmo que o TypeScript", () => {
+        checkVectors(core)
+        checkMapVectors(core)
+    })
     it("decide a colisão exatamente como o TypeScript", () => checkCollision(core))
     it("desloca, encaixa e interpola exatamente como o TypeScript", () => checkMovement(core))
     it("uma mesa cheia cabe na memória, e a geometria carregada continua valendo", () => {

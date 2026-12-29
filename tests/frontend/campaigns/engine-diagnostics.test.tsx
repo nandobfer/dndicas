@@ -5,6 +5,7 @@ import { renderWithQueryClient } from "../test-utils"
 import { WindowProvider } from "@/core/context/window-context"
 import { EngineDiagnosticsButton } from "@/features/campaigns/components/table/EngineDiagnostics"
 import { TableEngine } from "@/features/campaigns/engine/measurement"
+import { mapUsage } from "@/features/campaigns/engine/map-telemetry"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import type { Visual } from "@/features/campaigns/tools/schema"
@@ -21,6 +22,8 @@ beforeEach(() => {
     setEnginePreference("grid", "auto")
     setEnginePreference("measurement", "auto")
     setEnginePreference("collision", "auto")
+    setEnginePreference("map", "auto")
+    mapUsage.clear()
     setEnginePreference("movement", "auto")
     load.mockReset().mockImplementation(async () => createWasmCore(fakeExports()))
     engine = new TableEngine(load)
@@ -39,7 +42,7 @@ async function open() {
     fireEvent.click(opener)
     return { opener, dialog: await screen.findByRole("dialog", { name: "Diagnóstico" }) }
 }
-const resource = (name: "grid" | "measurement" | "collision" | "movement") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
+const resource = (name: "grid" | "measurement" | "collision" | "map" | "movement") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
 const text = () => document.body.textContent
 const measure = () =>
     act(() => {
@@ -67,7 +70,7 @@ it("cada recurso tem a própria preferência, guardada no aparelho e separada do
     await waitFor(() => expect(text()).toContain("Meridiano 1.2.3"))
     expect(resource("grid").getByText("Clássico (TypeScript)")).toBeTruthy()
     fireEvent.click(resource("measurement").getByText("Clássico"))
-    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto", movement: "auto" })
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto", map: "auto", movement: "auto" })
     measure()
     expect(resource("grid").getByText("Rust (WASM)")).toBeTruthy()
     expect(resource("measurement").getByText("Clássico (TypeScript)")).toBeTruthy()
@@ -208,4 +211,40 @@ it("medição aberta no Rust e concluída no clássico aparece à parte", async 
     await waitFor(() => expect(row("Iniciadas no Rust e concluídas no clássico")).toBe("1"))
     expect(row("Medições · Rust (WASM)")).toBe("0 de 1 concluídas")
     expect(row("Medições · Clássico (TypeScript)")).toBe("0 de 0 concluídas")
+})
+
+it("mostra a preferência e as aberturas de mapas, separadas por lugar e motor", async () => {
+    await open()
+    expect(text()).toContain("Nenhum mapa aberto desde o início da amostra.")
+    expect(resource("map").getByText("O motor Rust carrega ao abrir um mapa grande.")).toBeTruthy()
+    fireEvent.click(resource("map").getByText("Clássico"))
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toMatchObject({ grid: "auto", map: "classic" })
+    act(() => {
+        const table = mapUsage.open("table", () => "rust")
+        table.buffers(2 * 1024 * 1024)
+        table.usable()
+        table.refined()
+        mapUsage.open("preparation", () => "direct").end()
+    })
+    const row = (name: string) => document.querySelector(`[data-engine-maps="${name}"]`)!.textContent
+    expect(row("table-rust")).toMatch(/Mesa · Progressivo · Rust \(WASM\).*1 de 1.*2,0 MB/)
+    expect(row("preparation-direct")).toMatch(/Preparação · Clássico \(imagem inteira\).*0 de 1.*Canceladas1/)
+    fireEvent.click(screen.getByRole("button", { name: /Zerar amostra/ }))
+    expect(document.querySelector("[data-engine-maps]")).toBeNull()
+})
+it("com o original em falha, o mapa aguarda nova tentativa em vez de parecer que ainda abre", async () => {
+    await open()
+    let opening!: ReturnType<typeof mapUsage.open>
+    const shows = (label: string | null) => ["Abrindo…", "Aguardando nova tentativa"].forEach((other) => expect(!!screen.queryByText(other)).toBe(other === label))
+    act(() => void (opening = mapUsage.open("table", () => "rust")))
+    shows("Abrindo…")
+    act(() => (opening.usable(), opening.interrupted()))
+    shows("Aguardando nova tentativa")
+    act(() => opening.resumed())
+    shows("Abrindo…")
+    act(() => opening.interrupted())
+    shows("Aguardando nova tentativa")
+    act(() => (opening.resumed(), opening.refined()))
+    shows(null)
+    expect(document.querySelector('[data-engine-maps="table-rust"]')!.textContent).toMatch(/1 de 1.*Falhas · recuperações2 · 0/)
 })

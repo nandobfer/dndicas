@@ -47,6 +47,7 @@ export async function readEncounter(master: Master, sessionId: string, blockId: 
             height: scene.height,
             grid: scene.grid,
             image: withBasePath(`/api/campaigns/${master.campaignId}/maps/${scene.mapId}/versions/${scene.mapVersionId}/image`),
+            thumbnail: withBasePath(`/api/campaigns/${master.campaignId}/maps/${scene.mapId}/versions/${scene.mapVersionId}/thumbnail`),
             live: !!scene.floor,
             stale: placed && !!doc.mapKey && doc.mapKey !== scene.mapKey,
         },

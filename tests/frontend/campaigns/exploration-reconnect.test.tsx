@@ -113,3 +113,37 @@ it("repinta a lembrança só após mudança do recorte ou reconstrução da cobe
         vi.unstubAllGlobals()
     }
 })
+
+it("quando o original chega, refaz a lembrança tirada da miniatura com a mesma máscara e sem novo pedido", async () => {
+    const { remember } = await import("@/features/campaigns/vision/light-mask")
+    vi.mocked(remember).mockClear()
+    const source = { detailed: false, image: undefined, paint: vi.fn() },
+        paint = vi.fn(),
+        room = { ready: true, version: 1, base: "/table" } as TableSession,
+        layer = memoryLayer(room, paint, { width: 300, height: 300 }, () => source),
+        frame = { map: { width: 300, height: 300 }, view: { width: 300, height: 300 }, camera: { x: 0, y: 0, zoom: 1 } } as Frame,
+        draw = () => layer.draw({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D, frame)
+    vi.stubGlobal("Image", class { async decode() {} })
+    try {
+        get.mockReset().mockResolvedValue({ data: { data: { "0:0": "imagem" } } })
+        layer.update({ scope: "a", revision: 1, parts: { "0:0": 1 } })
+        draw()
+        await vi.waitFor(() => expect(paint).toHaveBeenCalled())
+        draw()
+        expect(remember).toHaveBeenCalledOnce()
+        source.detailed = true
+        // Sem a sala pronta, a lembrança que está na tela fica como está.
+        room.ready = false
+        draw()
+        expect(remember).toHaveBeenCalledOnce()
+        room.ready = true
+        draw()
+        draw()
+        expect(remember).toHaveBeenCalledTimes(2)
+        expect(vi.mocked(remember).mock.calls[1][4]).toBe(vi.mocked(remember).mock.calls[0][4])
+        expect(get).toHaveBeenCalledOnce()
+    } finally {
+        layer.reset()
+        vi.unstubAllGlobals()
+    }
+})

@@ -166,6 +166,7 @@ export class TableSession {
     provider?: HocuspocusProvider
     /** Medição da mesa. Nada do jogo depende dela. */
     signals?: TableSignals
+    private onDropped?: () => void
     ready = false
     hidden = false
     members = new Map<string, string>()
@@ -197,8 +198,9 @@ export class TableSession {
         // Sem Canvas não há o que reter.
         if (!paint) this.settle()
     }
-    bindSignals(signals?: TableSignals) {
+    bindSignals(signals?: TableSignals, onDropped?: () => void) {
         this.signals = signals
+        this.onDropped = onDropped
     }
     updateDisplay(campaign: Campaign, hidden: boolean) {
         this.campaign = campaign
@@ -898,6 +900,7 @@ export class TableSession {
                 cleanup()
                 if (this.ready && !stopped) {
                     this.signals?.dropped()
+                    this.onDropped?.()
                     // Uma revogação pode chegar sem aviso Pusher. Confira o acesso
                     // antes de conservar uma projeção durante a reconexão.
                     void this.client.invalidateQueries({ queryKey: this.key })

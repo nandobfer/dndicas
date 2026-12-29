@@ -39,6 +39,7 @@
 - [Análise das sessões](modules/campaign-session-analysis.md): resumo, análise, feitos, ilustrações, propostas para o diário, revisão e publicação (DND-103).
 
 - [Aplicativo instalável (PWA)](modules/pwa.md): manifesto, ícones, atualizações, áreas seguras e reconexão.
+- [Dndicas Desktop](modules/desktop.md): aplicativo Tauri para Windows, contrato nativo, login pelo navegador e instalador de teste. **Leia ao mexer em login, saída, links externos ou service worker** (DND-193).
 
 - [Combate de campanhas humanas](modules/campaign-combat.md): fichas na mesa, iniciativa, indicadores, permissões e confirmação dos comandos.
 
@@ -50,7 +51,7 @@
 - [Som da mesa](modules/campaign-sound.md): acervo, música, ambiente e efeitos compartilhados, volumes pessoais e importação do acervo (DND-105).
 - [Pedidos de teste](modules/campaign-checks.md): o mestre pede perícia, atributo ou salvaguarda aos jogadores na mesa.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
-- [Motor da mesa em Rust](modules/vtt-engine.md): Meridiano, grade, régua, colisão e movimentação dos tokens em WASM, volta ao clássico, Diagnóstico e distribuição. **Leia ao mexer em encaixe, medição, colisão ou arraste de tokens** (DND-190, DND-191, DND-194).
+- [Motor da mesa em Rust](modules/vtt-engine.md): Meridiano, grade, régua, colisão e movimentação dos tokens e regiões de mapas grandes em WASM, volta ao clássico, Diagnóstico e distribuição. **Leia ao mexer em encaixe, medição, colisão, arraste de tokens ou abertura de mapas** (DND-190, DND-191, DND-192, DND-194).
 - [Paredes e portas por cena](modules/campaign-barriers.md): edição privada e publicada, colisão contínua, trajetória de grupos e sigilo.
 - [Iluminação e visão](modules/campaign-vision.md): percepção, luz calculada no navegador, percepção durante o arraste e entrega por conexão.
 - [Andares e passagens](modules/campaign-floors.md): lugares com vários andares, travessia de tokens, pedidos ao mestre e salas por andar (DND-107).

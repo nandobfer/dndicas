@@ -1,37 +1,120 @@
 /** @vitest-environment happy-dom */
-import { createRef } from "react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
-import { MapViewport } from "@/features/campaigns/components/maps/MapViewport"
+import { MapViewport, type Control } from "@/features/campaigns/components/maps/MapViewport"
+import type { MapEngine } from "@/features/campaigns/engine/map"
+import { MapEngineContext } from "@/features/campaigns/hooks/useTableEngine"
+import type { ProgressiveSource } from "@/features/campaigns/maps/map-source"
+import type { MapState } from "@/features/campaigns/maps/progressive-loader"
+import type { Tool } from "@/features/campaigns/maps/renderer"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import type { Preview } from "@/features/campaigns/scenes/schema"
-vi.mock("@/features/campaigns/maps/interaction", () => ({ attachMap: () => ({ update: vi.fn(), destroy: vi.fn() }) }))
+
+const m = vi.hoisted(() => ({ attach: vi.fn() }))
+vi.mock("@/features/campaigns/maps/interaction", () => ({ attachMap: m.attach }))
+
+type Opened = { file: { image: string; thumbnail?: string }; origin: string; go: (state: MapState) => void; retry: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+let opened: Opened[], controls: { update: () => void; destroy: ReturnType<typeof vi.fn>; invalidate: () => void }[]
+const maps = {
+    open(file: Opened["file"], origin: string, report: (state: MapState, source: ProgressiveSource) => void) {
+        const source = {} as ProgressiveSource,
+            entry: Opened = { file, origin, go: (state) => act(() => report(state, source)), retry: vi.fn(), destroy: vi.fn() }
+        opened.push(entry)
+        report("loading", source)
+        return entry
+    },
+} as unknown as MapEngine
 beforeEach(() => {
-    vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined)
+    opened = []
+    controls = []
+    m.attach.mockReset().mockImplementation(() => {
+        const control = { update: vi.fn(), destroy: vi.fn(), invalidate: vi.fn() }
+        controls.push(control)
+        return control
+    })
 })
 afterEach(() => vi.restoreAllMocks())
+
+const ready = vi.fn(),
+    whole = vi.fn(),
+    onControl = vi.fn(),
+    change = vi.fn()
+const refs = { control: { current: null as Control | null }, camera: { current: null }, zoom: { current: null }, coords: { current: null } }
+const map = { width: 4000, height: 3000, image: "/mapa", thumbnail: "/mini", grid: initialGrid } as Preview
+const view = (patch: Partial<Preview> = {}, tool: Tool = "move") => (
+    <MapEngineContext.Provider value={maps}>
+        <MapViewport map={{ ...map, ...patch }} tool={tool} grid={initialGrid} change={change} {...refs} ready={ready} whole={whole} onControl={onControl} />
+    </MapEngineContext.Provider>
+)
+const busy = () => screen.getByLabelText("Mapa").getAttribute("aria-busy")
+beforeEach(() => vi.clearAllMocks())
+
 it.each([
     ["move", null],
     ["select", null],
     ["align", /Laranja: origem/],
     ["snap", /Segure Shift/],
-] as const)("mostra dica no mapa só quando ela é própria da ferramenta: %s", async (tool, hint) => {
-    const ready = vi.fn()
-    render(
-        <MapViewport
-            map={{ width: 10, height: 10, image: "/mapa", grid: initialGrid } as unknown as Preview}
-            tool={tool}
-            grid={initialGrid}
-            change={vi.fn()}
-            control={{ current: null }}
-            camera={{ current: null }}
-            zoom={createRef()}
-            coords={createRef()}
-            ready={ready}
-        />,
-    )
-    await waitFor(() => expect(ready).toHaveBeenCalledWith(true))
+] as const)("mostra dica no mapa só quando ela é própria da ferramenta: %s", (tool, hint) => {
+    render(view({}, tool))
+    opened[0].go("ready")
+    expect(ready).toHaveBeenCalledWith(true)
     expect(screen.queryByText(/Roda: zoom|Espaço \+ arrastar/)).toBeNull()
-    if (hint) expect(await screen.findByText(hint)).toBeTruthy()
+    if (hint) expect(screen.getByText(hint)).toBeTruthy()
     else expect(screen.queryByText(/Laranja|Shift/)).toBeNull()
+})
+it("a prévia já libera o mapa, e o refinamento não refaz o controle nem confirma a imagem antes da hora", () => {
+    render(view())
+    expect(opened[0]).toMatchObject({ file: { image: "/mapa", thumbnail: "/mini" }, origin: "preparation" })
+    expect(screen.getByText("Carregando mapa…")).toBeTruthy()
+    expect(busy()).toBe("true")
+
+    opened[0].go("preview")
+    expect(busy()).toBe("false")
+    expect(ready.mock.calls).toEqual([[true]])
+    expect(whole).toHaveBeenLastCalledWith(false)
+    expect(screen.getByRole("status").textContent).toBe("Refinando mapa…")
+    expect(onControl).toHaveBeenCalledWith(controls[0])
+
+    opened[0].go("refining")
+    expect(whole).toHaveBeenLastCalledWith(true)
+    opened[0].go("ready")
+    expect(screen.queryByRole("status")).toBeNull()
+    expect(m.attach).toHaveBeenCalledOnce()
+    expect(ready).toHaveBeenCalledOnce()
+    expect(controls[0].destroy).not.toHaveBeenCalled()
+})
+it("com a qualidade reduzida, o mapa continua em uso e tentar de novo não o desmonta", () => {
+    render(view())
+    opened[0].go("preview")
+    opened[0].go("degraded")
+    expect(whole).toHaveBeenLastCalledWith(false)
+    expect(screen.getByRole("status").textContent).toContain("O mapa está em qualidade reduzida.")
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+    expect(opened[0].retry).toHaveBeenCalledOnce()
+    act(() => void window.dispatchEvent(new Event("online")))
+    expect(opened[0].retry).toHaveBeenCalledTimes(2)
+    expect(opened).toHaveLength(1)
+    expect(controls[0].destroy).not.toHaveBeenCalled()
+})
+it("falha completa avisa e abre de novo ao tentar", () => {
+    render(view())
+    opened[0].go("failed")
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível abrir o mapa.")
+    expect(ready).toHaveBeenLastCalledWith(false)
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+    expect(opened[0].destroy).toHaveBeenCalledOnce()
+    opened[1].go("ready")
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(ready).toHaveBeenLastCalledWith(true)
+})
+it("trocar de mapa encerra a abertura e o controle anteriores antes de abrir o novo", () => {
+    const ui = render(view())
+    opened[0].go("preview")
+    ui.rerender(view({ image: "/outro", thumbnail: undefined }))
+    expect(opened[0].destroy).toHaveBeenCalledOnce()
+    expect(controls[0].destroy).toHaveBeenCalledOnce()
+    expect(onControl).toHaveBeenLastCalledWith(null)
+    expect(screen.getByText("Carregando mapa…")).toBeTruthy()
+    ui.unmount()
+    expect(opened[1].destroy).toHaveBeenCalledOnce()
 })

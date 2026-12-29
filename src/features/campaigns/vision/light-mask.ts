@@ -1,8 +1,6 @@
 import type { Dimensions } from "../maps/schema"
+import { isProgressive, type MapSource } from "../maps/map-source"
 import type { Rect } from "./light-channels"
-
-/** O mapa desenhado sob a luz: imagem estática ou vídeo, sempre inteiro. */
-export type MapSource = HTMLImageElement | HTMLVideoElement
 
 /** Cor do que não é visto. */
 export const VEIL = "#060811"
@@ -12,7 +10,7 @@ const memoryTone = [14, 18, 28]
 export function context(canvas: HTMLCanvasElement) {
     return canvas.getContext("2d")!
 }
-export const nativeSize = (source: MapSource): Dimensions =>
+export const nativeSize = (source: HTMLImageElement | HTMLVideoElement): Dimensions =>
     "videoWidth" in source ? { width: source.videoWidth, height: source.videoHeight } : { width: source.naturalWidth, height: source.naturalHeight }
 
 /** Tira a cor onde `night` é opaco e multiplica pela luz. `from` recorta os Canvas de luz; `to` é o trecho do mapa. */
@@ -25,7 +23,7 @@ export function shade(ctx: CanvasRenderingContext2D, light: CanvasImageSource, n
     ctx.drawImage(light, ...from, ...to)
     ctx.globalCompositeOperation = "source-over"
 }
-/** Trecho do mapa em pixels do próprio arquivo. */
+/** Trecho do mapa em pixels do próprio arquivo, da melhor imagem que houver. */
 export function drawRegion(
     ctx: CanvasRenderingContext2D,
     source: MapSource,
@@ -34,10 +32,12 @@ export function drawRegion(
     width = w,
     height = h,
 ) {
-    const size = nativeSize(source),
+    const image = isProgressive(source) ? source.image : source
+    if (!image) return
+    const size = nativeSize(image),
         kx = (size.width || map.width) / map.width,
         ky = (size.height || map.height) / map.height
-    ctx.drawImage(source, x * kx, y * ky, w * kx, h * ky, 0, 0, width, height)
+    ctx.drawImage(image, x * kx, y * ky, w * kx, h * ky, 0, 0, width, height)
 }
 /** Escurece os pontos lembrados de um bloco e apaga os demais. `pixels` traz o mapa; `mask`, os pontos no alfa. */
 export function darken(pixels: Uint8ClampedArray, mask: Uint8ClampedArray) {

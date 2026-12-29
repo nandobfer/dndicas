@@ -108,7 +108,7 @@ export interface ScenePreviewDto {
     sceneId: string
     revision: number
     name: string
-    map: Dimensions & { image: string; grid: Grid }
+    map: Dimensions & { image: string; thumbnail?: string; grid: Grid }
     /** Personagens que podem servir de ponto de vista. */
     members: { id: string; name: string }[]
     items: View[]

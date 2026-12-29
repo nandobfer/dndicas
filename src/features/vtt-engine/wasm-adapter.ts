@@ -3,10 +3,14 @@ import {
     capabilityVersions,
     ENGINE_ABI,
     EngineFailure,
+    MAP_BLOCK,
+    MAX_MAP_REGIONS,
     type Capability,
     type EngineCore,
     type FailureReason,
     type GridParams,
+    type MapPlan,
+    type MapView,
     type Point,
     type ScaleParams,
     type Trail,
@@ -20,16 +24,35 @@ const owned = {
     grid: ["meridiano_grid_set", "meridiano_grid_from_world", "meridiano_grid_to_world", "meridiano_grid_cell", "meridiano_grid_snap"],
     measurement: ["meridiano_measure_set", "meridiano_measure_path", "meridiano_trail_clear", "meridiano_trail_pop", "meridiano_trail_push", "meridiano_trail_reach"],
     collision: collisionExports,
+    map: ["meridiano_map_plan"],
     movement: movementExports,
 } as const
 type Name = (typeof common)[number] | (typeof owned)[Capability][number]
 const diagonals = { simple: 0, alternating: 1, euclidean: 2 } as const
+/** Cabeçalho e números por região, como em `meridiano_map_plan`. */
+const MAP_HEAD = 3
+const MAP_FIELDS = 6
 const snaps = { center: 0, edges: 1 } as const
 
 const turn = (degrees: number) => (degrees * Math.PI) / 180
 const sameGrid = (a: GridParams, b: GridParams) => a.x === b.x && a.y === b.y && a.size === b.size && a.rotation === b.rotation
 export const sameScale = (a: ScaleParams, b: ScaleParams) =>
     sameGrid(a, b) && a.enabled === b.enabled && a.distance === b.distance && a.diagonal === b.diagonal
+
+/** Lê o plano do buffer. Contagem ou recorte fora do mapa invalida tudo: nenhuma região suspeita chega ao desenho. */
+function readPlan(data: Float64Array, { width, height }: MapView): MapPlan {
+    const [level, visible, count] = data
+    const whole = (n: number, max: number) => Number.isInteger(n) && n >= 0 && n <= max
+    if (!whole(level, 32) || !whole(count, MAX_MAP_REGIONS) || !whole(visible, count)) throw new EngineFailure("result")
+    const size = MAP_BLOCK * 2 ** level
+    const regions = Array.from({ length: count }, (_, i) => {
+        const [col, row, x, y, w, h] = data.subarray(MAP_HEAD + i * MAP_FIELDS, MAP_HEAD + (i + 1) * MAP_FIELDS)
+        const exact = whole(col, width) && whole(row, height) && x === col * size && y === row * size && w > 0 && h > 0 && w === Math.min(size, width - x) && h === Math.min(size, height - y)
+        if (!exact) throw new EngineFailure("result")
+        return { col, row, x, y, width: w, height: h }
+    })
+    return { level, visible, regions }
+}
 
 /**
  * Liga o binário ao contrato. Só passa números: grade e escala entram uma vez e ficam no núcleo até mudarem. Toda resposta recusada ou
@@ -151,6 +174,13 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
             },
         },
         collision: createWasmCollision(call, memory),
+        map: {
+            plan(view, previous) {
+                const { width, height, x, y, zoom, viewWidth, viewHeight, density } = view
+                ask("meridiano_map_plan", width, height, x, y, zoom, viewWidth, viewHeight, density, previous ?? -1)
+                return readPlan(buffer(), view)
+            },
+        },
         movement: createWasmMovement(call, memory),
     }
     const problems = Object.fromEntries(
@@ -180,6 +210,10 @@ function verify(core: EngineCore, capability: Capability): FailureReason | null 
                 crossed = wall.crosses(token.position, { x: 200, y: 50 })
             wall.release()
             return straight === 1 && around === 2 && crossed ? null : "artifact"
+        }
+        if (capability === "map") {
+            const { level, visible, regions } = core.map.plan({ width: 1500, height: 700, x: 0, y: 0, zoom: 0.5, viewWidth: 400, viewHeight: 400, density: 1 }, null)
+            return level === 1 && visible === 1 && regions.length === 2 && regions[1].x === 1024 && regions[1].width === 476 ? null : "artifact"
         }
         if (capability === "movement") {
             const space = core.movement.open(),

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import type { EngineCore, Point } from "@/features/vtt-engine/contracts"
+import type { EngineCore, MapView, Point } from "@/features/vtt-engine/contracts"
 import type { Grid } from "@/features/campaigns/maps/schema"
 import { formatLength } from "@/features/campaigns/tools/measurements"
 import { expect } from "vitest"
@@ -41,5 +41,15 @@ export function checkVectors(core: EngineCore) {
             trail.pop()
             expect(trail.reach(path.points.at(-1)!), where).toEqual({ segment: path.segments.at(-1), total: path.total })
         }
+    }
+}
+
+/** Regiões do mapa, repetidas em `meridiano-core/tests/map.rs`. */
+type MapCase = { name: string; view: MapView; previous: number | null; level: number; visible: number; regions: number[][] }
+export const mapVectors: MapCase[] = JSON.parse(readFileSync("tests/fixtures/vtt-engine/map.json", "utf8"))
+export function checkMapVectors(core: EngineCore) {
+    for (const { name, view, previous, ...expected } of mapVectors) {
+        const { regions, ...plan } = core.map.plan(view, previous)
+        expect({ ...plan, regions: regions.map((r) => [r.col, r.row, r.x, r.y, r.width, r.height]) }, name).toEqual(expected)
     }
 }

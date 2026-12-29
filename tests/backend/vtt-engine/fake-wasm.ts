@@ -45,7 +45,7 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         memory,
         meridiano_abi: () => 1,
         meridiano_version: () => (1 << 16) | (2 << 8) | 3,
-        meridiano_capability: (code: number) => Number(code < 4),
+        meridiano_capability: (code: number) => Number(code < 5),
         meridiano_max_points: () => 1024,
         meridiano_buffer: () => 1024,
         meridiano_grid_set: (x: number, y: number, size: number, cos: number, sin: number) => {
@@ -98,6 +98,11 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         },
         meridiano_collision_crosses: (ax: number, ay: number, bx: number, by: number) =>
             walls ? Number(walls.crosses({ x: ax, y: ay }, { x: bx, y: by })) : -1,
+        meridiano_map_plan: (width: number, height: number, x: number, y: number, zoom: number, viewWidth: number, viewHeight: number, density: number, previous: number) => {
+            const { level, visible, regions } = classicCore.map.plan({ width, height, x, y, zoom, viewWidth, viewHeight, density }, previous < 0 ? null : previous)
+            buffer.set([level, visible, regions.length, ...regions.flatMap((r) => [r.col, r.row, r.x, r.y, r.width, r.height])])
+            return 1
+        },
         meridiano_movement_buffer: (length: number) => (length <= moves.length ? 98304 : 0),
         meridiano_movement_apply: (revision: number, lot: number, replace: number, upserts: number, removed: number) =>
             answer(() =>

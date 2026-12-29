@@ -1,11 +1,13 @@
 /** @vitest-environment happy-dom */
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import { PreparationVisitContext } from "@/features/campaigns/hooks/usePreparationTelemetry"
 import { visiting } from "../../telemetry/visit"
 import type { AssemblyDto, AssemblyEstimateDto, AssemblyReviewDto, AtlasCardDto, AtlasDto, AtlasMapDto, AtlasMarkDto, AtlasPlaceDto } from "@/features/campaigns/atlas/types"
+import { campaignAtlasKey } from "@/features/campaigns/hooks/useCampaignAtlas"
 import type { Campaign } from "@/features/campaigns/types"
 import { parsePreparation, preparationQuery, PREPARATION_START, type PreparationLocation } from "@/features/campaigns/world/links"
 import { centerCamera, fitToViewport, screenToWorld, worldToScreen, zoomAtPoint, type Camera, type Point } from "@/features/campaigns/maps/geometry"
@@ -593,6 +595,169 @@ describe("coleta da abertura", () => {
         expect(measured()).toEqual([])
         await act(async () => appear())
         await waitFor(() => expect(measured()).toEqual(["preparation.atlas.open/ok"]))
+    })
+
+    it("num mapa grande, a miniatura da mesma imagem já libera a câmera e as marcas", async () => {
+        asMaster()
+        maps[ID(1)]!.image = { width: 8000, height: 4000, key: "k1" }
+        const reads = new Map<string, () => void>()
+        vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(function (this: HTMLImageElement) {
+            return new Promise((resolve) => reads.set(this.getAttribute("src")!, resolve))
+        })
+        const measured = opened()
+        await items()
+        await waitFor(() => expect(reads.size).toBe(2))
+        const [mini, original] = [true, false].map((small) => [...reads.keys()].find((url) => url.includes("thumbnail=1") === small)!)
+        const at = new URL(mini, "http://x")
+        at.searchParams.delete("thumbnail")
+        expect(at.pathname + at.search).toBe(original)
+        expect(canvas.current).toBeNull()
+
+        await act(async () => reads.get(mini)!())
+        const before = canvas.current!.camera().zoom
+        fireEvent.click(screen.getByRole("button", { name: "Aproximar" }))
+        expect(canvas.current!.camera().zoom).toBeGreaterThan(before)
+        fireEvent.keyDown(screen.getByRole("button", { name: "Marcar" }), { key: "Enter" })
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Ponto" }))
+        const bar = within(await screen.findByRole("region", { name: "Desenho em andamento" }))
+        await ready()
+        tap(640, 120)
+        fireEvent.change(bar.getByRole("textbox", { name: "Nome no mapa" }), { target: { value: "Moinho" } })
+        fireEvent.click(bar.getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(writes()[0]).toMatchObject({ data: { shape: "point", points: [{ x: 640, y: 120 }] } }))
+        await waitFor(() => expect(measured()).toEqual(["preparation.atlas.open/ok"]))
+    })
+
+    describe("nova tentativa", () => {
+        const url = (key: string, small: boolean) => `/${ID(1)}/image?v=${key}${small ? "&thumbnail=1" : ""}`
+        let reads: string[]
+        let broken: Set<string>
+        const count = (key: string, small = false) => reads.filter((src) => src.endsWith(url(key, small))).length
+        beforeEach(() => {
+            reads = []
+            broken = new Set()
+            maps[ID(1)]!.image = { width: 8000, height: 4000, key: "k1" }
+            vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(async function (this: HTMLImageElement) {
+                const src = this.getAttribute("src")!
+                reads.push(src)
+                if ([...broken].some((end) => src.endsWith(end))) throw new Error("404")
+            })
+        })
+
+        it.each([
+            ["com a miniatura antiga na tela", [false], "O mapa está em qualidade reduzida."],
+            ["sem nenhuma imagem", [false, true], "Não foi possível abrir o mapa."],
+        ])("%s, abre a imagem trocada sem aviso em tempo real", async (_, lost, notice) => {
+            for (const small of lost) broken.add(url("k1", small))
+            renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+            await screen.findByText(notice)
+            maps[ID(1)] = { ...maps[ID(1)]!, image: { width: 6000, height: 3000, key: "k2" } }
+            fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+            await waitFor(() => expect([count("k2"), count("k2", true)]).toEqual([1, 1]))
+            await waitFor(() => expect(canvas.current?.camera()).toEqual(fitToViewport(VIEW, { width: 6000, height: 3000 })))
+            expect(screen.queryByText(notice)).toBeNull()
+            expect([count("k1"), count("k1", true)]).toEqual([1, 1])
+        })
+
+        it.each([
+            ["a mesma imagem", false],
+            ["a consulta também em falha", true],
+        ])("com %s, relê o original sem trocar o mapa aberto", async (_, offline) => {
+            broken.add(url("k1", false))
+            renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+            await screen.findByText("O mapa está em qualidade reduzida.")
+            const opened = canvas.current
+            broken.clear()
+            if (offline) fail[`/campaigns/c1/atlas/nodes/${ID(1)}`] = failure(500, "falhou")
+            fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+            await waitFor(() => expect(count("k1")).toBe(2))
+            await waitFor(() => expect(screen.queryByText("O mapa está em qualidade reduzida.")).toBeNull())
+            expect(count("k1", true)).toBe(1)
+            expect(canvas.current).toBe(opened)
+        })
+    })
+
+    it.each(["botão", "volta da rede"])("a consulta sem resposta expira, e a nova tentativa pelo %s abre a imagem atual", async (way) => {
+        maps[ID(1)]!.image = { width: 8000, height: 4000, key: "k1" }
+        const reads: string[] = []
+        vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(async function (this: HTMLImageElement) {
+            const src = this.getAttribute("src")!
+            reads.push(src)
+            if (src.endsWith("v=k1")) throw new Error("404")
+        })
+        const originals = (key: string) => reads.filter((src) => src.endsWith(`v=${key}`)).length
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        await screen.findByText("O mapa está em qualidade reduzida.")
+        const button = () => screen.getByRole("button", { name: "Tentar novamente" }) as HTMLButtonElement
+        const answer = http.get.getMockImplementation()!
+        let signal: AbortSignal | undefined
+        http.get.mockImplementation((url: string, config: { signal: AbortSignal }) => {
+            if (!url.endsWith(`/nodes/${ID(1)}`)) return answer(url, config)
+            signal = config.signal
+            return new Promise(() => {})
+        })
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        try {
+            fireEvent.click(button())
+            await act(() => vi.advanceTimersByTimeAsync(9_000))
+            expect([button().disabled, signal?.aborted, originals("k1")]).toEqual([true, false, 1])
+            await act(() => vi.advanceTimersByTimeAsync(2_000))
+        } finally {
+            vi.useRealTimers()
+        }
+        expect(originals("k1")).toBe(2)
+        await waitFor(() => expect(button().disabled).toBe(false))
+        const stuck = signal
+
+        http.get.mockImplementation(answer)
+        maps[ID(1)] = { ...maps[ID(1)]!, image: { width: 6000, height: 3000, key: "k2" } }
+        if (way === "botão") fireEvent.click(button())
+        else fireEvent(window, new Event("online"))
+        await waitFor(() => expect(originals("k2")).toBe(1))
+        await waitFor(() => expect(screen.queryByText("O mapa está em qualidade reduzida.")).toBeNull())
+        expect(originals("k1")).toBe(2)
+        expect(stuck?.aborted).toBe(true)
+    })
+
+    it("o prazo da tentativa não derruba a consulta mais nova, pedida por um aviso em tempo real", async () => {
+        maps[ID(1)]!.image = { width: 8000, height: 4000, key: "k1" }
+        const reads: string[] = []
+        vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(async function (this: HTMLImageElement) {
+            const src = this.getAttribute("src")!
+            reads.push(src)
+            if (src.endsWith("v=k1")) throw new Error("404")
+        })
+        const originals = (key: string) => reads.filter((src) => src.endsWith(`v=${key}`)).length
+        let client!: QueryClient
+        const Client = () => {
+            const current = useQueryClient()
+            useEffect(() => void (client = current), [current])
+            return null
+        }
+        renderWithQueryClient(<><Client /><JournalAtlas campaignId="c1" /></>)
+        await screen.findByText("O mapa está em qualidade reduzida.")
+        const answer = http.get.getMockImplementation()!
+        const pending: { signal: AbortSignal; resolve: (value: unknown) => void }[] = []
+        http.get.mockImplementation((url: string, config: { signal: AbortSignal }) =>
+            url.endsWith(`/nodes/${ID(1)}`) ? new Promise((resolve) => pending.push({ signal: config.signal, resolve })) : answer(url, config),
+        )
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        try {
+            fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+            await act(() => vi.advanceTimersByTimeAsync(9_000))
+            await act(async () => void client.invalidateQueries({ queryKey: campaignAtlasKey("u-ana", "c1") }))
+            expect(pending.map(({ signal }) => signal.aborted)).toEqual([true, false])
+            await act(() => vi.advanceTimersByTimeAsync(2_000))
+        } finally {
+            vi.useRealTimers()
+        }
+        expect(originals("k1")).toBe(2)
+        expect(pending[1]!.signal.aborted).toBe(false)
+
+        await act(async () => pending[1]!.resolve(ok({ ...maps[ID(1)]!, image: { width: 6000, height: 3000, key: "k2" } })))
+        await waitFor(() => expect(originals("k2")).toBe(1))
+        await waitFor(() => expect(screen.queryByText("O mapa está em qualidade reduzida.")).toBeNull())
+        expect(pending).toHaveLength(2)
     })
 
     it("a imagem que não abre é uma abertura que falhou", async () => {
