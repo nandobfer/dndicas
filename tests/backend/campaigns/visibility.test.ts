@@ -234,9 +234,13 @@ const lamp = (x: number, y: number, radius: number): Source => ({
     light: { enabled: true, bright: radius / (grid.size / grid.distance), dim: 0, angle: 360, direction: 0, intensity: 1, color: "#ffffff" },
 })
 it.each([
-    ["longe deles", 0.006, Array.from({ length: 32 }, (_, i) => lamp(20 + i * 10, 380, 20)), []],
+    ["longe deles", 0.012, Array.from({ length: 32 }, (_, i) => lamp(20 + i * 10, 380, 20)), []],
     // Alcançam os traços, mas cada uma atrás da sua parede.
     ["barradas por paredes", 0.0005, Array.from({ length: 32 }, (_, i) => lamp(20 + i * 10, 330, 600)), Array.from({ length: 32 }, (_, i) => ({ a: { x: 15 + i * 10, y: 325 }, b: { x: 25 + i * 10, y: 325 } }))],
+    // A parede em pedaços divide o índice: cada luz barrada gasta mais de um passo, e a prova do grupo só acaba depois de todas.
+    ["barradas por uma parede em pedaços", 0.008, Array.from({ length: 8 }, (_, i) => lamp(230 + i, 330, 600)), Array.from({ length: 13 }, (_, i) => ({ a: { x: i * 30, y: 300 }, b: { x: (i + 1) * 30, y: 300 } }))],
+    // Quase todo o tempo dos grupos numa prova só.
+    ["barradas por uma parede em pedaços, no limite do tempo", 0.012, Array.from({ length: 8 }, (_, i) => lamp(230 + i, 330, 600)), Array.from({ length: 13 }, (_, i) => ({ a: { x: i * 30, y: 300 }, b: { x: (i + 1) * 30, y: 300 } }))],
 ])("luzes que não iluminam os traços, antes da que ilumina todos, não os escondem no arraste: %s", (_, cost, idle, walls) => {
     const table = drag(walls, cost, [...idle, lamp(200, 150, 900)], 0),
         many = Array.from({ length: 100 }, (_, i) => line(100 + (i % 10) * 15, 108 + (i % 10) * 15, 40 + Math.floor(i / 10) * 10))

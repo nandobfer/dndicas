@@ -46,9 +46,11 @@ type Entry = Proof & { paths: Point[][]; /** Longo demais: a sala nunca o entreg
 /** Tempo por quadro para todas as conferências, em ms, e passos (uma parede ou um ponto) entre duas leituras do relógio. */
 const SPAN = 1.5,
     /** Parte dele que os pontos podem gastar. O resto fica para aprovar de uma vez os traços em área livre, em qualquer ordem. */
-    POINTS = SPAN / 2,
-    /** Parte que as provas de grupo podem gastar. Cada uma usa até metade do que resta: sem resposta até aí, a vez é do grupo menor ou do traço. */
+    POINTS = SPAN / 3,
+    /** Parte que as provas de grupo podem gastar por inteiro, mesmo numa só: a do grupo maior pode aprovar todos os traços. */
     CROWD = SPAN / 6,
+    /** Reserva para quando ela acaba sem resposta. Cada prova usa até metade do que resta, e a vez passa ao grupo menor ou ao traço. */
+    SPLIT = SPAN / 12,
     /** Passos de uma prova barata de um traço. */
     PROBE = 32,
     STRIDE = 8,
@@ -64,7 +66,7 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
     let known = new WeakMap<Target, Entry>()
     let left = SPAN,
         points = POINTS,
-        crowd = CROWD,
+        crowd = CROWD + SPLIT,
         unsettled = false,
         turn = 0,
         grouped = 0
@@ -161,7 +163,7 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             }
             if (g.rest && Math.min(left, crowd) > 0) {
                 const began = performance.now(),
-                    share = Math.min(left, crowd) / 2
+                    share = Math.min(left, crowd > SPLIT ? crowd - SPLIT : crowd / 2)
                 let step = g.rest.next()
                 for (let i = 1; !step.done && (i % STRIDE || performance.now() - began < share); i++) step = g.rest.next()
                 g.visible = !!step.done && step.value
@@ -179,7 +181,7 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
         begin() {
             left = SPAN
             points = POINTS
-            crowd = CROWD
+            crowd = CROWD + SPLIT
             unsettled = false
             turn++
         },
