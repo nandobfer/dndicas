@@ -2,8 +2,10 @@ import { useSyncExternalStore } from "react"
 import type { CollectionStatus, DiagnosticCollection } from "../../engine/diagnostic-transport"
 import { ENOUGH, type FramesReport, type GroupReport } from "../../engine/frame-samples"
 
-function sending({ phase, waiting, confirmedAt, failing }: CollectionStatus) {
+function sending({ phase, waiting, confirmedAt, lost, unknown, failing }: CollectionStatus) {
     if (phase === "off" && waiting) return "Envio ao Opex desativado. Aguardando a confirmação do que já foi enviado."
+    // Já houve envio: dizer que os dados ficam só no aparelho valeria apenas para os próximos.
+    if (phase === "off" && (unknown || lost || confirmedAt !== null)) return "Envio ao Opex desativado. As novas medições ficam só neste aparelho."
     if (phase === "off") return "Envio ao Opex desativado aqui. Os dados ficam só neste aparelho."
     if (phase === "unsampled") return "Esta abertura da mesa ficou fora da amostragem. Os dados ficam só neste aparelho."
     if (phase === "stale") return "A mesa foi atualizada. Recarregue a página para voltar a enviar os dados."

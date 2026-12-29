@@ -1,8 +1,9 @@
 /** @vitest-environment happy-dom */
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { renderWithQueryClient } from "../test-utils"
 import { WindowProvider } from "@/core/context/window-context"
+import { DiagnosticsCollection } from "@/features/campaigns/components/table/DiagnosticsCollection"
 import { EngineDiagnosticsButton } from "@/features/campaigns/components/table/EngineDiagnostics"
 import { TableEngine } from "@/features/campaigns/engine/measurement"
 import { Rank } from "@/features/campaigns/engine/resources"
@@ -510,6 +511,28 @@ it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Ze
         vi.useRealTimers()
         vi.unstubAllGlobals()
     }
+})
+it("quadros da mesa: desligado depois de enviar, não diz que tudo ficou só no aparelho", () => {
+    const report = engine.samples.snapshot(),
+        off = { phase: "off", waiting: false, confirmedAt: null, lost: 0, unknown: 0, failing: false } as const
+    const shown = (change: object) => {
+        const status = { ...off, ...change },
+            view = render(<DiagnosticsCollection report={report} collection={{ snapshot: () => status, subscribe: () => () => {} }} />),
+            text = view.container.textContent
+        view.unmount()
+        return text
+    }
+    for (const [change, outcome] of [
+        [{ unknown: 5 }, "Desfecho indisponível: 5 medições enviadas ficaram sem resposta."],
+        [{ confirmedAt: Date.now() }, "Recebimento confirmado pelo Opex"],
+        [{ lost: 5 }, "Envio parcial: 5 medições não chegaram."],
+    ] as const) {
+        const text = shown(change)
+        expect(text).toContain("Envio ao Opex desativado. As novas medições ficam só neste aparelho.")
+        expect(text).toContain(outcome)
+        expect(text).not.toContain("Os dados ficam só neste aparelho.")
+    }
+    expect(shown({})).toContain("Os dados ficam só neste aparelho.")
 })
 it("quadros da mesa: só com o vídeo andando, mostra o custo do fundo em vez de dizer que não houve atividade", async () => {
     act(() => engine.samples.ground({ draw: 12, spent: new Map([["map", 12]]), bridge: new Map(), kinds: {} }))
