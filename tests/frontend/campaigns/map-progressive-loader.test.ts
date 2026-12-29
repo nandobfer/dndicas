@@ -395,3 +395,20 @@ it.each([["por etapas", true], ["no clássico", false]])("fora da tela, o origin
     expect(states.at(-1)).toBe("ready")
     expect(table.usage.snapshot().estimated).toBe(before)
 })
+
+it("a região que chega pede só o trecho dela, e a que não serve mais só faz a fila andar", async () => {
+    const { paint } = open()
+    await read("/a").resolve()
+    // O arquivo inteiro troca o fundo todo.
+    expect(invalidate).toHaveBeenLastCalledWith({ surface: "back" })
+    paint()
+    const [first, late] = blocks.splice(0)
+    invalidate.mockClear()
+    await first.settle()
+    const [, x, y, width, height] = first.args
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ surface: "back", boxes: [[x, y, width, height]] })
+    paint(0.45, -300, -200)
+    invalidate.mockClear()
+    await late.settle()
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ surface: "back", boxes: [] })
+})

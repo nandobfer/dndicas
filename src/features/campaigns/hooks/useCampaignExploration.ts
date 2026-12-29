@@ -65,7 +65,7 @@ export function useCampaignExploration(
     useLayoutEffect(() => {
         if (!editing || !as || as === "players") return
         const abort = new AbortController(),
-            preview = memoryLayer(room, control.invalidate, { width, height }, control.still, control.track, fog?.open())
+            preview = memoryLayer(room, () => control.invalidate("described"), { width, height }, control.still, control.track, fog?.open())
         layer.current = preview
         void api
             .get(`${room.base}/exploration`, {
@@ -95,7 +95,7 @@ export function useCampaignExploration(
             kind,
             radius,
             { width, height },
-            control.invalidate,
+            () => control.invalidate("described"),
             () => {
                 const sendAtStart = latestSend.current
                 return (shape) => void sendAtStart(target, shape)

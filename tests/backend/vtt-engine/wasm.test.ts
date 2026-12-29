@@ -6,6 +6,7 @@ import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { checkCollision } from "./collision-vectors"
 import { checkMovement } from "./movement-vectors"
 import { checkLight } from "./light-vectors"
+import { checkCompose } from "./compose-vectors"
 import { checkFog } from "./fog-vectors"
 import { checkSight } from "./sight-vectors"
 import { checkMapVectors, checkVectors } from "./vectors"
@@ -36,6 +37,7 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
     it("decide a colisão exatamente como o TypeScript", () => checkCollision(core))
     it("ilumina exatamente como o TypeScript, canal por canal", () => checkLight(core))
     it("enxerga exatamente como o TypeScript, ponto por ponto", () => checkSight(core))
+    it("planeja a composição exatamente como o TypeScript", () => checkCompose(core))
     it("explora e lembra exatamente como o TypeScript, byte a byte, sem guardar memória demais", async () => {
         const own = await load()
         checkFog(own)

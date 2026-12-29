@@ -1,6 +1,6 @@
 import type { Handle, Track } from "../engine/resources"
 import type { View } from "./schema"
-type Asset = { held?: Handle; source?: HTMLImageElement | HTMLCanvasElement; destroy: () => void }
+type Asset = { held?: Handle; /** Troca a cada imagem nova, inclusive entre os quadros de um GIF. */ version: number; source?: HTMLImageElement | HTMLCanvasElement; destroy: () => void }
 async function animate(url: string, invalidate: () => void, signal: AbortSignal) {
     const { parseGIF, decompressFrame } = await import("gifuct-js")
     const file = await fetch(url, { signal, cache: "no-store" })
@@ -58,6 +58,8 @@ export function imagePool(invalidate: () => void, failed: () => void, track?: Tr
     return {
         retain,
         destroy: () => retain(new Set()),
+        /** Identifica o que `get` devolve agora. */
+        version: (t: View) => (t.image && pool.get(t.image)?.version) || 0,
         get(t: View) {
             const url = t.image
             if (!url) return
@@ -66,6 +68,7 @@ export function imagePool(invalidate: () => void, failed: () => void, track?: Tr
             const abort = new AbortController(),
                 img = new Image(),
                 asset: Asset = {
+                    version: 0,
                     destroy() {
                         abort.abort()
                         img.removeAttribute("src")
@@ -73,13 +76,17 @@ export function imagePool(invalidate: () => void, failed: () => void, track?: Tr
                 }
             pool.set(url, asset)
             if (!t.gif) img.src = url
-            void (t.gif ? animate(url, invalidate, abort.signal) : img.decode().then(() => img))
+            const next = () => {
+                asset.version++
+                invalidate()
+            }
+            void (t.gif ? animate(url, next, abort.signal) : img.decode().then(() => img))
                 .then((source) => {
                     if (!abort.signal.aborted) {
                         asset.source = source
                         const [width, height] = "naturalWidth" in source ? [source.naturalWidth, source.naturalHeight] : [source.width, source.height]
                         asset.held = track?.("token", width * height * 4)
-                        invalidate()
+                        next()
                     }
                 })
                 .catch(() => {

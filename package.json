@@ -24,7 +24,7 @@
         "engine:build": "node scripts/engine/build-wasm.mjs",
         "desktop:dev": "tauri dev",
         "desktop:build": "tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked",
-        "engine:vectors": "tsx scripts/engine/build-vectors.ts && tsx scripts/engine/build-collision-vectors.ts && tsx scripts/engine/build-movement-vectors.ts && tsx scripts/engine/build-light-vectors.ts && tsx scripts/engine/build-sight-vectors.ts && tsx scripts/engine/build-fog-vectors.ts",
+        "engine:vectors": "tsx scripts/engine/build-vectors.ts && tsx scripts/engine/build-collision-vectors.ts && tsx scripts/engine/build-movement-vectors.ts && tsx scripts/engine/build-light-vectors.ts && tsx scripts/engine/build-sight-vectors.ts && tsx scripts/engine/build-fog-vectors.ts && tsx scripts/engine/build-compose-vectors.ts",
         "sound:import": "tsx scripts/import-sound-library.ts"
     },
     "dependencies": {

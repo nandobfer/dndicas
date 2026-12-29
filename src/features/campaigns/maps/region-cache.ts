@@ -8,8 +8,8 @@ type Options<T> = {
     /** Dono das regiões. O orçamento e a vez de decodificar são da mesa inteira. */
     scope: Scope
     load: (level: number, region: MapRegion) => Promise<T>
-    /** Um trabalho terminou, aproveitado ou não: há vaga para o próximo. */
-    done: () => void
+    /** Um trabalho terminou, aproveitado ou não: há vaga para o próximo. `ready`: a região que passou a existir. */
+    done: (ready?: MapRegion) => void
     /**
      * Uma região pedida não pôde ser preparada. Chamado uma vez, de dentro de `want`; a fila já está encerrada. `lasting`: o navegador
      * ignora o tamanho pedido, e tentar de novo daria no mesmo. Sem ele, pode ter sido falta de memória.
@@ -81,7 +81,7 @@ export class RegionCache<T extends Block> {
             if (this.entries.has(key) || this.pending.has(key)) continue
             const { width, height } = blockSize(level, region),
                 bytes = width * height * 4,
-                item = resources.reserve(scope, bytes, rankOf(i), i, done)
+                item = resources.reserve(scope, bytes, rankOf(i), i, () => done())
             if (item === "busy") break
             if (item === "full") {
                 for (const rest of asked.slice(i, visible)) {
@@ -130,7 +130,7 @@ export class RegionCache<T extends Block> {
             // Um tamanho ignorado é limite do navegador; a recusa em preparar pode ser falta de memória.
             if (!image) resources.strain("decode")
         }
-        if (!this.closed) done()
+        if (!this.closed) done(kept && image ? region : undefined)
     }
     /** Recebe regiões guardadas do mesmo arquivo. As repetidas ficam com quem as entregou, que as fecha. */
     adopt(ready: Ready<T>[]) {

@@ -20,6 +20,7 @@ import { useContext, useEffect, useId, useMemo, useRef, useState, type MouseEven
 import { PreparationVisible } from "../table/PreparationWindow"
 import { reveal } from "../table/window-layer"
 import type { Camera, Point } from "../../maps/geometry"
+import { fixed } from "../../maps/invalidation"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
 import { GlassWindow } from "@/components/ui/glass-window"
@@ -494,7 +495,7 @@ function Session({
     const encounterAreas = owner && !draft && shownAreas?.campaignId === campaign.id && shownAreas.sceneId === map.id ? shownAreas.areas : null
     useLayoutEffect(() => {
         if (!control || !encounterAreas) return
-        const off = control.register("objects", (ctx, frame) => drawAreas(ctx, frame.camera.zoom, encounterAreas))
+        const off = control.register("objects", (ctx, frame) => drawAreas(ctx, frame.camera.zoom, encounterAreas), fixed)
         control.invalidate()
         return () => {
             off()
@@ -507,7 +508,7 @@ function Session({
         // Abaixo das criaturas: quem está sobre a passagem continua visível.
         const off = control.register("objects", (ctx, f) => {
             for (const p of passages) drawPassage(ctx, p, f, !owner && reached(p.id))
-        })
+        }, fixed)
         control.invalidate()
         return () => {
             off()

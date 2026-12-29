@@ -16,6 +16,7 @@ import {
     type Trail,
 } from "./contracts"
 import { collisionExports, createWasmCollision } from "./wasm-collision"
+import { composeExports, createWasmCompose, verifyCompose } from "./wasm-compose"
 import { createWasmMovement, movementExports } from "./wasm-movement"
 import { createWasmLight, lightExports, verifyLight } from "./wasm-light"
 import { createWasmFog, fogExports, verifyFog } from "./wasm-fog"
@@ -32,6 +33,7 @@ const owned = {
     light: lightExports,
     sight: sightExports,
     fog: fogExports,
+    compose: composeExports,
 } as const
 type Name = (typeof common)[number] | (typeof owned)[Capability][number]
 const diagonals = { simple: 0, alternating: 1, euclidean: 2 } as const
@@ -183,6 +185,7 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
         light: createWasmLight(call, memory),
         sight: createWasmSight(call, memory),
         fog: createWasmFog(call, memory),
+        compose: createWasmCompose((count) => call("meridiano_compose_plan", count), buffer),
         map: {
             plan(view, previous) {
                 const { width, height, x, y, zoom, viewWidth, viewHeight, density } = view
@@ -223,6 +226,7 @@ function verify(core: EngineCore, capability: Capability): FailureReason | null 
         if (capability === "light") return verifyLight(core.light) ? null : "artifact"
         if (capability === "sight") return verifySight(core.sight) ? null : "artifact"
         if (capability === "fog") return verifyFog(core.fog) ? null : "artifact"
+        if (capability === "compose") return verifyCompose(core.compose) ? null : "artifact"
         if (capability === "map") {
             const { level, visible, regions } = core.map.plan({ width: 1500, height: 700, x: 0, y: 0, zoom: 0.5, viewWidth: 400, viewHeight: 400, density: 1 }, null)
             return level === 1 && visible === 1 && regions.length === 2 && regions[1].x === 1024 && regions[1].width === 476 ? null : "artifact"

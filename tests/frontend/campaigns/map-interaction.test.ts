@@ -9,6 +9,8 @@ const renderer = vi.hoisted(() => ({
     load: vi.fn(),
     draw: vi.fn<(frame: Frame) => void>(),
     rest: vi.fn(),
+    reset: vi.fn(),
+    interrupt: vi.fn(),
     destroy: vi.fn(),
 }))
 vi.mock("@/features/campaigns/maps/renderer", () => ({
@@ -179,7 +181,9 @@ it("alterna Shift sem mover, preserva centro, recupera contexto e remove listene
     expect(frame().camera.x).toBe(60)
     fireEvent(canvas, new Event("contextlost"))
     expect(ready).toHaveBeenCalledWith(false)
+    expect(renderer.reset).not.toHaveBeenCalled()
     fireEvent(canvas, new Event("contextrestored"))
+    expect(renderer.reset).toHaveBeenCalledOnce()
     expect(ready).toHaveBeenCalledWith(true)
     control.destroy()
     fireEvent(canvas, new Event("contextlost"))
@@ -284,4 +288,99 @@ it("fora da tela, entrega os Canvas e as camadas guardadas, e volta com a mesma 
     resize(800)
     expect(frame().camera).toEqual(camera)
     control.destroy()
+})
+
+it("perder o Canvas de fundo também para o desenho, e só volta quando os dois existem", () => {
+    const { control, canvas } = mount()
+    control.destroy()
+    const back = document.createElement("canvas"),
+        ready = vi.fn()
+    let draw = () => {}
+    vi.stubGlobal("requestAnimationFrame", (cb: () => void) => ((draw = cb), 1))
+    const table = attachMap(canvas, { width: 2048, height: 2048 }, new Image(), initialGrid, "move", { current: null }, vi.fn(), vi.fn(), ready, { back })
+    draw()
+    renderer.draw.mockClear()
+    // Cancelado, o navegador não restaura o Canvas 2D: `fireEvent` devolve falso se alguém cancelar.
+    for (const target of [back, canvas]) expect(fireEvent(target, new Event("contextlost", { cancelable: true }))).toBe(true)
+    expect(ready).toHaveBeenLastCalledWith(false)
+    table.invalidate()
+    draw()
+    fireEvent(canvas, new Event("contextrestored"))
+    expect(ready).toHaveBeenLastCalledWith(false)
+    draw()
+    expect(renderer.draw).not.toHaveBeenCalled()
+    fireEvent(back, new Event("contextrestored"))
+    expect(ready).toHaveBeenLastCalledWith(true)
+    draw()
+    expect(renderer.draw).toHaveBeenCalledOnce()
+    expect(renderer.reset).toHaveBeenCalledTimes(2)
+    table.destroy()
+})
+it("o quadro leva o que mudou: a câmera sozinha não conta como conteúdo", () => {
+    const { control, frame } = mount(),
+        damages = () => (renderer.draw.mock.lastCall as unknown as [Frame, { content: boolean; back: { full: boolean } }])[1]
+    frame()
+    expect(damages()).toMatchObject({ content: true, back: { full: true } })
+    control.zoom(1.2)
+    frame()
+    expect(damages()).toMatchObject({ content: false, back: { full: false } })
+    control.invalidate({ surface: "front" })
+    frame()
+    expect(damages()).toMatchObject({ content: true, back: { full: false }, front: { full: true } })
+    control.destroy()
+})
+
+describe("erro no desenho", () => {
+    /** Roda os quadros pedidos até ninguém pedir outro, sem nenhum gesto. Devolve quantos falharam. */
+    function table() {
+        const { canvas, control } = mount()
+        control.destroy()
+        const ready = vi.fn(),
+            waiting: (() => void)[] = []
+        vi.stubGlobal("requestAnimationFrame", (cb: () => void) => waiting.push(cb))
+        const table = attachMap(canvas, { width: 2048, height: 2048 }, new Image(), initialGrid, "move", { current: null }, vi.fn(), vi.fn(), ready, {})
+        const settle = () => {
+            let failed = 0
+            for (let turn = 0; waiting.length; turn++) {
+                if (turn > 20) throw Error("não parou de pedir quadros")
+                try {
+                    waiting.shift()!()
+                } catch {
+                    failed++
+                }
+            }
+            return failed
+        }
+        settle()
+        renderer.draw.mockClear()
+        return { table, ready, settle }
+    }
+    const fail = () => {
+        throw Error("camada")
+    }
+    afterEach(() => void renderer.draw.mockReset())
+    it("uma falha passageira é refeita por inteiro, sem outra interação", () => {
+        const { table: control, ready, settle } = table()
+        renderer.draw.mockImplementationOnce(fail)
+        control.zoom(1.2)
+        expect(settle()).toBe(1)
+        expect(renderer.draw).toHaveBeenCalledTimes(2)
+        expect((renderer.draw.mock.lastCall as unknown as [Frame, object])[1]).toMatchObject({ content: true, back: { full: true }, front: { full: true } })
+        expect(ready).not.toHaveBeenCalled()
+        control.destroy()
+    })
+    it("a falha que persiste avisa uma vez e para; o quadro que der certo devolve o mapa", () => {
+        const { table: control, ready, settle } = table()
+        renderer.draw.mockImplementation(fail)
+        control.invalidate()
+        expect(settle()).toBe(4)
+        control.invalidate()
+        expect(settle()).toBe(1)
+        expect(ready).toHaveBeenCalledExactlyOnceWith(false, "draw")
+        renderer.draw.mockReset()
+        control.invalidate()
+        expect(settle()).toBe(0)
+        expect(ready).toHaveBeenLastCalledWith(true)
+        control.destroy()
+    })
 })

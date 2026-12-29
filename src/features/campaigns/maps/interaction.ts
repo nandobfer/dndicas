@@ -17,6 +17,7 @@ import {
 import type { Track } from "../engine/resources"
 import { createRenderer, type Frame, type Tool, type Renderer, type RendererOptions } from "./renderer"
 import type { MapSource } from "./map-source"
+import { damageLog, type Change } from "./invalidation"
 import type { Dimensions, Grid } from "./schema"
 import { toolScope } from "../table/extensions"
 import { GESTURE_TTL } from "../table/gestures"
@@ -30,6 +31,8 @@ type Drag = {
 }
 /** Distância, em pixels de tela, a partir da qual o botão pressionado deixa de ser um clique. */
 const CLICK_SLOP = 3
+/** Quadros refeitos por conta própria depois de um erro, antes de avisar que o mapa parou. */
+const RETRIES = 3
 export function attachMap(
     canvas: HTMLCanvasElement,
     map: Dimensions,
@@ -40,7 +43,8 @@ export function attachMap(
     memory: { current: Camera | null },
     commit: (g: Grid) => void,
     status: (p: Point, zoom: number) => void,
-    availability: (ready: boolean) => void,
+    /** `draw`: um erro que se repetiu no desenho, com o Canvas inteiro. O próximo quadro que der certo devolve o mapa. */
+    availability: (ready: boolean, reason?: "draw") => void,
     options?: RendererOptions & {
         /** Sem câmera guardada, abre preenchendo a área em vez de mostrar o mapa inteiro. */
         cover?: boolean
@@ -74,7 +78,10 @@ export function attachMap(
         raf = 0,
         // Só um quadro novo do vídeo está pendente, e a frente não precisa ser redesenhada.
         ground = false,
-        lost = false,
+        /** Quando o quadro pendente foi pedido. */
+        asked = 0,
+        /** Quadros seguidos interrompidos por erro. */
+        failures = 0,
         capturing = false,
         // Botão esquerdo que ainda pode terminar em clique. Até lá a câmera não anda; passou do limite uma vez, não volta a valer.
         press: { id: number; start: Point; world: Point } | undefined,
@@ -86,6 +93,9 @@ export function attachMap(
         pen: number | undefined,
         modifiers: Modifiers = { free: false, multiple: false },
         hold: ((client: Point) => boolean) | undefined
+    const damages = damageLog(),
+        /** Canvas sem contexto: nada é desenhado até todos voltarem. */
+        lost = new Set<HTMLCanvasElement>()
     const drawn = new Set<(ms: number) => void>(),
         rested = new Set<() => void>()
     const pointers = new Map<number, Point>(),
@@ -93,26 +103,41 @@ export function attachMap(
         signal = abort.signal
     const render = () => {
         raf = 0
-        if (lost || !visible()) return
+        if (lost.size || !visible()) return
         memory.current = frame.camera
-        if (ground) {
-            ground = false
-            return renderer.drawBack(frame)
-        }
         const start = performance.now()
-        renderer.draw(frame)
+        try {
+            if (ground) {
+                ground = false
+                return renderer.drawBack(frame)
+            }
+            renderer.draw(frame, damages.take(), asked)
+        } catch (error) {
+            // O quadro ficou pela metade e ninguém mais pode pedir outro.
+            if (++failures <= RETRIES) paint()
+            else if (failures === RETRIES + 1) availability(false, "draw")
+            throw error
+        }
         const ms = performance.now() - start
+        if (failures > RETRIES) availability(true)
+        failures = 0
         for (const notify of drawn) notify(ms)
         status(screenToWorld(frame.camera, frame.pointer), frame.camera.zoom)
     }
-    const paint = () => {
+    const request = () => {
+        asked = performance.now()
+        raf = requestAnimationFrame(render)
+    }
+    /** Pede um quadro. Sem `change`, tudo é refeito. */
+    const paint = (change?: Change) => {
         ground = false
-        if (!signal.aborted && !raf) raf = requestAnimationFrame(render)
+        damages.add(change)
+        if (!signal.aborted && !raf) request()
     }
     const paintGround = () => {
         if (signal.aborted || raf) return
         ground = true
-        raf = requestAnimationFrame(render)
+        request()
     }
     const center = () => ({ x: frame.view.width / 2, y: frame.view.height / 2 })
     const projector = () => {
@@ -141,7 +166,7 @@ export function attachMap(
         if (busy()) return
         frame.camera = centerCamera(frame.camera, pendingCenter.at, size())
         pendingCenter = undefined
-        paint()
+        paint("camera")
     }
     function centerOn(p: Point, expires = Date.now() + GESTURE_TTL) {
         if (!Number.isFinite(expires) || expires <= Date.now()) return false
@@ -150,7 +175,7 @@ export function attachMap(
             return true
         }
         frame.camera = centerCamera(frame.camera, p, size())
-        paint()
+        paint("camera")
         return true
     }
     const observer = new ResizeObserver(() => {
@@ -173,7 +198,7 @@ export function attachMap(
     }
     function zoom(value: number, p = center()) {
         frame.camera = zoomAtPoint(frame.camera, p, value)
-        paint()
+        paint("camera")
     }
     function pinch() {
         const [a, b] = pointers.values()
@@ -200,6 +225,7 @@ export function attachMap(
     }
     /** Encerra sem gravar e mantém a câmera que está na tela. Não é soltura: nada é confirmado. */
     function interrupt() {
+        if (busy() || touch) renderer.interrupt()
         settle()
         press = undefined
         tools.interrupt()
@@ -255,7 +281,7 @@ export function attachMap(
                     held = e.pointerId
                 }, HOLD_MS),
             )
-        paint()
+        paint("described")
     }
     function touchMove(e: PointerEvent) {
         if (!touch || !pointers.has(e.pointerId)) return
@@ -271,7 +297,7 @@ export function attachMap(
         else if (touch.phase === "pinch" && drag?.span && pointers.size === 2)
             frame.camera = scaled(drag.camera, { start: drag.start, span: drag.span }, pinch())
         else return
-        paint()
+        paint("described")
     }
     function touchUp(e: PointerEvent) {
         if (!touch || !pointers.has(e.pointerId)) return
@@ -290,7 +316,7 @@ export function attachMap(
             touch = undefined
         }
         applyPendingCenter()
-        paint()
+        paint("described")
         // O clique sintético do navegador é suprimido no `touchend`. Quem fecha ao clicar fora continua recebendo um.
         if (tap) canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY }))
     }
@@ -317,7 +343,7 @@ export function attachMap(
         pointers.clear()
         capturing = false
         applyPendingCenter()
-        paint()
+        paint("described")
         return true
     }
     canvas.addEventListener(
@@ -364,7 +390,7 @@ export function attachMap(
             if (!pan && frame.tool === "select") frame.selected = p.x >= 0 && p.y >= 0 && p.x <= map.width && p.y <= map.height
             if (pan || handle || frame.tool === "align" || (e.pointerType === "touch" && frame.tool !== "snap"))
                 drag = { start, handle, camera: frame.camera, grid: frame.grid }
-            paint()
+            paint("described")
         },
         { signal },
     )
@@ -401,7 +427,7 @@ export function attachMap(
                     } else if (press?.id !== e.pointerId) frame.camera = panCamera(camera, start, p)
                 }
             }
-            paint()
+            paint("described")
         },
         { signal },
     )
@@ -427,7 +453,7 @@ export function attachMap(
             drag = undefined
             capturing = false
             applyPendingCenter()
-            paint()
+            paint("described")
             if (clicked) tools.click(clicked.world, event(e))
         },
         { signal },
@@ -476,7 +502,7 @@ export function attachMap(
             e.preventDefault()
         if (e.key === "Shift") {
             frame.free = e.type === "keydown"
-            paint()
+            paint("described")
         }
         if (e.code === "Space") {
             if (document.activeElement === canvas) e.preventDefault()
@@ -521,29 +547,34 @@ export function attachMap(
     }
     document.addEventListener("visibilitychange", suspend, { signal })
     window.addEventListener("pagehide", interrupt, { signal })
-    canvas.addEventListener(
-        "contextlost",
-        (e) => {
-            e.preventDefault()
-            lost = true
-            canvas.setAttribute("aria-label", "Renderização interrompida")
-            canvas.style.opacity = ".3"
-            availability(false)
-        },
-        { signal },
-    )
-    canvas.addEventListener(
-        "contextrestored",
-        () => {
-            lost = false
-            canvas.style.opacity = ""
-            canvas.setAttribute("aria-label", "Mapa")
-            availability(true)
-            paint()
-        },
-        { signal },
-    )
-    window.addEventListener("resize", paint, { signal })
+    for (const target of options?.back ? [canvas, options.back] : [canvas]) {
+        target.addEventListener(
+            "contextlost",
+            () => {
+                // Ao contrário do WebGL, no Canvas 2D cancelar este evento impede o navegador de restaurar o contexto.
+                lost.add(target)
+                canvas.setAttribute("aria-label", "Renderização interrompida")
+                canvas.style.opacity = ".3"
+                availability(false)
+            },
+            { signal },
+        )
+        target.addEventListener(
+            "contextrestored",
+            () => {
+                lost.delete(target)
+                renderer.reset()
+                if (lost.size) return
+                failures = 0
+                canvas.style.opacity = ""
+                canvas.setAttribute("aria-label", "Mapa")
+                availability(true)
+                paint()
+            },
+            { signal },
+        )
+    }
+    window.addEventListener("resize", () => paint(), { signal })
     paint()
     return {
         register(...args: Parameters<Renderer["register"]>) {
@@ -554,6 +585,7 @@ export function attachMap(
                 paint()
             }
         },
+        /** Pede um quadro. Sem `change`, tudo é refeito; com ele, só o que mudou, quando a mesa aproveita o quadro anterior. */
         invalidate: paint,
         /** Troca o que é desenhado como mapa (vídeo ou imagem estática) sem mexer em câmera, grade ou gesto. */
         show(next: MapSource) {
@@ -590,7 +622,7 @@ export function attachMap(
         zoom: (factor: number) => zoom(factor ? frame.camera.zoom * factor : 1),
         fit() {
             frame.camera = fitToViewport(size(), map)
-            paint()
+            paint("camera")
         },
         cancel,
         /** Encerra o gesto e os rascunhos do toque sem gravar, mantendo a câmera. */

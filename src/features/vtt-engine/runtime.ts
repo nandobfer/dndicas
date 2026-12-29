@@ -21,7 +21,7 @@ export type RuntimeOptions = {
     onFailure?: (failure: { capabilities: Capability[]; loading: boolean; fallback: boolean }) => void
 }
 const idle: CapabilityState = { phase: "idle", reason: null, effective: null }
-const blank: RuntimeState = { grid: idle, measurement: idle, collision: idle, map: idle, movement: idle, light: idle, sight: idle, fog: idle, version: null }
+const blank: RuntimeState = { grid: idle, measurement: idle, collision: idle, map: idle, movement: idle, light: idle, sight: idle, fog: idle, compose: idle, version: null }
 
 /**
  * Escolhe o motor de cada capacidade e troca para o clássico quando o Rust falha. A escolha fica presa do começo ao fim do gesto:
@@ -71,7 +71,7 @@ export class EngineRuntime {
         if (!passive) void this.request()
         return classic
     }
-    /** Começo de um gesto: fixa o motor das capacidades que ele usa. `passive`: sem pedir carregamento. O mapa, a luz, a visão e a névoa não são de gesto. */
+    /** Começo de um gesto: fixa o motor das capacidades que ele usa. `passive`: sem pedir carregamento. O mapa, a luz, a visão, a névoa e a composição não são de gesto. */
     begin(names: readonly Capability[] = gestureCapabilities, passive?: boolean) {
         for (const c of names) this.pinned[c] = this.pick(c, passive)
     }

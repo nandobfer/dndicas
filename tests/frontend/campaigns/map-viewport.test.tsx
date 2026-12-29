@@ -2,8 +2,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { MapViewport, type Control } from "@/features/campaigns/components/maps/MapViewport"
+import type { TableEngine } from "@/features/campaigns/engine/measurement"
 import type { MapEngine } from "@/features/campaigns/engine/map"
-import { MapEngineContext } from "@/features/campaigns/hooks/useTableEngine"
+import { MapEngineContext, MeasureEngineContext } from "@/features/campaigns/hooks/useTableEngine"
 import type { ProgressiveSource } from "@/features/campaigns/maps/map-source"
 import type { MapState } from "@/features/campaigns/maps/progressive-loader"
 import type { Tool } from "@/features/campaigns/maps/renderer"
@@ -160,4 +161,63 @@ it("sob falta de memória, só o mapa fora da tela esvazia o Canvas, sem refazer
     expect(whole).toHaveBeenLastCalledWith(true)
     expect(m.attach).toHaveBeenCalledOnce()
     expect(controls[0].destroy).not.toHaveBeenCalled()
+})
+
+it("só a mesa publicada aproveita o quadro anterior: a Preparação desenha tudo", () => {
+    const compose = {},
+        within = (cover: boolean) => (
+            <MeasureEngineContext.Provider value={{ compose } as TableEngine}>
+                <MapEngineContext.Provider value={maps}>
+                    <MapViewport map={map} tool="move" grid={initialGrid} change={change} {...refs} ready={ready} whole={whole} onControl={onControl} cover={cover} />
+                </MapEngineContext.Provider>
+            </MeasureEngineContext.Provider>
+        ),
+        given = () => (m.attach.mock.lastCall![9] as { compose?: object }).compose
+    const table = render(within(true))
+    opened[0].go("ready")
+    expect(given()).toBe(compose)
+    table.unmount()
+    render(within(false))
+    opened[1].go("ready")
+    expect(given()).toBeUndefined()
+})
+
+it("erro repetido no desenho mostra a falha, com nova tentativa, sem contar como falta de memória", () => {
+    render(view())
+    opened[0].go("ready")
+    const availability = m.attach.mock.calls[0][8] as (available: boolean, reason?: "draw") => void
+    act(() => availability(false, "draw"))
+    expect(resources.strain).not.toHaveBeenCalled()
+    expect(ready).toHaveBeenLastCalledWith(false)
+    fireEvent.click(screen.getByRole("button", { name: /Tentar novamente/ }))
+    expect(opened).toHaveLength(2)
+})
+
+it.each([["uma camada em erro", "draw"], ["o Canvas perdido", undefined]] as const)("com %s, a chegada do original não esconde a falha; só o desenho a encerra", (_, reason) => {
+    render(view())
+    opened[0].go("preview")
+    const availability = m.attach.mock.calls[0][8] as (available: boolean, reason?: "draw") => void
+    act(() => availability(false, reason))
+    for (const state of ["refining", "ready"] as const) {
+        opened[0].go(state)
+        expect(screen.getByRole("alert")).toBeTruthy()
+        expect(screen.queryByRole("status")).toBeNull()
+        expect(whole).toHaveBeenLastCalledWith(false)
+        expect(ready).toHaveBeenLastCalledWith(false)
+    }
+    act(() => availability(true))
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(whole).toHaveBeenLastCalledWith(true)
+    expect(ready).toHaveBeenLastCalledWith(true)
+})
+it("tentar de novo depois da falha no desenho começa sem o aviso da abertura anterior", () => {
+    render(view())
+    opened[0].go("preview")
+    const availability = m.attach.mock.calls[0][8] as (available: boolean, reason?: "draw") => void
+    act(() => availability(false, "draw"))
+    opened[0].go("refining")
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+    opened[1].go("ready")
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(whole).toHaveBeenLastCalledWith(true)
 })

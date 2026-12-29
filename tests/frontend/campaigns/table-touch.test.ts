@@ -15,7 +15,7 @@ import { defaults } from "@/features/campaigns/drawings/schema"
 import type { Draft } from "@/features/campaigns/table/touch"
 
 vi.mock("@/features/campaigns/maps/renderer", () => ({
-    createRenderer: () => ({ load: vi.fn(), draw: vi.fn(), destroy: vi.fn(), register: () => vi.fn() }),
+    createRenderer: () => ({ load: vi.fn(), draw: vi.fn(), reset: vi.fn(), interrupt: vi.fn(), destroy: vi.fn(), register: () => vi.fn() }),
 }))
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => {

@@ -3,6 +3,7 @@ import type { MapOpening } from "../engine/map-telemetry"
 import type { ProgressiveSource } from "./map-source"
 import type { Handle, Scope } from "../engine/resources"
 import type { Level } from "../engine/resource-budget"
+import type { Change } from "./invalidation"
 import type { MapFiles } from "./map-file-loader"
 import { blockSize, RegionCache } from "./region-cache"
 import { confirmTag, tagOf, type RegionStore } from "./region-store"
@@ -31,8 +32,8 @@ type Options = {
     engine: () => EngineKind
     opening: MapOpening
     report: (state: MapState, source: ProgressiveSource) => void
-    /** Há algo novo para desenhar. */
-    invalidate: () => void
+    /** Há algo novo para desenhar, sempre só no mapa. */
+    invalidate: (change: Change) => void
     /** Dono de tudo o que esta abertura guarda. */
     scope: Scope
     /** Volta rápida: onde ficam as regiões prontas depois de fechar, e o nome desta cena lá. */
@@ -53,6 +54,7 @@ export type OpenedMap = {
     destroy: () => void
 }
 
+const ground: Change = { surface: "back" }
 /** Quanto esperar para preparar regiões de novo, quando a falha não chegou a reduzir o orçamento. Dobra a cada recusa seguida, até o teto. */
 const RETRY_MS = 30_000
 const RETRY_MAX_MS = 240_000
@@ -94,7 +96,7 @@ function openDirect(file: MapFile, { report, opening, invalidate, scope, files }
                 held = scope.track("image", pixels(original))
                 report("ready", source)
                 // Na volta à tela, o controle já existe, e o quadro da restauração saiu sem a imagem.
-                invalidate()
+                invalidate(ground)
             },
             () => {
                 if (signal.aborted) return
@@ -304,7 +306,7 @@ function openProgressive(file: MapFile, { plan, ahead, files, engine, opening, r
                 if (retain && !tag && !files.confirms) void tagOf(file.image, signal).then((found) => (tag ??= found))
             }
             say("refining")
-            invalidate()
+            invalidate(ground)
         }, () => {
             if (own.signal.aborted) return
             reading = undefined
@@ -326,7 +328,8 @@ function openProgressive(file: MapFile, { plan, ahead, files, engine, opening, r
                 attempts = 0
                 return bitmap
             },
-            done: invalidate,
+            // Sem região nova, o desenho só faz a fila andar.
+            done: (r) => invalidate({ surface: "back", boxes: r ? [[r.x, r.y, r.width, r.height]] : [] }),
             failed(lasting) {
                 cache = undefined
                 if (lasting) native = true
@@ -337,7 +340,7 @@ function openProgressive(file: MapFile, { plan, ahead, files, engine, opening, r
                     attempts++
                 }
                 opening.recovered()
-                invalidate()
+                invalidate(ground)
             },
             held: opening.buffers,
         })
@@ -348,7 +351,7 @@ function openProgressive(file: MapFile, { plan, ahead, files, engine, opening, r
         paused = undefined
         warming = true
         if (original) cache ??= regions()
-        invalidate()
+        invalidate(ground)
     }
     const unwatch = budget.subscribe(() => {
         if (paused === undefined) return
@@ -379,7 +382,7 @@ function openProgressive(file: MapFile, { plan, ahead, files, engine, opening, r
         cache ??= regions()
         cache.adopt(found.blocks)
         found.done()
-        invalidate()
+        invalidate(ground)
     }
     say("loading")
     loadOriginal()
@@ -394,7 +397,7 @@ function openProgressive(file: MapFile, { plan, ahead, files, engine, opening, r
                 scope.track("image", pixels(image))
                 if (broken) return fall()
                 say("preview")
-                invalidate()
+                invalidate(ground)
             },
             () => {
                 waiting = false

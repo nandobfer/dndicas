@@ -19,6 +19,8 @@ vi.mock("@/features/campaigns/maps/renderer", async (original) => ({
         return {
             load: (next: MapSource) => void (source = next),
             rest: vi.fn(),
+            reset: vi.fn(),
+            interrupt: vi.fn(),
             destroy: vi.fn(),
             register: () => () => {},
             draw: (frame: Frame) => drawMap({ drawImage } as unknown as CanvasRenderingContext2D, source, frame),

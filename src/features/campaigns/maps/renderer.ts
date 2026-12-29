@@ -1,5 +1,7 @@
 import type { Dimensions, Grid } from "./schema"
 import { drawMap, type MapSource } from "./map-source"
+import { createSurface, type ComposeScene, type Composed } from "./composition"
+import { everything, traceBook, type Damages, type Description } from "./invalidation"
 import {
     add,
     cellAtPoint,
@@ -30,6 +32,11 @@ export type Frame = {
 // A luz do mestre (`vision`) altera só o mapa: grade, tokens e marcações ficam por cima dela.
 const order = ["terrain", "vision", "objects", "tokens", "tools", "selection", "mask", "self"] as const
 type Layer = (ctx: CanvasRenderingContext2D, frame: Frame) => void
+/**
+ * Parte lógica da camada: roda uma vez por quadro inteiro, na ordem das camadas e antes de qualquer pintura. Diz o que mudou. Sem ela, a
+ * camada é refeita inteira a cada mudança que não seja só da câmera.
+ */
+type Describe = (frame: Frame) => Description
 /** Camadas do mapa. As demais (grade, tokens e ferramentas) ficam no Canvas da frente e não dependem do vídeo. */
 const ground = ["terrain", "vision"] as const
 export type RendererOptions = {
@@ -37,13 +44,20 @@ export type RendererOptions = {
     back?: HTMLCanvasElement | null
     /** O mapa só aparece pela camada de visão: nada é desenhado antes de a máscara chegar. */
     veiled?: boolean
+    /** Aproveita o quadro anterior. Sem ela, todo quadro é desenhado inteiro. */
+    compose?: { open: () => ComposeScene }
 }
 export interface Renderer {
-    draw: (frame: Frame) => void
+    /** `damages`: o que mudou desde o último quadro. `asked`: quando o quadro foi pedido, em `performance.now()`. */
+    draw: (frame: Frame, damages?: Damages, asked?: number) => void
     /** Redesenha só o mapa e a luz (quadro novo do vídeo). */
     drawBack: (frame: Frame) => void
     load: (image: MapSource) => void
-    register: (slot: (typeof order)[number], layer: Layer) => () => void
+    register: (slot: (typeof order)[number], layer: Layer, describe?: Describe) => () => void
+    /** O conteúdo dos Canvas se perdeu: o próximo quadro é inteiro. */
+    reset: () => void
+    /** O gesto em curso foi interrompido. */
+    interrupt: () => void
     /** Esvazia os Canvas. O próximo desenho devolve o tamanho deles. */
     rest: () => void
     destroy: () => void
@@ -142,36 +156,33 @@ function guides(ctx: CanvasRenderingContext2D, { camera: c, grid: g, tool, map, 
         if (h.kind !== "origin") ctx.fillText(h.kind === "rotate" ? "Girar" : `${h.count}`, h.at.x + 12, h.at.y + 5)
     }
 }
-export function createRenderer(canvas: HTMLCanvasElement, { back, veiled }: RendererOptions = {}): Renderer {
+export function createRenderer(canvas: HTMLCanvasElement, { back, veiled, compose }: RendererOptions = {}): Renderer {
     const front = canvas.getContext("2d"),
         behind = back?.getContext("2d", { alpha: false })
     if (!front || (back && !behind)) throw Error("Canvas indisponível")
-    let image: MapSource | undefined
-    const layers = new Map<string, Set<Layer>>()
-    /** Ajusta a resolução interna e devolve o contexto na escala da câmera. */
-    function prepare(ctx: CanvasRenderingContext2D, frame: Frame, opaque: boolean) {
-        const { camera: c, view: v } = frame,
-            target = ctx.canvas ?? canvas,
-            d = resolution(frame)
-        const w = Math.round(v.width * d),
-            h = Math.round(v.height * d)
-        if (target.width !== w || target.height !== h) {
-            target.width = w
-            target.height = h
-        }
-        ctx.setTransform(d, 0, 0, d, 0, 0)
-        if (opaque) {
-            ctx.fillStyle = "#0b1322"
-            ctx.fillRect(0, 0, v.width, v.height)
-        } else ctx.clearRect(0, 0, v.width, v.height)
+    let image: MapSource | undefined,
+        /** Quem planejou o último quadro. Outro motor não aproveita o que este deixou. */
+        planner: object | undefined
+    const layers = new Map<string, Map<Layer, { describe?: Describe; diff: ReturnType<typeof traceBook> }>>(),
+        scene = behind ? compose?.open() : undefined,
+        above = createSurface(front, canvas, !behind),
+        below = behind && back ? createSurface(behind, back, true) : undefined
+    function reset() {
+        above.reset()
+        below?.reset()
+    }
+    /** Coordenadas do mapa: o contexto chega em pixels de CSS. */
+    function world(ctx: CanvasRenderingContext2D, { camera: c }: Frame, draw: () => void) {
         ctx.save()
         ctx.translate(c.x, c.y)
         ctx.scale(c.zoom, c.zoom)
+        draw()
+        ctx.restore()
     }
     function paint(ctx: CanvasRenderingContext2D, frame: Frame, slots: readonly (typeof order)[number][]) {
         for (const slot of slots) {
             if (slot === "objects") drawGrid(ctx, frame)
-            for (const layer of layers.get(slot) ?? []) {
+            for (const layer of layers.get(slot)?.keys() ?? []) {
                 ctx.save()
                 layer(ctx, frame)
                 ctx.restore()
@@ -179,52 +190,102 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled }: Rend
         }
     }
     function map(ctx: CanvasRenderingContext2D, frame: Frame) {
-        prepare(ctx, frame, true)
         if (image && !veiled) drawMap(ctx, image, frame)
         paint(ctx, frame, ground)
+    }
+    function marks(ctx: CanvasRenderingContext2D, frame: Frame) {
+        const { camera: c, map: m } = frame
+        paint(ctx, frame, order.slice(ground.length))
+        if (!frame.selected) return
+        ctx.lineWidth = 2 / c.zoom
+        ctx.strokeStyle = "#60a5fa"
+        ctx.strokeRect(0, 0, m.width, m.height)
+    }
+    /** Atualiza o que cada camada mostra e, se houver quem planeje, soma o que mudou a `damages`. */
+    function describe(frame: Frame, damages: Damages, comparing: boolean) {
+        for (const slot of order) {
+            const damage = damages[(ground as readonly string[]).includes(slot) ? "back" : "front"]
+            for (const { describe, diff } of layers.get(slot)?.values() ?? []) {
+                if (!describe) {
+                    damage.full ||= damages.content
+                    continue
+                }
+                const { full, boxes, traces } = describe(frame)
+                if (!comparing) continue
+                if (full) damage.full = true
+                if (boxes) damage.boxes.push(...boxes)
+                if (traces) damage.boxes.push(...diff(traces))
+            }
+        }
+        // O vídeo anda sozinho: a parte aproveitada mostraria outro instante. As marcas do editor de mapa não descrevem o que pintam.
+        if (image && "videoWidth" in image) damages.back.full = true
+        if (frame.selected || frame.tool !== "move") damages.front.full = true
     }
     return {
         load(img) {
             image = img
         },
-        register(slot, layer) {
-            const set = layers.get(slot) ?? new Set<Layer>()
+        register(slot, layer, describe) {
+            const set = layers.get(slot) ?? new Map()
             layers.set(slot, set)
-            set.add(layer)
+            set.set(layer, { describe, diff: traceBook() })
             return () => set.delete(layer)
         },
+        reset,
+        interrupt: () => scene?.interrupt(),
         rest() {
+            reset()
             canvas.width = canvas.height = 1
             if (back) back.width = back.height = 1
         },
         destroy() {
+            scene?.close()
+            reset()
             image = undefined
             layers.clear()
             canvas.width = canvas.height = 1
             if (back) back.width = back.height = 1
         },
         drawBack(frame) {
-            if (!behind) return this.draw(frame)
-            map(behind, { ...frame, ground: true })
-            behind.restore()
+            if (!behind || !below) return this.draw(frame)
+            below.paint(frame, () => world(behind, frame, () => map(behind, { ...frame, ground: true })))
         },
-        draw(frame) {
-            const { camera: c, map: m } = frame
-            if (behind) {
-                map(behind, frame)
-                behind.restore()
-                prepare(front, frame, false)
-            } else map(front, frame)
-            paint(front, frame, order.slice(ground.length))
-            if (frame.selected) {
-                front.lineWidth = 2 / c.zoom
-                front.strokeStyle = "#60a5fa"
-                front.strokeRect(0, 0, m.width, m.height)
+        draw(frame, damages = everything(), asked) {
+            const began = performance.now()
+            try {
+                const now = scene?.begin(above.moved(frame))
+                if (now !== planner) reset()
+                planner = now
+                describe(frame, damages, !!now)
+                const planOf = (surface: typeof above, { full, boxes }: Damages["back"]) => (scene && now && !full ? surface.plan(frame, boxes, scene.plan) : null)
+                let backPlan = below ? planOf(below, damages.back) : null,
+                    frontPlan = planOf(above, damages.front)
+                // Falhou no meio da conta: nada do que ele planejou fica, nem o que já estava nos Canvas.
+                if (now && !scene?.holds(now)) backPlan = frontPlan = null
+                const composed: Composed[] = []
+                if (behind && below) composed.push(below.paint(frame, () => world(behind, frame, () => map(behind, frame)), backPlan, damages.back.asked))
+                composed.push(
+                    above.paint(
+                        frame,
+                        () => {
+                            world(front, frame, () => {
+                                if (!behind) map(front, frame)
+                                marks(front, frame)
+                            })
+                            front.save()
+                            guides(front, frame)
+                            front.restore()
+                        },
+                        frontPlan,
+                        damages.front.asked,
+                    ),
+                )
+                const ended = performance.now()
+                scene?.done(ended - began, ended - (asked ?? began), composed)
+            } catch (error) {
+                reset()
+                throw error
             }
-            front.restore()
-            front.save()
-            guides(front, frame)
-            front.restore()
         },
     }
 }

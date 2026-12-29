@@ -1,6 +1,6 @@
-# Motor da mesa: Meridiano (DND-190, DND-191, DND-192, DND-194, DND-195, DND-199, DND-200, DND-201)
+# Motor da mesa: Meridiano (DND-190, DND-191, DND-192, DND-194, DND-195, DND-199, DND-200, DND-201, DND-203)
 
-Migração do motor da mesa para Rust (épico DND-189): grade, encaixe, régua e trajetória (DND-190), colisão dos tokens (DND-191), planejamento de regiões de mapas grandes (DND-192), movimentação de tokens e grupos (DND-194), luz do mestre (DND-195), visão do jogador (DND-199) e névoa de guerra (DND-201). O TypeScript continua inteiro, como referência e como caminho de recuperação. O motor só calcula: autorização, persistência e resultados oficiais seguem no servidor, e nenhum comando ou gesto leva qual motor foi usado. Quem está no Rust e quem está no clássico jogam juntos.
+Migração do motor da mesa para Rust (épico DND-189): grade, encaixe, régua e trajetória (DND-190), colisão dos tokens (DND-191), planejamento de regiões de mapas grandes (DND-192), movimentação de tokens e grupos (DND-194), luz do mestre (DND-195), visão do jogador (DND-199), névoa de guerra (DND-201) e composição da mesa (DND-203). O TypeScript continua inteiro, como referência e como caminho de recuperação. O motor só calcula: autorização, persistência e resultados oficiais seguem no servidor, e nenhum comando ou gesto leva qual motor foi usado. Quem está no Rust e quem está no clássico jogam juntos.
 
 ## Onde fica
 
@@ -9,13 +9,13 @@ Migração do motor da mesa para Rust (épico DND-189): grade, encaixe, régua e
 | `engine/crates/meridiano-core` | Matemática em `f64`, compilável para nativo e WASM |
 | `engine/crates/meridiano-wasm` | Interface numérica com o navegador, sem JSON |
 | `src/features/vtt-engine` | Contrato, carregador, adaptador, escolha do motor, preferências e amostras. Não conhece Campanhas |
-| `src/features/campaigns/engine` | `classic.ts` (as funções da mesa pelo mesmo contrato), `measurement.ts` (`TableEngine`, um por mesa), `collision.ts` (paredes da mesa), `movement.ts` e `classic-movement.ts` (tokens em movimento), `map.ts` (`MapEngine`, abertura de mapas), `light.ts` (`TableLight`, luz do mestre), `sight.ts` (`TableSight`, visão do jogador), `fog.ts` e `classic-fog.ts` (`TableFog`, lembranças), `fields.ts` (geometria preparada por núcleo, comum aos dois), `telemetry.ts` (contagens), `map-telemetry.ts` (aberturas) `light-telemetry.ts` (luz), `sight-telemetry.ts` (visão) e `fog-telemetry.ts` (névoa) |
+| `src/features/campaigns/engine` | `classic.ts` (as funções da mesa pelo mesmo contrato), `measurement.ts` (`TableEngine`, um por mesa), `collision.ts` (paredes da mesa), `movement.ts` e `classic-movement.ts` (tokens em movimento), `map.ts` (`MapEngine`, abertura de mapas), `light.ts` (`TableLight`, luz do mestre), `sight.ts` (`TableSight`, visão do jogador), `fog.ts` e `classic-fog.ts` (`TableFog`, lembranças), `compose.ts` e `classic-compose.ts` (`TableCompose`, o que se aproveita do quadro anterior), `fields.ts` (geometria preparada por núcleo, comum aos dois), `telemetry.ts` (contagens), `map-telemetry.ts` (aberturas) `light-telemetry.ts` (luz), `sight-telemetry.ts` (visão), `fog-telemetry.ts` (névoa) e `compose-telemetry.ts` (composição) |
 | `src/features/vtt-engine/server` · `src/features/campaigns/server/engine` | O mesmo binário no Node, a colisão das prévias da sala e as contas oficiais da exploração (`fog.ts`) |
 | `hooks/useTableEngine.ts` · `components/table/EngineDiagnostics.tsx` | Ciclo de vida na mesa e janela **Diagnóstico** |
 
 ## Capacidades e escolha
 
-`grid`, `measurement`, `collision`, `map`, `movement`, `light`, `sight` e `fog` têm preferência, estado e falha independentes. A preferência (`dndicas:vtt-engine`) fica só no aparelho:
+`grid`, `measurement`, `collision`, `map`, `movement`, `light`, `sight`, `fog` e `compose` têm preferência, estado e falha independentes. A preferência (`dndicas:vtt-engine`) fica só no aparelho:
 
 - **Automático** (padrão): Rust quando pronto, clássico enquanto carrega ou depois de falha.
 - **Clássico**: nunca usa Rust. Com todos os recursos assim, nada é baixado.
@@ -23,7 +23,7 @@ Migração do motor da mesa para Rust (épico DND-189): grade, encaixe, régua e
 
 Regras do `EngineRuntime`:
 
-- O download começa na primeira medição, no primeiro arraste de token, ao refinar um mapa grande, na primeira luz acesa no mapa do mestre, no primeiro mapa com visão de jogador (inclusive **Ver como**) ou pelo Diagnóstico. Fora isso, abrir a mesa, o lobby ou a Preparação não baixa nada, e medição recebida de outra pessoa também não. O marcador sob o ponteiro usa `engine.hover`, que aproveita o Rust pronto sem pedir carregamento.
+- O download começa na primeira medição, no primeiro arraste de token, ao refinar um mapa grande, na primeira luz acesa no mapa do mestre, no primeiro mapa com visão de jogador (inclusive **Ver como**), no primeiro movimento da câmera na mesa publicada ou pelo Diagnóstico. Fora isso, abrir a mesa, o lobby ou a Preparação não baixa nada, e medição recebida de outra pessoa também não. O marcador sob o ponteiro usa `engine.hover`, que aproveita o Rust pronto sem pedir carregamento.
 - O motor é fixado no início do gesto, só nas capacidades que o gesto usa: `begin`/`end` recebem a lista. O mapa segue a câmera, a luz e a visão também mudam com portas e movimentos alheios, e nenhum dos três é de gesto (`gestureCapabilities`): medir ou arrastar não inicia trabalho de mapa, e a falha de um não mexe no outro. Troca de preferência e fim de carregamento valem no gesto seguinte.
 - Falha durante o gesto refaz a mesma conta no clássico, na hora, com os mesmos pontos. O recurso fica em falha até **Tentar novamente**: não há nova tentativa automática.
 - O clássico também guarda o acumulado por vértice: mover a ponta custa um trecho, e refazer depois de uma falha custa uma passagem.
@@ -150,6 +150,22 @@ A capacidade `fog` faz as contas da [exploração](campaign-exploration.md) sobr
 
 Recurso novo que ocupa memória no mapa usa `control.track(tipo, bytes, soltar?)` e chama `release` ao sair.
 
+## Composição da mesa (DND-203)
+
+A capacidade `compose` responde uma pergunta: o que do quadro anterior ainda serve. Recebe só números (tamanho do Canvas, câmera, resolução e regiões alteradas) e devolve o deslocamento e os retângulos a refazer, sem sobreposição. Quem pinta é o Canvas 2D, nos dois Canvas que já existiam: **fundo** (mapa, `terrain`, `vision`) e **frente** (o resto). Não há Canvas por camada nem leitura de pixels.
+
+- **Modos:** no **Clássico**, todo quadro é desenhado inteiro, como antes. É a referência visual e a recuperação. No **Automático** e no **Rust**, o quadro é incremental enquanto o núcleo responde. Preparação, editor de mapas e prévias desenham sempre inteiro.
+- **Quando aproveita:** mesmo tamanho, zoom e resolução, com deslocamento inteiro em pixels **físicos**. Deslocamento fracionário, zoom, salto maior que a tela e área alterada a partir de 75% do Canvas refazem tudo.
+- **Quadro** (`maps/renderer.ts`): `begin` escolhe o motor, cada camada **descreve** o que mostra, o plano é feito e só então algo é pintado, em um único recorte. A descrição roda uma vez por quadro inteiro, na ordem das camadas: é nela que ficam `room.beginFrame()`, a leitura das posições, a luz e a visão. A pintura não calcula nada.
+- **Pedidos** (`maps/invalidation.ts`): `control.invalidate()` refaz tudo. `"camera"`: só a vista. `"described"`: algo que as camadas sabem descrever. `{ surface, boxes }`: uma superfície ou parte dela. Pedidos se somam até o quadro; os que chegam durante o desenho valem para o seguinte.
+- **Camada nova:** `register(slot, pintar, descrever)`. `traces` lista cada elemento com `parts` (o que define a aparência) e `box` (tudo o que ele pinta, com sombra, nome e alças, no zoom do quadro). Onde estava e onde está são refeitos. Um `box` curto deixa rastro. Sem `descrever`, a superfície é refeita a cada mudança de conteúdo: é seguro, só não economiza.
+- **Vídeo e editor:** quadro do vídeo refaz só o fundo, com a luz do último quadro inteiro. Com vídeo, o fundo nunca é aproveitado.
+- **Recuperação:** quadro interrompido por erro, Canvas perdido (qualquer um dos dois), janela em repouso, troca de motor ou de núcleo e falha no meio da conta descartam o anterior, e o próximo quadro é inteiro. Outra cena, perspectiva ou acesso remonta ou refaz tudo. Sem visão válida, a mesa do jogador fica coberta.
+- **Erro no desenho:** o controle pede até 3 quadros inteiros seguidos, sem esperar um gesto. Se todos falharem, o mapa mostra a falha com **Tentar novamente**; o próximo quadro inteiro que der certo o devolve. O avanço da leitura do arquivo não esconde esse aviso. Não conta como falta de memória.
+- **`contextlost`:** nunca chame `preventDefault()`. No Canvas 2D, ao contrário do WebGL, isso impede o navegador de restaurar o contexto.
+- **Luz ampliada:** a suavização leva a mudança de um bloco para dentro do vizinho. `smoothed` (`vision/light-surface.ts`) alarga a região em 2 pontos de luz, na escala da superfície, e a borda do recorte que mudou de lugar também é refeita.
+- **Conferência:** um plano por segundo, no máximo, contra o TypeScript. Em todo plano, o adaptador recusa retângulo fora do Canvas ou sobreposto, faixa descoberta ou região alterada que ficou de fora e deslocamento que a câmera não fez.
+
 ## Equivalência
 
 `tests/fixtures/vtt-engine/geometry.json` guarda as respostas do TypeScript e é conferido, com igualdade exata, em três lugares: TypeScript (`equivalence.test.ts`), Rust nativo (`meridiano-core/tests/vectors.rs`) e binário real (`wasm.test.ts`). `collision.json` faz o mesmo com passagem, repouso, travessia e recorte de portas (`collision.test.ts`, `collision_vectors.rs` e `wasm.test.ts`), sem folga nas decisões. O seno e o cosseno da rotação são calculados pelo chamador, para não depender da biblioteca matemática de cada alvo.
@@ -162,6 +178,8 @@ Recurso novo que ocupa memória no mapa usa `control.track(tipo, bytes, soltar?)
 `sight.json` guarda a máscara inteira e uma amostra dos canais (`sight.test.ts`, `sight_vectors.rs` e `wasm.test.ts`), também sem folga.
 
 `fog.json` guarda fragmentos e pixels inteiros, em sequências `[valor, quantos]` (`fog.test.ts`, `fog_vectors.rs` e `wasm.test.ts`), sem folga. Mudar um valor dele muda o que já está gravado.
+
+`compose.json` guarda os planos inteiros (`compose.test.ts`, `compose_vectors.rs` e `wasm.test.ts`), sem folga. `map-composition.test.ts` compara, pixel a pixel e em um Canvas simulado, o quadro incremental com o refeito inteiro.
 
 `map.json` também é conferido pelo aplicativo (`desktop/src-tauri/tests/native_engine.rs`), que compila o mesmo `meridiano-core`. O nativo só adianta contas de `map`; o caminho síncrono do quadro continua sendo WASM ou TypeScript.
 
@@ -188,6 +206,7 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 - Iluminação: custo por região, por motor e por faixa de fontes e de paredes; luz e desenho por quadro; intervalos acima de 16,67 e 33,33 ms, no total e por faixa (a da região mais complexa do quadro, uma vez por fontes e uma por paredes); resolução menor, refinamentos, conferências e falhas. Um quadro conta uma vez, pelo motor que calculou a última região, e só se calculou alguma: repouso, aba oculta e vídeo ficam fora.
 - Visão: custo por recorte e por quadro que a calculou, sem a conferência; quadros acima de 8 ms; resolução menor e refinamentos; da mudança recebida da sala ao desenho; períodos com visão individual, compartilhada (o `vision.shared` do servidor) e no escuro; a mudança que só cobre a tela conta como atraso do motor que a pintou, ou como medida perdida; conferências, falhas e medidas perdidas. O movimento do próprio ponteiro já é medido em Movimentação. Nenhum dado diz quem enxerga ou onde.
 - Névoa: custo por bloco composto, sem a conferência; blocos refeitos com o mapa original; períodos de uso; conferências, divergências, falhas e composições sem medida.
+- Composição: interações concluídas e interrompidas (uma por período de desenho, encerrada por 1 s parado, no motor que a abriu), tempo por quadro sem a conferência, pausas (mais de 100 ms do pedido ao fim do quadro), quadros completos e incrementais, regiões refeitas, área aproveitada, conferências e falhas. No Clássico, a área aproveitada é zero. Aba oculta conta em **Registros perdidos**.
 - Movimentação: arrastes por motor com um desfecho cada (confirmado, recusado, sem confirmação, falha, cancelado, solto no mesmo lugar), custo por conta e **do ponteiro ao desenho**, que vai do último movimento ao quadro que o mostra. Movimento trocado por outro antes do quadro é contado à parte.
 - Memória: heap do JavaScript (só onde o navegador informa) e memória linear reservada pelo WASM. Nenhuma é a RAM do aparelho. A leitura é refeita quando o núcleo entra ou sai.
 - No aplicativo de Windows, a seção **Dndicas Desktop** soma versão, capacidades e memória dos processos ([desktop.md](desktop.md)). O motor é o mesmo WASM.
@@ -202,7 +221,7 @@ Uma linha por lugar (mesa ou Preparação) e por caminho (direto, TypeScript, Ru
 
 ## Telemetria
 
-**Nada do `engine.memory`, do `engine.grid`, do `engine.collision`, do `engine.map`, do `engine.move`, do `engine.light`, do `engine.sight` nem do `engine.fog` é publicado.** Com o transporte do navegador em uso, o processo já ocupa as 1.629 séries permitidas, como `budget.test.ts` confere. Tentativas, conclusões (`finished`), conclusões no clássico de gestos abertos no Rust (`recovered`), cancelamentos, falhas e voltas ao clássico são contados por gesto em `EngineUsage` e aparecem só no Diagnóstico. A conclusão é do motor que respondeu pelos **pontos finais**: se a ferramenta soltou antes de o Canvas medi-los, `end` faz essa conta. Por isso o Prognóstico ainda não tem dados desta entrega. `MovementUsage` conta os arrastes da mesma forma, com o comando enviado como chave: reenvio e resposta repetida não contam de novo. Para a colisão, o que já existe é `table.move`: a soltura barrada conta como recusa, uma vez por operação, mesmo reenviada (`firstOutcome("move-blocked")`). A conta usa `once`, de `measureCampaign`: a recusa sai sem esperar o banco, porque a sala segura os quadros de todos até ela. Publicar exige abrir espaço na cota ([telemetry.md](telemetry.md)); os contadores saem dali.
+**Nada do `engine.memory`, do `engine.grid`, do `engine.collision`, do `engine.map`, do `engine.move`, do `engine.light`, do `engine.sight`, do `engine.fog` nem do `engine.compose` é publicado.** Com o transporte do navegador em uso, o processo já ocupa as 1.629 séries permitidas, como `budget.test.ts` confere. Tentativas, conclusões (`finished`), conclusões no clássico de gestos abertos no Rust (`recovered`), cancelamentos, falhas e voltas ao clássico são contados por gesto em `EngineUsage` e aparecem só no Diagnóstico. A conclusão é do motor que respondeu pelos **pontos finais**: se a ferramenta soltou antes de o Canvas medi-los, `end` faz essa conta. Por isso o Prognóstico ainda não tem dados desta entrega. `MovementUsage` conta os arrastes da mesma forma, com o comando enviado como chave: reenvio e resposta repetida não contam de novo. Para a colisão, o que já existe é `table.move`: a soltura barrada conta como recusa, uma vez por operação, mesmo reenviada (`firstOutcome("move-blocked")`). A conta usa `once`, de `measureCampaign`: a recusa sai sem esperar o banco, porque a sala segura os quadros de todos até ela. Publicar exige abrir espaço na cota ([telemetry.md](telemetry.md)); os contadores saem dali.
 
 ## Como estender
 
@@ -211,4 +230,4 @@ Uma linha por lugar (mesa ou Preparação) e por caminho (direto, TypeScript, Ru
 3. Referência clássica e vetores novos antes de ligar na mesa.
 4. Mudou a assinatura ou o sentido de uma função existente: suba a versão do contrato nos dois lados.
 
-Validação e roteiro: [grade e régua](../../docs/campaigns/validacao-dnd-190.md) · [colisão](../../docs/campaigns/validacao-dnd-191.md) · [mapas](../../docs/campaigns/validacao-dnd-192.md) · [movimentação](../../docs/campaigns/validacao-dnd-194.md) · [luz](../../docs/campaigns/validacao-dnd-195.md) · [visão](../../docs/campaigns/validacao-dnd-199.md) · [névoa](../../docs/campaigns/validacao-dnd-201.md) · [memória](../../docs/campaigns/validacao-dnd-200.md)
+Validação e roteiro: [grade e régua](../../docs/campaigns/validacao-dnd-190.md) · [colisão](../../docs/campaigns/validacao-dnd-191.md) · [mapas](../../docs/campaigns/validacao-dnd-192.md) · [movimentação](../../docs/campaigns/validacao-dnd-194.md) · [luz](../../docs/campaigns/validacao-dnd-195.md) · [visão](../../docs/campaigns/validacao-dnd-199.md) · [névoa](../../docs/campaigns/validacao-dnd-201.md) · [memória](../../docs/campaigns/validacao-dnd-200.md) · [composição](../../docs/campaigns/validacao-dnd-203.md)

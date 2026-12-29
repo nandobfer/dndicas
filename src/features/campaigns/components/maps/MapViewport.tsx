@@ -9,7 +9,7 @@ import { attachMap } from "../../maps/interaction"
 import type { Handle } from "../../engine/resources"
 import type { MapSource } from "../../maps/map-source"
 import { isWhole, type MapState, type OpenedMap } from "../../maps/progressive-loader"
-import { useMapEngine } from "../../hooks/useTableEngine"
+import { useMapEngine, useMeasureEngine } from "../../hooks/useTableEngine"
 export type Control = ReturnType<typeof attachMap>
 export function MapViewport({
     map,
@@ -62,7 +62,10 @@ export function MapViewport({
         [retry, again] = useState(0),
         [state, update] = useState<MapState>("loading"),
         [checking, check] = useState(false),
-        maps = useMapEngine()
+        maps = useMapEngine(),
+        // Só a mesa publicada aproveita o quadro anterior. A Preparação e as prévias desenham tudo.
+        table = useMeasureEngine(),
+        compose = cover ? table?.compose : undefined
     const inputs = useRef({ grid, tool })
     const notify = useRef(onControl),
         complete = useRef(whole)
@@ -98,7 +101,13 @@ export function MapViewport({
     useEffect(() => {
         const el = canvas.current!
         let latest: MapState = "loading",
+            /** O desenho funciona. É separado da leitura do arquivo, que continua andando com o Canvas perdido ou uma camada em erro. */
+            drawing = true,
             surface: Handle | undefined
+        const show = () => {
+            complete.current?.(drawing && isWhole(latest))
+            update(drawing ? latest : "failed")
+        }
         const visible = () => el.clientWidth > 0 && el.clientHeight > 0
         function attach(source: MapSource) {
             const next = attachMap(
@@ -113,13 +122,14 @@ export function MapViewport({
                     if (zoom.current) zoom.current.textContent = `${+(100 * z).toFixed(1)}%`
                     if (coords.current) coords.current.textContent = `X: ${p.x.toFixed(1)}   Y: ${p.y.toFixed(1)}`
                 },
-                (available) => {
-                    if (!available) maps.resources.strain("context")
-                    update(available ? latest : "failed")
-                    ready?.(available)
-                    complete.current?.(available && isWhole(latest))
+                (available, reason) => {
+                    // Erro em uma camada não é falta de memória.
+                    if (!available && reason !== "draw") maps.resources.strain("context")
+                    drawing = available
+                    ready?.(available && latest !== "failed")
+                    show()
                 },
-                { back: back.current, veiled, cover, track: current.track },
+                { back: back.current, veiled, cover, track: current.track, compose },
             )
             surface = current.track("canvas", 0)
             next.onDraw(() => {
@@ -144,14 +154,13 @@ export function MapViewport({
                     ready?.(false)
                 }
             }
-            complete.current?.(isWhole(latest))
-            update(latest)
+            show()
         }
         const current = maps.open(
             { width, height, image, thumbnail, video, retain, published },
             cover ? "table" : "preparation",
             report,
-            () => control.current?.invalidate(),
+            (change) => control.current?.invalidate(change),
             () => !document.hidden && visible(),
             () => {
                 // Sem controle, o mapa ainda não apareceu: não há Canvas a esvaziar, só a leitura a cancelar.
@@ -172,7 +181,7 @@ export function MapViewport({
             current.destroy()
             opened.current = undefined
         }
-    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover, retain, published])
+    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover, retain, published, compose])
     const waiting = state === "loading" || state === "failed"
     return (
         <div className={`relative min-w-0 flex-1 overflow-hidden bg-slate-950 ${cover ? "" : "rounded-xl"}`}>

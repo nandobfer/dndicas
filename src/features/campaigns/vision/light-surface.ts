@@ -26,6 +26,8 @@ export type Area = {
     corner: [number, number]
     /** Blocos repintados nesta chamada. */
     painted: string[]
+    /** Bordas do recorte que mudaram de lugar: a suavização não passa delas, então os pontos ao lado também mudam. */
+    edges: Rect[]
     /** Os Canvas foram trocados e o conteúdo anterior, copiado. */
     moved: boolean
     /** Blocos calculados nesta chamada em resolução menor que a da tela, e os que chegaram a ela com a luz parada. */
@@ -33,6 +35,32 @@ export type Area = {
     refined: number
     /** Ainda há bloco em resolução reduzida: peça outro quadro. */
     pending: boolean
+}
+/** Pontos de luz em volta de um trecho que a suavização mistura ao ampliar o Canvas. */
+const FILTER = 2
+/** Trechos do mapa que mudam na tela quando estes mudam no Canvas de luz: a ampliação leva a mudança para dentro dos vizinhos. */
+export const smoothed = (rects: readonly (readonly [number, number, number, number])[], scale: number) =>
+    rects.map(([x, y, w, h]): Rect => [x - FILTER * scale, y - FILTER * scale, w + 2 * FILTER * scale, h + 2 * FILTER * scale])
+/** Trechos do mapa que mudaram nesta chamada. */
+export const paintedBoxes = ({ painted, edges, scale }: Pick<Area, "painted" | "edges" | "scale">) =>
+    smoothed(
+        [
+            ...painted.map((id): Rect => {
+                const [x, y] = id.split(":").map(Number)
+                return [x, y, block, block]
+            }),
+            ...edges,
+        ],
+        scale,
+    )
+/** Lados de `a` que não são lados de `b`, sem espessura. */
+function sides([x, y, w, h]: Rect, [bx, by, bw, bh]: Rect): Rect[] {
+    const list: Rect[] = []
+    if (x !== bx) list.push([x, y, 0, h])
+    if (x + w !== bx + bw) list.push([x + w, y, 0, h])
+    if (y !== by) list.push([x, y, w, 0])
+    if (y + h !== by + bh) list.push([x, y + h, w, 0])
+    return list
 }
 type Options = {
     width: number
@@ -68,6 +96,8 @@ export function lightSurface({ width, height, layers, budget, single, limit, key
     let canvases: (HTMLCanvasElement | undefined)[] = [],
         draft: HTMLCanvasElement | undefined,
         region: Region | undefined,
+        /** Recorte entregue na última chamada. */
+        shown: Rect | undefined,
         // Divisor do orçamento em aparelhos que passam do limite de tempo.
         pace = 1,
         held: Handle | undefined
@@ -81,7 +111,7 @@ export function lightSurface({ width, height, layers, budget, single, limit, key
         held = undefined
         for (const canvas of [...canvases, draft]) if (canvas) canvas.width = canvas.height = 1
         canvases = []
-        draft = region = undefined
+        draft = region = shown = undefined
         blocks.clear()
     }
     function make({ fill }: Layer, { rect: [, , w, h], scale }: Region) {
@@ -235,13 +265,17 @@ export function lightSurface({ width, height, layers, budget, single, limit, key
         }
         for (const { id } of [...changed, ...refined]) painted.push(id)
         if (!fits || changed.length || refined.length) weigh()
+        const rect: Rect = [left, top, right - left, bottom - top],
+            edges = shown ? [...sides(shown, rect), ...sides(rect, shown)] : []
+        shown = rect
         return {
-            rect: [left, top, right - left, bottom - top],
+            rect,
             canvases,
             from: [(left - ox) / want, (top - oy) / want, (right - left) / want, (bottom - top) / want],
             scale: want,
             corner: [ox, oy],
             painted,
+            edges,
             moved: !fits,
             reduced: step > want ? changed.length : 0,
             refined: refined.length,
