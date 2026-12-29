@@ -262,7 +262,7 @@ it("um item do Diário volta destacado, e o que perdeu a publicação nem abre j
 
 it("a visão de jogador só termina quando a do mestre volta inteira, e trocar de cena não é simulação", async () => {
     const { useSimulatedView } = await import("@/features/campaigns/hooks/useSimulatedView")
-    const { result, rerender } = renderHook((room: { observing?: string; switching: boolean }) => useSimulatedView(room), { initialProps: { switching: true } })
+    const { result, rerender } = renderHook(useSimulatedView, { initialProps: { switching: true } as NonNullable<Parameters<typeof useSimulatedView>[0]> })
     expect(result.current).toBe(false)
     rerender({ observing: "jogador", switching: true })
     expect(result.current).toBe(true)

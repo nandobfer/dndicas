@@ -288,7 +288,7 @@ it("a dica de cálculo aparece na janela em que a ficha está e cabe nela", asyn
         mesa(
             <PreparationWindow title="Arannis" detach={SHEET} close={vi.fn()}>
                 <input />
-                <CalcTooltip formula="10 + Des" parts={[]} result={12}>
+                <CalcTooltip formula="10 + Des" parts={[]} result="12">
                     <b>CA</b>
                 </CalcTooltip>
                 <PointerTooltip content="Pontos de vida">

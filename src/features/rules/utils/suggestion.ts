@@ -158,7 +158,7 @@ export const getSuggestionConfig = (options?: {
                     }
 
                     // O editor pode estar numa janela destacada, com outro documento.
-                    const { body } = props.editor.view.dom.ownerDocument
+                    const { body } = props.editor.view?.dom.ownerDocument ?? document
                     popup = tippy(body, {
                         getReferenceClientRect: () => props.clientRect?.() ?? new DOMRect(),
                         appendTo: () => body,
