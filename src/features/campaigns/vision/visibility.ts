@@ -39,14 +39,14 @@ function* glance(points: Point[]) {
 }
 type Target = Shape | Exclude<Visual, { at: Point }>
 /** Conferência de um recorte, que pode atravessar quadros. */
-type Proof = { rect: Rect; key?: string; visible: boolean; rest?: Iterator<undefined, boolean>; /** A aprovação de uma vez não bastou ou ficou cara: gasta só a parte dos pontos. */ slow?: boolean }
+type Proof = { rect: Rect; key?: string; /** Quadro da chave. */ turn?: number; visible: boolean; rest?: Iterator<undefined, boolean>; /** A aprovação de uma vez não bastou ou ficou cara: gasta só a parte dos pontos. */ slow?: boolean }
 /** Traços vizinhos, aprovados juntos quando a área de todos está livre. */
-type Group = Proof & { turn?: number }
+type Group = Proof
 type Entry = Proof & { paths: Point[][]; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; /** Do maior para o menor. */ groups?: Group[] }
 /** Tempo por quadro para todas as conferências, em ms, e passos (uma parede ou um ponto) entre duas leituras do relógio. */
 const SPAN = 1.5,
-    /** Parte dele que os pontos podem gastar. O resto fica para aprovar de uma vez os traços em área livre, em qualquer ordem. */
-    POINTS = SPAN / 3,
+    /** Parte dele que os pontos podem gastar. O resto fica para aprovar de uma vez os traços em área livre. */
+    POINTS = SPAN / 2,
     /** Parte que as provas de grupo podem gastar por inteiro, mesmo numa só: a do grupo maior pode aprovar todos os traços. */
     CROWD = SPAN / 6,
     /** Reserva para quando ela acaba sem resposta. Cada prova usa até metade do que resta, e a vez passa ao grupo menor ou ao traço. */
@@ -126,8 +126,8 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
         if (!own) known.set(target, (own = open(target)))
         return own
     }
-    /** Avança a conferência no tempo que resta. `undefined`: não terminou. */
-    function run(own: Proof) {
+    /** Avança a conferência no tempo que resta, ou só até o fim da parte barata. `undefined`: não terminou. */
+    function run(own: Proof, cheap = false) {
         if (!own.rest) return own.visible
         const began = performance.now(),
             spend = (ms: number) => {
@@ -135,8 +135,8 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
                 if (own.slow) points -= ms
             }
         let spent = 0
-        while (spent < (own.slow ? Math.min(left, points) : left)) {
-            for (let i = 0; i < STRIDE; i++) {
+        while (!(cheap && own.slow) && spent < (own.slow ? Math.min(left, points) : left)) {
+            for (let i = 0; i < STRIDE && !(cheap && own.slow); i++) {
                 const { value, done } = own.rest.next()
                 if (done) {
                     spend(performance.now() - began)
@@ -147,7 +147,7 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             spent = performance.now() - began
         }
         spend(spent)
-        unsettled = true
+        if (!cheap) unsettled = true
     }
     /** Os grupos valem para as posições deste quadro, como cada traço. */
     function together(groups: Group[]) {
@@ -176,6 +176,20 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
         }
         return false
     }
+    /** Só recomeça quando muda algo que alcança a área do traço. */
+    function start(own: Entry) {
+        const key = own.turn === turn ? own.key : reach(own.rect)
+        own.turn = turn
+        if (own.key !== key) {
+            own.key = key
+            own.slow = own.visible = false
+            own.rest = key && !own.long ? check(own) : undefined
+        }
+        if (own.rest && !own.slow && own.groups && together(own.groups)) {
+            own.rest = undefined
+            own.visible = true
+        }
+    }
     return {
         /** Chame quando as posições forem relidas. */
         begin() {
@@ -185,14 +199,22 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             unsettled = false
             turn++
         },
-        /** Os desenhos que este quadro vai consultar: junta os vizinhos. Só refaz os grupos quando muitos entraram ou saíram. */
+        /**
+         * Os desenhos que este quadro vai consultar: junta os vizinhos e faz a parte barata de todos, para um traço caro no começo da lista não
+         * tirar a vez dos outros. Só refaz os grupos quando muitos entraram ou saíram.
+         */
         gather(targets: readonly Target[]) {
             if (!covers) return
             const entries = targets.map(entryOf).filter((e) => !e.long),
                 placed = entries.filter((e) => e.groups).length
-            if (!entries.length || entries.length - placed + grouped - placed <= LOOSE) return
-            group(entries)
-            grouped = entries.length
+            if (entries.length && entries.length - placed + grouped - placed > LOOSE) {
+                group(entries)
+                grouped = entries.length
+            }
+            for (const own of entries) {
+                start(own)
+                run(own, true)
+            }
         },
         /** Esquece tudo: uma conferência parada no meio guarda a geometria da visão. */
         clear() {
@@ -202,20 +224,8 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
         /** Alguma conferência ficou para o próximo quadro. */
         pending: () => unsettled,
         shows(target: Target) {
-            const own = entryOf(target),
-                key = reach(own.rect),
-                settle = (visible: boolean) => {
-                    own.rest = undefined
-                    return (own.visible = visible)
-                }
-            // Só é refeito quando muda algo que alcança a área do traço.
-            if (own.key !== key) {
-                own.key = key
-                own.slow = false
-                if (!key || own.long) return settle(false)
-                own.rest = check(own)
-            }
-            if (own.rest && !own.slow && own.groups && together(own.groups)) return settle(true)
+            const own = entryOf(target)
+            start(own)
             return run(own) ?? false
         },
     }

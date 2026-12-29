@@ -96,7 +96,7 @@ it("a aprovação de uma vez divide o tempo do quadro entre os traços e continu
     vi.restoreAllMocks()
 })
 /** Conferência com o relógio do trabalho feito: um passo ou um ponto custa `cost` ms. */
-function drag(walls: Segment[], cost = 0.002, lamps: Source[] = [], dark = 1000) {
+function drag(walls: Segment[], cost = 0.002, lamps: Source[] = [], dark = 1000, angle = normal.angle) {
     let clock = 0,
         frame = 0,
         view: ReturnType<typeof perception>
@@ -118,7 +118,7 @@ function drag(walls: Segment[], cost = 0.002, lamps: Source[] = [], dark = 1000)
     return {
         to(x: number, y = 100) {
             frame++
-            view = perception([{ ...items[0], responsible: "j", rotation: 0, position: { x, y }, sight: { ...normal, range: 1000, dark } }, ...lamps], walls, grid, ambient, "j")
+            view = perception([{ ...items[0], responsible: "j", rotation: 0, position: { x, y }, sight: { ...normal, range: 1000, dark, angle } }, ...lamps], walls, grid, ambient, "j")
             own.begin()
             clock = 0
         },
@@ -248,6 +248,27 @@ it.each([
         table.to(x)
         expect(table.paint(many), String(x)).not.toContain(false)
         expect(table.spent(), String(x)).toBeLessThan(1.8)
+    }
+    vi.restoreAllMocks()
+})
+it("o traço à vista some no quadro em que nenhum observador o alcança mais", () => {
+    let key = "a"
+    const own = revealer(grid, () => key, () => true),
+        shape = line(100, 110, 100)
+    own.begin()
+    expect(own.shows(shape)).toBe(true)
+    key = ""
+    own.begin()
+    expect(own.shows(shape)).toBe(false)
+})
+it("num cone de mais de meia volta, sem aprovação de uma vez, os traços à vista não somem no arraste", () => {
+    const table = drag([], 0.001, [], 1000, 270),
+        many = Array.from({ length: 18 }, (_, i) => line(220, 228, 30 + i * 8)),
+        behind = line(20, 28, 100)
+    for (let x = 150; x <= 190; x += 5) {
+        table.to(x)
+        expect(table.paint([...many, behind]), String(x)).toEqual([...many.map(() => true), false])
+        expect(table.spent(), String(x)).toBeLessThan(1.6)
     }
     vi.restoreAllMocks()
 })
