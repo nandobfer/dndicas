@@ -38,6 +38,8 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
     const images = new Map<string, Part>()
     /** Lugar de cada bloco no orçamento, desde antes do pedido. Sem ele, o bloco não é pedido nem guardado: fica coberto. */
     const places = new Map<string, Handle>()
+    /** Custo de cada bloco que ainda está sendo pedido. O lugar dele não encolhe até o pedido terminar. */
+    const pending = new Map<string, number>()
     /** A máscara guardada tem o tamanho do bloco e ocupa outro tanto. */
     const weigh = ({ img, mask }: Pick<Part, "img" | "mask">) => img.width * img.height * 4 * (mask ? 2 : 1)
     function sizeAt(key: string, scale: number) {
@@ -52,25 +54,34 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
     function admit(key: string, scale: number) {
         if (!track) return true
         const part = images.get(key),
+            cost = costAt(key, scale),
             // A lembrança anterior ocupa o lugar dela até a nova chegar.
-            bytes = Math.max(costAt(key, scale), part ? weigh(part) : 0),
+            bytes = Math.max(cost, part ? weigh(part) : 0),
             own = places.get(key)
-        if (own) return own.resize(bytes)
-        const held = track("exploration", bytes, () => {
-            places.delete(key)
-            images.delete(key)
-        })
-        if (held) places.set(key, held)
-        return !!held
+        if (own) {
+            if (!own.resize(bytes)) return false
+        } else {
+            const held = track("exploration", bytes, () => {
+                places.delete(key)
+                pending.delete(key)
+                images.delete(key)
+            })
+            if (!held) return false
+            places.set(key, held)
+        }
+        pending.set(key, cost)
+        return true
     }
     function drop(key: string) {
         images.delete(key)
         places.get(key)?.release()
         places.delete(key)
+        pending.delete(key)
     }
     /** O pedido terminou: devolve o lugar de quem não chegou e acerta o dos outros. */
     function settle(keys: string[]) {
         for (const key of keys) {
+            pending.delete(key)
             const part = images.get(key)
             if (part) places.get(key)?.resize(weigh(part))
             else drop(key)
@@ -151,7 +162,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
                 [x, y] = key.split(":").map(Number)
             part.img = remember(source, map, x, y, part.mask!)
             part.mask = undefined
-            places.get(key)?.resize(weigh(part))
+            places.get(key)?.resize(Math.max(weigh(part), pending.get(key) ?? 0))
         }
         if (old.length > UPGRADES) paint()
     }

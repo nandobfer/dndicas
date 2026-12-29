@@ -246,3 +246,61 @@ it("enquanto só há a miniatura, a máscara guardada também ocupa a cota, e sa
         vi.unstubAllGlobals()
     }
 })
+it("refazer o bloco com o original não solta o lugar da versão maior que ainda está sendo pedida", async () => {
+    const { remember } = await import("@/features/campaigns/vision/light-mask"),
+        block = 256 * 256 * 4,
+        answers: (() => void)[] = []
+    vi.mocked(remember).mockImplementation((_source, _map, _x, _y, mask) => ({ width: mask.naturalWidth, height: mask.naturalHeight }) as HTMLCanvasElement)
+    vi.stubGlobal("Image", class {
+        src = ""
+        get naturalWidth() {
+            return Number(this.src.split(",")[1])
+        }
+        get naturalHeight() {
+            return this.naturalWidth
+        }
+        async decode() {}
+    })
+    get.mockReset().mockImplementation((_: string, { params }: { params: { scale: number } }) => new Promise((done) => answers.push(() => done({ data: { data: { "0:0": String(256 / params.scale) } } }))))
+    const table = new TableResources(() => ({ bytes: 4 * block, concurrency: 4 })),
+        map = table.scope(Rank.seen),
+        source = { detailed: false, image: undefined, paint: vi.fn() },
+        size = { width: 256, height: 256 },
+        layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, vi.fn(), size, () => source, map.track),
+        draw = (zoom: number) => {
+            const drawImage = vi.fn()
+            layer.draw({ drawImage } as unknown as CanvasRenderingContext2D, { map: size, view: size, camera: { x: 0, y: 0, zoom } } as Frame)
+            return drawImage.mock.calls.map(([img]) => (img as HTMLCanvasElement).width)
+        },
+        answer = async () => {
+            answers.shift()!()
+            await new Promise((next) => setTimeout(next))
+        }
+    try {
+        layer.update({ scope: "a", revision: 1, parts: { "0:0": 1 } })
+        draw(0.5)
+        await answer()
+        expect(table.used).toBe((block / 4) * 2)
+        // Outra região em preparo: ela não pode ser tirada do lugar.
+        expect(typeof table.reserve(map, 2 * block, Rank.seen, 0, vi.fn())).toBe("object")
+        expect(draw(1)).toEqual([128])
+        expect(get.mock.calls.map(([, { params }]) => params.scale)).toEqual([2, 1])
+        expect(table.used).toBe(4 * block)
+
+        source.detailed = true
+        draw(1)
+        expect(remember).toHaveBeenCalled()
+        expect(table.used).toBe(4 * block)
+        expect(table.reserve(map, 1.5 * block, Rank.seen, 1, vi.fn())).toBe("full")
+
+        await answer()
+        expect(draw(1)).toEqual([256])
+        // Terminado o pedido, a sobra é devolvida.
+        expect(table.used).toBe(3 * block)
+        expect(get).toHaveBeenCalledTimes(2)
+    } finally {
+        layer.reset()
+        expect(table.used).toBe(2 * block)
+        vi.unstubAllGlobals()
+    }
+})
