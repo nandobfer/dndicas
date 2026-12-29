@@ -901,7 +901,8 @@ it("a recusa por parede e os quadros da sala não esperam a escrita da coleta, n
         return { send, revoke: vi.fn(), grant, close, doc, flush: async () => {} }
     })
     const say = (id: string, m: object) => receive({ id, type: "message", payload: JSON.stringify(m) })
-    const write = Promise.withResolvers<never>()
+    const write = Promise.withResolvers<never>(),
+        access = Promise.withResolvers<void>()
     const writes = vi.spyOn(countedOutcomes(), "updateOne").mockReturnValue(write.promise)
     collect()
     const total = () => Object.values(outcomes("table.move")).reduce((a, n) => a + n, 0),
@@ -916,12 +917,25 @@ it("a recusa por parede e os quadros da sala não esperam a escrita da coleta, n
         say("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved" })))
         const { session } = send.mock.calls.find(([id, m]) => id === "1" && m.type === "reserved")![1]
-        const operation = crypto.randomUUID()
+        const operation = crypto.randomUUID(),
+            held = vi.fn()
+        // O comando para na conferência do acesso: a sala já segura os quadros e a recusa ainda não foi decidida.
+        snapshotAccess.mockImplementation(async (userId: string) => {
+            if (userId === "p") {
+                held()
+                await access.promise
+            }
+            return { userId, allowed: true }
+        })
         say("2", { type: "command", kind: "tokens", operation, cmd: { action: "move", targets, position: { x: 175, y: 35 }, free: true, stamp: "s" } })
-        // Chega com o comando em curso: a sala o segura até a recusa.
+        await vi.waitFor(() => expect(held).toHaveBeenCalled())
         say("1", { type: "frame", session, sequence: 1, value: { action: "move", free: true, targets, position: { x: 40, y: 35 } } })
+        await new Promise(setImmediate)
+        expect(send).not.toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame" }))
+        expect(writes).not.toHaveBeenCalled()
+        access.resolve()
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", { type: "refused", operation, code: MOVE_BLOCKED }))
-        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame" })))
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", session, sequence: 1 })))
         expect(writes).toHaveBeenCalledOnce()
         expect(total()).toBe(start)
         write.reject(new Error("tempo esgotado"))
@@ -929,6 +943,7 @@ it("a recusa por parede e os quadros da sala não esperam a escrita da coleta, n
         await vi.waitFor(() => expect(total()).toBe(start + 1))
         expect(send.mock.calls.filter(([, m]) => m.type === "refused")).toHaveLength(1)
     } finally {
+        access.resolve()
         write.reject(new Error("fim"))
         writes.mockRestore()
         telemetry.configure({ enabled: false })
