@@ -35,16 +35,18 @@ function useAtlasRead<T>(campaignId: string, path: string, as: string | null, en
 }
 export const useCampaignAtlas = (campaignId: string, as: string | null, enabled = true) => useAtlasRead<AtlasDto>(campaignId, "", as, enabled)
 export const useAtlasMap = (campaignId: string, placeId: string | null, as: string | null) => useAtlasRead<AtlasMapDto>(campaignId, `/nodes/${placeId}`, as, !!placeId)
-/** Prazo da consulta que antecede uma nova leitura da imagem. */
+/** Quanto esperar pela consulta que antecede uma nova leitura da imagem. */
 const CHECK_TIMEOUT = 10_000
-/** Consulta o mapa de novo e diz se a imagem continua a mesma. Sem resposta no prazo, ou sem rede, vale a conhecida: a rota da imagem recusa a que foi trocada. */
+/** Consulta o mapa de novo e diz se a imagem continua a mesma. Sem resposta no prazo, ou sem rede, vale a conhecida: a rota da imagem recusa a que foi trocada.
+ * O prazo só encerra a espera: a consulta em curso pode já ser a de um aviso em tempo real, e a resposta dela ainda vale. */
 export function useAtlasImageCheck(campaignId: string, placeId: string | null, as: string | null) {
     const { userId } = useAuth()
     const client = useQueryClient()
     return async (key: string | undefined) => {
         const queryKey = readKey(userId, campaignId, as, `/nodes/${placeId}`)
-        const timer = setTimeout(() => void client.cancelQueries({ queryKey, exact: true }), CHECK_TIMEOUT)
-        await client.refetchQueries({ queryKey, exact: true }).finally(() => clearTimeout(timer))
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const expired = new Promise<void>((resolve) => (timer = setTimeout(resolve, CHECK_TIMEOUT)))
+        await Promise.race([client.refetchQueries({ queryKey, exact: true }), expired]).finally(() => clearTimeout(timer))
         return client.getQueryData<AtlasMapDto>(queryKey)?.image?.key === key
     }
 }
