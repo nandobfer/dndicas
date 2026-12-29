@@ -57,7 +57,7 @@ export function CampaignCallProvider({ campaign, children }: { campaign: Campaig
     }
     return (
         <CallContext.Provider value={{ ...call, ...prefs, campaign, people }}>
-            <CallAudio people={people} prefs={prefs.prefs} />
+            <CallAudio people={people} prefs={prefs.prefs} silent={call.silent} />
             {children}
         </CallContext.Provider>
     )

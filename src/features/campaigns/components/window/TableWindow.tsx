@@ -22,6 +22,7 @@ export function useOpenerFocus(root: RefObject<HTMLElement | null>, leaving: boo
 const positions = { side: { x: 28, y: WINDOW_OPEN_TOP }, front: { x: 72, y: WINDOW_OPEN_TOP } }
 const sizes = {
     call: { width: "min(440px,92vw)", height: "min(640px,80dvh)" },
+    screen: { width: "min(960px,92vw)", height: "min(620px,82dvh)" },
     recording: { width: "min(420px,92vw)", height: "min(360px,82dvh)" },
     sessions: { width: "min(480px,92vw)", height: "min(560px,82dvh)" },
     diagnostics: { width: "min(460px,92vw)", height: "min(620px,82dvh)" },

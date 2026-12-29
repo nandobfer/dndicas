@@ -1,0 +1,65 @@
+import { beforeEach, expect, it, vi } from "vitest"
+import { Transmission } from "@/features/campaigns/call/transmission"
+
+const send = vi.fn()
+let tx: Transmission
+const sent = () => send.mock.calls.flat()
+beforeEach(() => {
+    send.mockReset()
+    tx = new Transmission(send)
+})
+
+it("sem chamada pronta ou sem push-to-talk, segurar não fala", () => {
+    tx.press("key")
+    tx.release("key")
+    tx.configure(true, false)
+    tx.press("global")
+    expect(send).not.toHaveBeenCalled()
+})
+it("duas formas de segurar ao mesmo tempo: fala até soltar a última", () => {
+    tx.configure(true, true)
+    tx.press("key")
+    tx.press("key")
+    tx.press("global")
+    tx.release("key")
+    expect(sent()).toEqual([true])
+    tx.release("global")
+    expect(sent()).toEqual([true, false])
+})
+it("ligar o push-to-talk encerra o microfone manual, e a tecla já apertada não vale", () => {
+    tx.configure(true, false)
+    tx.open(true)
+    tx.press("key")
+    tx.configure(true, true)
+    expect(sent()).toEqual([true, false])
+    tx.release("key")
+    tx.press("key")
+    expect(sent()).toEqual([true, false, true])
+})
+it("silêncio do mestre ou queda exige soltar e apertar de novo", () => {
+    tx.configure(true, true)
+    tx.press("global")
+    tx.interrupt()
+    tx.press("global")
+    tx.configure(false, true)
+    tx.configure(true, true)
+    expect(sent()).toEqual([true, false])
+    tx.release("global")
+    tx.press("global")
+    expect(sent()).toEqual([true, false, true])
+})
+it("o mudo prevalece sobre o atalho e tirá-lo não abre o microfone", () => {
+    tx.configure(true, true)
+    tx.press("key")
+    tx.mute(true)
+    tx.release("key")
+    tx.press("key")
+    tx.mute(false)
+    expect(sent()).toEqual([true, false])
+})
+it("ligar o microfone pelo botão tira o mudo", () => {
+    tx.configure(true, false)
+    tx.mute(true)
+    tx.open(true)
+    expect(tx.wanted).toBe(true)
+})

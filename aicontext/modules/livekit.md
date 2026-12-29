@@ -1,4 +1,4 @@
-# LiveKit — DND-93 e DND-94
+# LiveKit — DND-93, DND-94 e DND-197
 
 As [sessões gravadas](campaign-recordings.md) reutilizam o cliente e a saída S3 do diagnóstico. A recuperação inclui capturas, finalizações e retenção. A rotação espera o encerramento das sessões abertas.
 
@@ -12,7 +12,17 @@ Se duas abas disputam a primeira admissão, a que recebe `E11000` relê a geraç
 
 Participantes remotos sem associação disparam nova leitura do mapa com atraso de 1 a 15 s. A tentativa é cancelada ao resolver a identidade, sair ou desmontar a sessão da campanha.
 
-`src/features/livekit` concentra SDKs, diagnóstico e recuperação. O cliente carrega `livekit-client` após o gesto. `session` controla sala, eventos, faixas e encerramento; `capture` publica faixas fornecidas pela aplicação para impedir troca automática de entrada pelo SDK. Os pedidos são serializados por entrada e uma nova intenção invalida a anterior. `usePushToTalk` interrompe a transmissão ao soltar M, perder foco ou sair. `CallAudio` fica no provider com um elemento por microfone remoto autorizado. Os cartões só anexam vídeo silenciado. Somente áudio desliga a câmera e desassina câmeras atuais e futuras. Recolher ou ocultar é visual. Disposição e volume ficam no navegador por campanha, usuário e vínculo; veja o [painel de vídeos](campaign-table.md#painel-de-vídeos-dnd-186). Pusher atualiza dados do lobby, LiveKit determina quem está conectado. Não há operação de gravação.
+`src/features/livekit` concentra SDKs, diagnóstico e recuperação. O cliente carrega `livekit-client` após o gesto. `session` controla sala, eventos, faixas e encerramento; `capture` publica faixas fornecidas pela aplicação para impedir troca automática de entrada pelo SDK. Os pedidos são serializados por entrada e uma nova intenção invalida a anterior. `usePushToTalk` interrompe a transmissão ao soltar M, perder foco ou sair; o atalho global do [aplicativo](desktop.md#áudio-da-chamada) não depende do foco. `CallAudio` fica no provider com um elemento por microfone remoto autorizado. Os cartões só anexam vídeo silenciado. Somente áudio desliga a câmera e desassina câmeras atuais e futuras. Recolher ou ocultar é visual. Disposição e volume ficam no navegador por campanha, usuário e vínculo; veja o [painel de vídeos](campaign-table.md#painel-de-vídeos-dnd-186). Pusher atualiza dados do lobby, LiveKit determina quem está conectado. Não há operação de gravação.
+
+**Quem decide falar** é `Transmission` (`call/transmission.ts`), que reúne o microfone manual, M, o botão e o atalho global. Não chame `session.microphone` por outro caminho. Silêncio do mestre, captura perdida, queda ou mudança de modo interrompem, e só soltar e apertar de novo volta a falar. **Silenciar microfone** prevalece sobre os atalhos. A interface mostra a faixa publicada, não a tecla. `capture` distingue o próprio mudo do que veio de fora.
+
+**Reconexão:** ao primeiro sinal de queda, `session` desliga o microfone e encerra a tela, antes de o SDK republicar as faixas. A chamada sempre volta sem transmitir.
+
+**Preferências de áudio** (`call/audio-preferences.ts`): microfone, saída, modo, atalho e escuta em segundo plano, por conta e neste computador. A escolha guardada é separada do aparelho em uso: desconectar não a apaga, e ela volta sozinha quando o aparelho volta, com a fala desligada. Volumes e disposição continuam por campanha e vínculo.
+
+**Compartilhar tela** (`client/screen-share.ts`): o ingresso normal autoriza `screen_share`, e o de diagnóstico não. Só imagem, só por gesto e só onde existe `getDisplayMedia`. Não volta sozinha, some com **Somente áudio** e não entra na gravação, que captura apenas microfones. **Ver tela compartilhada**, no menu do participante, abre em janela.
+
+Em segundo plano com a escuta desligada, `CallAudio` leva o volume a zero sem soltar a faixa.
 
 Se `supportsAudioOutputSelection()` for falso (incluindo WebKit), a sessão cria e fecha o `AudioContext` usado em `webAudioMix`. Antes de cada anexo, `CallAudio` insere via `setWebAudioPlugins` um `GainNode` por participante já ajustado ao volume escolhido. O ganho interno do SDK fica em 1 e os elementos permanecem silenciados pelo SDK para evitar reprodução dupla. Nos demais navegadores `RemoteAudioTrack.setVolume` e a seleção de saída atuam pelos elementos.
 

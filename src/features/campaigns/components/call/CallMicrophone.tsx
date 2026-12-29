@@ -1,13 +1,21 @@
 import { Mic, MicOff } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
+import { shortcutLabel } from "@/features/desktop/shortcut"
 import { useCall } from "./CampaignCallProvider"
 
 /** Botão do microfone: liga e desliga ou, em push-to-talk, transmite enquanto estiver apertado. */
 export function CallMicrophone({ compact = true, caption = false, className = "" }: { compact?: boolean; /** Texto curto sob o ícone, no dock. */ caption?: boolean; className?: string }) {
-    const { me, hold, ptt, busy, devices, snapshot, toggle } = useCall()
+    const { me, hold, ptt, busy, devices, snapshot, toggle, opening, silenced, changeSilenced, shortcutState, audio } = useCall()
     if (!me) return null
     const disabled = busy || devices.pending || snapshot?.reconnecting
     const label = me.mic ? "Desligar microfone" : "Ligar microfone"
+    if (ptt && silenced)
+        return (
+            <Button size="sm" className={className} variant={caption ? "ghost" : "outline"} aria-label="Tirar o microfone do mudo" title="Tirar o microfone do mudo" onClick={() => changeSilenced(false)}>
+                <MicOff />
+                {caption ? <span className="max-w-full truncate">Mudo</span> : "Microfone mudo"}
+            </Button>
+        )
     if (ptt)
         return (
             <Button
@@ -15,7 +23,10 @@ export function CallMicrophone({ compact = true, caption = false, className = ""
                 className={`touch-none select-none ${className}`}
                 variant={me.mic ? "default" : "outline"}
                 aria-label={caption ? "Segure para falar" : undefined}
-                disabled={disabled}
+                aria-busy={opening}
+                title={shortcutState === "ready" ? `Em outros programas: ${shortcutLabel(audio.shortcut)}` : undefined}
+                // Só a queda desativa: um botão desativado no meio da fala não avisa que foi solto.
+                disabled={snapshot?.reconnecting}
                 onPointerDown={(e) => {
                     if (e.button === 0) {
                         e.currentTarget.setPointerCapture(e.pointerId)
@@ -36,7 +47,7 @@ export function CallMicrophone({ compact = true, caption = false, className = ""
                 onBlur={hold.release}
             >
                 <Mic />
-                {caption ? <span className="max-w-full truncate">Falar</span> : "Segure para falar (M)"}
+                {caption ? <span className="max-w-full truncate">Falar</span> : opening ? "Abrindo microfone…" : me.mic ? "Transmitindo" : "Segure para falar (M)"}
             </Button>
         )
     return (

@@ -5,6 +5,7 @@ import { AppWindow } from "lucide-react"
 import { WindowSection } from "@/features/campaigns/components/window"
 import { Button } from "@/core/ui/button"
 import { APP_VERSION } from "@/lib/config/version"
+import { audioReport } from "../audio-diagnostics"
 import { DESKTOP_CONTRACT, type DesktopCapability, type DesktopReport } from "../contracts"
 import { hasCapability, readDesktopReport, useDesktop } from "../runtime"
 import type { UpdateStatus } from "../update-contract"
@@ -20,6 +21,7 @@ const labels: Record<DesktopCapability, string> = {
     "desktop.diagnostics": "Diagnóstico do aplicativo",
     "desktop.updates": "Atualizações",
     "desktop.windows": "Janelas destacáveis",
+    "desktop.audio": "Atalho global e áudio da chamada",
 }
 
 const seconds = (ms: number | null | undefined) => (ms == null ? "Ainda não medido" : `${(ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`)
@@ -64,6 +66,18 @@ const connectionRow = (): [string, string] => [
         .map((use) => (use ? use.peak.toLocaleString("pt-BR") : "—"))
         .join(" · "),
 ]
+
+const audioRows = (native: NonNullable<DesktopReport["audio"]>): [string, string][] => {
+    const audio = audioReport()
+    return [
+        ["Aparelhos de áudio recuperados · sem recuperação", `${audio.recovered} · ${audio.failed}`],
+        ["Última recuperação de áudio · mais lenta", audio.lastMs === null ? "Ainda não medido" : `${audio.lastMs} ms · ${audio.slowestMs} ms`],
+        ["Capturas interrompidas", audio.interruptions.toLocaleString("pt-BR")],
+        ["Conflitos do atalho global", native.conflicts.toLocaleString("pt-BR")],
+        ["Atalho recusado · falha do sistema", `${native.invalid} · ${native.failed}`],
+        ["Diagnósticos de áudio descartados", audio.discarded.toLocaleString("pt-BR")],
+    ]
+}
 
 /** Instalação e consumo do Dndicas Desktop neste computador. Nada é enviado. Fora do aplicativo, não aparece. */
 export function DesktopDiagnostics() {
@@ -129,6 +143,7 @@ export function DesktopDiagnostics() {
                                 ["Processos do WebView2", report.webviewProcesses?.toLocaleString("pt-BR") ?? UNAVAILABLE],
                                 ["Coletas feitas · indisponíveis · descartadas", `${report.samples.taken} · ${report.samples.unavailable} · ${report.samples.dropped}`],
                                 ...(report.windows ? [...windowRows(report.windows), connectionRow()] : []),
+                                ...(report.audio ? audioRows(report.audio) : []),
                             ]}
                         />
                         <p className="text-xs text-muted-foreground">A memória do WebView2 já inclui o JavaScript e o motor Rust: não some esses valores. A memória compartilhada fica de fora.</p>

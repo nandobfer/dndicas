@@ -1,10 +1,14 @@
 import type { Room, Track } from "livekit-client"
 
 // Faixas fornecidas pela aplicação: o SDK não reinicia a captura em outra entrada ao perder hardware.
-export function capture(room: Room, source: Track.Source, kind: "audioinput" | "videoinput", lost: () => void) {
+export function capture(room: Room, source: Track.Source, kind: "audioinput" | "videoinput", lost: () => void, interrupted: () => void = () => {}) {
     const participant = room.localParticipant
     const mic = kind === "audioinput"
     let device = "",
+        // Escolhido por último, mesmo que a troca ainda não tenha terminado.
+        target = "",
+        wanted = false,
+        muting = 0,
         generation = 0,
         disposed = false
     let queue = Promise.resolve()
@@ -17,8 +21,25 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
         owned.forEach((t) => t.stop())
         owned.clear()
     }
-    function set(enabled: boolean, next = device) {
+    async function mute() {
+        muting++
+        try {
+            await publication()?.mute()
+        } finally {
+            muting--
+        }
+    }
+    function silence() {
+        wanted = false
+        generation++
+        owned.forEach((t) => {
+            t.enabled = false
+        })
+    }
+    function set(enabled: boolean, choice = target) {
         const request = ++generation
+        wanted = enabled
+        target = choice
         const stale = () => disposed || request !== generation
         if (!enabled)
             owned.forEach((t) => {
@@ -26,11 +47,12 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
             })
         const work = queue.then(async () => {
             if (stale()) return
+            const next = target
             const pub = publication(),
                 track = pub?.track
             if (!enabled) {
                 if (track) {
-                    if (mic && track.mediaStreamTrack.readyState === "live" && next === device) await pub.mute()
+                    if (mic && track.mediaStreamTrack.readyState === "live" && next === device) await mute()
                     else {
                         owned.delete(track.mediaStreamTrack)
                         track.stop()
@@ -42,7 +64,7 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
             }
             if (track && next === device && track.mediaStreamTrack.readyState === "live") {
                 await pub.unmute()
-                if (stale()) await pub.mute()
+                if (stale()) await mute()
                 else track.mediaStreamTrack.enabled = true
                 return
             }
@@ -58,8 +80,8 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
                 if (disposed || publication()?.track?.mediaStreamTrack !== raw) return
                 owned.delete(raw)
                 device = ""
+                void set(false, "").catch(() => {})
                 lost()
-                void set(false).catch(() => {})
             }
             raw.addEventListener("ended", ended, { once: true })
             try {
@@ -82,7 +104,9 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
                     return
                 }
                 device = raw.getSettings().deviceId || next
-                if (stale()) await publication()?.mute()
+                // Sem escolha, o padrão do sistema passa a ser o aparelho que ele entregou: religar não troca a faixa.
+                if (target === next) target = device
+                if (stale()) await mute()
                 if (raw.readyState === "ended") ended()
             } catch (e) {
                 raw.stop()
@@ -90,19 +114,27 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
                 throw e
             }
         })
-        queue = work.catch(() => {})
+        queue = work.catch((e: unknown) => {
+            if (stale()) return
+            // A troca recusada deixa no ar a entrada anterior, se ela estava aberta.
+            const pub = publication(),
+                asked = wanted
+            wanted = !!pub?.isEnabled && !pub.isMuted
+            if (pub?.track || (e && typeof e === "object" && "name" in e && ["NotFoundError", "OverconstrainedError"].includes(String(e.name)))) target = device
+            if (asked && !wanted) interrupted()
+        })
         return work
     }
     return {
         set,
         stop,
         device: () => device,
+        /** A faixa ficou muda. Quando não foi esta captura que pediu, foi o mestre ou o aparelho. */
         muted: () => {
-            generation++
-            owned.forEach((t) => {
-                t.enabled = false
-            })
+            if (muting || !wanted) return
+            silence()
+            interrupted()
         },
-        select: (id: string) => set(!!publication()?.isEnabled && !publication()?.isMuted, id),
+        select: (id: string) => set(wanted, id),
     }
 }

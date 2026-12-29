@@ -13,7 +13,7 @@ function CampaignCall({ campaign }: { campaign: Campaign }) {
 }
 import type { Campaign } from "@/features/campaigns/types"
 import type { Snapshot } from "@/features/livekit/client/session"
-const mock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toggle: vi.fn(), connect: vi.fn(), listen: vi.fn(), stop: vi.fn() }))
+const mock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), microphone: vi.fn(), toggleCamera: vi.fn(), connect: vi.fn(), listen: vi.fn(), stop: vi.fn() }))
 vi.mock("@/lib/api", () => ({
     api: { post: mock.post, get: mock.get },
     unwrapApi: (x: unknown) => x,
@@ -80,15 +80,16 @@ it("entra como ouvinte, trata autoplay, negativa de câmera e outra aba", async 
     click("Entrar na chamada")
     await screen.findByText("Conectado")
     expect(screen.getByText("Bia")).toBeTruthy()
-    expect(mock.toggle).not.toHaveBeenCalled()
+    expect(mock.microphone).not.toHaveBeenCalled()
+    expect(mock.toggleCamera).not.toHaveBeenCalled()
     click("Ouvir chamada")
     expect(mock.listen).toHaveBeenCalled()
     await waitFor(() => expect(screen.getByText("Ligar câmera")).toBeEnabled())
-    mock.toggle.mockRejectedValueOnce({ name: "NotAllowedError" })
+    mock.toggleCamera.mockRejectedValueOnce({ name: "NotAllowedError" })
     click("Ligar câmera")
     await screen.findByText(/Permissão de câmera negada/)
     click("Ligar microfone")
-    expect(mock.toggle).toHaveBeenCalledWith("microfone")
+    expect(mock.microphone).toHaveBeenCalledWith(true)
     act(() => update({ ...snapshot, reconnecting: true }))
     expect(screen.getByText("Reconectando à chamada…")).toBeTruthy()
     act(() => end("duplicate"))

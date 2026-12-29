@@ -1,4 +1,4 @@
-# Dndicas Desktop — DND-193, DND-196 e DND-198
+# Dndicas Desktop — DND-193, DND-196, DND-197 e DND-198
 
 Aplicativo Tauri 2 para Windows x64 que abre o site em uma janela WebView2. O backend, a sessão, o Perfix e a mesa são os mesmos da web: não há servidor embarcado, banco local nem regra de jogo no aplicativo. Estar no desktop **nunca** dá permissão no servidor, e a entrega não criou chave no Perfix.
 
@@ -10,10 +10,12 @@ Aplicativo Tauri 2 para Windows x64 que abre o site em uma janela WebView2. O ba
 | `desktop/src-tauri/src/platform/windows.rs` | Única parte que conhece Tauri, WebView2 e Windows. Pertence ao executável |
 | `desktop/src-tauri/src/update/` · `platform/updater.rs` | Atualizador: decisões puras e a execução no Windows |
 | `desktop/src-tauri/src/windows/` · `platform/auxiliary.rs` | Janelas auxiliares: decisões puras e a execução no Windows |
+| `desktop/src-tauri/src/audio.rs` · `platform/audio.rs` | Atalho global da fala: decisões puras e o registro no Windows |
 | `desktop/src-tauri/{capabilities,permissions}` · `build.rs` | Comandos negados por padrão e liberados por página |
 | `desktop/bootstrap/` | Tela local de carregamento, erro e **Tentar novamente** |
 | `src/features/desktop/` | Contrato, login, links, saída e diagnóstico no site |
 | `src/features/desktop/windows/` · `src/app/desktop/janela` | Coordenador das janelas destacadas e a superfície vazia delas |
+| `src/features/desktop/{audio,shortcut,audio-diagnostics}.ts` | Atalho, foco do aplicativo e indicadores locais da chamada |
 | `src/app/desktop/page.tsx` | Página pública de download, ligada no rodapé |
 | `src/app/desktop/auth` · `src/app/api/desktop/auth/*` | Autorização no navegador e rotas da tentativa |
 | `scripts/desktop/` · `.github/workflows/desktop-{windows,release}.yml` | Conferência do instalador e da atualização; publicação |
@@ -128,6 +130,17 @@ Fichas, Diário, itens do Diário, Preparação e Escudo podem ir para outra jan
 
 Ao abrir a mesa, cada módulo reabre o que era dele (`useRestoredWindows`) depois de conferir o acesso; o que não existe mais é dispensado sem abrir janela. Os itens do Diário são lidos antes de abrir, inclusive os que continuam montados (`resumePending`). Redefinir descarta na hora o que ainda ia ser restaurado e as leituras da organização já começadas; até o aplicativo responder, nada é lido nem restaurado. **Janelas**, no cabeçalho da mesa, traz à frente, reintegra, restaura e redefine.
 
+## Áudio da chamada
+
+O microfone, os aparelhos e o LiveKit continuam na página ([livekit.md](livekit.md)). A capacidade `desktop.audio` acrescenta o que só o Windows oferece: um atalho que funciona com outro programa em uso e saber se o aplicativo está em segundo plano.
+
+- **Um registro por vez**, só pela janela principal e só durante a chamada. `desktop_audio_register` troca a combinação e devolve um número; `desktop_audio_unregister` só age sobre esse número; `desktop_audio_status` diz o que está registrado. Nenhuma permissão do plugin de atalhos é dada à página.
+- **Combinação:** `Ctrl+Alt+Shift+Tecla`, com o código da tecla. Tecla de escrita exige Ctrl ou Alt; F1 a F24, Insert, Pause e ScrollLock podem ficar sozinhas. `shortcut.ts` e `audio.rs` são conferidos contra a mesma lista (`tests/fixtures/shortcuts.json`).
+- **Avisos** (`dndicas-desktop-audio`) levam o número do registro e uma sequência: os antigos são descartados. Com o atalho apertado, a página confere o estado a cada segundo, para que um aviso perdido não deixe a fala aberta.
+- **Descarte no Rust**, sem depender do React: troca de documento, queda do WebView2 e fim da janela.
+- Todo registro acontece na thread da janela. Não chame o plugin com a trava de `Shell::audio` a partir de outra thread: a pressão da tecla espera por ela.
+- **Segundo plano:** `watchForeground` considera as janelas destacadas e as perguntas nativas do aplicativo. Sair de uma auxiliar para outro programa também solta a tecla M.
+
 ## Diagnóstico
 
 A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do aplicativo. **Nada é publicado**: as 1.629 séries estão ocupadas ([telemetry.md](telemetry.md)), e por isso o Prognóstico não tem dados do desktop.
@@ -138,6 +151,7 @@ A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do apli
 - Memória é a privada do processo principal e a soma dos processos do WebView2, que já inclui JavaScript e WASM: não some. Um processo sem leitura torna o total **Indisponível**.
 - Coleta a cada 30 s, só com alguma janela à vista.
 - `desktop.windows`: destacadas, restauradas, falhas, tempo de abertura e memória do WebView2 com 0, 1, 2 e 3 ou mais auxiliares. A diferença entre as faixas é a estimativa do custo de cada janela. Cada tentativa que falha conta uma vez, seja recusada na autorização, na abertura ou na página (`failed`). A restauração recusada antes de pedir a janela, como a de um item sem acesso, conta pelo sinal `window-refused`, sem dizer qual era. Desistir não conta.
+- `desktop.audio`: recusas do atalho (contadas no Rust) e, na página, recuperações de aparelho em ms, capturas interrompidas e diagnósticos descartados. Vale enquanto a página estiver aberta. Sem outro aparelho em 60 s, a recuperação conta como falha. Nunca inclua nome de aparelho nem combinação.
 - **Conexões da mesa:** o pico de WebSockets abertos com 0, 1, 2 e 3 ou mais auxiliares, medido na página (`windows/connections.ts`). Destacar não pode aumentar o número.
 
 ## Compilar e testar
