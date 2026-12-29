@@ -49,12 +49,14 @@ function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTa
     type Args = Parameters<typeof useTableEditor>
     const control = { element: () => canvas, toWorldClient, cancel: vi.fn(), discard: vi.fn(), camera: () => ({ zoom: 1 }) } as unknown as Args[3]
     const state = {} as { tools: ReturnType<typeof useTableTools> }
+    /** O que o último lote oficial trouxe. */
+    const lot = { tokens: [token], drawings: [drawing], sequence: 1 }
     const engine = new TableEngine(async () => classicCore)
     const h = renderHook(
         () => {
             const tools = useTableTools(!stamp, "#fff", "pan")
             state.tools = tools
-            return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, { stamp, doors, leave: (run: () => void) => run() } as Args[8])
+            return useTableEditor(c, 1, initialGrid, control, tools, [...lot.tokens], { items: [...lot.drawings], data: { sequence: lot.sequence } } as Args[6], false, { stamp, doors, leave: (run: () => void) => run() } as Args[8])
         },
         {
             wrapper: ({ children }) => (
@@ -74,7 +76,7 @@ function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTa
         act(() => h.result.current.editor.commit(cmd))
     }
     const outcomes = () => engine.movementUsage.snapshot().classic
-    return { ...h, drop, outcomes, canvas, room, command, toWorldClient, token, drawing, control, state }
+    return { ...h, lot, drop, outcomes, canvas, room, command, toWorldClient, token, drawing, control, state }
 }
 it.each(["pan", "draw", "measure"] as const)("em %s, o menu e a colagem não trocam a ferramenta", async (mode) => {
     const { result, canvas, command, state, control, drawing } = setupEditor()
@@ -277,6 +279,55 @@ it("a seleção mista só conta como confirmada quando as duas revisões chegam"
     drawing.revision = 2
     rerender()
     await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 1, uncertain: 0 }))
+})
+it.each(["Ver como", "nova admissão"])("alvo que some por %s não confirma a seleção mista", async (cause) => {
+    const { result, room, token, lot, drop, outcomes, rerender } = setupEditor()
+    drop()
+    await waitFor(() => expect(result.current.working).toBe(true))
+    // O ACK chegou e só o token tem revisão nova.
+    token.revision = 2
+    rerender()
+    await act(async () => {})
+    expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 0 })
+    if (cause === "Ver como") room.observing = "outro"
+    else room.admission++
+    Object.assign(lot, { drawings: [], sequence: 5 })
+    rerender()
+    await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 }))
+    // De volta à própria visão, o desfecho já dado não muda.
+    room.observing = undefined
+    rerender()
+    await act(async () => {})
+    expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 })
+})
+it("alvo ausente espera o quadro que inclui o comando", async () => {
+    const { token, lot, drop, outcomes, rerender } = setupEditor()
+    drop()
+    token.revision = 2
+    lot.drawings = []
+    rerender()
+    await act(async () => {})
+    expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 0 })
+    // O lote do próprio comando retirou o desenho: foi solto onde a pessoa não vê.
+    lot.sequence = 2
+    rerender()
+    await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 1, uncertain: 0 }))
+})
+it("alvo que some sem o quadro do comando vence o prazo e relê a mesa", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+        const { room, token, lot, drop, outcomes, rerender } = setupEditor()
+        const resync = vi.spyOn(room, "resync").mockImplementation(() => {})
+        drop()
+        token.revision = 2
+        lot.drawings = []
+        rerender()
+        await act(async () => vi.advanceTimersByTimeAsync(CONFIRM_WITHIN + 1000))
+        expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 })
+        expect(resync).toHaveBeenCalledOnce()
+    } finally {
+        vi.useRealTimers()
+    }
 })
 it("a recusa e a saída da mesa dão um só desfecho à seleção mista", async () => {
     const refused = setupEditor()

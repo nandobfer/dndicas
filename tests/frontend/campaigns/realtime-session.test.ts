@@ -587,6 +587,30 @@ it("sala anterior: gesto superado não volta e quadro repetido não reinicia a i
         client.clear()
     }
 })
+it("sala anterior: gesto aposentado não volta nem depois de centenas de outros sobre a mesma revisão", () => {
+    const client = new QueryClient(),
+        room = new TableSession({ id: "a", me: { userId: "b" } } as Campaign, "scene", 1, client, vi.fn())
+    const frame = (session: string, x?: number) =>
+        room.receive({
+            type: "frame", member: "m", session, sequence: x === undefined ? 2 : 1, ...(x === undefined ? {} : { items: [{ id: "a", revision: 1, position: { x, y: 0 } }] }),
+        } as unknown as Parameters<TableSession["receive"]>[0])
+    const seen = () => room.frames().map((f) => [f.session, f.items[0].position.x])
+    // `g` foi cancelado; `s`, só superado pelo seguinte.
+    frame("g", 10)
+    frame("g")
+    frame("s", 20)
+    for (let i = 0; i < 300; i++) {
+        frame(`n${i}`, i)
+        frame(`n${i}`)
+    }
+    frame("h", 50)
+    frame("g", 10)
+    frame("s", 20)
+    expect(seen()).toEqual([["h", 50]])
+    room.disconnect()
+    expect(room["arrivals"]["sessions"].size).toBe(0)
+    client.clear()
+})
 it("a mensagem de movimento antiga não apaga a prévia de um arraste mais novo", () => {
     const client = new QueryClient(),
         room = new TableSession({ id: "a", me: { userId: "b" } } as Campaign, "scene", 1, client, vi.fn())

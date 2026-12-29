@@ -12,7 +12,7 @@
 | Um desfecho por arraste e tempo até o desenho | `engine-movement-telemetry.test.ts` | Verde |
 | Quadro atrasado, repetido ou de gesto encerrado | `realtime-session.test.ts` e `vision-perspective.test.ts` | Verde |
 | Numeração por destinatário, sem denunciar o que é oculto | `realtime-room.test.ts` | Verde |
-| Seleção mista: confirmada só com as duas revisões, sem confirmação no prazo | `table-editor.test.tsx` | Verde |
+| Seleção mista: confirmada só com as duas revisões ou com a retirada no lote do comando; sem confirmação no prazo, em **Ver como** e em nova admissão | `table-editor.test.tsx` | Verde |
 | Núcleo de quem só observa em dia com a confirmação e o desfazer | `movement.test.ts` | Verde |
 | Mover um token não percorre nem refaz a lista da cena | `drawn-tokens.test.ts` | Verde |
 
