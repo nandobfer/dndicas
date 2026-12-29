@@ -141,6 +141,9 @@ Glass, que interrompem a propagação do `pointerdown`. O `Select` lê as opçõ
 `SelectItem` direto no JSX (fragmentos, condições e `map` valem), nunca dentro de outro componente. Quando a opção não
 for texto simples, informe `textValue` para a busca.
 
+Ao passar o mouse entre opções, só o destaque muda. No `SearchPicker`, anime apenas a opacidade das linhas:
+como a lista abre em um portal, animar a posição das opções aplica indevidamente o deslocamento da janela Glass.
+
 **Localização**: `src/components/ui/opex/select.tsx` (`src/core/ui/select.tsx` só o reexporta; teste em
 `tests/frontend/components/select.test.tsx`)
 

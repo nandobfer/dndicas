@@ -50,6 +50,21 @@ describe("Select com busca", () => {
         await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull())
     })
 
+    it("muda o destaque sem recalcular a posição das linhas no portal de uma janela deslocada", () => {
+        render(createPortal(<div style={{ transform: "translate(72px, 96px)" }}><Field /></div>, document.body))
+        fireEvent.click(trigger())
+        const search = screen.getByRole("textbox", { name: "Buscar opção" })
+        const options = screen.getAllByRole("option")
+        // O happy-dom não calcula os pixels intermediários da animação. Detectamos a medição que inicia o salto.
+        const measurements = options.map((option) => vi.spyOn(option.closest("li")!, "getBoundingClientRect"))
+        for (const option of options.slice(0, 3)) {
+            fireEvent.mouseOver(option)
+            expect(search).toHaveAttribute("aria-activedescendant", option.id)
+        }
+        for (const measure of measurements) expect(measure).not.toHaveBeenCalled()
+        expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Percepção")
+    })
+
     it("abre pelo teclado e filtra sem exigir acento; Enter escolhe a primeira", async () => {
         const onChange = vi.fn()
         render(<Field value="none" onChange={onChange} />)
