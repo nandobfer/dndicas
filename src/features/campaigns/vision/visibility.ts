@@ -47,8 +47,9 @@ type Entry = Proof & { paths: Point[][]; /** Longo demais: a sala nunca o entreg
 const SPAN = 1.5,
     /** Parte dele que os pontos podem gastar. O resto fica para aprovar de uma vez os traços em área livre, em qualquer ordem. */
     POINTS = SPAN / 2,
-    /** Parte que as provas de grupo podem gastar, e passos de uma prova barata: sem resposta até aí, a vez é do grupo menor ou do traço. */
+    /** Parte que as provas de grupo podem gastar. Cada uma usa até metade do que resta: sem resposta até aí, a vez é do grupo menor ou do traço. */
     CROWD = SPAN / 6,
+    /** Passos de uma prova barata de um traço. */
     PROBE = 32,
     STRIDE = 8,
     /** Traços no menor grupo, e quantos podem estar fora de lugar antes de refazer os grupos. */
@@ -159,9 +160,10 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
                 }
             }
             if (g.rest && Math.min(left, crowd) > 0) {
-                const began = performance.now()
+                const began = performance.now(),
+                    share = Math.min(left, crowd) / 2
                 let step = g.rest.next()
-                for (let i = 1; !step.done && i < PROBE; i++) step = g.rest.next()
+                for (let i = 1; !step.done && (i % STRIDE || performance.now() - began < share); i++) step = g.rest.next()
                 g.visible = !!step.done && step.value
                 g.rest = undefined
                 const spent = performance.now() - began

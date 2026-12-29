@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import type { Shape } from "@/features/campaigns/drawings/schema"
 import type { Rect } from "@/features/campaigns/vision/light-channels"
-import { perception, perceive } from "@/features/campaigns/vision/perception"
+import { perception, perceive, type Source } from "@/features/campaigns/vision/perception"
 import { revealer, visibleShape } from "@/features/campaigns/vision/visibility"
 import { normal } from "@/features/campaigns/vision/schema"
 import type { Segment } from "@/features/vtt-engine/contracts"
@@ -96,7 +96,7 @@ it("a aprovação de uma vez divide o tempo do quadro entre os traços e continu
     vi.restoreAllMocks()
 })
 /** Conferência com o relógio do trabalho feito: um passo ou um ponto custa `cost` ms. */
-function drag(walls: Segment[], cost = 0.002) {
+function drag(walls: Segment[], cost = 0.002, lamps: Source[] = [], dark = 1000) {
     let clock = 0,
         frame = 0,
         view: ReturnType<typeof perception>
@@ -118,7 +118,7 @@ function drag(walls: Segment[], cost = 0.002) {
     return {
         to(x: number, y = 100) {
             frame++
-            view = perception([{ ...items[0], responsible: "j", rotation: 0, position: { x, y }, sight: { ...normal, range: 1000, dark: 1000 } }], walls, grid, ambient, "j")
+            view = perception([{ ...items[0], responsible: "j", rotation: 0, position: { x, y }, sight: { ...normal, range: 1000, dark } }, ...lamps], walls, grid, ambient, "j")
             own.begin()
             clock = 0
         },
@@ -224,6 +224,26 @@ it.each([
         own.begin()
         own.gather(all)
         expect(all.map(own.shows).slice(first)).toEqual([...free.map(() => true), false])
+    }
+    vi.restoreAllMocks()
+})
+const lamp = (x: number, y: number, radius: number): Source => ({
+    ...scenes[0].items[0],
+    responsible: null,
+    position: { x, y },
+    light: { enabled: true, bright: radius / (grid.size / grid.distance), dim: 0, angle: 360, direction: 0, intensity: 1, color: "#ffffff" },
+})
+it.each([
+    ["longe deles", 0.006, Array.from({ length: 32 }, (_, i) => lamp(20 + i * 10, 380, 20)), []],
+    // Alcançam os traços, mas cada uma atrás da sua parede.
+    ["barradas por paredes", 0.0005, Array.from({ length: 32 }, (_, i) => lamp(20 + i * 10, 330, 600)), Array.from({ length: 32 }, (_, i) => ({ a: { x: 15 + i * 10, y: 325 }, b: { x: 25 + i * 10, y: 325 } }))],
+])("luzes que não iluminam os traços, antes da que ilumina todos, não os escondem no arraste: %s", (_, cost, idle, walls) => {
+    const table = drag(walls, cost, [...idle, lamp(200, 150, 900)], 0),
+        many = Array.from({ length: 100 }, (_, i) => line(100 + (i % 10) * 15, 108 + (i % 10) * 15, 40 + Math.floor(i / 10) * 10))
+    for (let x = 150; x < 200; x += 10) {
+        table.to(x)
+        expect(table.paint(many), String(x)).not.toContain(false)
+        expect(table.spent(), String(x)).toBeLessThan(1.8)
     }
     vi.restoreAllMocks()
 })

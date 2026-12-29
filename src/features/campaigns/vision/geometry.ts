@@ -154,10 +154,9 @@ const slack = 0.01
  * O campo alcança o recorte inteiro, até `reach`, sem parede no caminho. Só afirma o que é certo: `false` pede a conferência ponto a ponto.
  * Vale porque a origem e os cantos formam um polígono convexo, e todo raio até o recorte passa dentro dele.
  * Desce pelo índice só onde uma parede pode cruzar esse polígono: o resto da cena não custa nada. Para a cada nó, para quem chama poder
- * continuar no quadro seguinte. Roda centenas de vezes por quadro: conta com números soltos, sem criar listas.
+ * continuar no quadro seguinte; a fonte que não alcança o recorte é descartada antes, sem gastar uma parada. Roda centenas de vezes por quadro: conta com números soltos, sem criar listas.
  */
 export function* spans(f: Pick<ReturnType<typeof field>, "origin" | "direction" | "angle" | "index">, [left, top, width, height]: readonly [number, number, number, number], reach: number): Generator<undefined, boolean> {
-    yield
     // Um cone de mais de meia volta não é convexo.
     if (f.angle > 180 && f.angle < 360) return false
     const { x: ox, y: oy } = f.origin,
