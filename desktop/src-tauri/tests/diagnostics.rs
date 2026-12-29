@@ -61,3 +61,24 @@ fn processo_repetido_conta_uma_vez_e_leitura_parcial_fica_indisponivel() {
     assert_eq!(private_total(&[(1, Some(10)), (2, None)]), None);
     assert_eq!(private_total(&[]), None);
 }
+
+#[test]
+fn separa_a_memoria_pelo_numero_de_janelas_auxiliares() {
+    let mut diagnostics = Diagnostics::default();
+    let sample = |bytes| Some(Sample { main: Some(1), webview: vec![(7, Some(bytes))] });
+    diagnostics.sampled(sample(100));
+    diagnostics.windows_open(1);
+    diagnostics.window_opened(false, 300);
+    diagnostics.sampled(sample(150));
+    diagnostics.windows_open(5);
+    diagnostics.window_opened(true, 200);
+    diagnostics.window_failed();
+    diagnostics.mark(serde_json::from_str("\"window-refused\"").unwrap(), 0);
+    diagnostics.sampled(sample(400));
+    diagnostics.sampled(None);
+    diagnostics.windows_open(0);
+    let windows = diagnostics.report(0).windows;
+    assert_eq!((windows.detached, windows.restored, windows.failed, windows.open, windows.peak), (1, 1, 2, 0, 5));
+    assert_eq!((windows.last_open_ms, windows.slowest_open_ms), (Some(200), Some(300)));
+    assert_eq!(windows.memory.map(|usage| usage.map(|usage| usage.peak)), [Some(100), Some(150), None, Some(400)]);
+}

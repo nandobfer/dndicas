@@ -13,7 +13,7 @@ import { JournalNoteCard } from "../journal/JournalNotes"
 import { JournalStateAside } from "../journal/JournalStateAside"
 import { CampaignJournalNavigationProvider, useLocalCampaignJournalNavigation } from "../journal/journal-navigation"
 
-export default function JournalItemWindow({ id, campaignId, target, minimized }: JournalWindowProps) {
+export default function JournalItemWindow({ id, campaignId, target, minimized, onTitle, onRemoved }: JournalWindowProps) {
     // Uma leitura nova por montagem, inclusive ao restaurar. O cache da página pode ter vários minutos.
     const opening = useId()
     const { renameWindow, removeWindow } = useWindows()
@@ -27,7 +27,7 @@ export default function JournalItemWindow({ id, campaignId, target, minimized }:
     const lost = lostAccess(summary.error) || lostAccess(item.error)
     const ready = summary.data && item.data && !failed
     const title = failed ? "Conteúdo indisponível" : ready ? entry.data?.title ?? note.data?.title ?? "Situação atual" : "Diário da campanha"
-    useLayoutEffect(() => renameWindow(id, title), [id, title, renameWindow])
+    useLayoutEffect(() => (onTitle ? onTitle(title) : renameWindow(id, title)), [id, title, onTitle, renameWindow])
     if (minimized) return null
     if (lost) return <p role="alert">Este conteúdo não está mais disponível</p>
     if (failed) return <ErrorState title="Não foi possível abrir o Diário" onRetry={() => {
@@ -38,7 +38,7 @@ export default function JournalItemWindow({ id, campaignId, target, minimized }:
     const color = summary.data.color
     return (
         <CampaignJournalNavigationProvider value={{ ...navigation, go: open }}>
-            <JournalMasterProvider summary={summary.data} onRemoved={() => removeWindow(id)}>
+            <JournalMasterProvider summary={summary.data} onRemoved={onRemoved ?? (() => removeWindow(id))}>
                 {entry.data ? <JournalEntryCard entry={entry.data} campaignId={campaignId} color={color} highlighted={false} showKind />
                     : note.data ? <JournalNoteCard note={note.data} campaignId={campaignId} color={color} />
                     : <JournalStateAside summary={summary.data} color={color} preparing />}

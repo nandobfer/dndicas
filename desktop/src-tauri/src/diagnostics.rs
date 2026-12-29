@@ -65,6 +65,24 @@ pub struct Report {
     pub webview_memory: Option<Usage>,
     pub webview_processes: Option<u32>,
     pub samples: SampleCounts,
+    pub windows: WindowCounts,
+}
+
+/// Janelas auxiliares desta execução. Conta aberturas, nunca o que havia nelas.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowCounts {
+    /// Destacadas pela pessoa e reabertas pela organização salva.
+    pub detached: u32,
+    pub restored: u32,
+    /// Pedidos que não terminaram com o conteúdo na janela.
+    pub failed: u32,
+    pub open: u32,
+    pub peak: u32,
+    pub last_open_ms: Option<u64>,
+    pub slowest_open_ms: Option<u64>,
+    /// Memória privada do WebView2 com 0, 1, 2 e 3 ou mais auxiliares.
+    pub memory: [Option<Usage>; 4],
 }
 
 /// Memória privada de cada processo do WebView2; `None` quando o Windows não a informou.
@@ -109,7 +127,7 @@ impl Diagnostics {
     }
 
     pub fn mark(&mut self, signal: Signal, now: u64) {
-        let Report { auth, recovery, table_ms, .. } = &mut self.report;
+        let Report { auth, recovery, table_ms, windows, .. } = &mut self.report;
         let count = match signal {
             Signal::AuthStarted => &mut auth.started,
             Signal::AuthCompleted => &mut auth.completed,
@@ -120,12 +138,31 @@ impl Diagnostics {
             Signal::ConnectionLost => &mut recovery.lost,
             Signal::ConnectionRestored => &mut recovery.restored,
             Signal::ConnectionFailed => &mut recovery.failed,
+            Signal::WindowRefused => &mut windows.failed,
             Signal::TableUsable => {
                 table_ms.get_or_insert(now);
                 return;
             }
         };
         *count = count.saturating_add(1);
+    }
+
+    pub fn window_opened(&mut self, restored: bool, elapsed: u64) {
+        let windows = &mut self.report.windows;
+        let count = if restored { &mut windows.restored } else { &mut windows.detached };
+        *count = count.saturating_add(1);
+        windows.last_open_ms = Some(elapsed);
+        windows.slowest_open_ms = windows.slowest_open_ms.max(Some(elapsed));
+    }
+
+    pub fn window_failed(&mut self) {
+        self.report.windows.failed = self.report.windows.failed.saturating_add(1);
+    }
+
+    pub fn windows_open(&mut self, open: usize) {
+        let windows = &mut self.report.windows;
+        windows.open = open as u32;
+        windows.peak = windows.peak.max(windows.open);
     }
 
     /// Hora de coletar? Com a janela oculta ou minimizada, não.
@@ -148,6 +185,10 @@ impl Diagnostics {
         let webview = private_total(&sample.webview);
         Usage::add(&mut self.report.main_memory, sample.main);
         Usage::add(&mut self.report.webview_memory, webview.map(|(bytes, _)| bytes));
+        if let Some((bytes, _)) = webview {
+            let windows = &mut self.report.windows;
+            Usage::add(&mut windows.memory[(windows.open as usize).min(3)], Some(bytes));
+        }
         self.report.webview_processes = webview.map(|(_, count)| count);
         let samples = &mut self.report.samples;
         if sample.main.is_some() && webview.is_some() {

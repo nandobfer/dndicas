@@ -1,3 +1,5 @@
+import { viewOf } from "@/components/ui/portal-host"
+
 /**
  * Limites das janelas glass (`GlassWindow`) no desktop (DND-150, DND-163).
  *
@@ -53,8 +55,8 @@ export function measureWindowArea(layer?: Element | null, keyboard = 0): WindowA
     const root = getComputedStyle(document.documentElement)
     const inset = (name: string) => Number.parseFloat(root.getPropertyValue(name)) || 0
     return getWindowArea({
-        viewportWidth: layer?.clientWidth || window.innerWidth,
-        viewportHeight: window.innerHeight,
+        viewportWidth: layer?.clientWidth || viewOf(layer).innerWidth,
+        viewportHeight: viewOf(layer).innerHeight,
         safeTop: inset("--safe-top"),
         safeBottom: Math.max(inset("--safe-bottom"), keyboard),
     })

@@ -14,12 +14,13 @@ import { X } from 'lucide-react';
 import { cn } from '@/core/utils';
 import { glassConfig } from '@/lib/config/glass-config';
 import { GlassBackdrop } from "./glass-backdrop"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 // Re-export base components
 const GlassDialog = DialogPrimitive.Root
 const GlassDialogTrigger = DialogPrimitive.Trigger
 const GlassDialogPortal = ({ children, ...props }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Portal>) => (
-    <DialogPrimitive.Portal {...props}>
+    <DialogPrimitive.Portal container={usePortalHost()} {...props}>
         <div className="safe-frame fixed inset-0 z-50 flex items-center justify-center">{children}</div>
     </DialogPrimitive.Portal>
 )

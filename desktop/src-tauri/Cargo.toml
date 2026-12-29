@@ -1,6 +1,6 @@
 [package]
 name = "dndicas-desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "Dndicas Desktop"
 edition = "2021"
 rust-version = "1.89"

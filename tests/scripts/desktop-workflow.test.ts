@@ -79,8 +79,19 @@ describe("atualização pelo próprio aplicativo (DND-196)", () => {
     it("a página de mentira usa só os comandos do contrato", () => {
         const commands = readFileSync("scripts/desktop/test-site.mjs", "utf8").match(/"desktop_\w+"/g)!
         const declared = readFileSync("desktop/src-tauri/build.rs", "utf8")
-        expect(new Set(commands).size).toBe(5)
+        expect(new Set(commands).size).toBe(9)
         for (const command of commands) expect(declared).toContain(command)
+    })
+})
+
+describe("janelas auxiliares no Windows (DND-198)", () => {
+    it("o aplicativo instalado leva o conteúdo vivo, recusa o que não autorizou e não dá comandos à auxiliar", () => {
+        const script = readFileSync("scripts/desktop/verify-app-update.mjs", "utf8")
+        expect(script).toContain('lab.ask("windows")')
+        expect(script).toContain("unauthorized: 0, moved: true, frame: true, afterReuse: 1, native: false, returned: true")
+        expect(script.indexOf('lab.ask("windows")')).toBeLessThan(script.indexOf("await uninstall("))
+        expect(readFileSync("scripts/desktop/test-site.mjs", "utf8")).toContain('const SURFACE = "/desktop/janela"')
+        expect(readFileSync("desktop/src-tauri/src/scope.rs", "utf8")).toContain("desktop/janela")
     })
 })
 
@@ -102,7 +113,7 @@ describe("conferência do instalador", () => {
     })
 
     it("a configuração padrão é a de teste, com atualização assinada e sem volta de versão", () => {
-        const expected = { channel: "teste", version: "0.2.0", product: "Dndicas Desktop Teste", executable: "dndicas-desktop.exe", installer: "Dndicas Desktop Teste_0.2.0_x64-setup.exe" }
+        const expected = { channel: "teste", version: "0.3.0", product: "Dndicas Desktop Teste", executable: "dndicas-desktop.exe", installer: "Dndicas Desktop Teste_0.3.0_x64-setup.exe" }
         expect(expectedInstall(tauri, cargo)).toEqual(expected)
         expect(expectedInstall(tauri, cargo, tauriOverlay("beta", "0.3.0-beta.1"))).toMatchObject({ channel: "beta", version: "0.3.0-beta.1", installer: "Dndicas Desktop Beta_0.3.0-beta.1_x64-setup.exe" })
         expect(() => expectedInstall({ ...tauri, version: "9.9.9" }, cargo)).toThrow(/diverge/)

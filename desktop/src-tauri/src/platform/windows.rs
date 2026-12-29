@@ -3,7 +3,10 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, MutexGuard, PoisonError,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -47,9 +50,17 @@ use dndicas_desktop::{
     scope::AppScope,
     update::{activity::Hold, channel::Channel, install::Mode, Request, Status},
     window::{fit, load_outcome, read_placement, webview_supported, Action, Area, Failure, LoadState, Page, Placement},
+    windows::{
+        exit::{Decision, ExitGate, Next},
+        persistence::{Layouts, SavedWindow, ZOOM},
+        Control, Kind, Registry, Ticket,
+    },
 };
 
-use super::updater::{self, Updater};
+use super::{
+    auxiliary,
+    updater::{self, Updater},
+};
 
 const WEBVIEW_MISSING: &str = "O Dndicas Desktop precisa do Microsoft Edge WebView2 atualizado.\n\nInstale ou atualize o \"WebView2 Runtime\" pelo site da Microsoft e abra o aplicativo de novo.";
 const WEBVIEW_CLOSED: &str = "O WebView2 foi encerrado e o Dndicas Desktop precisa fechar. Abra o aplicativo de novo.";
@@ -60,20 +71,33 @@ const DENIALS_EVERY_TICKS: u64 = 5;
 const LAUNCHES_FILE: &str = "aberturas.txt";
 
 pub struct Shell {
-    scope: AppScope,
+    pub scope: AppScope,
     since: Instant,
-    folder: PathBuf,
+    pub folder: PathBuf,
     load: Mutex<LoadState>,
     auth: Mutex<ExternalAuth>,
     links: Mutex<LinkGate>,
-    diagnostics: Mutex<Diagnostics>,
+    pub diagnostics: Mutex<Diagnostics>,
+    pub registry: Mutex<Registry>,
+    pub layouts: Mutex<Layouts>,
+    pub exit: Mutex<ExitGate>,
+    /// A organização das auxiliares mudou desde a última gravação.
+    layouts_changed: AtomicBool,
     placement: Mutex<Option<Placement>>,
     pub updater: Updater,
 }
 
 impl Shell {
-    fn now(&self) -> u64 {
+    pub fn now(&self) -> u64 {
         self.since.elapsed().as_millis() as u64
+    }
+
+    pub fn changed(&self) {
+        self.layouts_changed.store(true, Ordering::SeqCst);
+    }
+
+    pub fn take_changed(&self) -> bool {
+        self.layouts_changed.swap(false, Ordering::SeqCst)
     }
 }
 
@@ -108,6 +132,12 @@ pub fn run() {
             desktop_external_link,
             desktop_diagnostics,
             desktop_diagnostics_mark,
+            desktop_window_prepare,
+            desktop_window_control,
+            desktop_window_saved,
+            desktop_window_save,
+            desktop_window_reset,
+            desktop_window_leave,
             desktop_update_status,
             desktop_update_check,
             desktop_update_activity,
@@ -142,6 +172,7 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
     app.add_capability(capability)?;
 
     let updater = Updater::new(&folder, app.package_info().version.clone())?;
+    let layouts = fs::read_to_string(folder.join(auxiliary::LAYOUTS_FILE)).map(|text| Layouts::read(&text)).unwrap_or_default();
     app.manage(Shell {
         scope,
         since,
@@ -150,11 +181,16 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
         auth: Mutex::default(),
         links: Mutex::default(),
         diagnostics: Mutex::new(Diagnostics::new(launches)),
+        registry: Mutex::default(),
+        layouts: Mutex::new(layouts),
+        exit: Mutex::default(),
+        layouts_changed: AtomicBool::new(false),
         placement: Mutex::default(),
         updater,
     });
 
     let handle = app.handle().clone();
+    let opener = app.handle().clone();
     let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
         .title(channel().title())
         .inner_size(1280.0, 800.0)
@@ -164,16 +200,19 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
         // A mesa arrasta fichas e arquivos dentro da página; o tratamento do Tauri bloquearia isso no Windows.
         .disable_drag_drop_handler()
         .zoom_hotkeys_enabled(true)
+        .additional_browser_args(BROWSER_ARGS)
         .initialization_script(format!(
-            "Object.defineProperty(window, '__DNDICAS_DESKTOP__', {{ value: Object.freeze({{ contract: {CONTRACT_VERSION} }}) }})"
+            "Object.defineProperty(window, '__DNDICAS_DESKTOP__', {{ value: Object.freeze({{ contract: {CONTRACT_VERSION} }}) }});{FRAMES_SCRIPT}"
         ))
         .on_navigation(move |url| navigating(&handle, url))
-        // Nova aba vai para o navegador padrão pelo comando próprio, com a ação da pessoa conferida na página.
-        .on_new_window(|_, _| NewWindowResponse::Deny)
+        // Só as auxiliares autorizadas. Nova aba vai para o navegador padrão pelo comando próprio, com a ação da pessoa conferida na página.
+        .on_new_window(move |url, features| auxiliary::open(&opener, &url, features))
         .on_page_load(|window, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
                 let shell = window.state::<Shell>();
                 shell.updater.committed();
+                // A troca de página só chega aqui quando o documento anterior acabou: downloads não passam.
+                auxiliary::orphan(window.app_handle());
                 match classify(&shell.scope, payload.url()) {
                     Destination::Site => lock(&shell.load).committed(Page::Site),
                     Destination::Bootstrap => lock(&shell.load).committed(Page::Bootstrap),
@@ -189,7 +228,17 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => remember(&handle),
         WindowEvent::CloseRequested { api, .. } => {
             save(&handle);
+            auxiliary::save(&handle);
             let shell = handle.state::<Shell>();
+            let auxiliaries = lock(&shell.registry).count();
+            let next = lock(&shell.exit).requested(auxiliaries, shell.now());
+            if next != Next::Close {
+                api.prevent_close();
+                if next == Next::AskPage {
+                    auxiliary::tell(&handle, "exit", None);
+                }
+                return;
+            }
             if shell.updater.intercepts_exit() {
                 api.prevent_close();
                 if !shell.updater.cancel_waiting() {
@@ -197,6 +246,8 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
                 }
             }
         }
+        // Uma auxiliar sozinha manteria o aplicativo aberto sem ninguém para atendê-la.
+        WindowEvent::Destroyed => auxiliary::orphan(&handle),
         _ => {}
     });
     watch(&window)?;
@@ -211,7 +262,9 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
             let action = lock(&shell.load).tick(shell.now());
             act(&handle, action);
             updater::tick(&handle, tick);
-            let active = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
+            auxiliary::tick(&handle);
+            let shown = |window: &WebviewWindow| window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
+            let active = shown(&window) || auxiliary::all(&handle).iter().any(shown);
             if lock(&shell.diagnostics).sample_due(active, shell.now()) {
                 sample(&window);
             }
@@ -225,6 +278,21 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
     });
     Ok(())
 }
+
+/// Os do Tauri, que esta opção substitui, e mais um: minimizada por muito tempo, a principal ainda atende as auxiliares, e o
+/// Chromium deixaria os temporizadores dela, como o do salvamento automático, em um por minuto.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IntensiveWakeUpThrottling \
+--autoplay-policy=no-user-gesture-required";
+
+/// Antes da página: as bibliotecas guardam a função de quadros ao carregar. Com a principal minimizada, a página repassa os
+/// pedidos a uma auxiliar visível.
+const FRAMES_SCRIPT: &str = "(() => {
+    const request = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
+    const frames = { request, cancel };
+    Object.defineProperty(window, '__DNDICAS_FRAMES__', { value: frames });
+    window.requestAnimationFrame = (callback) => frames.request(callback);
+    window.cancelAnimationFrame = (id) => frames.cancel(id);
+})()";
 
 fn focus(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
@@ -347,6 +415,33 @@ unsafe fn bind(core: &ICoreWebView2, app: &AppHandle) -> windows::core::Result<(
     }));
     core.add_NavigationCompleted(&completed, &mut token)?;
 
+    guard_permissions(core, app)?;
+
+    let handle = app.clone();
+    let failed = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        args.ProcessFailedKind(&mut kind)?;
+        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+            let shell = handle.state::<Shell>();
+            shell.updater.navigated();
+            auxiliary::orphan(&handle);
+            let action = lock(&shell.load).crashed();
+            act(&handle, action);
+        } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+            save(&handle);
+            auxiliary::save(&handle);
+            alert(WEBVIEW_CLOSED);
+            handle.exit(1);
+        }
+        Ok(())
+    }));
+    core.add_ProcessFailed(&failed, &mut token)
+}
+
+/// Quem pode pedir câmera, microfone e os demais recursos do aparelho. Vale igual nas auxiliares.
+unsafe fn guard_permissions(core: &ICoreWebView2, app: &AppHandle) -> windows::core::Result<()> {
+    let mut token = 0;
     let handle = app.clone();
     let permission = PermissionRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
@@ -358,26 +453,21 @@ unsafe fn bind(core: &ICoreWebView2, app: &AppHandle) -> windows::core::Result<(
         }
         Ok(())
     }));
-    core.add_PermissionRequested(&permission, &mut token)?;
+    core.add_PermissionRequested(&permission, &mut token)
+}
 
-    let handle = app.clone();
-    let failed = ProcessFailedEventHandler::create(Box::new(move |_, args| {
-        let Some(args) = args else { return Ok(()) };
-        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-        args.ProcessFailedKind(&mut kind)?;
-        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
-            let shell = handle.state::<Shell>();
-            shell.updater.navigated();
-            let action = lock(&shell.load).crashed();
-            act(&handle, action);
-        } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
-            save(&handle);
-            alert(WEBVIEW_CLOSED);
-            handle.exit(1);
+/// As falhas do processo já chegam pela janela principal, que divide o ambiente com as auxiliares.
+pub fn watch_auxiliary(window: &WebviewWindow) -> tauri::Result<()> {
+    let app = window.app_handle().clone();
+    let label = window.label().to_owned();
+    window.with_webview(move |view| {
+        let guarded = unsafe { view.controller().CoreWebView2().and_then(|core| guard_permissions(&core, &app)) };
+        if guarded.is_err() {
+            if let Some(window) = app.get_webview_window(&label) {
+                let _ = window.destroy();
+            }
         }
-        Ok(())
-    }));
-    core.add_ProcessFailed(&failed, &mut token)
+    })
 }
 
 fn permission_of(kind: COREWEBVIEW2_PERMISSION_KIND) -> Permission {
@@ -565,6 +655,76 @@ fn desktop_diagnostics(window: WebviewWindow, shell: State<'_, Shell>) -> Result
 fn desktop_diagnostics_mark(window: WebviewWindow, shell: State<'_, Shell>, signal: Signal) -> Result<(), Refusal> {
     check(&window, &shell, Caller::Site)?;
     lock(&shell.diagnostics).mark(signal, shell.now());
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn desktop_window_prepare(
+    window: WebviewWindow,
+    shell: State<'_, Shell>,
+    kind: Kind,
+    context: String,
+    key: String,
+    restored: bool,
+) -> Result<Ticket, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    let ticket = if shell.updater.frozen() {
+        Err(Refusal::Stale)
+    } else {
+        lock(&shell.registry).prepare(kind, &context, &key, restored, shell.now())
+    };
+    if ticket.is_err() {
+        lock(&shell.diagnostics).window_failed();
+    }
+    ticket
+}
+
+#[tauri::command(async)]
+fn desktop_window_control(window: WebviewWindow, shell: State<'_, Shell>, id: u32, action: Control) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    auxiliary::control(window.app_handle(), id, action)
+}
+
+#[tauri::command(async)]
+fn desktop_window_saved(window: WebviewWindow, shell: State<'_, Shell>, context: String) -> Result<Vec<SavedWindow>, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    Ok(lock(&shell.layouts).windows(&context).to_vec())
+}
+
+#[tauri::command(async)]
+fn desktop_window_save(
+    window: WebviewWindow,
+    shell: State<'_, Shell>,
+    context: String,
+    key: String,
+    detached: bool,
+    zoom: Option<f64>,
+) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    let zoom = zoom.filter(|zoom| ZOOM.contains(zoom));
+    let known = lock(&shell.layouts).change(&context, &key, |saved| (saved.detached, saved.zoom) = (detached, zoom));
+    shell.changed();
+    known.then_some(()).ok_or(Refusal::Stale)
+}
+
+#[tauri::command(async)]
+fn desktop_window_reset(window: WebviewWindow, shell: State<'_, Shell>, context: String) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    lock(&shell.layouts).reset(&context);
+    shell.changed();
+    Ok(())
+}
+
+/// Resposta da página ao aviso de saída com auxiliares abertas.
+#[tauri::command(async)]
+fn desktop_window_leave(window: WebviewWindow, shell: State<'_, Shell>, decision: Decision) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    if !lock(&shell.exit).answered(decision) {
+        return Err(Refusal::Stale);
+    }
+    if decision == Decision::Leave {
+        window.close().map_err(|_| Refusal::Failed)?;
+    }
     Ok(())
 }
 

@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useId } from "react"
 import { createPortal } from "react-dom"
+import { usePortalHost } from "@/components/ui/portal-host"
 import { Hand, MousePointer2, Scan, Grid2X2, Magnet, SlidersHorizontal, Undo2, Redo2 } from "lucide-react"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
@@ -188,6 +189,7 @@ export default function MapEditorWindow({
         }
     }
     const docked = useCompactWindows()
+    const host = usePortalHost()
     const restore = () => {
         restored.current = true
         reveal(root.current, () => minimize(false))
@@ -402,6 +404,6 @@ export default function MapEditorWindow({
                 />
             )}
         </>,
-        document.body,
+        host ?? document.body,
     )
 }

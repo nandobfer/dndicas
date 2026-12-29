@@ -4,6 +4,7 @@ import { useState, useCallback } from "react"
 import { createPortal } from "react-dom"
 import { cn } from "@/core/utils"
 import { GlassBackdrop } from "@/components/ui/glass-backdrop"
+import { usePortalHost, viewOf } from "@/components/ui/portal-host"
 import type { CalcPart } from "../utils/dnd-calculations"
 
 // Attribute colors match attributeColors in src/lib/config/colors.ts
@@ -31,12 +32,12 @@ interface CalcTooltipProps {
     className?: string
 }
 
-function getTooltipPosition(pos: { x: number; y: number }) {
+function getTooltipPosition(pos: { x: number; y: number; view?: Window }) {
     const tooltipWidth = 260
     const tooltipHeight = 132
     const gap = 14
-    const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 0
-    const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 0
+    const viewportWidth = (pos.view ?? window).innerWidth
+    const viewportHeight = (pos.view ?? window).innerHeight
     const prefersLeft = pos.x + gap + tooltipWidth > viewportWidth - 12
     const prefersTop = pos.y + gap + tooltipHeight > viewportHeight - 12
 
@@ -49,16 +50,17 @@ function getTooltipPosition(pos: { x: number; y: number }) {
 
 export function CalcTooltip({ formula, parts, result, children, className }: CalcTooltipProps) {
     const [visible, setVisible] = useState(false)
-    const [pos, setPos] = useState({ x: 0, y: 0 })
+    const [pos, setPos] = useState<{ x: number; y: number; view?: Window }>({ x: 0, y: 0 })
+    const host = usePortalHost()
 
     const handleMouseMove = useCallback((e: React.MouseEvent) => {
-        setPos({ x: e.clientX, y: e.clientY })
+        setPos({ x: e.clientX, y: e.clientY, view: viewOf(e.currentTarget as Node) })
     }, [])
 
     // Teclado e toque (o toque foca o filho focável): abre ancorado no elemento, sem depender do mouse.
     const handleFocus = useCallback((e: React.FocusEvent<HTMLSpanElement>) => {
         const rect = e.currentTarget.getBoundingClientRect()
-        setPos({ x: rect.left + rect.width / 2, y: rect.bottom })
+        setPos({ x: rect.left + rect.width / 2, y: rect.bottom, view: viewOf(e.currentTarget) })
         setVisible(true)
     }, [])
 
@@ -72,7 +74,7 @@ export function CalcTooltip({ formula, parts, result, children, className }: Cal
             onBlur={() => setVisible(false)}
             onTouchStart={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect()
-                setPos({ x: rect.left + rect.width / 2, y: rect.bottom })
+                setPos({ x: rect.left + rect.width / 2, y: rect.bottom, view: viewOf(e.currentTarget) })
                 setVisible((open) => !open)
             }}
         >
@@ -114,7 +116,7 @@ export function CalcTooltip({ formula, parts, result, children, className }: Cal
                         )}
                     </div>
                 </div>,
-                document.body
+                host ?? document.body
             )}
         </span>
     )

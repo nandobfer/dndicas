@@ -58,6 +58,11 @@ impl AppScope {
         url
     }
 
+    /// Superfície das janelas auxiliares, sem a autorização.
+    pub fn window_surface(&self) -> Url {
+        self.at("/desktop/janela")
+    }
+
     /// Padrões das capacidades remotas do Tauri. Com prefixo, a raiz sem barra final precisa de um padrão próprio.
     pub fn remote_patterns(&self) -> Vec<String> {
         let root = format!("{}{}", self.origin.as_str().trim_end_matches('/'), self.base);

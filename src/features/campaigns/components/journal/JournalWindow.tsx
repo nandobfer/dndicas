@@ -7,6 +7,8 @@ import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { JournalWindowFrame, JournalWindowShell } from "@/features/campaign-shared/journal/JournalWindowShell"
 import type { CampaignJournalTarget } from "../../journal/links"
 import { onOpenCampaignJournal } from "../../journal/open-journal"
+import { focusDetached, isDetached } from "@/features/desktop/windows/coordinator"
+import { useRestoredWindows } from "@/features/desktop/windows/useDetachable"
 import { onTokenPlacing } from "../../tokens/place-token"
 import { onOpenPreparation } from "../../world/open-preparation"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
@@ -14,6 +16,7 @@ import { CampaignJournalNavigationProvider, useLocalCampaignJournalNavigation } 
 import type { JournalEntryEditorStart } from "./JournalEntryEditor"
 import { JournalView } from "./JournalView"
 
+const DETACH = { kind: "journal", key: "journal" } as const
 export const JOURNAL_DESCRIPTION = "Capítulos, cronologia, galeria, personagens, NPCs, locais, facções, missões, itens e anotações — o que o mestre publicou para você."
 
 /**
@@ -23,12 +26,15 @@ export const JOURNAL_DESCRIPTION = "Capítulos, cronologia, galeria, personagens
 export function CampaignJournalButton({ campaignId, "data-testid": testId = "campaign-journal-button", size = "sm" }: { campaignId: string; "data-testid"?: string; size?: "sm" | "default" }) {
     const [open, setOpen] = useState(false)
     const [target, setTarget] = useState<CampaignJournalTarget | null>(null)
+    const [attention, call] = useState(0)
     useEffect(
         () =>
             onOpenCampaignJournal((request, handled) => {
                 if (handled || request.campaignId !== campaignId) return false
                 setTarget(request.target)
                 setOpen(true)
+                call((count) => count + 1)
+                focusDetached(DETACH.key)
                 return true
             }),
         [campaignId],
@@ -37,29 +43,35 @@ export function CampaignJournalButton({ campaignId, "data-testid": testId = "cam
     useEffect(
         () =>
             onOpenPreparation((request) => {
-                if (request.campaignId === campaignId) setOpen(false)
+                if (request.campaignId === campaignId && !isDetached(DETACH.key)) setOpen(false)
             }),
         [campaignId],
     )
-    useEffect(() => onTokenPlacing(campaignId, () => setOpen(false)), [campaignId])
+    useEffect(() => onTokenPlacing(campaignId, () => !isDetached(DETACH.key) && setOpen(false)), [campaignId])
+    useRestoredWindows("journal", true, () => {
+        setOpen(true)
+        return true
+    })
     const openAtStart = () => {
+        if (focusDetached(DETACH.key)) return
         setTarget(null)
         setOpen(true)
+        call((count) => count + 1)
     }
     return (
         <>
             <Button size={size} variant="outline" onClick={openAtStart} aria-haspopup="dialog" data-testid={testId}>
                 <BookOpen aria-hidden /> Diário
             </Button>
-            <CampaignJournalWindow campaignId={campaignId} open={open} onOpenChange={setOpen} target={target} />
+            <CampaignJournalWindow campaignId={campaignId} open={open} onOpenChange={setOpen} target={target} attention={attention} />
         </>
     )
 }
 
 /** Janela do diário: só carrega aberta; ao fechar, a próxima abertura volta à aba padrão e sem busca. */
-export function CampaignJournalWindow({ campaignId, open, onOpenChange, start = null, target = null }: { campaignId: string; open: boolean; onOpenChange: (open: boolean) => void; start?: JournalEntryEditorStart | null; target?: CampaignJournalTarget | null }) {
+export function CampaignJournalWindow({ campaignId, open, onOpenChange, start = null, target = null, attention }: { campaignId: string; open: boolean; onOpenChange: (open: boolean) => void; start?: JournalEntryEditorStart | null; target?: CampaignJournalTarget | null; attention?: number }) {
     return (
-        <JournalWindowShell open={open} onOpenChange={onOpenChange}>
+        <JournalWindowShell open={open} onOpenChange={onOpenChange} detach={DETACH} attention={attention}>
             <JournalWindowBody campaignId={campaignId} start={start} target={target} />
         </JournalWindowShell>
     )
@@ -69,6 +81,12 @@ function JournalWindowBody({ campaignId, start, target }: { campaignId: string; 
     const summary = useCampaignJournalSummary(campaignId)
     const navigation = useLocalCampaignJournalNavigation(target)
     const data = summary.data
+    // Destacado, o diário continua aberto enquanto a pessoa pede outro item na mesa.
+    const [asked, ask] = useState(target)
+    if (asked !== target) {
+        ask(target)
+        if (target) navigation.go(target)
+    }
     return (
         <JournalWindowFrame
             color={data?.color}

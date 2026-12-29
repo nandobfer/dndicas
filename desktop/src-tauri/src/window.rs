@@ -216,7 +216,7 @@ pub struct Area {
 }
 
 impl Area {
-    fn overlap(&self, other: &Area) -> i64 {
+    pub(crate) fn overlap(&self, other: &Area) -> i64 {
         let side = |a: i32, a_len: u32, b: i32, b_len: u32| {
             (i64::from(a) + i64::from(a_len)).min(i64::from(b) + i64::from(b_len)) - i64::from(a.max(b))
         };

@@ -37,7 +37,10 @@ use dndicas_desktop::{
     },
 };
 
-use super::windows::{channel, lock, save, Shell};
+use super::{
+    auxiliary,
+    windows::{channel, lock, save, Shell},
+};
 
 const NETWORK_EVERY_TICKS: u64 = 10;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -426,12 +429,14 @@ impl Port for Exit<'_> {
         self.updater.frozen.store(on, Ordering::SeqCst);
         lock(&self.updater.activity).freeze(on);
         let Some(window) = self.app.get_webview_window(MAIN_WINDOW) else { return false };
+        // As auxiliares mostram conteúdo da mesma página: param junto.
+        let others = auxiliary::all(self.app).iter().all(|other| other.set_enabled(!on).is_ok());
         let enabled = window.set_enabled(!on);
         let told = window.eval(format!("window.dispatchEvent(new CustomEvent('dndicas-desktop-freeze', {{ detail: {on} }}))"));
         if !on {
             let _ = window.set_focus();
         }
-        enabled.is_ok() && told.is_ok()
+        enabled.is_ok() && told.is_ok() && (others || !on)
     }
 
     fn waiting(&mut self) {

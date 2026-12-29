@@ -8,10 +8,15 @@ import { campaignRoutes } from "../../routes"
 import type { useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import { useCampaignResource } from "../../hooks/useCampaignTable"
 import type { PreparationLocation } from "../../world/links"
+import { isDetached } from "@/features/desktop/windows/coordinator"
+import { DesktopWindows, DesktopWindowsMenu } from "@/features/desktop/windows/DesktopWindows"
+import { useRestoredWindows } from "@/features/desktop/windows/useDetachable"
 import { onTokenPlacing } from "../../tokens/place-token"
 import { onOpenPreparation } from "../../world/open-preparation"
 import { CampaignPreparation } from "../preparation/CampaignPreparation"
 import { useSessionPreparationNavigation } from "../preparation/preparation-navigation"
+import { useSimulatedView } from "../../hooks/useSimulatedView"
+import { CombatSheets } from "../combat/CombatSheets"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
@@ -41,6 +46,8 @@ import { FloorCurtain } from "../floors/FloorCurtain"
 import { FloorRequests, FloorRequestsMenu } from "../floors/FloorRequests"
 import { FloorSwitcher } from "../floors/FloorSwitcher"
 import { HistoryButton, SceneLessHistory } from "../dice/TableDiceHistory"
+
+const PREPARATION = { kind: "preparation", key: "preparation" } as const
 
 export default function CampaignTable({
     campaign,
@@ -77,7 +84,7 @@ export default function CampaignTable({
             return true
         })
     }, [owner, campaign.id, go])
-    useEffect(() => onTokenPlacing(campaign.id, () => open(undefined)), [campaign.id])
+    useEffect(() => onTokenPlacing(campaign.id, () => !isDetached(PREPARATION.key) && open(undefined)), [campaign.id])
     const [history, showHistory] = useState(false),
         [tight, setTight] = useState(false)
     const disconnected = paused || table.paused
@@ -101,11 +108,13 @@ export default function CampaignTable({
         following.current = { sceneId: at.id, member }
         floors.visit(at.id, { onError: () => (following.current = undefined) })
     }
+    const simulating = useSimulatedView(room)
     const { compact, side } = useTableShell()
     const toolMemory = useRef<ToolMemory>(null)
     const reconnecting = disconnected || (!!room && !room.ready)
     return (
         // O mapa vai de borda a borda. Só os controles sobre ele recuam, pelas variáveis `--table-*` do `globals.css`.
+        <DesktopWindows userId={campaign.me.userId} campaignId={campaign.id} role={campaign.me.role} simulating={simulating}>
         <MapEngineContext.Provider value={engine.maps}>
             <section data-campaign-table className="fixed inset-0 flex flex-col overflow-hidden">
                 <TableHeader
@@ -155,6 +164,7 @@ export default function CampaignTable({
                         {!scene && table.data && <HistoryButton open={history} toggle={() => showHistory(!history)} />}
                     </div>
                     <div id="campaign-map-controls" className="empty:hidden" />
+                    <DesktopWindowsMenu />
                     <TableQuality />
                     <EngineDiagnosticsButton engine={engine} />
                 </TableHeader>
@@ -173,6 +183,7 @@ export default function CampaignTable({
                         </p>
                     </div>
                 )}
+                <CombatSheets lost={!!table.lost}>
                 {scene ? (
                     <TableContext.Provider value={room}>
                         <MeasureEngineContext.Provider value={engine}>
@@ -210,12 +221,15 @@ export default function CampaignTable({
                         ) : null}
                     </div>
                 )}
+                </CombatSheets>
+                {owner && !table.lost && <RestoredPreparation open={() => prepare("central")} />}
                 {/* Perder o acesso desmonta tudo de uma vez: a saída animada fica do lado de dentro da condição. */}
                 {owner && !table.lost && (
                     <AnimatePresence>
                         {panel && (
                             <PreparationWindow
                                 key="preparation"
+                                detach={PREPARATION}
                                 title={`Preparação · Na mesa: ${scene?.name ?? "—"}`}
                                 attention={attention}
                                 close={() => open(undefined)}
@@ -228,5 +242,14 @@ export default function CampaignTable({
                 {compact && <TableDock side={side} />}
             </section>
         </MapEngineContext.Provider>
+        </DesktopWindows>
     )
+}
+
+function RestoredPreparation({ open }: { open: () => void }) {
+    useRestoredWindows("preparation", true, () => {
+        open()
+        return true
+    })
+    return null
 }

@@ -18,6 +18,39 @@ function linkOf(event: MouseEvent) {
     return apart || new URL(link.href).origin !== window.location.origin ? link.href : null
 }
 
+let nativeOpen: typeof window.open | undefined
+/** Só para as janelas autorizadas pelo aplicativo: qualquer outro endereço ele recusa. */
+export const openNativeWindow = (url: string) => (nativeOpen ?? window.open).call(window, url, "_blank", "popup")
+
+function openLink(url: string, onRefused: () => void) {
+    if (belongsHere(url)) window.location.assign(url)
+    else void openExternalLink(url).catch(onRefused)
+}
+let refused = () => {}
+
+/** Links de uma janela destacada: ela não navega, então quem os abre é a página principal ou o navegador padrão. */
+export function followLinks(view: Window): () => void {
+    const abort = new AbortController()
+    const click = (event: MouseEvent) => {
+        if (!event.isTrusted || event.button > 1) return
+        const url = linkOf(event)
+        if (!url) return
+        event.preventDefault()
+        openLink(url, refused)
+    }
+    // Um link comum que ninguém atendeu trocaria a página da janela destacada.
+    const plain = (event: MouseEvent) => {
+        const link = event.composedPath().find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement && Boolean(node.href))
+        if (!link || event.defaultPrevented || link.hasAttribute("download") || !/^https?:$/.test(new URL(link.href).protocol)) return
+        event.preventDefault()
+        openLink(link.href, refused)
+    }
+    view.addEventListener("click", click, { capture: true, signal: abort.signal })
+    view.addEventListener("auxclick", click, { capture: true, signal: abort.signal })
+    view.addEventListener("click", plain, { signal: abort.signal })
+    return () => abort.abort()
+}
+
 /**
  * Na janela do aplicativo não existem novas abas nem outros sites: o que abriria à parte no próprio site troca a página
  * atual, com os avisos de alteração não salva, e o resto vai para o navegador padrão, só com ação da pessoa. O aplicativo
@@ -26,10 +59,8 @@ function linkOf(event: MouseEvent) {
 export function watchExternalLinks(onRefused: () => void): () => void {
     if (!isDesktop()) return () => undefined
     const abort = new AbortController()
-    const open = (url: string) => {
-        if (belongsHere(url)) window.location.assign(url)
-        else void openExternalLink(url).catch(onRefused)
-    }
+    const open = (url: string) => openLink(url, onRefused)
+    refused = onRefused
     const click = (event: MouseEvent) => {
         if (!event.isTrusted || event.button > 1) return
         const url = linkOf(event)
@@ -45,9 +76,11 @@ export function watchExternalLinks(onRefused: () => void): () => void {
         if (url && navigator.userActivation?.isActive !== false) open(new URL(String(url), document.baseURI).href)
         return null
     }
+    nativeOpen = original
     window.open = replacement
     return () => {
         abort.abort()
         if (window.open === replacement) window.open = original
+        nativeOpen = undefined
     }
 }

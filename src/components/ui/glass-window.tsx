@@ -32,6 +32,8 @@ const MOBILE = {
     width: `calc(var(--safe-width) - ${MOBILE_MARGIN * 2}px)`,
     height: `calc(var(--safe-height) - ${MOBILE_TOP_MARGIN + MOBILE_MARGIN}px)`,
 }
+/** A janela do sistema é a moldura: mover, redimensionar, minimizar e fechar ficam com ela. */
+const FRAMED = { x: 0, y: 0, width: "100%", height: "100%" }
 const DOCKED = { x: 8, y: 8, width: "calc(100% - 16px)", height: "calc(100% - var(--safe-top) - 16px)" }
 
 interface GlassWindowProps {
@@ -56,6 +58,8 @@ interface GlassWindowProps {
     minSize?: { width: number, height: number }
     /** Ocupa a camada onde está, em qualquer largura de tela. A mesa usa em telas pequenas, acima do dock. */
     docked?: boolean
+    /** Destacada em uma janela própria do sistema. */
+    framed?: boolean
     /** Controles próprios da janela, antes de minimizar. Marque os botões com `data-window-action`, ou o clique arrasta a janela. */
     actions?: React.ReactNode
 }
@@ -108,14 +112,15 @@ export function GlassWindow({
     initialSize,
     minSize,
     docked = false,
+    framed = false,
     actions
 }: GlassWindowProps) {
     const windowRef = React.useRef<HTMLDivElement>(null)
     const [isNarrow, setIsNarrow] = React.useState(() => (
         typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT
     ))
-    const isMobile = docked || isNarrow
-    const mobile = docked ? DOCKED : MOBILE
+    const isMobile = framed || docked || isNarrow
+    const mobile = framed ? FRAMED : docked ? DOCKED : MOBILE
     const isMobileMinimized = isMinimized && isMobile
     const isDesktopWindow = !isMinimized && !isMobile
 
@@ -386,7 +391,7 @@ export function GlassWindow({
                     </div>
                     <div data-window-actions className={cn("flex items-center gap-1 shrink-0", isMobileMinimized ? "ml-0" : "ml-2")}>
                         {!isMinimized && actions}
-                        {onMinimize && (
+                        {onMinimize && !framed && (
                             <button 
                                 type="button"
                                 data-window-action
@@ -417,7 +422,7 @@ export function GlassWindow({
                                 {layout.maximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
                             </button>
                         )}
-                        <button 
+                        {!framed && <button 
                             type="button"
                             data-window-action
                             aria-label={`Fechar janela ${title}`}
@@ -431,7 +436,7 @@ export function GlassWindow({
                             )}
                         >
                             <X className={cn(isMobileMinimized ? "w-3 h-3" : "w-3.5 h-3.5")} />
-                        </button>
+                        </button>}
                     </div>
                 </div>
 

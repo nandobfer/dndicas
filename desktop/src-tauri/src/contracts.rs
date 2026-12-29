@@ -12,8 +12,8 @@ use crate::{
 pub const CONTRACT_VERSION: u32 = 1;
 pub const MAIN_WINDOW: &str = "main";
 /// Uma por permissão liberada ao site em `permissions/desktop.toml`.
-pub const CAPABILITIES: [&str; 5] =
-    ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates"];
+pub const CAPABILITIES: [&str; 6] =
+    ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates", "desktop.windows"];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +23,7 @@ pub struct DesktopInfo {
     pub platform: &'static str,
     pub arch: &'static str,
     pub channel: &'static str,
-    pub capabilities: [&'static str; 5],
+    pub capabilities: [&'static str; 6],
 }
 
 impl DesktopInfo {
@@ -86,4 +86,6 @@ pub enum Signal {
     ConnectionLost,
     ConnectionRestored,
     ConnectionFailed,
+    /// A organização salva pedia uma janela que a página não chegou a abrir.
+    WindowRefused,
 }

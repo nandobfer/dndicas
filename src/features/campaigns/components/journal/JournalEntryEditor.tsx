@@ -34,6 +34,7 @@ import { MentionDrop, MentionField } from "./MentionField"
 import { CatalogPicker, type CatalogChoice } from "./CatalogPicker"
 import { formatSourceAt } from "./JournalEntryCard"
 import { SourcePicker } from "./SourcePicker"
+import { useCloseGuard } from "@/features/desktop/windows/close-guard"
 import { useUpdateHold } from "@/features/desktop/update-activity"
 
 type Relation = JournalEntryInput["relations"][number]
@@ -201,6 +202,7 @@ function EditorForm({ campaignId, draft, start, played, members, onClose, onSave
     const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((current) => ({ ...current, [key]: value }))
     const changed = JSON.stringify(form) !== JSON.stringify(initial)
     useUpdateHold("journal", changed)
+    const [leaving, setLeaving] = useCloseGuard(changed)
     const pending = actions.createEntry.isPending || actions.updateEntry.isPending
     const statuses = statusesOf(form.kind)
     const fact = isStoryFact(form.kind, form.timeline)
@@ -488,7 +490,7 @@ function EditorForm({ campaignId, draft, start, played, members, onClose, onSave
                     </Button>
                 </GlassModalFooter>
             </GlassModalContent>
-            <ConfirmDialog open={discard} onOpenChange={setDiscard} title="Descartar alterações?" description="O que você mudou nesta entrada será perdido." confirmLabel="Descartar" variant="destructive" onConfirm={onClose} />
+            <ConfirmDialog open={discard || !!leaving} onOpenChange={(open) => !open && (setDiscard(false), setLeaving(null))} title="Descartar alterações?" description="O que você mudou nesta entrada será perdido." confirmLabel="Descartar" variant="destructive" onConfirm={() => (onClose(), leaving?.())} />
         </GlassModal>
     )
 }

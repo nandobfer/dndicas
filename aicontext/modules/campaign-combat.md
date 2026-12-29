@@ -45,6 +45,7 @@ Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** a
 - **Quem decide o layout é `frame`**, no `CampaignSheetEditor`. `apply` diz só como salvar: não volte a usá-lo como sinal de "compacto".
 - **Escala automática:** largura útil ÷ largura útil da janela maximizada nesta tela, até 100%. A referência não desce de 976 px. As contas ficam em `table/sheet-scale.ts`.
 - **Só a largura conta.** Mudança de altura mexe apenas na rolagem. A barra vertical fica sempre reservada, para não mudar a escala ao surgir.
+- **No Dndicas Desktop**, a ficha pode ser [destacada](desktop.md#janelas-destacadas), com uma janela por ficha; o zoom manual dela é guardado (DND-198).
 - **Zoom manual:** botões do cabeçalho, pinça e Ctrl + roda, de 25% a 200%. Fica ao redimensionar, até **Ajustar à janela**. Cada abertura começa em automático e nada é salvo.
 - **`SheetScaleSurface` escreve direto nos elementos.** Não passe a escala por estado do React: a ficha seria renderizada a cada quadro do redimensionamento. O invólucro usa `contain: layout`: sem isso, o Firefox soma o tamanho sem escala à área rolável.
 - **Leitura e foco:** o mesmo trecho continua no topo quando a escala muda. Ao voltar de minimizada, a rolagem volta e o foco retorna ao campo, exceto no toque.
