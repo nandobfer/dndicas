@@ -3,6 +3,7 @@ import type { CollectionStatus, DiagnosticCollection } from "../../engine/diagno
 import { ENOUGH, type FramesReport, type GroupReport } from "../../engine/frame-samples"
 
 function sending({ phase, waiting, confirmedAt, failing }: CollectionStatus) {
+    if (phase === "off" && waiting) return "Envio ao Opex desativado. Aguardando a confirmação do que já foi enviado."
     if (phase === "off") return "Envio ao Opex desativado aqui. Os dados ficam só neste aparelho."
     if (phase === "unsampled") return "Esta abertura da mesa ficou fora da amostragem. Os dados ficam só neste aparelho."
     if (phase === "stale") return "A mesa foi atualizada. Recarregue a página para voltar a enviar os dados."

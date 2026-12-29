@@ -58,6 +58,8 @@ export class EpicDiagnostics {
     private sequence = 0
     private readonly emitter = randomUUID()
     private sending?: Promise<void>
+    /** Já saiu, e o desfecho ainda não é conhecido. */
+    private flying?: Batch
     private failures = 0
     private retryAt = 0
     private stopped = false
@@ -121,11 +123,12 @@ export class EpicDiagnostics {
         await this.flush()
     }
 
-    /** Coleta desligada: nada fica guardado para depois, e quem enviou fica sabendo. */
+    /** Coleta desligada: nada fica guardado para depois, e quem enviou fica sabendo. O envio no ar termina, sem nova tentativa. */
     private rest() {
-        for (const { id } of this.queue) this.remember(this.lost, id)
+        const { flying } = this
+        for (const batch of this.queue) if (batch !== flying) this.remember(this.lost, batch.id)
         for (const each of [this.late, this.open]) if (each?.series.size) this.remember(this.lost, each.id)
-        this.queue = []
+        this.queue = flying ? [flying] : []
         this.late = undefined
         this.open = pile(Date.now())
     }
@@ -219,8 +222,10 @@ export class EpicDiagnostics {
                 this.lose(batch)
                 continue
             }
+            this.flying = batch
             const outcome = await this.post(batch)
-            if (!this.queue.includes(batch)) continue
+            this.flying = undefined
+            if (typeof outcome === "object" && !this.enabled) return this.rest()
             if (typeof outcome === "object") {
                 const wait = WAITS[Math.min(this.failures++, WAITS.length - 1)]
                 this.retryAt = Date.now() + Math.max(wait * (0.8 + Math.random() * 0.4), outcome.retryAfter)

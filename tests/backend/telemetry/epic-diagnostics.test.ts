@@ -217,3 +217,31 @@ it("a coleta que se encerra avisa que se perdeu também o que ainda não tinha s
     await pass(other, 5_000)
     expect(other.status().lost).toEqual([open.batch])
 })
+
+it("desligada com um envio no ar, espera o desfecho dele e não tenta de novo", async () => {
+    for (const [outcome, list] of [
+        [accept, "confirmed"],
+        [refuse(503, "STORAGE_UNAVAILABLE"), "lost"],
+    ] as const) {
+        telemetry.configure({ enabled: true })
+        send.mockClear()
+        const emitter = create(),
+            { batch } = add(emitter, [light(3)])
+        let release = () => {}
+        send.mockImplementationOnce(async (url, init) => {
+            await new Promise<void>((resolve) => (release = resolve))
+            return outcome(url, init)
+        })
+        await pass(emitter, 60_000)
+        const waiting = add(emitter, [light(4)])
+        telemetry.configure({ enabled: false })
+        await pass(emitter, 5_000)
+        expect(emitter.status()).toMatchObject({ enabled: false, confirmed: [], lost: [waiting.batch] })
+        release()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(emitter.status()[list]).toContain(batch)
+        expect(emitter.status()[list === "lost" ? "confirmed" : "lost"]).not.toContain(batch)
+        await pass(emitter, 5 * 60_000)
+        expect(send).toHaveBeenCalledTimes(1)
+    }
+})

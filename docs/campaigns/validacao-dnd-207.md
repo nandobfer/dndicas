@@ -30,6 +30,8 @@ Tudo com relógio simulado e Canvas de mentira. Nenhuma tela foi aberta.
 | Planos da Preparação e leituras anteriores a **Zerar** ficam fora | `table-samples.test.ts` |
 | Vídeo de fundo medido em separado | `engine-frame-renderer.test.ts` |
 | Envio da mesa: um por minuto, perdas parciais e totais, confirmação, virada da hora e desligado | `engine-diagnostic-transport.test.ts` |
+| Resposta demorada na virada da hora: o que é incerto vira perda | `engine-diagnostic-transport.test.ts` |
+| Coleta desligada com envio no ar: espera o desfecho, sem nova tentativa | `epic-diagnostics.test.ts`, `engine-diagnostic-transport.test.ts`, `engine-telemetry-hook.test.tsx` |
 | Página presa à publicação que a serviu | `publication.test.tsx`, `engine-diagnostic-transport.test.ts` |
 | Rota: acesso, catálogo, totais, intervalo, tamanho sem `Content-Length`, frequência e reenvio | `engine-diagnostics-route.test.ts` |
 | Envio ao Opex: destino, janelas, atrasados da hora anterior, reenvio, recusas e encerramento | `epic-diagnostics.test.ts` |

@@ -9,15 +9,16 @@ import type { MemorySource } from "./frame-memory"
 import type { FrameRecord, GroundRecord, ProfileObserver } from "./frame-profiler"
 
 type By = Readonly<Record<string, string>>
-type Slot = Interval & { series: SeriesSet }
+/** `unsure`: pode ser de uma hora ou da seguinte. */
+type Slot = Interval & { series: SeriesSet; unsure: boolean }
 
 /** Agregados da janela em curso, para o envio. Fechada, não guarda nada. Zerar a amostra do Diagnóstico não mexe aqui. */
 export class DiagnosticWindow implements ProfileObserver {
     private slots: Slot[] = []
     private series = new SeriesSet()
     private platform?: Platform
-    /** Quanto o relógio do servidor está à frente do deste aparelho. */
-    private ahead?: number
+    /** Entre quanto e quanto o relógio do servidor está à frente do deste aparelho. */
+    private ahead?: { min: number; max: number }
 
     open(platform: Platform) {
         this.platform = platform
@@ -26,30 +27,38 @@ export class DiagnosticWindow implements ProfileObserver {
         this.platform = undefined
         this.slots = []
     }
-    /** O que juntou, separado por hora cheia. */
+    /** O que juntou, separado por hora cheia. O que tem hora incerta fica para `doubts`. */
     take(): { window: Interval; series: Series[] }[] {
-        const slots = this.slots
-        this.slots = []
+        const slots = this.slots.filter(({ unsure }) => !unsure)
+        this.slots = this.slots.filter(({ unsure }) => unsure)
         return slots.map(({ from, to, series }) => ({ window: { from, to }, series: series.take() }))
     }
-    get synced() {
-        return this.ahead !== undefined
-    }
-    /** Acerta o relógio pelo do servidor. Devolve quantas medições saíram: as anteriores ao primeiro acerto que atravessam a hora não se dividem mais. */
-    sync(now: number, received: number): number {
-        const first = !this.synced,
-            ahead = Math.round(now - received)
-        this.ahead = ahead
-        if (!first) return 0
+    /**
+     * Acerta o relógio pelo do servidor, lido em algum momento entre o pedido e a resposta: a demora vira incerteza, e não desvio. Cada
+     * resposta estreita a faixa; se ela não combina com as anteriores, algum relógio mudou, e vale a nova.
+     */
+    sync(now: number, asked: number, received: number) {
+        const first = !this.ahead,
+            min = Math.max(now - received, this.ahead?.min ?? -Infinity),
+            max = Math.min(now - asked, this.ahead?.max ?? Infinity)
+        this.ahead = min <= max ? { min, max } : { min: now - received, max: Math.max(now - asked, now - received) }
+        if (!first) return
         for (const slot of this.slots) {
-            slot.from += ahead
-            slot.to += ahead
+            const start = this.at(slot.from),
+                end = this.at(slot.to)
+            slot.from = start.now
+            slot.to = end.now
+            slot.unsure = hourOf(start.min) !== hourOf(end.max)
         }
-        return this.drop(({ from, to }) => hourOf(from) !== hourOf(to))
+    }
+    /** Descarta o que tem hora incerta e devolve quantas medições eram. Espera a hora ficar certa, para a perda poder ser anotada nela. */
+    doubts(): number {
+        const { min, max } = this.at(Date.now())
+        return hourOf(min) === hourOf(max) ? this.drop(({ unsure }) => unsure) : 0
     }
     /** Descarta o que passou da validade e devolve quantas medições eram. */
     expire(ms: number): number {
-        const now = this.now()
+        const { now } = this.at(Date.now())
         return this.drop(({ from }) => now - from > ms)
     }
     private drop(when: (slot: Slot) => boolean) {
@@ -57,18 +66,21 @@ export class DiagnosticWindow implements ProfileObserver {
         this.slots = this.slots.filter((slot) => !gone.includes(slot))
         return gone.reduce((sum, { series }) => sum + amountsOf(series.take()), 0)
     }
-    private now() {
-        return Date.now() + (this.ahead ?? 0)
+    /** Um instante deste aparelho no relógio do servidor. */
+    private at(local: number) {
+        const { min, max } = this.ahead ?? { min: 0, max: 0 }
+        return { min: local + min, now: Math.round(local + (min + max) / 2), max: local + max }
     }
     private slot(): Slot {
-        const now = this.now(),
+        const { min, now, max } = this.at(Date.now()),
+            unsure = hourOf(min) !== hourOf(max),
             last = this.slots.at(-1)
         // Relógio que recuou no acerto também abre outro trecho.
-        if (last && now >= last.to && hourOf(last.from) === hourOf(now) && now - last.from <= SPAN_MS) {
+        if (last && now >= last.to && last.unsure === unsure && (unsure || hourOf(last.from) === hourOf(now)) && now - last.from <= SPAN_MS) {
             last.to = now
             return last
         }
-        const slot = { from: now, to: now, series: new SeriesSet() }
+        const slot = { from: now, to: now, series: new SeriesSet(), unsure }
         this.slots.push(slot)
         return slot
     }

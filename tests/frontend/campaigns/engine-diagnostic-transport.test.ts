@@ -200,3 +200,62 @@ it("sem resposta do servidor, descarta o que venceu e conta a perda", async () =
     expect(posts()).toHaveLength(0)
     expect(collection.snapshot().lost).toBeGreaterThan(0)
 })
+
+it("resposta demorada na virada da hora não leva medições para a hora anterior: o que é incerto vira perda", async () => {
+    const at = (time: string) => Date.parse(`2026-12-29T${time}.000Z`)
+    vi.setSystemTime(at("17:59:58"))
+    send.mockImplementationOnce(async () => {
+        const data = reply()
+        await new Promise((resolve) => setTimeout(resolve, 4_000))
+        return Response.json({ success: true, data })
+    })
+    await start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    // 18:00:03 nos dois relógios, mas pela resposta pode ser de 17:59:59 a 18:00:03.
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(5_000)
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(50_000)
+    const [lot] = posts()
+    expect(lot.window.from).toBeGreaterThanOrEqual(at("18:00:00"))
+    expect(lot.series.find(({ metric }) => metric === "draw")).toMatchObject({ count: 1 })
+    expect(lot.series.find(({ metric }) => metric === "lost")).toMatchObject({ total: collection.snapshot().lost })
+    expect(collection.snapshot().lost).toBeGreaterThan(0)
+    // A resposta rápida seguinte desfaz a incerteza.
+    collection.window.frame(record)
+    const now = Date.now()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts()[1].window).toEqual({ from: now, to: now })
+})
+
+it("a amostra anterior à primeira resposta que pode ser de duas horas não é enviada", async () => {
+    vi.setSystemTime(new Date("2026-12-29T17:59:59.000Z"))
+    send.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 4_000))
+        return Response.json({ success: true, data: reply() })
+    })
+    await start()
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts()[0].series.map(({ metric }) => metric)).toEqual(["lost"])
+    expect(collection.snapshot().lost).toBeGreaterThan(0)
+})
+
+it("coleta desligada com envio no ar: para de medir e espera o desfecho antes de encerrar", async () => {
+    await start()
+    collection.window.frame(record)
+    send.mockImplementation(answer({ batch: "e1", accepted: 5 }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    send.mockImplementation(answer({ enabled: false }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: true, confirmedAt: null, lost: 0 })
+    collection.window.frame(record)
+    expect(collection.window.take()).toEqual([])
+    send.mockImplementation(answer({ enabled: false, confirmed: ["e1"] }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: false, confirmedAt: expect.any(Number), lost: 0 })
+    const calls = send.mock.calls.length
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(send).toHaveBeenCalledTimes(calls)
+    expect(posts()).toHaveLength(1)
+})
