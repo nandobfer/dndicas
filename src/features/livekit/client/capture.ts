@@ -48,6 +48,11 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
             })
         // Ao terminar uma troca, o SDK religa a faixa nova conforme o mudo da publicação: ele não pode esperar na fila.
         if (!enabled && replacing) void mute().catch(() => {})
+        // Fonte calada pelo sistema: aceitar o pedido deixaria a fala armada para quando ela voltasse.
+        const refuse = async (quiet: boolean) => {
+            if (quiet) await mute()
+            if (!stale()) throw new Error("Fonte sem áudio")
+        }
         const work = queue.then(async () => {
             if (stale()) return
             const next = target
@@ -66,6 +71,7 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
                 return
             }
             if (track && next === device && track.mediaStreamTrack.readyState === "live") {
+                if (mic && track.mediaStreamTrack.muted) return refuse(true)
                 await pub.unmute()
                 if (stale()) await mute()
                 else track.mediaStreamTrack.enabled = true
@@ -77,6 +83,11 @@ export function capture(room: Room, source: Track.Source, kind: "audioinput" | "
             if (stale()) {
                 raw.stop()
                 return
+            }
+            if (mic && raw.muted) {
+                raw.stop()
+                // A entrada anterior continua no ar só se já estava falando.
+                return refuse(!!track && !track.mediaStreamTrack.enabled)
             }
             owned.add(raw)
             const ended = () => {

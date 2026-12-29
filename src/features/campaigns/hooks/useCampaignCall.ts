@@ -193,8 +193,7 @@ export function useCampaignCall(campaign: Campaign) {
             if (device === "áudio") await call?.listen()
             else if (device === "câmera") await call?.toggleCamera()
             else {
-                // Com a fonte calada pelo sistema, o microfone pedido ainda não está no ar, e o clique desiste dele.
-                const on = !me?.mic && !wanted
+                const on = !me?.mic
                 if (on) silence(false)
                 tx.open(on)
                 await opening.current

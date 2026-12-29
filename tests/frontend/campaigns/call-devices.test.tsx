@@ -3,6 +3,7 @@ import { it, expect, vi, afterEach } from "vitest"
 import { cleanup, renderHook, waitFor } from "@testing-library/react"
 import { capture } from "@/features/livekit/client/capture"
 import { useCallDevices } from "@/features/campaigns/hooks/useCallDevices"
+import { Transmission } from "@/features/campaigns/call/transmission"
 import type { Room, Track } from "livekit-client"
 afterEach(() => {
     cleanup()
@@ -153,7 +154,7 @@ it("silêncio de fora interrompe a captura, o próprio mudo não, e religar usa 
 
 /** Publicação que se comporta como a do SDK: a faixa que entra é religada conforme o mudo. */
 function publisher() {
-    const raw = (deviceId: string) => Object.assign(new EventTarget(), { readyState: "live", enabled: true, stop: vi.fn(), getSettings: () => ({ deviceId }) })
+    const raw = (deviceId: string) => Object.assign(new EventTarget(), { readyState: "live", enabled: true, muted: false, stop: vi.fn(), getSettings: () => ({ deviceId }) })
     const tracks = [raw("a"), raw("b"), raw("c")]
     const media = vi.fn()
     for (const track of tracks) media.mockResolvedValueOnce({ getTracks: () => [track] })
@@ -231,6 +232,46 @@ it("fonte calada pelo sistema encerra a fala e só volta com um pedido novo", as
     expect(pub.unmute).not.toHaveBeenCalled()
     await mic.set(true)
     expect(tracks[0].enabled).toBe(true)
+})
+it.each([true, false])("falar com a fonte ainda calada é recusado, e a volta dela não abre o microfone (mudo já aplicado: %s)", async (settled) => {
+    const { mic, tracks, pub, p, interrupted } = publisher()
+    const [raw] = tracks
+    // Como na chamada: a interrupção e a falha do pedido desarmam o atalho até soltar.
+    const tx = new Transmission((on) => void mic.set(on).catch(() => tx.interrupt()))
+    interrupted.mockImplementation(() => tx.interrupt())
+    tx.configure(true, true)
+    tx.press("global")
+    await vi.waitFor(() => expect(p.publishTrack).toHaveBeenCalled())
+    await mic.set(true)
+    pub.unmute.mockClear()
+    raw.muted = true
+    raw.dispatchEvent(new Event("mute"))
+    if (settled) await vi.waitFor(() => expect(pub.isMuted).toBe(true))
+    tx.release("global")
+    tx.press("global")
+    await vi.waitFor(() => expect(tx.wanted).toBe(false))
+    raw.muted = false
+    raw.dispatchEvent(new Event("unmute"))
+    await mic.set(false)
+    expect(pub.unmute).not.toHaveBeenCalled()
+    expect([raw.enabled, pub.isMuted, tx.wanted]).toEqual([false, true, false])
+    tx.release("global")
+    tx.press("global")
+    await vi.waitFor(() => expect(raw.enabled).toBe(true))
+    expect(pub.isMuted).toBe(false)
+})
+it("entrada nova que já chega calada não é publicada nem derruba a que está falando", async () => {
+    const { mic, tracks, pub, p, replaceTrack } = publisher()
+    tracks[0].muted = tracks[2].muted = true
+    await expect(mic.set(true)).rejects.toThrow()
+    expect(tracks[0].stop).toHaveBeenCalledOnce()
+    expect(p.publishTrack).not.toHaveBeenCalled()
+    await mic.set(true)
+    await expect(mic.select("c")).rejects.toThrow()
+    expect(tracks[2].stop).toHaveBeenCalledOnce()
+    expect(replaceTrack).not.toHaveBeenCalled()
+    expect(mic.device()).toBe("b")
+    expect([tracks[1].enabled, pub.isMuted]).toEqual([true, false])
 })
 it("mostra a saída preferida quando a troca automática termina depois da lista", async () => {
     const { call, used } = hardware([input("default", "audiooutput"), input("caixa", "audiooutput")])
