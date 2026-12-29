@@ -3,6 +3,7 @@ import { spatialIndex, validPrefix } from "../barriers/collision"
 import { segmentTest } from "../vision/scene"
 import { cellAtPoint, gridToWorld, worldToGrid } from "../maps/geometry"
 import { initialGrid, type Grid } from "../maps/schema"
+import { planRegions } from "../maps/regions"
 import { measurePath, measureStep } from "../tools/measurements"
 import { snapPoint } from "../tools/snapping"
 
@@ -40,6 +41,7 @@ export const classicCore: EngineCore = {
             }
         },
     },
+    map: { plan: planRegions },
     measurement: {
         path,
         trail(scale): Trail {

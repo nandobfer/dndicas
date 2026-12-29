@@ -96,3 +96,7 @@ No arraste de um grupo (DND-122), os membros ocultos ficam em `perspective.carri
 `loggerFor({ module: "campaign-vision", campaignId })` registra `campaign.vision.rebuild` em `info` a cada reconstrução, sem coordenadas nem conteúdo: `totalMs`, `perspectiveMs`, `objects`, `sendMs` e `bytes`. O servidor não rasteriza nem comprime imagens de luz. O pool de workers e as variáveis `VISION_POOL_SIZE` e `VISION_TASK_TIMEOUT_MS` deixaram de existir.
 
 Os testes usam o replica set descartável em `tests/backend/campaigns`, e happy-dom em `tests/frontend/campaigns`. O protocolo de conferência no navegador está em [validação da DND-152](../../docs/campaigns/validacao-dnd-152.md).
+
+## Mapa aberto por etapas (DND-192)
+
+A miniatura e as regiões passam por `drawMap`, no mesmo lugar em que a imagem inteira era desenhada: sob a luz e sob a cobertura. Sem visão recebida, nada do mapa é pintado, em nenhuma etapa. O refinamento só muda a nitidez: não altera percepção, máscara nem o que o servidor entrega. [Abertura por etapas](campaign-maps.md).

@@ -15,7 +15,7 @@ import {
     type Point,
 } from "./geometry"
 import { createRenderer, type Frame, type Tool, type Renderer, type RendererOptions } from "./renderer"
-import type { MapSource } from "../vision/light-mask"
+import type { MapSource } from "./map-source"
 import type { Dimensions, Grid } from "./schema"
 import { toolScope } from "../table/extensions"
 import { GESTURE_TTL } from "../table/gestures"
@@ -32,7 +32,8 @@ const CLICK_SLOP = 3
 export function attachMap(
     canvas: HTMLCanvasElement,
     map: Dimensions,
-    image: HTMLImageElement,
+    /** Mapa estático. Uma fonte progressiva melhora sozinha e só pede `invalidate`: câmera, gesto e camadas não são refeitos. */
+    image: MapSource,
     grid: Grid,
     tool: Tool,
     memory: { current: Camera | null },

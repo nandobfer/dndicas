@@ -82,7 +82,7 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 - **Faixa de modo** (`TableModeBar`): ferramenta ativa, **Livre**, **Múltipla** e só as ações do momento. Aparece no compacto e no toque.
 - **Teclado virtual:** `useKeyboardInset` publica `--keyboard`. O editor de texto e as janelas sobem; o mapa não muda de tamanho, para a câmera não saltar.
 - **Qualidade** (`table/quality.ts`): Automática, Alta, Média ou Baixa, salva só no aparelho. Muda a densidade do canvas, os desfoques e a animação dos dados. Nunca use o nível para câmera, acerto, encaixe, visão ou comandos.
-- **Diagnóstico** (`EngineDiagnostics`): motor da grade e da régua, quadros e memória deste aparelho ([motor da mesa](vtt-engine.md)).
+- **Diagnóstico** (`EngineDiagnostics`): motor da grade, da régua e dos mapas, aberturas, quadros e memória deste aparelho ([motor da mesa](vtt-engine.md)).
 - **Dndicas Desktop:** a mesa é a mesma. `useTableTelemetry` também avisa o aplicativo da primeira ação possível e das quedas ([desktop.md](desktop.md)).
 
 [Validação e roteiro em aparelhos](../../docs/campaigns/validacao-dnd-106.md)
@@ -99,7 +99,7 @@ Se a cena da mesa guarda outro nome ou mapa, `active` e `live` trazem o que os j
 
 Envie UUID em `X-Operation`, revisão do item em `If-Match` e `X-Table-Version` na ativação, na exclusão, em `apply`, em `discard-pending` e ao editar a cena da mesa. `X-Revision` retorna a revisão da cena. Conflito 409 exige revisão humana do rascunho. `campaign_scene_operations` registra a combinação campanha/operação e o resultado, inclusive de exclusão. A transação escreve `campaign.revision` para serializar com as demais mutações. Auditoria e notificações acontecem após a confirmação.
 
-`campaign_scenes` guarda as cenas. A mesa lê a cópia em `campaign.table` (`activeScene` e, num lugar com vários andares, `floors[]`), com `version` crescente; campo ausente equivale à mesa vazia v0. `GET /table` expõe por lista permitida o nome, id da cena, grade, dimensões, URL e `imageRevision` (versão pública da última troca de imagem ou cena). `GET /table/image/:version` e `GET /table/video/:version` verificam a versão atual, o andar e o vínculo antes e depois de abrir o objeto. A resposta fica no cache privado do navegador, que confere o acesso a cada uso (`ETag`, 304). Não repasse IDs da biblioteca, chaves de storage ou dados de preparação a jogadores.
+`campaign_scenes` guarda as cenas. A mesa lê a cópia em `campaign.table` (`activeScene` e, num lugar com vários andares, `floors[]`), com `version` crescente; campo ausente equivale à mesa vazia v0. `GET /table` expõe por lista permitida o nome, id da cena, grade, dimensões, URL e `imageRevision` (versão pública da última troca de imagem ou cena). `GET /table/image/:version`, `GET /table/thumbnail/:version` (DND-192) e `GET /table/video/:version` verificam a versão atual, o andar e o vínculo antes e depois de abrir o objeto. A resposta fica no cache privado do navegador, que confere o acesso a cada uso (`ETag`, 304), com um `ETag` por tipo de arquivo. `thumbnail` só vem no DTO quando o mapa tem miniatura guardada, e a mesa já aceita interação com ela ([abertura por etapas](campaign-maps.md)). Não repasse IDs da biblioteca, chaves de storage ou dados de preparação a jogadores.
 
 ## Sincronização e presença
 

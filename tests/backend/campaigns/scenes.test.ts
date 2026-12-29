@@ -9,6 +9,7 @@ import { initialGrid } from "@/features/campaigns/maps/schema"
 import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
 import { GET as table } from "@/app/api/campaigns/[id]/table/route"
 import { GET as image } from "@/app/api/campaigns/[id]/table/image/[version]/route"
+import { GET as thumbnail } from "@/app/api/campaigns/[id]/table/thumbnail/[version]/route"
 import { DomainError } from "@/lib/api/route"
 import { collect, outcomes } from "../telemetry/signals"
 import { offTable } from "./legacy-draft"
@@ -207,6 +208,42 @@ it("protege o arquivo inclusive durante a leitura", async () => {
     })
     expect((await file()).status).toBe(404)
     expect(cancel).toHaveBeenCalled()
+})
+it("entrega a miniatura publicada pelas mesmas regras do original, sem expor a biblioteca", async () => {
+    const thumb = (headers = {}, version = "1") => thumbnail(new NextRequest("http://localhost/", { headers }), { params: Promise.resolve({ id, version }) })
+    await call((await create()) + "/activate", "POST")
+    actor = "player"
+    // Mapa sem miniatura guardada: a mesa abre só pelo original.
+    expect((await (await state()).json()).data.activeScene).not.toHaveProperty("thumbnail")
+    expect((await thumb()).status).toBe(404)
+    await MapAssets.updateOne({ campaignId: id }, { thumbnailKey: "secret-thumb" })
+    const { activeScene } = (await (await state()).json()).data
+    expect(activeScene.thumbnail).toBe(activeScene.image.replace("/table/image/", "/table/thumbnail/"))
+    expect(JSON.stringify(activeScene)).not.toMatch(/secret/)
+
+    m.get.mockImplementation(async () => ({ body: new Response("x").body }))
+    const small = await thumb(),
+        full = await file()
+    expect(m.get.mock.calls.map(([key]) => key)).toEqual(["secret-thumb", "secret"])
+    expect([small.headers.get("Content-Type"), small.headers.get("Cache-Control"), small.headers.get("Vary")]).toEqual(["image/webp", "private, no-cache", "Cookie"])
+    const etag = small.headers.get("ETag")!
+    expect(etag).toBeTruthy()
+    expect(etag).not.toBe(full.headers.get("ETag"))
+    expect((await thumb({ "If-None-Match": etag })).status).toBe(304)
+    expect((await thumb({ "If-None-Match": full.headers.get("ETag")! })).status).toBe(200)
+    expect((await thumb({}, "2")).status).toBeGreaterThanOrEqual(400)
+
+    const cancel = vi.fn()
+    m.get.mockImplementationOnce(async () => {
+        await MemberModel.updateOne({ campaignId: id, userId: "player" }, { status: "removed" })
+        return { body: new ReadableStream({ cancel }) }
+    })
+    expect((await thumb()).status).toBe(404)
+    expect(cancel).toHaveBeenCalled()
+    // Sem acesso, nem a revalidação da cópia guardada responde.
+    expect((await thumb({ "If-None-Match": etag })).status).toBe(404)
+    actor = ""
+    expect((await thumb()).status).toBe(401)
 })
 it("serializa publicação com arquivamento e recusa novas gravações", async () => {
     const a = await create()

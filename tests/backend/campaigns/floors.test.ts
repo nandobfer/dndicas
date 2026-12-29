@@ -20,6 +20,7 @@ import { GET as floorState, POST as chooseFloor } from "@/app/api/campaigns/[id]
 import { POST as transitions } from "@/app/api/campaigns/[id]/table/transitions/route"
 import { GET as table } from "@/app/api/campaigns/[id]/table/route"
 import { GET as image } from "@/app/api/campaigns/[id]/table/image/[version]/route"
+import { GET as thumbnail } from "@/app/api/campaigns/[id]/table/thumbnail/[version]/route"
 import { normal } from "@/features/campaigns/vision/schema"
 import { draftTokens, tableTokens } from "@/features/campaigns/server/tokens"
 import { admit } from "@/features/campaigns/server/realtime/room"
@@ -200,7 +201,7 @@ it("publica todos os andares juntos e cada participante abre o próprio", async 
     expect(seen.activeScene.image).toContain(`?scene=${ground}`)
 })
 it("recusa o andar que não é do participante em toda leitura e deixa o mestre visitar", async () => {
-    for (const read of [tokens("ana", upper), as("ana", () => image(req("GET", undefined, {}, `http://localhost/?scene=${upper}`), file()))]) {
+    for (const read of [tokens("ana", upper), as("ana", () => image(req("GET", undefined, {}, `http://localhost/?scene=${upper}`), file())), as("ana", () => thumbnail(req("GET", undefined, {}, `http://localhost/?scene=${upper}`), file()))]) {
         const res = await read
         expect(res.status).toBe(409)
         expect(await res.json()).toMatchObject({ code: "FLOOR_CHANGED" })

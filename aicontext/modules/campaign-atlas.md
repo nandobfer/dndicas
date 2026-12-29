@@ -44,6 +44,8 @@ Tudo nasce "Só mestre". O que sai para cada leitor é montado em **um lugar só
 - **Imagem dos jogadores separada.** `playerVersionId` só sai com a marca "Pode ir aos jogadores" ([conferência](campaign-scene-prep.md)).
   O arquivo vai inteiro, então segredos impressos precisam ser cobertos antes, em "Conferir e cobrir segredos". Essa correção parte da versão atual do mapa na
   biblioteca.
+- O mapa abre pela miniatura (`nodes/:id/image?thumbnail=1`), da mesma versão e com o mesmo acesso, e já aceita câmera e marcas ([por etapas](campaign-maps.md)).
+- `v` é obrigatório e tem de ser a referência da imagem atual (`image.key` do mapa), na entrada e depois de abrir o arquivo: se o mestre trocar a imagem entre a miniatura e o original, a leitura antiga recebe 404 e o atlas atualizado abre a nova inteira. **Tentar novamente** (e a volta da rede) consulta o mapa do lugar antes de reler, então abre a imagem nova mesmo sem o aviso em tempo real. A espera termina em 10 s: sem resposta, relê a imagem conhecida e o botão volta a valer. O prazo não cancela a consulta, que pode já ser a de um aviso mais recente: a resposta tardia ainda atualiza o mapa, e a tentativa seguinte substitui a que ficou presa.
 - A imagem sai por `nodes/:id/image`, com `no-store` e acesso conferido de novo com o arquivo já aberto. Mapa, versão, chave de armazenamento, cenas e
   revisões nunca vão ao jogador.
 - `campaigns.atlas.changed` leva só `{ campaignId }`, e o jogador só o recebe quando a mudança altera o que ele vê: uma alteração oculta não dá sinal. Quem

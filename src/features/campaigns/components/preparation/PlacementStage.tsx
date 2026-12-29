@@ -43,7 +43,7 @@ export interface StageState<M extends StageMarker> {
 
 interface Props<M extends StageMarker> {
     label: string
-    scene: { width: number; height: number; image: string; grid: Grid }
+    scene: { width: number; height: number; image: string; thumbnail?: string; grid: Grid }
     markers: readonly M[]
     problems?: ReadonlySet<string>
     editable: boolean
@@ -70,8 +70,8 @@ export function PlacementStage<M extends StageMarker>({ label, scene, markers, p
     const [moved, move] = useState<Readonly<Record<string, Point | null>>>({})
     /** O gesto em curso, desenhado sem passar pelo React. */
     const gesture = useRef<{ key: string; position: Point } | { from: Point; to: Point } | null>(null)
-    const { grid, width, height, image } = scene
-    const preview = useMemo(() => ({ width, height, image, grid }), [width, height, image, grid])
+    const { grid, width, height, image, thumbnail } = scene
+    const preview = useMemo(() => ({ width, height, image, thumbnail, grid }), [width, height, image, thumbnail, grid])
     const rows = useMemo(() => markers.map((row) => (row.key in moved ? { ...row, position: moved[row.key]! } : row)), [markers, moved])
 
     const place = async (items: Placing[]) => {
