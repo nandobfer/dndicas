@@ -12,8 +12,15 @@ use crate::{
 pub const CONTRACT_VERSION: u32 = 1;
 pub const MAIN_WINDOW: &str = "main";
 /// Uma por permissão liberada ao site em `permissions/desktop.toml`.
-pub const CAPABILITIES: [&str; 6] =
-    ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates", "desktop.windows"];
+pub const CAPABILITIES: [&str; 7] = [
+    "desktop.info",
+    "desktop.externalAuth",
+    "desktop.externalLinks",
+    "desktop.diagnostics",
+    "desktop.updates",
+    "desktop.windows",
+    "desktop.audio",
+];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +30,7 @@ pub struct DesktopInfo {
     pub platform: &'static str,
     pub arch: &'static str,
     pub channel: &'static str,
-    pub capabilities: [&'static str; 6],
+    pub capabilities: [&'static str; 7],
 }
 
 impl DesktopInfo {
@@ -49,6 +56,8 @@ pub enum Refusal {
     /// Pedido desconhecido, trocado ou vencido, ou que não vale no estado atual.
     Stale,
     TooMany,
+    /// Outro programa já usa a combinação.
+    Conflict,
     /// O sistema não concluiu a operação.
     Failed,
 }

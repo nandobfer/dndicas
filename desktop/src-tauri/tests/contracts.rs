@@ -4,7 +4,7 @@ use dndicas_desktop::update::{channel::Channel, Request};
 use dndicas_desktop::windows::{Control, Kind};
 use url::Url;
 
-const COMMANDS: [&str; 20] = [
+const COMMANDS: [&str; 23] = [
     "desktop_retry",
     "desktop_info",
     "desktop_external_auth",
@@ -18,6 +18,9 @@ const COMMANDS: [&str; 20] = [
     "desktop_window_save",
     "desktop_window_reset",
     "desktop_window_leave",
+    "desktop_audio_register",
+    "desktop_audio_unregister",
+    "desktop_audio_status",
     "desktop_update_status",
     "desktop_update_check",
     "desktop_update_activity",
@@ -96,6 +99,18 @@ fn permissoes_cobrem_exatamente_os_comandos_registrados() {
     assert_eq!(platform.matches("#[tauri::command").count(), COMMANDS.len());
     assert_eq!(platform.matches("check(&window, &shell, Caller::").count(), COMMANDS.len());
     assert_eq!(permissions.matches("\"allow-").count(), COMMANDS.len());
+}
+
+/// O plugin de atalhos registraria qualquer tecla: a página só fala com os três comandos próprios.
+#[test]
+fn a_pagina_nao_alcanca_o_plugin_de_atalhos() {
+    for text in [
+        include_str!("../permissions/desktop.toml"),
+        include_str!("../capabilities/bootstrap.json"),
+        include_str!("../src/platform/windows.rs"),
+    ] {
+        assert!(!text.contains("global-shortcut:"));
+    }
 }
 
 /// O plugin de atualização instala o que mandarem: a página só fala com os comandos próprios, sem endereço nem arquivo.
