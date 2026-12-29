@@ -13,6 +13,10 @@
 | Recusa, queda de rede, escopo vencido, andar e motor que falha | `exploration-access.test.ts` | Verde |
 | Conferência, divergência e contagem no navegador | `engine-fog.test.ts` e `engine-diagnostics.test.tsx` | Verde |
 | Recusa reenviada conta uma vez em `table.explore` | `tokens.test.ts`, só o caso novo e os da DND-191 | Verde |
+| Descoberta compartilhada pelo caminho oficial (`explore`), gravada em `shared` e relida, com e sem Rust | `exploration-shared.test.ts` | Verde |
+| 403 seguido de prazo ou 5xx mantém a lembrança coberta | `exploration-access.test.ts` | Verde |
+| **Tentar novamente** solta o núcleo substituído com a camada aberta | `engine-fog.test.ts` | Verde |
+| Contagem que não grava não repete a recusa nem a segura | `tokens.test.ts` | Verde |
 
 Quinze defeitos provocados de propósito, um por vez, deixaram os testes vermelhos. O da regra do escuro passou na primeira vez, porque o cenário não era escuro de verdade; o cenário foi corrigido.
 

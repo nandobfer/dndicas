@@ -18,7 +18,7 @@ As contas passam por `officialFog` ([motor](vtt-engine.md#névoa-de-guerra-dnd-2
 O pedido das lembranças leva `X-Scene`, o andar aberto. O navegador separa dois problemas:
 
 - **Rede, prazo, 408, 429 e 5xx**: a lembrança já autorizada fica na tela, e o pedido se repete.
-- **Recusa (outros 4xx)**: o manifesto é conferido antes de pedir fragmentos de novo. Uma recusa só pode ser uma mudança no meio da leitura; na segunda seguida as lembranças são cobertas, e na terceira a mesa pede **uma** sincronização.
+- **Recusa (outros 4xx)**: o manifesto é conferido antes de pedir fragmentos de novo. As lembranças são cobertas já na primeira recusa, ou com o escopo vencido, e só voltam depois de uma leitura autorizada: se a conferência cair, nada fica à mostra. Uma recusa por mudança no meio da leitura pisca e volta sozinha. Na terceira seguida a mesa pede **uma** sincronização.
 
 Uma resposta de outra apresentação da mesa (`room.presentation`) é descartada.
 

@@ -863,6 +863,14 @@ it("a edição da névoa recusada conta uma vez em table.explore, mesmo reenviad
         expect(await counted()).toBe(1)
         expect((await publishEdit("exploration", cmd)).status).toBe(409)
         expect(await counted()).toBe(2)
+        // A gravação da conta não responde: a recusa sai igual, sem esperar, e a amostra se perde em vez de repetir.
+        const stuck = Promise.withResolvers<never>(),
+            lost = crypto.randomUUID()
+        writes.mockReturnValue(stuck.promise)
+        for (let i = 0; i < 3; i++) expect((await publishEdit("exploration", cmd, lost)).status).toBe(409)
+        expect(writes).toHaveBeenCalledTimes(7)
+        stuck.reject(new Error("tempo esgotado"))
+        expect(await counted()).toBe(2)
     } finally {
         writes.mockRestore()
         telemetry.configure({ enabled: false })

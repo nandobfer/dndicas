@@ -75,16 +75,15 @@ it("queda de rede, prazo e 5xx mantêm a lembrança na tela e não pedem sincron
     expect(room.resync).not.toHaveBeenCalled()
     layer.destroy()
 })
-it.each([403, 404, 409])("recusa %i: confere o manifesto, cobre na segunda e pede uma sincronização só na terceira", async (status) => {
-    const { layer, room, painted, turn, draw } = await remembered()
+it.each([403, 404, 409])("recusa %i: cobre na primeira, confere o manifesto e pede uma sincronização só na terceira", async (status) => {
+    const { layer, room, painted, turn } = await remembered()
     server({ keys: throwing(refused(status)), scope: throwing(refused(status)) })
     get.mockClear()
-    draw()
-    await vi.advanceTimersByTimeAsync(0)
-    // Uma recusa só pode ser uma mudança legítima no meio da leitura.
-    expect(painted.size).toBe(1)
+    await turn()
+    expect(painted.size).toBe(0)
     await turn(300)
     await turn(0)
+    expect(room.resync).not.toHaveBeenCalled()
     expect(get.mock.calls.at(-1)![1].params).toEqual({ as: undefined, version: 4 })
     expect(painted.size).toBe(0)
     for (let i = 0; i < 5; i++) await turn(10_000)
@@ -92,7 +91,23 @@ it.each([403, 404, 409])("recusa %i: confere o manifesto, cobre na segunda e ped
     layer.destroy()
     expect(vi.getTimerCount()).toBe(0)
 })
-it("recusa passageira com o mesmo escopo volta sozinha, sem cobrir nem sincronizar", async () => {
+it.each([["prazo", new AxiosError("prazo", "ECONNABORTED")], ["503", refused(503)]])("403 seguido de %s na conferência: continua coberta até uma leitura autorizada", async (_name, error) => {
+    const { layer, room, painted, turn } = await remembered()
+    server({ keys: throwing(refused(403)), scope: throwing(error) })
+    await turn()
+    expect(painted.size).toBe(0)
+    for (let i = 0; i < 4; i++) {
+        await turn(10_000)
+        expect(painted.size).toBe(0)
+    }
+    expect(room.resync).not.toHaveBeenCalled()
+    server({ keys: () => ({ "0:0": "x" }), scope: () => manifest("a", 2) })
+    await turn(10_000)
+    await turn()
+    expect(painted.size).toBe(1)
+    layer.destroy()
+})
+it("recusa passageira com o mesmo escopo volta sozinha, sem sincronizar", async () => {
     const { layer, room, painted, turn, ctx } = await remembered()
     let refusals = 1
     server({ scope: () => manifest("a", 2), keys: () => (refusals-- > 0 ? throwing(refused(409))() : { "0:0": "x" }) })

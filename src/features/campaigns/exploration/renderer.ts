@@ -36,8 +36,7 @@ const denied = (error: unknown) => {
 }
 /** O manifesto vigente é de outro escopo. */
 class Expired extends Error {}
-/** Recusas seguidas até cobrir o que foi lembrado e até pedir uma nova sincronização da mesa. */
-const COVER_AFTER = 2
+/** Recusas seguidas até pedir uma nova sincronização da mesa. */
 const RESYNC_AFTER = 3
 /** `still`: imagem estática do mapa, escurecida aqui nos pontos que o servidor informa. */
 export function memoryLayer(room: TableSession, paint: () => void, map: Dimensions, still: () => MapSource | undefined, track?: Track, fog?: FogScene) {
@@ -155,9 +154,11 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
             if (!signal.aborted) retries = refusals = 0
         } catch (error) {
             if (!signal.aborted) {
-                refusals = denied(error) ? refusals + 1 : refusals
-                if (refusals >= COVER_AFTER) for (const key of [...images.keys()]) drop(key)
-                if (refusals === RESYNC_AFTER) room.resync?.()
+                if (denied(error)) {
+                    // Cobre já na primeira: a conferência seguinte pode cair, e nada diria quando esconder. Só uma leitura autorizada devolve.
+                    for (const key of [...images.keys()]) drop(key)
+                    if (++refusals === RESYNC_AFTER) room.resync?.()
+                }
                 // Pedir a sincronização pode ter desmontado esta camada.
                 if (signal.aborted) return
                 const delay = ++retries <= 3 ? 300 * retries : 10000

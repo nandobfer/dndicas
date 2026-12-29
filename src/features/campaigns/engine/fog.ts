@@ -36,6 +36,18 @@ export class TableFog {
     open(): FogScene {
         let origin = CLASSIC
         const used = new Set<EngineCore>()
+        const free = (core: EngineCore) => {
+            used.delete(core)
+            try {
+                core.fog.release()
+            } catch {
+                // O núcleo que falhou é solto inteiro pelo runtime.
+            }
+        }
+        // Depois de uma nova tentativa o núcleo é outro: o anterior não fica preso à camada aberta.
+        const leave = this.runtime.subscribe(() => {
+            for (const core of [...used]) if (!this.runtime.holds(core)) free(core)
+        })
         return {
             get origin() {
                 return origin
@@ -71,13 +83,8 @@ export class TableFog {
                     }
                 }),
             release() {
-                for (const core of used)
-                    try {
-                        core.fog.release()
-                    } catch {
-                        // O núcleo que falhou é solto inteiro pelo runtime.
-                    }
-                used.clear()
+                leave()
+                for (const core of [...used]) free(core)
             },
         }
     }

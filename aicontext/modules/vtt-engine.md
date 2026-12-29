@@ -130,7 +130,7 @@ A capacidade `fog` faz as contas da [exploração](campaign-exploration.md) sobr
 - **Servidor** (`server/engine/fog.ts`, `officialFog`): o que vai para o banco é **sempre a resposta do clássico**, e toda conta do Rust é conferida por inteiro com ela. Falha ou divergência tira o Rust de uso até o processo reiniciar, com um aviso no log (`campaign.exploration.classic`, só o motivo). Por isso o Rust ainda **não economiza tempo no servidor**: ele roda para ser conferido. O carregamento nunca segura uma transação.
 - **Uma perspectiva só**: a descoberta sai de `projectScene`. `geometry()` entrega ao Rust as mesmas paredes, observadores e luzes, e `dim` (`vision/raster.ts`) é a única regra do escuro.
 - **Navegador** (`TableFog`): só `darken`, quando um bloco chega ou é refeito com o mapa original. Câmera, vídeo e repintura não calculam nada. Vale para o jogador, para **Ver como** e para a prévia do mestre.
-- **Falha no navegador**: o bloco é refeito no clássico, e todos os que o Rust compôs antes saem da tela e são pedidos de novo (`origin` e `holds`). Um ponto opaco fora da máscara autorizada invalida a resposta.
+- **Falha no navegador**: o bloco é refeito no clássico, e todos os que o Rust compôs antes saem da tela e são pedidos de novo (`origin` e `holds`). Em **Tentar novamente**, a camada aberta solta o núcleo substituído na hora. Um ponto opaco fora da máscara autorizada invalida a resposta.
 - **Conferência no navegador**: um bloco inteiro, no máximo uma vez por segundo.
 - **Tamanho**: `meridiano-wasm` é compilado com `opt-level = "s"` para caber nos 64 KiB. O núcleo continua otimizado para velocidade.
 

@@ -457,7 +457,8 @@ export async function commitTable(
         once: (error) => {
             if (!(error instanceof DomainError)) return undefined
             if (error.code === MOVE_BLOCKED) return firstOutcome("move-blocked", campaignId, operation)
-            return kind === "exploration" ? firstOutcome("explore", campaignId, operation) : undefined
+            // Sem a confirmação do banco, a névoa perde a amostra em vez de contar o reenvio de novo.
+            return kind === "exploration" ? firstOutcome("explore", campaignId, operation, false) : undefined
         },
     })
     countCommand(transport, result.repeat)

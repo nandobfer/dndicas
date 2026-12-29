@@ -27,7 +27,7 @@ async function table(darken = vi.fn(classicCore.fog.darken)) {
     // A primeira conta pede o motor e responde no clássico.
     fog.open().darken(pixels, mask, false)
     await vi.waitFor(() => expect(runtime.snapshot()).toMatchObject({ version: "t" }))
-    return { fog, usage, checks, darken, release }
+    return { fog, usage, checks, darken, release, runtime, core }
 }
 
 it("compõe igual nos dois motores e confere com o clássico no máximo uma vez por segundo", async () => {
@@ -63,6 +63,24 @@ it("divergência: responde o clássico e tudo o que o Rust compôs antes deixa d
     expect([a.holds(before), b.holds(other), a.holds(a.origin)]).toEqual([false, false, true])
     await vi.waitFor(() => expect(checks.snapshot()).toMatchObject({ diverged: 1, failures: 1 }))
     await vi.waitFor(() => expect(usage.snapshot().dropped).toBe(1))
+})
+it("nova tentativa solta o núcleo substituído com a camada ainda aberta, e só ele", async () => {
+    const { fog, runtime, release, core } = await table(),
+        next = { ...core, fog: { ...core.fog, release: vi.fn() } },
+        inner = runtime as unknown as { options: { load: () => Promise<EngineCore> }; listeners: Set<unknown> },
+        before = inner.listeners.size,
+        scene = fog.open()
+    scene.darken(pixels, mask, false)
+    inner.options.load = async () => next
+    expect(release).not.toHaveBeenCalled()
+    await runtime.retry()
+    expect(release).toHaveBeenCalledOnce()
+    expect(scene.darken(pixels, mask, false)).toEqual(right)
+    expect(next.fog.release).not.toHaveBeenCalled()
+    scene.release()
+    expect([release, next.fog.release].map((f) => vi.mocked(f).mock.calls.length)).toEqual([1, 1])
+    // Fechada, a camada não escuta mais o motor.
+    expect(inner.listeners.size).toBe(before)
 })
 it("escolha pelo clássico não chama o Rust", async () => {
     const { fog, darken } = await table()
