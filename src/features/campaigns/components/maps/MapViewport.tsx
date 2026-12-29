@@ -101,7 +101,13 @@ export function MapViewport({
     useEffect(() => {
         const el = canvas.current!
         let latest: MapState = "loading",
+            /** O desenho funciona. É separado da leitura do arquivo, que continua andando com o Canvas perdido ou uma camada em erro. */
+            drawing = true,
             surface: Handle | undefined
+        const show = () => {
+            complete.current?.(drawing && isWhole(latest))
+            update(drawing ? latest : "failed")
+        }
         const visible = () => el.clientWidth > 0 && el.clientHeight > 0
         function attach(source: MapSource) {
             const next = attachMap(
@@ -119,9 +125,9 @@ export function MapViewport({
                 (available, reason) => {
                     // Erro em uma camada não é falta de memória.
                     if (!available && reason !== "draw") maps.resources.strain("context")
-                    update(available ? latest : "failed")
-                    ready?.(available)
-                    complete.current?.(available && isWhole(latest))
+                    drawing = available
+                    ready?.(available && latest !== "failed")
+                    show()
                 },
                 { back: back.current, veiled, cover, track: current.track, compose },
             )
@@ -148,8 +154,7 @@ export function MapViewport({
                     ready?.(false)
                 }
             }
-            complete.current?.(isWhole(latest))
-            update(latest)
+            show()
         }
         const current = maps.open(
             { width, height, image, thumbnail, video, retain, published },

@@ -192,3 +192,32 @@ it("erro repetido no desenho mostra a falha, com nova tentativa, sem contar como
     fireEvent.click(screen.getByRole("button", { name: /Tentar novamente/ }))
     expect(opened).toHaveLength(2)
 })
+
+it.each([["uma camada em erro", "draw"], ["o Canvas perdido", undefined]] as const)("com %s, a chegada do original não esconde a falha; só o desenho a encerra", (_, reason) => {
+    render(view())
+    opened[0].go("preview")
+    const availability = m.attach.mock.calls[0][8] as (available: boolean, reason?: "draw") => void
+    act(() => availability(false, reason))
+    for (const state of ["refining", "ready"] as const) {
+        opened[0].go(state)
+        expect(screen.getByRole("alert")).toBeTruthy()
+        expect(screen.queryByRole("status")).toBeNull()
+        expect(whole).toHaveBeenLastCalledWith(false)
+        expect(ready).toHaveBeenLastCalledWith(false)
+    }
+    act(() => availability(true))
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(whole).toHaveBeenLastCalledWith(true)
+    expect(ready).toHaveBeenLastCalledWith(true)
+})
+it("tentar de novo depois da falha no desenho começa sem o aviso da abertura anterior", () => {
+    render(view())
+    opened[0].go("preview")
+    const availability = m.attach.mock.calls[0][8] as (available: boolean, reason?: "draw") => void
+    act(() => availability(false, "draw"))
+    opened[0].go("refining")
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+    opened[1].go("ready")
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(whole).toHaveBeenLastCalledWith(true)
+})
