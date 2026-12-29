@@ -126,7 +126,7 @@ Fichas, Diário, itens do Diário, Preparação e Escudo podem ir para outra jan
 
 `janelas.json`, na pasta do aplicativo, guarda por conta, campanha e papel: tipo e identificador da janela, se está destacada, zoom, monitor e posição. **Nunca título nem conteúdo.** As medidas são lógicas e relativas à área útil do monitor (`layout.rs`): na volta usam a escala atual, cabem inteiras na tela e, sem o monitor, abrem no centro do da principal. Entrada inválida é descartada sozinha.
 
-Ao abrir a mesa, cada módulo reabre o que era dele (`useRestoredWindows`) depois de conferir o acesso; o que não existe mais é dispensado sem abrir janela. Os itens do Diário são lidos antes de abrir, inclusive os que continuam montados (`resumePending`). Redefinir descarta na hora o que ainda ia ser restaurado e as leituras da organização já começadas. **Janelas**, no cabeçalho da mesa, traz à frente, reintegra, restaura e redefine.
+Ao abrir a mesa, cada módulo reabre o que era dele (`useRestoredWindows`) depois de conferir o acesso; o que não existe mais é dispensado sem abrir janela. Os itens do Diário são lidos antes de abrir, inclusive os que continuam montados (`resumePending`). Redefinir descarta na hora o que ainda ia ser restaurado e as leituras da organização já começadas; até o aplicativo responder, nada é lido nem restaurado. **Janelas**, no cabeçalho da mesa, traz à frente, reintegra, restaura e redefine.
 
 ## Diagnóstico
 

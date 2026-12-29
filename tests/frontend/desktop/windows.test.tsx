@@ -372,3 +372,52 @@ it("a leitura da organização que começou antes da redefinição não vale mai
     expect(windowsState().pending).toEqual([])
     expect(calls("prepare")).toEqual([])
 })
+
+it("restaurar enquanto a redefinição espera não traz a organização antiga de volta", async () => {
+    const NOTE = { kind: "journal-item", key: "journal-item:note:2" } as const
+    const saved: NonNullable<Parameters<typeof installWindows>[0]> = []
+    const { Table, mesa, calls, invoke, opening, open } = await setup({ saved })
+    const { PreparationWindow } = await import("@/features/campaigns/components/table/PreparationWindow")
+    const { resetWindows, restoreWindows, windowsState } = await import("@/features/desktop/windows/coordinator")
+    opening.mockImplementationOnce(() => {
+        const view = open()
+        view.document.body.innerHTML = ""
+        return view
+    })
+    const note = <PreparationWindow title="Pista" detach={NOTE} close={vi.fn()}><textarea /></PreparationWindow>
+    const view = render(mesa(<Table start />))
+    fireEvent.click(await screen.findByRole("button", { name: "Destacar janela: Arannis" }))
+    await waitFor(() => expect(views).toHaveLength(1))
+    saved.push({ ...NOTE, detached: true, zoom: null })
+    const answer = invoke.getMockImplementation()!
+    let finish = () => {}
+    invoke.mockImplementation((command, args) => {
+        if (command !== "desktop_window_reset") return answer(command, args)
+        return new Promise((done) => (finish = () => done(void saved.splice(0))))
+    })
+
+    // A redefinição ainda espera a abertura anterior se desfazer.
+    let reset = Promise.resolve()
+    await act(async () => {
+        reset = resetWindows()
+        expect(await restoreWindows()).toBe(0)
+    })
+    expect(windowsState().pending).toEqual([])
+    view.rerender(mesa(<><Table start />{note}</>))
+    await waitFor(() => expect(calls("reset")).toHaveLength(1))
+    // Agora ela espera só a resposta do aplicativo.
+    await act(async () => expect(await restoreWindows()).toBe(0))
+    await act(async () => {
+        finish()
+        await reset
+    })
+    expect(calls("prepare").map((asked) => asked?.key)).toEqual([SHEET.key])
+    expect(document.querySelector("textarea")).toBeTruthy()
+
+    // Terminada, inclusive com erro, restaurar volta a funcionar.
+    invoke.mockImplementation((command, args) => (command === "desktop_window_reset" ? Promise.reject(new Error("falhou")) : answer(command, args)))
+    await act(async () => void (await expect(resetWindows()).rejects.toThrow("falhou")))
+    saved.push({ ...SHEET, detached: true, zoom: null })
+    await act(async () => expect(await restoreWindows()).toBe(1))
+    await waitFor(() => expect(calls("prepare").map((asked) => asked?.key)).toEqual([SHEET.key, SHEET.key]))
+})

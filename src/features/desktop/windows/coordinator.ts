@@ -66,6 +66,8 @@ const listeners = new Set<() => void>()
 let lastUsed: string | undefined
 /** Muda a cada redefinição: a leitura da organização que começou antes não vale mais. */
 let resets = 0
+/** Organizações sendo redefinidas, uma entrada por pedido: até o aplicativo responder, nada delas é lido nem restaurado. */
+let resetting: readonly string[] = []
 let queue: Promise<unknown> = Promise.resolve()
 
 function publish(change: Partial<WindowsState> = {}) {
@@ -202,7 +204,7 @@ async function open(slot: Slot, turn: number, restored: boolean) {
 
 /** Uma abertura por vez. `false`: a janela não abriu e o conteúdo continua na mesa. */
 export function detach(slot: Slot, restored = false): Promise<boolean> {
-    if (slot.phase !== "docked" || state.collapsed) return Promise.resolve(true)
+    if (slot.phase !== "docked" || state.collapsed || (restored && resetting.includes(slot.context))) return Promise.resolve(true)
     slot.phase = "opening"
     const turn = ++slot.turn
     publish()
@@ -343,6 +345,7 @@ export function resumePending(key: string) {
 }
 
 async function loadSaved(context: string) {
+    if (resetting.includes(context)) return 0
     const reset = resets
     const saved = await readSavedWindows(context).catch((): SavedDesktopWindow[] => [])
     if (state.context !== context || state.collapsed || resets !== reset) return 0
@@ -365,15 +368,17 @@ export async function resetWindows() {
     if (!context) return
     // O que ainda seria restaurado perde a vez já: um módulo pode montar enquanto o aplicativo responde.
     resets++
+    resetting = [...resetting, context]
     closeParked()
     publish({ pending: [] })
     attachAll()
     // As que ainda abriam terminam de se desfazer antes: nenhuma grava depois da redefinição.
-    await queue
-    await resetSavedWindows(context)
-    // Uma leitura pedida no meio do caminho pode ter visto a organização antiga.
-    resets++
-    publish({ pending: [] })
+    try {
+        await queue
+        await resetSavedWindows(context)
+    } finally {
+        resetting = resetting.toSpliced(resetting.indexOf(context), 1)
+    }
 }
 
 // --- Avisos do aplicativo ---
