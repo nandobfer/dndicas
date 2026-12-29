@@ -68,27 +68,28 @@ export class EngineUsage {
     }
 }
 
-export type CollisionReport = Readonly<{
+export type CheckedReport = Readonly<{
     /** Consultas do Rust refeitas no clássico para conferir, e quantas deram outra resposta. */
     compared: number
     diverged: number
     failures: number
     fallbacks: number
 }>
-const untouched: CollisionReport = { compared: 0, diverged: 0, failures: 0, fallbacks: 0 }
+const untouched: CheckedReport = { compared: 0, diverged: 0, failures: 0, fallbacks: 0 }
 /**
- * Contagem da colisão (DND-191), à parte da régua e também só neste aparelho. O desfecho oficial de cada soltura já é contado no servidor
- * em `table.move`.
+ * Conferências e falhas de um recurso que é comparado com o clássico (colisão, DND-191, e luz, DND-195), à parte da régua e também só
+ * neste aparelho. O desfecho oficial de cada soltura já é contado no servidor em `table.move`.
  */
-export class CollisionUsage {
+export class CheckedUsage {
     private state = untouched
     private readonly listeners = new Set<() => void>()
+    constructor(private readonly capability: Capability) {}
     readonly snapshot = () => this.state
     readonly subscribe = (notify: () => void) => {
         this.listeners.add(notify)
         return () => void this.listeners.delete(notify)
     }
-    private set(next: CollisionReport) {
+    private set(next: CheckedReport) {
         this.state = next
         this.listeners.forEach((notify) => notify())
     }
@@ -96,7 +97,7 @@ export class CollisionUsage {
         this.set({ ...this.state, compared: this.state.compared + 1, diverged: this.state.diverged + Number(!agreed) })
     }
     readonly failure = ({ capabilities, fallback }: { capabilities: Capability[]; fallback: boolean }) => {
-        if (!capabilities.includes("collision")) return
+        if (!capabilities.includes(this.capability)) return
         this.set({ ...this.state, failures: this.state.failures + 1, fallbacks: this.state.fallbacks + Number(fallback) })
     }
     readonly clear = () => this.set(untouched)

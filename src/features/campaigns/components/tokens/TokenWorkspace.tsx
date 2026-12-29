@@ -445,6 +445,8 @@ function Session({
         vision,
     )
     const graph = data?.barriers?.graph,
+        // Parede, porta e ambiente novos entram na luz já montada.
+        master = !!graph,
         view = data?.vision,
         hasVision = !!view
     const admission = room?.admission
@@ -459,15 +461,17 @@ function Session({
             map.height,
             () => positions?.current?.() ?? [],
             room,
+            engine?.light,
         ))
         return () => {
             current.destroy()
             vision.current = null
         }
-    }, [graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `graph` novo entra por `update`, sem remontar.
+    }, [master, control, map.id, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching, engine])
     useLayoutEffect(() => {
-        vision.current?.update(view)
-    }, [view, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+        vision.current?.update(view, graph)
+    }, [view, graph, control, map.id, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching, engine])
     const passages = data?.passages
     // Áreas do encontro (DND-137): só no mapa do mestre, nesta tela.
     const shownAreas = useShownAreas()

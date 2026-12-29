@@ -1,14 +1,14 @@
 /** Contrato entre a mesa e os motores. Puro: sem React, sem navegador e sem regra de Campanhas. */
-export const capabilities = ["grid", "measurement", "collision", "map"] as const
-/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. */
+export const capabilities = ["grid", "measurement", "collision", "map", "light"] as const
+/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. `light`: luz e sombra das fontes sobre o mapa. */
 export type Capability = (typeof capabilities)[number]
-/** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e não o gesto. */
+/** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e a luz também muda com portas, ambiente e movimentos alheios. */
 export const gestureCapabilities = ["grid", "measurement", "collision"] as const satisfies readonly Capability[]
 
 /** Forma da interface com o binário. Sobe junto com `ABI` em `engine/crates/meridiano-wasm/src/lib.rs`. */
 export const ENGINE_ABI = 1
 /** Versão que a aplicação espera de cada capacidade. A posição em `capabilities` é o código dela no binário. */
-export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1 }
+export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1, light: 1 }
 
 export type EngineKind = "classic" | "rust"
 export const preferences = ["auto", "classic", "rust"] as const
@@ -69,6 +69,37 @@ export interface CollisionEngine {
     prepare(segments: Segment[]): Obstacles
 }
 
+/** Uma fonte acesa, em pixels do mapa. Trate como imutável: a preparação de cada uma é guardada pelo objeto. */
+export type Lamp = {
+    origin: Point
+    /** Até onde ela alcança, e até onde é plena. */
+    radius: number
+    bright: number
+    power: number
+    /** Canais de 0 a 1. */
+    color: readonly number[]
+    /** Direção e abertura em graus. 360 é em volta toda. */
+    direction: number
+    angle: number
+}
+/** Claridade do mapa fora das luzes, com valores de 0 a 1. `base`: peso do ambiente na mistura. `floor`: mínimo de cada canal. */
+export type LightTone = { base: number; level: number; floor: number; color: readonly number[] }
+/** Recorte em pixels inteiros do mapa: `[x, y, largura, altura]`. */
+export type LightRect = [number, number, number, number]
+/** Fatores RGBA que multiplicam o mapa, um ponto a cada `step` pixels. `lamps` e `walls`: fontes que alcançam o recorte e paredes ao alcance delas. */
+export type LightTile = { data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number; lamps: number; walls: number }
+/** Luz sobre um conjunto de paredes. A sombra é resolvida em cada fonte antes da soma. */
+export interface LightField {
+    /** Recorte para quem conduz a mesa, com o piso de legibilidade. */
+    master(lamps: readonly Lamp[], tone: LightTone, rect: LightRect, step: number): LightTile
+    /** Mistura das fontes, sem ambiente nem piso: cores ponderadas (3), soma dos pesos e maior potência de cada ponto. */
+    channels(lamps: readonly Lamp[], rect: LightRect, step: number): Float32Array
+    release(): void
+}
+export interface LightEngine {
+    prepare(segments: Segment[]): LightField
+}
+
 /** `divergence`: respondeu diferente do clássico na conferência por amostra. */
 export type FailureReason = "unsupported" | "network" | "timeout" | "artifact" | "version" | "capability" | "execution" | "result" | "divergence"
 export class EngineFailure extends Error {
@@ -90,6 +121,7 @@ export interface EngineCore {
     readonly measurement: MeasurementEngine
     readonly collision: CollisionEngine
     readonly map: MapPlanner
+    readonly light: LightEngine
     /** Por que a capacidade não pode ser usada neste núcleo, ou `null` se pode. */
     problem(capability: Capability): FailureReason | null
     /** Bytes de memória linear reservados, ou `null` se não se aplica. */

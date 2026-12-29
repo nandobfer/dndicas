@@ -10,9 +10,11 @@ import type { Visual } from "../tools/schema"
 import { snapPoint } from "../tools/snapping"
 import { classicCore } from "./classic"
 import { TableCollision } from "./collision"
+import { TableLight } from "./light"
+import { LightUsage } from "./light-telemetry"
 import { MapEngine } from "./map"
 import { mapUsage } from "./map-telemetry"
-import { CollisionUsage, EngineUsage } from "./telemetry"
+import { CheckedUsage, EngineUsage } from "./telemetry"
 
 /** Capacidades que o gesto de medir prende. A colisão tem o próprio gesto. */
 const measuring = ["grid", "measurement"] as const
@@ -33,7 +35,11 @@ type Step = Partial<Record<Capability, EngineKind>> & { painted?: boolean }
  */
 export class TableEngine {
     readonly usage = new EngineUsage()
-    readonly collisionUsage = new CollisionUsage()
+    readonly collisionUsage = new CheckedUsage("collision")
+    readonly lightChecks = new CheckedUsage("light")
+    readonly lightUsage = new LightUsage()
+    /** Luz do mestre, na mesa e na Preparação aberta sobre ela. */
+    readonly light: TableLight
     readonly collision: TableCollision
     readonly runtime: EngineRuntime
     /** Mapas da mesa e da Preparação aberta sobre ela, no mesmo núcleo. */
@@ -60,16 +66,18 @@ export class TableEngine {
             classic: classicCore,
             load,
             preference: (capability) => enginePreferences()[capability],
-            // A colisão separa a montagem do índice da consulta e se registra sozinha.
-            onOperation: (capability, kind, ms) => capability !== "collision" && this.diagnostics.operation(capability, kind, ms),
+            // A colisão separa a montagem do índice da consulta, e a luz, a conferência. As duas se registram sozinhas.
+            onOperation: (capability, kind, ms) => capability !== "collision" && capability !== "light" && this.diagnostics.operation(capability, kind, ms),
             onCore: () => this.diagnostics.remeasure(),
             onFailure: (failure) => {
-                // A volta de um mapa ao TypeScript é contada na abertura dele.
-                this.usage.failure({ ...failure, capabilities: failure.capabilities.filter((c) => c !== "map") })
+                // A volta de um mapa ao TypeScript é contada na abertura dele, e a da luz, à parte.
+                this.usage.failure({ ...failure, capabilities: failure.capabilities.filter((c) => c !== "map" && c !== "light") })
                 this.collisionUsage.failure(failure)
+                this.lightChecks.failure(failure)
             },
         })
         this.collision = new TableCollision(this.runtime, () => this.diagnostics, this.collisionUsage)
+        this.light = new TableLight(this.runtime, this.lightUsage, this.lightChecks)
         this.maps = new MapEngine(this.runtime)
         this.diagnostics = new Diagnostics(
             () => {
@@ -82,7 +90,7 @@ export class TableEngine {
             () => this.runtime.memory(),
         )
     }
-    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste barrado por paredes ou o Diagnóstico. */
+    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste barrado por paredes, a primeira luz acesa do mestre ou o Diagnóstico. */
     enter() {
         const leave = this.diagnostics.enter()
         return () => {
@@ -207,6 +215,8 @@ export class TableEngine {
     readonly clear = () => {
         this.usage.clear()
         this.collisionUsage.clear()
+        this.lightChecks.clear()
+        this.lightUsage.clear()
         mapUsage.clear()
         this.diagnostics.clear()
     }

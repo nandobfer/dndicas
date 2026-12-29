@@ -22,7 +22,7 @@
         "dice-override-cli": "tsx scripts/dice-override-cli.ts",
         "query-db": "tsx scripts/query-db.ts",
         "engine:build": "node scripts/engine/build-wasm.mjs",
-        "engine:vectors": "tsx scripts/engine/build-vectors.ts && tsx scripts/engine/build-collision-vectors.ts",
+        "engine:vectors": "tsx scripts/engine/build-vectors.ts && tsx scripts/engine/build-collision-vectors.ts && tsx scripts/engine/build-light-vectors.ts",
         "sound:import": "tsx scripts/import-sound-library.ts"
     },
     "dependencies": {

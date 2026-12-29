@@ -1,4 +1,4 @@
-import type { EngineCore, GridParams, Point, Reach, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
+import type { EngineCore, GridParams, Lamp, Point, Reach, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
 import { spatialIndex, validPrefix } from "../barriers/collision"
 import { segmentTest } from "../vision/scene"
 import { cellAtPoint, gridToWorld, worldToGrid } from "../maps/geometry"
@@ -6,6 +6,9 @@ import { initialGrid, type Grid } from "../maps/schema"
 import { planRegions } from "../maps/regions"
 import { measurePath, measureStep } from "../tools/measurements"
 import { snapPoint } from "../tools/snapping"
+import { field } from "../vision/geometry"
+import { lightChannels, touches, type LightSource } from "../vision/light-channels"
+import { paintMaster } from "../vision/master-light"
 
 const gridOf = (params: GridParams | ScaleParams): Grid => ({ ...initialGrid, enabled: true, ...params })
 const path = (scale: ScaleParams, points: readonly Point[]) => {
@@ -42,6 +45,26 @@ export const classicCore: EngineCore = {
         },
     },
     map: { plan: planRegions },
+    light: {
+        prepare(segments) {
+            const tree = spatialIndex(segments)
+            /** Mover uma fonte não refaz as sombras das outras. */
+            const known = new WeakMap<Lamp, LightSource & Pick<ReturnType<typeof field>, "segments">>()
+            const source = (lamp: Lamp) => {
+                let own = known.get(lamp)
+                if (!own) known.set(lamp, (own = { ...lamp, ...field(lamp.origin, lamp.radius, lamp.direction, lamp.angle, tree) }))
+                return own
+            }
+            return {
+                master(lamps, tone, rect, step) {
+                    const near = lamps.filter((lamp) => touches(lamp, rect)).map(source)
+                    return { ...paintMaster(near, tone, rect, step), lamps: near.length, walls: near.reduce((sum, l) => sum + l.segments().length, 0) }
+                },
+                channels: (lamps, rect, step) => lightChannels(lamps.map(source), rect, step),
+                release() {},
+            }
+        },
+    },
     measurement: {
         path,
         trail(scale): Trail {

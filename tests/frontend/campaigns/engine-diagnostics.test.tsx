@@ -22,6 +22,7 @@ beforeEach(() => {
     setEnginePreference("measurement", "auto")
     setEnginePreference("collision", "auto")
     setEnginePreference("map", "auto")
+    setEnginePreference("light", "auto")
     mapUsage.clear()
     load.mockReset().mockImplementation(async () => createWasmCore(fakeExports()))
     engine = new TableEngine(load)
@@ -40,7 +41,7 @@ async function open() {
     fireEvent.click(opener)
     return { opener, dialog: await screen.findByRole("dialog", { name: "Diagnóstico" }) }
 }
-const resource = (name: "grid" | "measurement" | "collision" | "map") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
+const resource = (name: "grid" | "measurement" | "collision" | "map" | "light") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
 const text = () => document.body.textContent
 const measure = () =>
     act(() => {
@@ -68,7 +69,7 @@ it("cada recurso tem a própria preferência, guardada no aparelho e separada do
     await waitFor(() => expect(text()).toContain("Meridiano 1.2.3"))
     expect(resource("grid").getByText("Clássico (TypeScript)")).toBeTruthy()
     fireEvent.click(resource("measurement").getByText("Clássico"))
-    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto", map: "auto" })
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto", map: "auto", light: "auto" })
     measure()
     expect(resource("grid").getByText("Rust (WASM)")).toBeTruthy()
     expect(resource("measurement").getByText("Clássico (TypeScript)")).toBeTruthy()
@@ -211,4 +212,40 @@ it("com o original em falha, o mapa aguarda nova tentativa em vez de parecer que
     act(() => (opening.resumed(), opening.refined()))
     shows(null)
     expect(document.querySelector('[data-engine-maps="table-rust"]')!.textContent).toMatch(/1 de 1.*Falhas · recuperações2 · 0/)
+})
+it("mostra a iluminação: escolha própria, custo por motor, falha com nova tentativa e reinício", async () => {
+    let broken = false
+    const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>
+    load.mockImplementation(async () => createWasmCore({ ...base, meridiano_light_master: (...n: number[]) => (broken ? 0 : base.meridiano_light_master(...n)) } as never))
+    await open()
+    expect(text()).toContain("Mova uma luz ou abra uma porta no mapa do mestre para iniciar a amostra.")
+    expect(resource("light").getByText("O motor Rust carrega na primeira luz acesa no mapa do mestre.")).toBeTruthy()
+    const scene = engine.light.open(),
+        light = () => act(() => {
+            scene.tile([{ origin: { x: 5, y: 5 }, radius: 9, bright: 4, power: 1, color: [1, 1, 1], direction: 0, angle: 360 }], { base: 0, level: 0.42, floor: 0.42, color: [1, 1, 1] }, [0, 0, 16, 16], 1)
+            scene.watch!.lit({ ms: 1, reduced: 1, refined: 0, pending: false })
+            scene.watch!.drawn(2)
+        })
+    const rows = (kind: string) => document.querySelector(`[data-engine-light="${kind}"]`)?.textContent ?? ""
+    light()
+    await waitFor(() => expect(resource("light").getByText(/Motor Rust disponível\. A troca vale a partir da próxima mudança de luz\./)).toBeTruthy())
+    await waitFor(() => expect(rows("classic")).toContain("1 fonte (1)"))
+    light()
+    await waitFor(() => expect(rows("rust")).toContain("Regiões calculadas1"))
+    expect(rows("rust")).toContain("Regiões em resolução menor · refinadas1 · 0")
+    broken = true
+    light()
+    expect(resource("light").getByText(/O motor Rust devolveu uma resposta inválida\./)).toBeTruthy()
+    expect(resource("grid").queryByRole("button", { name: /Tentar novamente/ })).toBeNull()
+    const row = (label: string) => screen.getByText(label).nextElementSibling?.textContent
+    expect(row("Falhas na luz · retornos ao clássico")).toBe("1 · 1")
+    broken = false
+    fireEvent.click(resource("light").getByRole("button", { name: /Tentar novamente/ }))
+    await waitFor(() => expect(resource("light").getByText(/Motor Rust disponível/)).toBeTruthy())
+    fireEvent.click(resource("light").getByText("Clássico"))
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toMatchObject({ light: "classic", collision: "auto" })
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(rows("rust")).toBe(""))
+    expect(row("Falhas na luz · retornos ao clássico")).toBe("0 · 0")
+    scene.release()
 })

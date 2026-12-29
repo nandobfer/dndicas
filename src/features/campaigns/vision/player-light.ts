@@ -3,7 +3,7 @@ import type { Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
 import type { View } from "../tokens/schema"
 import { touches, type Rect } from "./light-channels"
-import { block, lightSurface } from "./light-surface"
+import { block, LIGHT_LIMIT, lightSurface } from "./light-surface"
 import { VEIL } from "./light-mask"
 import { ambientBase, lightField, observerField, rgb, sampler } from "./perception"
 import { maskRaw } from "./raster"
@@ -12,8 +12,6 @@ import type { Vision } from "./schema"
 
 /** Pontos por quadro: em uma tela comum, um a cada 4 pixels do mapa enquanto a luz se move. */
 const budget = 4 * block * block
-/** Milissegundos de cálculo por quadro antes de reduzir a resolução do seguinte. */
-const limit = 8
 /** Camadas da superfície. */
 export const LIT = 0,
     COVER = 1,
@@ -88,7 +86,7 @@ export function playerLight({ grid, width, height, items, moved }: Options) {
         width,
         height,
         budget,
-        limit,
+        limit: LIGHT_LIMIT,
         single: true,
         layers: [{ fill: "#000" }, { fill: VEIL, alpha: true }, { alpha: true }],
         key: (rect) => {

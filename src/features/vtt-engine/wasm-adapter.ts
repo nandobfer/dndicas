@@ -16,6 +16,7 @@ import {
     type Trail,
 } from "./contracts"
 import { collisionExports, createWasmCollision } from "./wasm-collision"
+import { createWasmLight, lightExports, verifyLight } from "./wasm-light"
 
 type Call = (...values: number[]) => number
 const common = ["meridiano_abi", "meridiano_version", "meridiano_capability", "meridiano_max_points", "meridiano_buffer"] as const
@@ -24,6 +25,7 @@ const owned = {
     measurement: ["meridiano_measure_set", "meridiano_measure_path", "meridiano_trail_clear", "meridiano_trail_pop", "meridiano_trail_push", "meridiano_trail_reach"],
     collision: collisionExports,
     map: ["meridiano_map_plan"],
+    light: lightExports,
 } as const
 type Name = (typeof common)[number] | (typeof owned)[Capability][number]
 const diagonals = { simple: 0, alternating: 1, euclidean: 2 } as const
@@ -172,6 +174,7 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
             },
         },
         collision: createWasmCollision(call, memory),
+        light: createWasmLight(call, memory),
         map: {
             plan(view, previous) {
                 const { width, height, x, y, zoom, viewWidth, viewHeight, density } = view
@@ -208,6 +211,7 @@ function verify(core: EngineCore, capability: Capability): FailureReason | null 
             wall.release()
             return straight === 1 && around === 2 && crossed ? null : "artifact"
         }
+        if (capability === "light") return verifyLight(core.light) ? null : "artifact"
         if (capability === "map") {
             const { level, visible, regions } = core.map.plan({ width: 1500, height: 700, x: 0, y: 0, zoom: 0.5, viewWidth: 400, viewHeight: 400, density: 1 }, null)
             return level === 1 && visible === 1 && regions.length === 2 && regions[1].x === 1024 && regions[1].width === 476 ? null : "artifact"

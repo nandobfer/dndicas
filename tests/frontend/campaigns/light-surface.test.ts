@@ -83,3 +83,17 @@ it("calcula o quadro em uma passada, com um só rascunho reutilizado", () => {
     expect(before).toBe(3)
     expect(created).toBe(before)
 })
+
+it("diz quantos blocos saíram reduzidos e quantos foram refinados com a luz parada", () => {
+    const { move, rest } = mount(() => 20)
+    expect(move()).toMatchObject({ reduced: 0, refined: 0 })
+    expect(move()).toMatchObject({ reduced: 16, refined: 0, pending: true })
+    let refined = 0
+    for (let i = 0, area = rest(); i < 40; i++, area = rest()) {
+        expect(area.reduced).toBe(0)
+        refined += area.refined
+        if (!area.pending) break
+    }
+    expect(refined).toBe(16)
+    expect(rest()).toMatchObject({ reduced: 0, refined: 0 })
+})

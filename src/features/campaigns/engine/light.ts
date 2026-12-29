@@ -1,0 +1,111 @@
+import { EngineFailure, type EngineCore, type Lamp, type LightField, type LightRect, type LightTile, type LightTone, type Segment } from "@/features/vtt-engine/contracts"
+import type { EngineRuntime } from "@/features/vtt-engine/runtime"
+import { classicCore } from "./classic"
+import type { LightWatch, LightUsage } from "./light-telemetry"
+import type { CheckedUsage } from "./telemetry"
+
+/** Intervalo mínimo entre dois recortes do Rust conferidos com o clássico, em ms. */
+export const COMPARE_MS = 1000
+/** Pontos por lado do trecho conferido. O recorte inteiro no clássico passaria do tempo do quadro. */
+const SAMPLE = 64
+/** Trecho do recorte a conferir: um diferente a cada vez, até passar por todos. */
+function sampleOf([x, y, width, height]: LightRect, step: number, turn: number): LightRect {
+    const side = SAMPLE * step,
+        columns = Math.ceil(width / side),
+        cell = turn % (columns * Math.ceil(height / side)),
+        left = (cell % columns) * side,
+        top = Math.floor(cell / columns) * side
+    return [x + left, y + top, Math.min(side, width - left), Math.min(side, height - top)]
+}
+
+/** Luz de um mapa aberto pelo mestre. */
+export interface LightScene {
+    /** Troca as paredes que fazem sombra. */
+    walls(segments: Segment[]): void
+    tile(lamps: readonly Lamp[], tone: LightTone, rect: LightRect, step: number): LightTile
+    /** Muda quando os recortes já entregues deixam de valer. */
+    readonly era: number
+    readonly watch?: LightWatch
+    release(): void
+}
+
+/** Direto no TypeScript: na Preparação fora da mesa não há motor a escolher. */
+export function classicLight(): LightScene {
+    let field = classicCore.light.prepare([])
+    return {
+        era: 0,
+        walls: (segments) => void (field = classicCore.light.prepare(segments)),
+        tile: (...args) => field.master(...args),
+        release() {},
+    }
+}
+
+/**
+ * Luz do mestre pelo motor escolhido. A conta é síncrona, dentro do quadro que desenha os tokens: um worker entregaria a luz atrasada.
+ * O Rust é pedido no primeiro recorte com luz, e até ele chegar vale o clássico.
+ */
+export class TableLight {
+    private comparedAt = -Infinity
+    private turn = 0
+
+    constructor(
+        private readonly runtime: EngineRuntime,
+        private readonly usage: LightUsage,
+        private readonly checks: CheckedUsage,
+    ) {}
+
+    open(): LightScene {
+        let segments: Segment[] = [],
+            fields = new Map<EngineCore, LightField>(),
+            era = 0
+        const on = (core: EngineCore) => {
+            let field = fields.get(core)
+            if (!field) {
+                // Depois de uma nova tentativa o núcleo é outro: o anterior não fica preso aqui.
+                if (core !== classicCore) for (const old of fields.keys()) if (old !== classicCore) fields.delete(old)
+                fields.set(core, (field = core.light.prepare(segments)))
+            }
+            return field
+        }
+        const watch = this.usage.watch()
+        return {
+            get era() {
+                return era
+            },
+            watch,
+            walls(next) {
+                segments = next
+                fields = new Map()
+            },
+            tile: (lamps, tone, rect, step) =>
+                this.runtime.use("light", (core) => {
+                    const began = performance.now(),
+                        tile = on(core).master(lamps, tone, rect, step),
+                        done = performance.now()
+                    if (core.kind === "rust" && done - this.comparedAt >= COMPARE_MS) {
+                        this.comparedAt = done
+                        const part = sampleOf(rect, step, this.turn++),
+                            [mine, reference] = [core, classicCore].map((engine) => on(engine).master(lamps, tone, part, step).data),
+                            agreed = mine.length === reference.length && mine.every((value, i) => value === reference[i])
+                        this.checks.compared(agreed)
+                        if (!agreed) {
+                            // Os recortes anteriores vieram do mesmo motor: todos são refeitos no clássico.
+                            era++
+                            throw new EngineFailure("divergence")
+                        }
+                    }
+                    watch.region(core.kind, done - began, tile.lamps, tile.walls)
+                    return tile
+                }),
+            release() {
+                watch.stop()
+                try {
+                    fields.forEach((field) => field.release())
+                } catch {
+                    // Um núcleo que falhou não impede a troca de mapa.
+                }
+                fields.clear()
+            },
+        }
+    }
+}
