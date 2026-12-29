@@ -20,6 +20,7 @@ import { useAccessMutation, useRole, useUsers, type RoleDetail } from "../hooks/
 import { useAppSession } from "./PerfixProvider"
 import { PermissionTree } from "./permissions/PermissionTree"
 import { RoleColorSelect } from "./RoleColorSelect"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 export function RolePage({ id }: { id?: string }) {
     const query = useRole(id)
@@ -50,6 +51,7 @@ function RoleEditor({ role: incomingRole }: { role?: RoleDetail }) {
     const initial = { nome: role?.nome ?? "", descricao: role?.descricao ?? "", cor: role?.cor ?? "roxo", ativo: role?.ativo ?? true, permissoes: role?.permissoes ?? [] }
     const changedMembers = members.length !== (role?.membros.length ?? 0) || members.some(id => !role?.membros.includes(id))
     const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || changedMembers
+    useUpdateHold("editing", dirty)
     useEffect(() => {
         const leave = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = "" } }
         const follow = (event: MouseEvent) => {

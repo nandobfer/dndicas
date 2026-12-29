@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { DESKTOP_CONTRACT, infoSchema, reportSchema, type DesktopCapability, type DesktopInfo, type DesktopReport, type DesktopSignal } from "./contracts"
+import { updateStatusSchema, type UpdateHold, type UpdateRequest, type UpdateStatus } from "./update-contract"
 
 declare global {
     interface Window {
@@ -87,3 +88,13 @@ export function markDesktop(signal: DesktopSignal) {
         .then(() => call("desktop.diagnostics", "desktop_diagnostics_mark", { signal }))
         .catch(() => undefined)
 }
+
+const update = (command: string, args?: Record<string, unknown>) => call("desktop.updates", `desktop_update_${command}`, args)
+
+/** `null`: resposta fora do contrato. */
+export const readUpdateStatus = async (): Promise<UpdateStatus | null> => updateStatusSchema.safeParse(await update("status")).data ?? null
+export const checkUpdate = () => update("check")
+export const reportActivity = (page: number, holds: UpdateHold[], probe: number | null) => update("activity", { page, holds, probe })
+export const requestUpdate = (request: UpdateRequest) => update("request", { request })
+export const cancelUpdateSchedule = () => update("cancel_schedule")
+export const acknowledgeUpdate = () => update("acknowledge")

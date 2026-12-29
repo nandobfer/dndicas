@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form"
 import { usePatchSheet } from "../api/character-sheets-queries"
 import { useSheetConfig } from "../api/character-sheet-client-config"
 import type { CharacterSheet, PatchSheetBody } from "../types/character-sheet.types"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 interface UseSheetAutoSaveOptions {
     onSlugChange?: (newSlug: string) => void
@@ -20,6 +21,7 @@ export function useSheetAutoSave(sheet: CharacterSheet, options?: UseSheetAutoSa
     const { reset, setValue } = form
     const { draft } = useSheetConfig()
     const dirty = form.formState.isDirty
+    useUpdateHold("sheet", dirty)
     useEffect(() => {
         draft?.(dirty)
     }, [draft, dirty])

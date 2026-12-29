@@ -12,6 +12,7 @@ import { MATERIAL_LIMITS } from "../materials/constants"
 import { incompatibleHint } from "../materials/formats"
 import type { UploadReservationDto, UploadResultDto } from "../materials/types"
 import { campaignMaterialsKey, materialsPath } from "./useCampaignMaterials"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /**
  * Fila de envio dos materiais: reserva → PUT direto no storage → confirmação. Fica fora dos componentes, por pessoa e
@@ -144,6 +145,7 @@ export function useMaterialUploads(campaignId: string) {
         known.current = finished
     }, [finished, client, userId, campaignId])
     const pending = items.some(isPending)
+    useUpdateHold("uploads", pending)
     useEffect(() => {
         if (!pending) return
         const warn = (event: BeforeUnloadEvent) => event.preventDefault()

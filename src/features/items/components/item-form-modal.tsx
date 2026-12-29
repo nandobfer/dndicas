@@ -60,6 +60,7 @@ import { createItemSchema, type CreateItemSchema } from "../api/validation"
 import { Item, ItemType, ItemRarity, ArmorType, DamageType, CreateItemInput, UpdateItemInput } from "../types/items.types"
 import { useCreateItem, useUpdateItem } from "../api/items-queries"
 import { ChargesFormSection } from "@/features/shared/charges/charges-form-section"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 // ── Shared Constants ─────────────────────────────────────────────────────────
 
@@ -143,6 +144,7 @@ const {
         image: item?.image ?? "",
     },
 })
+useUpdateHold("editing", isOpen && isDirty)
 
 const {
     fields: additionalDamageFields,

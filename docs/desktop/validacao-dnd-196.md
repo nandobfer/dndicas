@@ -1,0 +1,31 @@
+# DND-196 — validação das atualizações
+
+## O que já foi verificado (29/12/2026, servidor Linux)
+
+- Políticas em Rust: canais, manifesto, horários, impedimentos, saída e gravação local. Uma assinatura feita pelo CLI do Tauri foi aceita; pacote adulterado e chave de outro canal foram recusados.
+- Vitest: contrato, atividades, central, página de download, manifesto e workflows, com o aplicativo e o GitHub simulados.
+
+**`platform/updater.rs` ainda não foi compilado.** Ele depende do Windows, e a primeira compilação ocorre no workflow **Dndicas Desktop (Windows)**. Nenhum resultado acima é evidência de aparelho real.
+
+## O que o GitHub Actions confere
+
+Duas versões de teste, assinatura, recusas e a atualização de uma para a outra pelo instalador. O workflow não abre a interface.
+
+## Roteiro no Windows
+
+Defina `vars.DESKTOP_TEST_UPDATE_URL`, execute o workflow, abra o pacote criptografado, hospede `atualizacao/` nesse endereço e instale `anterior/`. O site aberto pelo aplicativo precisa ter esta entrega.
+
+| # | Passo | Esperado | Resultado |
+|---|---|---|---|
+| 1 | Abrir o aplicativo e a área **Atualizações** no menu do usuário | A versão nova é baixada e fica pronta, com novidades | Pendente |
+| 2 | **Atualizar agora** | Pergunta nativa; instala, reabre e confirma uma vez | Pendente |
+| 3 | **Atualizar ao sair** e fechar | Pergunta nativa; instala e continua fechado | Pendente |
+| 4 | Com a mesa aberta | Nenhum aviso; **Atualizar agora** desligado, com o motivo | Pendente |
+| 5 | Em chamada, com download em andamento | O download para e recomeça depois | Pendente |
+| 6 | Com mapa, ficha ou Diário não salvos, fechar com a atualização agendada | O aplicativo avisa e não instala | Pendente |
+| 7 | Cancelar a pergunta nativa | O aplicativo continua aberto | Pendente |
+| 8 | Desligar a rede durante o download e religar | Falha explicada e nova tentativa | Pendente |
+| 9 | Trocar um byte do instalador hospedado | Recusado na conferência | Pendente |
+| 10 | Rede marcada como limitada | O download espera; **Baixar mesmo assim** funciona | Pendente |
+| 11 | Encerrar pelo Gerenciador de Tarefas com a atualização agendada | Não instala; a próxima abertura funciona | Pendente |
+| 12 | Depois de atualizar | Login, posição da janela e preferências mantidos | Pendente |

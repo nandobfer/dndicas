@@ -11,6 +11,7 @@ import type { ApiResponse } from "@/lib/types/api"
 import type { PlayDto, PlayScriptDto, PlaysDto, PlayStateDto } from "../play/dto"
 import { EMPTY_QUEUE, enqueue, readQueue, refuse, settle, type Pending, type PlayQueue } from "../play/queue"
 import type { PlayCommand } from "../play/types"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /** Partidas do Escudo do Mestre (DND-131), só do mestre. `campaigns.play.changed`, o roteiro e a mesa invalidam a chave inteira. */
 export const campaignPlaysKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "plays"] as const
@@ -153,6 +154,7 @@ export function usePlayQueue(campaignId: string) {
         return () => window.removeEventListener("online", retry)
     }, [waiting])
     const unsaved = queue.pending.length + queue.refused.length > 0
+    useUpdateHold("play-queue", unsaved)
     useEffect(() => {
         if (!unsaved) return
         const warn = (event: BeforeUnloadEvent) => event.preventDefault()

@@ -1,6 +1,6 @@
 import { vi } from "vitest"
 
-export const info = { contract: 1, version: "0.1.0", platform: "windows", arch: "x86_64", channel: "teste", capabilities: ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics"] }
+export const info = { contract: 1, version: "0.1.0", platform: "windows", arch: "x86_64", channel: "teste", capabilities: ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates"] }
 export const report = {
     uptimeMs: 9_000, launches: 3, interfaceMs: 2_400, tableMs: null,
     auth: { started: 2, completed: 1, cancelled: 1, failedStart: 0, failedApproval: 0, failedExchange: 0 },
@@ -9,11 +9,17 @@ export const report = {
     samples: { taken: 0, unavailable: 4, dropped: 0 },
 }
 
+export const updateStatus = {
+    page: 7, phase: "current", release: null as { version: string; published: string; notes: string } | null, progress: null as { received: number; total: number } | null, holds: [] as string[],
+    checkedAt: 1_767_000_000_000, failure: null as string | null, outcome: null as { ending: string; version: string; notes: string } | null,
+    report: { checks: 2, detected: 1, downloadsStarted: 1, downloadsCompleted: 1, installsRequested: 0, installsConfirmed: 0, deferrals: 3, failures: { network: 1, signature: 1 }, checkMs: 400, downloadMs: 9_000, lost: 0 },
+}
+
 /** Ponte do Tauri simulada. Chame antes de importar os módulos do app: o ambiente é lido uma vez por página. */
 export function installDesktop(answers: Record<string, (args: Record<string, unknown>) => unknown> = {}) {
     const invoke = vi.fn(async (command: string, args: Record<string, unknown> = {}) => {
         if (answers[command]) return answers[command](args)
-        return command === "desktop_info" ? info : command === "desktop_diagnostics" ? report : null
+        return command === "desktop_info" ? info : command === "desktop_diagnostics" ? report : command === "desktop_update_status" ? updateStatus : null
     })
     Object.assign(window, { __DNDICAS_DESKTOP__: { contract: 1 }, __TAURI_INTERNALS__: { invoke } })
     const signals = () => invoke.mock.calls.filter(([command]) => command === "desktop_diagnostics_mark").map(([, args]) => args?.signal)

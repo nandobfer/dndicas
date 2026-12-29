@@ -10,12 +10,14 @@ import { useHeaderAlert } from "../../table/header-alerts"
 import type { Campaign } from "../../types"
 import { useCommand, useRecordings } from "../../hooks/useRecordings"
 import { clock, labels, type Current } from "../../recordings/types"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 const Context = createContext<{
     c: Campaign
     q: ReturnType<typeof useRecordings<Current>>
 } | null>(null)
 export function RecordingProvider({ campaign: c, children }: { campaign: Campaign; children: ReactNode }) {
     const q = useRecordings<Current>(c, "/current")
+    useUpdateHold("recording", !!q.data?.value.status)
     return <Context.Provider value={{ q, c }}>{children}</Context.Provider>
 }
 export function RecordingPanel({ compact = false }: { compact?: boolean }) {

@@ -10,6 +10,7 @@ import { GlassCard as Card, GlassCardContent as CardContent } from "@/components
 import { sessionAnalysisHooks, useAiProviderStatuses } from "../../hooks/useAi"
 import { defaults, sessionAnalysisSettings, type SessionAnalysisSettings } from "../../session-analysis"
 import { ProviderModelCard } from "./ProviderModelCard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 const limits = [
     { name: "automaticImages", label: "Ilustrações automáticas por sessão", min: 0, max: 10 },
@@ -28,6 +29,7 @@ export function SessionAnalysisTab({ onDirtyChange }: { onDirtyChange: (dirty: b
     const model = useForm({ defaultValues: analysis }),
         options = useForm({ defaultValues: rest })
     const dirty = model.formState.isDirty || options.formState.isDirty
+    useUpdateHold("editing", dirty)
     const enabled = useWatch({ control: model.control, name: "enabled" }),
         automatic = useWatch({ control: options.control, name: "automatic" })
     useEffect(() => {
