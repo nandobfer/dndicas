@@ -51,6 +51,10 @@ export class EngineRuntime {
     holds(core: EngineCore) {
         return core === this.options.classic || core === this.core || Object.values(this.pinned).includes(core)
     }
+    /** É o núcleo atual. Para quem não é de gesto, o substituído já não serve, mesmo que uma medição ainda o prenda. */
+    current(core: EngineCore) {
+        return core === this.core
+    }
     private hold(core?: EngineCore) {
         if (this.core === core) return
         this.core = core

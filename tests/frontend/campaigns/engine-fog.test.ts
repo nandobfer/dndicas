@@ -82,6 +82,25 @@ it("nova tentativa solta o núcleo substituído com a camada ainda aberta, e só
     // Fechada, a camada não escuta mais o motor.
     expect(inner.listeners.size).toBe(before)
 })
+it("nova tentativa no meio de uma medição: a névoa solta o núcleo antigo sem esperar o gesto, que segue nele", async () => {
+    const { fog, runtime, release, core } = await table(),
+        next = { ...core, fog: { ...core.fog, release: vi.fn() } },
+        scene = fog.open()
+    scene.darken(pixels, mask, false)
+    ;(runtime as unknown as { options: { load: () => Promise<EngineCore> } }).options.load = async () => next
+    runtime.begin(["measurement"])
+    await runtime.retry()
+    expect(release).toHaveBeenCalledOnce()
+    expect(runtime.use("measurement", (used) => used)).toBe(core)
+    scene.darken(pixels, mask, false)
+    runtime.end(["measurement"])
+    expect(runtime.use("measurement", (used) => used)).toBe(next)
+    expect(next.fog.release).not.toHaveBeenCalled()
+    scene.release()
+    // O antigo já tinha saído da camada: fechar não volta a ele.
+    expect(release).toHaveBeenCalledOnce()
+    expect(next.fog.release).toHaveBeenCalledOnce()
+})
 it("escolha pelo clássico não chama o Rust", async () => {
     const { fog, darken } = await table()
     preference = "classic"

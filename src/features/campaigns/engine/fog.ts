@@ -44,9 +44,9 @@ export class TableFog {
                 // O núcleo que falhou é solto inteiro pelo runtime.
             }
         }
-        // Depois de uma nova tentativa o núcleo é outro: o anterior não fica preso à camada aberta.
+        // Depois de uma nova tentativa o núcleo é outro: o anterior não fica preso à camada aberta, nem espera o gesto que ainda o usa.
         const leave = this.runtime.subscribe(() => {
-            for (const core of [...used]) if (!this.runtime.holds(core)) free(core)
+            for (const core of [...used]) if (!this.runtime.current(core)) free(core)
         })
         return {
             get origin() {
