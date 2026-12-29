@@ -11,6 +11,7 @@ import type { CampaignCallAccess } from "@/features/livekit/types"
 import { session, mediaError, type Snapshot } from "@/features/livekit/client/session"
 import type { TelemetryOperation } from "@/features/telemetry/catalog"
 import type { Campaign } from "../types"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 export function useCampaignCall(campaign: Campaign) {
     const { id, accessVersion } = campaign
@@ -21,6 +22,8 @@ export function useCampaignCall(campaign: Campaign) {
         [status, label] = useState(""),
         [error, warn] = useState(""),
         [busy, wait] = useState(false)
+    // Entrar, conversar, reconectar e revalidar o acesso: tudo é chamada até a pessoa sair.
+    useUpdateHold("call", joined)
     const current = useRef<ReturnType<typeof session> | null>(null)
     const moderation = useRef<AbortController | null>(null)
     // Medição (DND-108). Fica fora do efeito da chamada: revalidar o acesso reabre a conexão, mas não é outra entrada.

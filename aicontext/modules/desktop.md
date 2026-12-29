@@ -1,4 +1,4 @@
-# Dndicas Desktop — DND-193
+# Dndicas Desktop — DND-193 e DND-196
 
 Aplicativo Tauri 2 para Windows x64 que abre o site em uma janela WebView2. O backend, a sessão, o Perfix e a mesa são os mesmos da web: não há servidor embarcado, banco local nem regra de jogo no aplicativo. Estar no desktop **nunca** dá permissão no servidor, e a entrega não criou chave no Perfix.
 
@@ -8,11 +8,13 @@ Aplicativo Tauri 2 para Windows x64 que abre o site em uma janela WebView2. O ba
 |---|---|
 | `desktop/src-tauri/src/{scope,navigation,contracts,auth,window,diagnostics}.rs` | Políticas puras, testadas em qualquer sistema |
 | `desktop/src-tauri/src/platform/windows.rs` | Única parte que conhece Tauri, WebView2 e Windows. Pertence ao executável |
+| `desktop/src-tauri/src/update/` · `platform/updater.rs` | Atualizador: decisões puras e a execução no Windows |
 | `desktop/src-tauri/{capabilities,permissions}` · `build.rs` | Comandos negados por padrão e liberados por página |
 | `desktop/bootstrap/` | Tela local de carregamento, erro e **Tentar novamente** |
 | `src/features/desktop/` | Contrato, login, links, saída e diagnóstico no site |
+| `src/app/desktop/page.tsx` | Página pública de download, ligada no rodapé |
 | `src/app/desktop/auth` · `src/app/api/desktop/auth/*` | Autorização no navegador e rotas da tentativa |
-| `scripts/desktop/` · `.github/workflows/desktop-windows.yml` | Conferência do instalador |
+| `scripts/desktop/` · `.github/workflows/desktop-{windows,release}.yml` | Conferência do instalador e da atualização; publicação |
 
 O projeto Rust é independente do `engine/` e tem `Cargo.lock` próprio. A pasta fica fora da imagem Docker.
 
@@ -59,12 +61,43 @@ O Google recusa navegadores embutidos, então a conta é escolhida no navegador 
 
 E-mail e senha usam o `SignIn` comum. `login-lock.ts` deixa um método por vez: com o Google aberto, a senha só volta depois de cancelar. Entrada e saída terminam com navegação completa (`leavePage`), que descarta conexões e dados em memória. A saída confere `/api/auth/session` antes de confirmar; sem resposta, avisa que a pessoa continua conectada. Outras sessões não são encerradas.
 
+## Atualizações
+
+O aplicativo tem versão própria (`Cargo.toml`), sem relação com a do site. Verifica ao abrir, a cada 6 h (com até 30 min de variação), quando a rede volta depois de uma falha e a pedido. Baixa sozinho, exceto durante uma chamada, sem internet ou em rede limitada — o que também interrompe um download em curso, salvo **Baixar mesmo assim** para a rede —, e **nunca instala sem ação da pessoa**: **Atualizar agora** reabre o aplicativo; **Atualizar ao sair** não.
+
+### Canais
+
+Estável, Beta e Teste são aplicativos independentes: identidade, dados, chave e endereço próprios, fixados na compilação (`update/channel.rs`, repetidos em `scripts/desktop/distribution.mjs`). Estável aceita só `X.Y.Z`; Beta, só `X.Y.Z-beta.N`. Trocar de canal é instalar o outro. O instalador de teste comum não tem atualizador (fase `unavailable`).
+
+### O que o aplicativo confere
+
+O manifesto segue o formato do Tauri, mas só o texto assinado em `dndicas.signed` vale: ele amarra canal, identidade, plataforma, versão, endereço, tamanho e SHA-256. O endereço do pacote é calculado pelo aplicativo e precisa ser igual. O pacote é conferido ao terminar o download e de novo pelo plugin ao instalar. Versão anterior é recusada.
+
+A página não escolhe endereço, versão, canal ou arquivo. Ela só consulta, informa atividades e pede; quem confirma é uma pergunta nativa.
+
+### Não interromper ninguém
+
+A página informa **categorias** (`UpdateHold`), nunca ids, nomes ou conteúdo. Estado desconhecido, com mais de 90 s ou de uma página anterior conta como impedimento. Antes de encerrar, o aplicativo pergunta de novo e espera até 3 s.
+
+Depois do aceite, `install::leave` espera a verificação que estiver em curso (nenhuma começa durante a saída, então nada mais retira a oferta; a central abre e mostra a espera, e a pessoa pode desistir por ela, com `desktop_update_cancel_exit` e o número da saída, ou fechando a janela; a intenção de atualizar ao sair continua). A espera vai em `awaitingCheck`, com `phase` em `installing`: **uma fase nova faria os sites já publicados recusarem a resposta inteira**, então novidades do estado entram em campo opcional. Depois da espera, o aplicativo para a janela (`Port::freeze`: janela desligada, página `inert` pelo evento `dndicas-desktop-freeze` e navegação do site recusada). Então pergunta de novo — a resposta só vale com `frozen: true`, isto é, com a página confirmando que parou; um site que não conhece o bloqueio adia a instalação —, registra a tentativa, confere o que chegou nesse meio-tempo e se a oferta aceita ainda é a mesma, e só então chama o instalador. Qualquer recusa ou falha solta a janela e desfaz o registro; outra saída só começa depois disso.
+
+O estado em disco é gravado só por `Store::save`, uma gravação por vez, com o estado lido na vez dela: não passe uma cópia tirada antes.
+
+**Tela nova com alteração não salva, envio ou captura precisa chamar `useUpdateHold(categoria, ligado)`** (`src/features/desktop/update-activity.ts`), ao lado de onde calcula `dirty`. Fora do desktop não tem efeito. Já são cobertos sem registro: a mesa (pelo endereço), mutações do React Query, texto em digitação e janelas com campo alterado. Essa rede de proteção não substitui o registro: um campo fora de janela que perdeu o foco escapa dela.
+
+Avisos aparecem uma vez por versão e nunca na mesa. Categoria nova no site é aceita por aplicativos antigos como `editing`; no Rust, entra em `Hold`.
+
+### Publicar
+
+Desligado por padrão. Preparo, chaves, Authenticode e recuperação: [distribuicao.md](../../docs/desktop/distribuicao.md). A página `/desktop` lê o mesmo manifesto (`server/releases.ts`), confere a assinatura com `DESKTOP_UPDATE_KEY_{ESTAVEL,BETA}` do ambiente do site e mostra o canal como indisponível enquanto não houver publicação.
+
 ## Diagnóstico
 
 A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do aplicativo. **Nada é publicado**: as 1.629 séries estão ocupadas ([telemetry.md](telemetry.md)), e por isso o Prognóstico não tem dados do desktop.
 
 - `useTableTelemetry` alimenta `DesktopTableWatch` no mesmo ponto de `TableSignals.usable()`. As quedas vêm da pausa da mesa e do fechamento do tempo real (`TableSession.bindSignals`).
-- Só o número de aberturas é gravado no computador. O resto vale para o processo aberto.
+- Os números de `desktop.update` (verificações, downloads, instalações, adiamentos e falhas) aparecem na mesma seção. A duração da instalação vai do aceite ao fim do instalador, nas duas modalidades e sem o tempo com o aplicativo fechado: `installer.nsh` grava o término em `instalacao.txt`, ao lado do executável, com o início que o aplicativo passou em `/INICIO=`. A confirmação não espera a marca: se o aplicativo abrir antes dela, `Saved::measure` guarda a medição pendente, inclusive entre aberturas, por até 1 h; sem marca, conta em **respostas descartadas**.
+- São gravados no computador só o número de aberturas e o necessário para concluir uma atualização. O resto vale para o processo aberto.
 - Memória é a privada do processo principal e a soma dos processos do WebView2, que já inclui JavaScript e WASM: não some. Um processo sem leitura torna o total **Indisponível**.
 - Coleta a cada 30 s, só com a janela à vista.
 
@@ -78,11 +111,12 @@ pnpm desktop:dev
 pnpm desktop:build
 ```
 
-O workflow compila, instala em silêncio, confere arquitetura, versão e identidade, e desinstala. O repositório é público, então o instalador só é guardado criptografado:
+O workflow compila, instala em silêncio, confere arquitetura, versão e identidade, e desinstala. Depois compila uma versão seguinte, assina com chaves descartáveis, recusa pacote adulterado e chave de outro canal, e atualiza de uma para a outra: primeiro só com o instalador (`verify-update.mjs`), depois pelo próprio aplicativo, com site e endereço de atualização de mentira na máquina do Actions (`verify-app-update.mjs`). O repositório é público, então o instalador só é guardado criptografado:
 
 - `vars.DESKTOP_TEST_CERTIFICATE`: certificado X.509 (PEM) do destinatário. Só a parte pública.
 - `vars.DESKTOP_TEST_URL`: endereço de teste, opcional.
+- `vars.DESKTOP_TEST_UPDATE_URL`: endereço HTTPS terminado em `atualizacao.json`, opcional. Permite conferir à mão o ciclo completo.
 
-Para abrir: `openssl cms -decrypt -binary -inform DER -in instalador.cms -inkey chave.pem -out instalador.exe`.
+Para abrir: `openssl cms -decrypt -binary -inform DER -in instalador.cms -inkey chave.pem -out teste.tar`. O arquivo traz `anterior/` (instalador) e `atualizacao/` (o que hospedar no endereço de teste).
 
-Fora desta versão: atualizador e distribuição (E12), cache local (E13), dispositivos (E14), dados (E15) e várias janelas (E16). [Roteiro de validação](../../docs/desktop/validacao-dnd-193.md).
+Fora desta versão: cache local (E13), dispositivos (E14), dados (E15) e várias janelas (E16). Roteiros de validação: [aplicativo](../../docs/desktop/validacao-dnd-193.md) e [atualizações](../../docs/desktop/validacao-dnd-196.md).

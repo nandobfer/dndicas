@@ -19,6 +19,7 @@ import { attributeColors, AttributeType } from "@/lib/config/colors"
 import { FEAT_CATEGORY_OPTIONS, type FeatCategory } from "../lib/feat-categories"
 import { ChargesFormSection } from "@/features/shared/charges/charges-form-section";
 import { z } from "zod";
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 export interface FeatFormModalProps {
     isOpen: boolean
@@ -59,6 +60,7 @@ export function FeatFormModal({ isOpen, onClose, onSubmit, feat, isSubmitting = 
             status: feat?.status || "active"
         }
     })
+    useUpdateHold("editing", isOpen && isDirty)
 
     // Type assertion needed: react-hook-form's useFieldArray has type inference issues
     // with Zod schemas containing array fields. The `as never` cast bypasses the narrowing

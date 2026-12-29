@@ -16,6 +16,7 @@ import { sessionTranscriptionHooks, useAiModels, useAiProviderStatuses } from ".
 import { defaults, sessionTranscriptionSettings, type SessionTranscriptionSettings, type TranscriptionSettings } from "../../session-transcription"
 import { AiModelPicker } from "./AiModelPicker"
 import { ProviderModelCard } from "./ProviderModelCard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 type Choice = { provider: TranscriptionSettings["provider"]; model: string | null; modo: AiTranscriptionMode }
 const modeBadge = (o: TranscriptionModelOption) => (
@@ -136,6 +137,7 @@ export function SessionTranscriptionTab({ onDirtyChange }: { onDirtyChange: (dir
     const t = useForm({ defaultValues: defaults.transcription }),
         a = useForm({ defaultValues: defaults.attribution })
     const dirty = t.formState.isDirty || a.formState.isDirty
+    useUpdateHold("editing", dirty)
     const enabled = {
         transcription: useWatch({ control: t.control, name: "enabled" }),
         attribution: useWatch({ control: a.control, name: "enabled" }),

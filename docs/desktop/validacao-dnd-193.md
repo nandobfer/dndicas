@@ -5,7 +5,7 @@
 - Políticas em Rust: navegação, contrato, login, janela e diagnóstico, com `cargo test --locked --test <arquivo>`.
 - Vitest: arquivos de `tests/backend/desktop`, `tests/frontend/desktop` e `tests/scripts/desktop-workflow.test.ts`, um a um. Google, Tauri e LiveKit são simulados; o Auth.js e o MongoDB em memória são reais.
 
-**`platform/windows.rs` ainda não foi compilado.** Ele depende do Windows, e a primeira compilação ocorre no workflow **Dndicas Desktop (Windows)**. Nenhum resultado acima é evidência de aparelho real.
+`platform/windows.rs` depende do Windows e só compila no workflow **Dndicas Desktop (Windows)**, que passou na entrega da DND-193. Nenhum resultado acima é evidência de aparelho real.
 
 ## O que o GitHub Actions confere
 

@@ -34,6 +34,7 @@ import { MentionDrop, MentionField } from "./MentionField"
 import { CatalogPicker, type CatalogChoice } from "./CatalogPicker"
 import { formatSourceAt } from "./JournalEntryCard"
 import { SourcePicker } from "./SourcePicker"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 type Relation = JournalEntryInput["relations"][number]
 type Source = JournalEntryInput["sources"][number]
@@ -199,6 +200,7 @@ function EditorForm({ campaignId, draft, start, played, members, onClose, onSave
     )
     const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((current) => ({ ...current, [key]: value }))
     const changed = JSON.stringify(form) !== JSON.stringify(initial)
+    useUpdateHold("journal", changed)
     const pending = actions.createEntry.isPending || actions.updateEntry.isPending
     const statuses = statusesOf(form.kind)
     const fact = isStoryFact(form.kind, form.timeline)

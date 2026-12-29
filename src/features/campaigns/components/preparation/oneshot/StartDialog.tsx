@@ -23,6 +23,7 @@ import { MaterialUploadList } from "../materials/MaterialUploadList"
 import { LimitField, parseLimit } from "../ready/LimitField"
 import { StructureSetup } from "../structure/StructureSetup"
 import { StructureSkeleton } from "../structure/StructureSkeletons"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /** Só a próxima etapa tem preço agora. O resto depende dela e aparece assim, nunca como zero. */
 function Estimate({ data }: { data: OneShotEstimateDto }) {
@@ -46,6 +47,7 @@ export function StartDialog({ campaign, needsStory, actions, onClose }: { campai
     const [limited, limit] = useState(false)
     const [typed, setTyped] = useState("5")
     const [dirty, setDirty] = useState(false)
+    useUpdateHold("preparation", dirty)
     const [leaving, setLeaving] = useState(false)
     const [adding, setAdding] = useState(false)
     const structure = useCampaignStructure(campaign.id, asksStory)

@@ -1,5 +1,7 @@
 /** Conferências puras do instalador do Dndicas Desktop, usadas por `verify.mjs` no Windows do GitHub Actions. */
 
+import { assertDistribution, cargoVersion, CHANNELS } from "./distribution.mjs"
+
 export const X64 = 0x8664
 
 /** Arquitetura (`Machine`) de um executável do Windows. Lança se o arquivo não for um PE. */
@@ -10,13 +12,24 @@ export function machineOf(bytes) {
     return bytes.readUInt16LE(header + 4)
 }
 
-/** Identidade da versão de teste e versão única entre o manifesto do Rust e o Tauri. */
-export function expectedInstall(tauri, cargo) {
-    const version = /^\[package\][^[]*?^version = "([^"]+)"/ms.exec(cargo)?.[1]
+/**
+ * Identidade esperada do instalador. A configuração padrão é a de teste; `overlay` é a de outro canal ou versão, de
+ * `distribution.mjs`.
+ */
+export function expectedInstall(tauri, cargo, overlay = {}) {
+    const declared = cargoVersion(cargo)
     const binary = /^\[\[bin\]\][^[]*?^name = "([^"]+)"/ms.exec(cargo)?.[1]
-    if (!version || !binary) throw new Error("Versão ou executável ausente no Cargo.toml.")
-    if (tauri.version && tauri.version !== version) throw new Error("A versão do tauri.conf.json diverge do Cargo.toml.")
-    if (!/\.teste$/.test(tauri.identifier) || !/Teste$/.test(tauri.productName)) throw new Error("A versão de teste precisa de identificador e nome próprios.")
-    if (tauri.bundle.createUpdaterArtifacts || tauri.plugins?.updater) throw new Error("O atualizador não faz parte desta versão.")
-    return { version, product: tauri.productName, executable: `${binary}.exe`, installer: `${tauri.productName}_${version}_x64-setup.exe` }
+    if (!binary) throw new Error("Executável ausente no Cargo.toml.")
+    if (tauri.version && tauri.version !== declared) throw new Error("A versão do tauri.conf.json diverge do Cargo.toml.")
+    if (tauri.identifier !== CHANNELS.teste.identifier || tauri.productName !== CHANNELS.teste.product) throw new Error("A configuração padrão precisa ser a de teste.")
+    const { pubkey, requireSignedVersion, ...rest } = tauri.plugins?.updater ?? {}
+    if (pubkey !== "" || requireSignedVersion !== true || Object.keys(rest).length) throw new Error("O atualizador precisa exigir a versão assinada, sem chave nem endereço na configuração.")
+    // A assinatura é um passo separado, depois do instalador pronto: a chave nunca entra na compilação.
+    if (tauri.bundle.createUpdaterArtifacts) throw new Error("O empacotamento não assina atualizações.")
+    if (tauri.bundle.windows.allowDowngrades !== false) throw new Error("O instalador precisa recusar versões anteriores.")
+    const { version = declared, productName: product = tauri.productName, identifier = tauri.identifier } = overlay
+    const channel = Object.keys(CHANNELS).find((code) => CHANNELS[code].identifier === identifier && CHANNELS[code].product === product)
+    if (!channel) throw new Error("Nome e identificador não são de um mesmo canal.")
+    assertDistribution(channel, version)
+    return { channel, version, product, executable: `${binary}.exe`, installer: `${product}_${version}_x64-setup.exe` }
 }

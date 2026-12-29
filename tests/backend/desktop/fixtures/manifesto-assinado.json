@@ -1,0 +1,18 @@
+{
+    "key": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkyRjBBRkMzMTY1RDM0QjcKUldTM05GMFd3Ni93a3FDcWdqQWxrWlFwdDhxWktZcTdpZjc1VmJFdDFsc2d2c3RmNGlXMTJDb1gK",
+    "manifest": {
+        "version": "0.2.1",
+        "notes": "- Novidade",
+        "pub_date": "2026-12-29T04:41:12Z",
+        "platforms": {
+            "windows-x86_64": {
+                "url": "https://github.com/nandobfer/dndicas/releases/download/desktop-estavel-v0.2.1/dndicas-desktop-estavel-0.2.1-x64-setup.exe",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTM05GMFd3Ni93a3NKcVFSZ05xUUdSTVRiMjNxcHdjZm1XbXUveGZKaXYyeVk3QXNtSW1oVXJEWjZsMnpjTWczeDJrL1kyejFTTHI4SmNTamdIN01PaWVhNXovNk1QU1FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTE5MjcyCWZpbGU6ZG5kaWNhcy1kZXNrdG9wLWVzdGF2ZWwtMC4yLjEteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4xCjYyRDBJeTZZZXZoOWJvQXR3ZlZXamZkRk9aMy9ESTcvVzF3WVN1VlQwUzJ1RTRHZ1k5bDFhQUZTQ0lTdVdpTnRVeWNaUlo1NGkxZmtSK2M0MUtsMUJ3PT0K"
+            }
+        },
+        "dndicas": {
+            "signed": "{\"schema\":1,\"channel\":\"estavel\",\"identifier\":\"br.com.dndicas.desktop\",\"platform\":\"windows-x86_64\",\"version\":\"0.2.1\",\"notes\":\"- Novidade\",\"published\":\"2026-12-29T04:41:12Z\",\"url\":\"https://github.com/nandobfer/dndicas/releases/download/desktop-estavel-v0.2.1/dndicas-desktop-estavel-0.2.1-x64-setup.exe\",\"signature\":\"dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTM05GMFd3Ni93a3NKcVFSZ05xUUdSTVRiMjNxcHdjZm1XbXUveGZKaXYyeVk3QXNtSW1oVXJEWjZsMnpjTWczeDJrL1kyejFTTHI4SmNTamdIN01PaWVhNXovNk1QU1FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTE5MjcyCWZpbGU6ZG5kaWNhcy1kZXNrdG9wLWVzdGF2ZWwtMC4yLjEteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4xCjYyRDBJeTZZZXZoOWJvQXR3ZlZXamZkRk9aMy9ESTcvVzF3WVN1VlQwUzJ1RTRHZ1k5bDFhQUZTQ0lTdVdpTnRVeWNaUlo1NGkxZmtSK2M0MUtsMUJ3PT0K\",\"size\":6,\"sha256\":\"c00fe5041979952b1092850cc14ef09021c592306ef03f5b19963094b637d6e2\"}",
+            "proof": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTM05GMFd3Ni93a2lSNmtwWHZUUkNMdGx3bE5jekFncDRTVCtpaGluU1FvRGpQamxjK3psUG1taWdGNWRIb3pYcTVhUHZacURzZ2phNVMzOWMrR3dOci9HQXR5cGpuY0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTE5MjcyCWZpbGU6bWFuaWZlc3RvLmpzb24JdmVyc2lvbjowLjIuMQpqOUc3YVR6OHBqZW55ZGVkeHp6V3g0UnNVRlRTTzJySitZVktBc0hEazEwKzhaZCtwbzFsaUt4b09HNm1aY2tjR01Qcy9uUWVxcjY0NFFweTh6NlBCUT09Cg=="
+        }
+    }
+}

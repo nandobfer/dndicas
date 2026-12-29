@@ -6,32 +6,34 @@ use url::Url;
 use crate::{
     navigation::{classify, Destination},
     scope::AppScope,
+    update::channel::Channel,
 };
 
 pub const CONTRACT_VERSION: u32 = 1;
 pub const MAIN_WINDOW: &str = "main";
 /// Uma por permissão liberada ao site em `permissions/desktop.toml`.
-pub const CAPABILITIES: [&str; 4] = ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics"];
+pub const CAPABILITIES: [&str; 5] =
+    ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates"];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopInfo {
     pub contract: u32,
-    pub version: &'static str,
+    pub version: String,
     pub platform: &'static str,
     pub arch: &'static str,
     pub channel: &'static str,
-    pub capabilities: [&'static str; 4],
+    pub capabilities: [&'static str; 5],
 }
 
 impl DesktopInfo {
-    pub fn current() -> Self {
+    pub fn current(channel: Channel, version: String) -> Self {
         Self {
             contract: CONTRACT_VERSION,
-            version: env!("CARGO_PKG_VERSION"),
+            version,
             platform: std::env::consts::OS,
             arch: std::env::consts::ARCH,
-            channel: "teste",
+            channel: channel.code(),
             capabilities: CAPABILITIES,
         }
     }
@@ -44,7 +46,7 @@ pub enum Refusal {
     Forbidden,
     /// Argumento fora do contrato.
     Invalid,
-    /// Pedido de login desconhecido, trocado ou vencido.
+    /// Pedido desconhecido, trocado ou vencido, ou que não vale no estado atual.
     Stale,
     TooMany,
     /// O sistema não concluiu a operação.

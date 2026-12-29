@@ -18,13 +18,16 @@
         "shortDescription": "Dndicas Desktop (versão de teste)",
         "createUpdaterArtifacts": false,
         "windows": {
+            "allowDowngrades": false,
             "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
             "minimumWebview2Version": "111.0.0.0",
             "nsis": {
                 "installMode": "currentUser",
                 "languages": ["PortugueseBR"],
-                "installerIcon": "icons/icon.ico"
+                "installerIcon": "icons/icon.ico",
+                "installerHooks": "installer.nsh"
             }
         }
-    }
+    },
+    "plugins": { "updater": { "pubkey": "", "requireSignedVersion": true } }
 }

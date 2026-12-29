@@ -16,6 +16,7 @@ import { BattlemapHeader } from "./BattlemapHeader"
 import { BattlemapRequest } from "./BattlemapRequest"
 import { BattlemapActions, BattlemapNotices } from "./BattlemapActions"
 import { BattlemapApply } from "./BattlemapApply"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 import { DraftSkeleton } from "./BattlemapSkeletons"
 import { confirmations, type Confirmation } from "./battlemap-confirmations"
 import { BriefEditor } from "./BattlemapBrief"
@@ -80,6 +81,8 @@ function BattlemapWorkspace({ campaign, source, request, draft: opened, place, o
         [dirty, mark] = useState(false),
         [base, pin] = useState<Draft>(),
         [remote, compareRemote] = useState(false)
+    // Paredes e sugestões mudam no mapa, sem campo de texto: só `dirty` sabe disso.
+    useUpdateHold("map", dirty || !!brief || !!place?.pending)
     const d = base ?? w.draft,
         c = d?.current,
         flow = d && battlemapFlow(d, w.capacity, dirty || !!brief),

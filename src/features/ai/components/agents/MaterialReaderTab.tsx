@@ -10,6 +10,7 @@ import { GlassCard as Card, GlassCardContent as CardContent } from "@/components
 import { materialReaderHooks, useAiProviderStatuses } from "../../hooks/useAi"
 import { defaults, materialReaderSettings, type MaterialReaderSettings } from "../../material-reader"
 import { ProviderModelCard } from "./ProviderModelCard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 const limits = [
     { name: "automaticPages", label: "Páginas lidas sem confirmação, por lote", min: 0, max: 200 },
@@ -29,6 +30,7 @@ export function MaterialReaderTab({ onDirtyChange }: { onDirtyChange: (dirty: bo
     const model = useForm({ defaultValues: reader })
     const options = useForm({ defaultValues: rest })
     const dirty = model.formState.isDirty || options.formState.isDirty
+    useUpdateHold("editing", dirty)
     const enabled = useWatch({ control: model.control, name: "enabled" })
     useEffect(() => {
         onDirtyChange(dirty)

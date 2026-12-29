@@ -51,6 +51,7 @@ import {
 import { createSpellSchema, type CreateSpellSchema } from "../api/validation"
 import type { Spell, CreateSpellInput, UpdateSpellInput } from "../types/spells.types"
 import { useCreateSpell, useUpdateSpell } from "../api/spells-queries"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 // ─── Derived selector options (module-level, static) ────────────────────────
 
@@ -151,6 +152,7 @@ export function SpellFormModal({ spell, isOpen, onClose, onSuccess }: SpellFormM
             status: (spell?.status as "active" | "inactive") ?? "active"
         }
     })
+    useUpdateHold("editing", isOpen && isDirty)
 
     const {
         fields: additionalBaseFields,

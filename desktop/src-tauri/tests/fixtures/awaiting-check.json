@@ -1,0 +1,29 @@
+{
+  "page": 7,
+  "phase": "installing",
+  "awaitingCheck": 5,
+  "release": {
+    "version": "0.2.1",
+    "published": "2026-12-29T12:00:00Z",
+    "notes": "- Novidade"
+  },
+  "progress": null,
+  "holds": [],
+  "checkedAt": 1767000000000,
+  "failure": null,
+  "outcome": null,
+  "report": {
+    "checks": 2,
+    "detected": 1,
+    "downloadsStarted": 1,
+    "downloadsCompleted": 1,
+    "installsRequested": 0,
+    "installsConfirmed": 0,
+    "deferrals": 0,
+    "failures": {},
+    "checkMs": 40,
+    "downloadMs": 40,
+    "installMs": null,
+    "lost": 0
+  }
+}

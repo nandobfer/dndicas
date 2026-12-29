@@ -13,6 +13,7 @@ import { GlassConfirmClosing } from "@/components/ui/glass-confirm-closing"
 import { createReferenceSchema, updateReferenceSchema, type CreateReferenceSchema, type UpdateReferenceSchema } from "../api/validation"
 import { Reference, CreateReferenceInput, UpdateReferenceInput } from "../types/rules.types"
 import { RichTextEditor } from "./rich-text-editor"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 export interface RuleFormModalProps {
     isOpen: boolean
@@ -44,6 +45,7 @@ export function RuleFormModal({ isOpen, onClose, onSubmit, rule, isSubmitting = 
             status: rule?.status || "active"
         }
     })
+    useUpdateHold("editing", isOpen && isDirty)
 
     // Reset form when modal opens/closes or rule changes
     React.useEffect(() => {

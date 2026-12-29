@@ -16,6 +16,7 @@ import { MasterOnlyCheck } from "../preparation/scene-prep/MasterOnlyCheck"
 import { SceneViewport } from "../maps/SceneViewport"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /** O mapa escolhido: o da cena ou um da biblioteca, que ainda não tem situação na mesa. */
 type Choice = Omit<Scene, "state" | "floor" | "missing" | "pending" | "live">
@@ -86,6 +87,7 @@ export function SceneEditorWindow({
     /** Trocar o mapa da cena em jogo mostra a imagem inteira aos jogadores. */
     const secret = onTable && map && map.mapVersionId !== base?.mapVersionId && map.exposure === "master" ? [map.mapName] : []
     const dirty = name !== ((base ?? broken)?.name ?? "") || map?.mapVersionId !== base?.mapVersionId
+    useUpdateHold("preparation", dirty || busy)
     function requestClose(finish: () => void) {
         if (busy) return
         if (dirty) ask(() => finish)

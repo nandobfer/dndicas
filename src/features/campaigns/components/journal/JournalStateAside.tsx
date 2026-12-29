@@ -16,6 +16,7 @@ import { JournalMarkdownEditor } from "./editor/JournalMarkdownEditor"
 import { StackedDetails } from "./entity/entity-context"
 import { JournalBody } from "./JournalBody"
 import { CampaignJournalTargetLink } from "./journal-navigation"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /**
  * Situação atual publicada (um único estado para o grupo) e as missões ativas; o mestre edita o rascunho e publica.
@@ -116,6 +117,7 @@ function StateForm({ campaignId, draft, mentions, catalogImages, onClose }: Stat
     const [conflict, setConflict] = useState(false)
     const [discard, setDiscard] = useState(false)
     const changed = JOURNAL_STATE_FIELDS.some((field) => form[field.key] !== initial[field.key])
+    useUpdateHold("journal", changed)
     const close = () => (changed ? setDiscard(true) : onClose())
     const save = (publish: boolean) =>
         actions.saveState.mutate(
