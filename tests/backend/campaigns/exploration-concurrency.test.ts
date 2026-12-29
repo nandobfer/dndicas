@@ -64,7 +64,7 @@ it("repetir não grava, revelar só mexe na camada manual e ocultar limpa as dua
             }),
         memory = () => Memories.findOne({ campaignId: "c2" }).lean(),
         layers = async () => {
-            const part = (await Parts.findOne({ explorationId: (await memory())!._id }))!
+            const part = (await Parts.findOne({ explorationId: String((await memory())!._id) }))!
             return [part.automatic, part.manual].map((data) => [1, 2, 3].filter((n) => contains(unpack(data), n)))
         }
     await save("discover", 1, 2)

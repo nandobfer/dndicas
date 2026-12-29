@@ -20,7 +20,7 @@ const reasonOf = (run: () => unknown) => {
 describe("adaptador do binário", () => {
     it("devolve os resultados dos vetores e a versão do núcleo", () => {
         const core = createWasmCore(fakeExports())
-        expect([core.kind, core.version, core.memory()]).toEqual(["rust", "1.2.3", 655360])
+        expect([core.kind, core.version, core.memory()]).toEqual(["rust", "1.2.3", 131072])
         for (const { grid, points, paths } of vectors.cases) {
             for (const p of points) expect(core.grid.toGrid(grid, p.world).x).toBeCloseTo(p.grid.x, 4)
             for (const p of paths) expect(core.measurement.path(grid, p.points).segments).toHaveLength(p.segments.length)
@@ -244,7 +244,7 @@ describe("escolha do motor", () => {
         expect(runtime.memory()).toBeNull()
         expect(runtime.snapshot()).toMatchObject({ version: null, grid: { phase: "idle" } })
         await ready()
-        expect(runtime.memory()).toBe(655360)
+        expect(runtime.memory()).toBe(131072)
         runtime.dispose()
         expect(runtime.memory()).toBeNull()
     })
