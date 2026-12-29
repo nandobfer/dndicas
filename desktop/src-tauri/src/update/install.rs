@@ -53,6 +53,8 @@ pub trait Port {
     fn ask(&mut self, question: Question, release: &Release) -> Answer;
     /// Impede, ou volta a permitir, ações e navegações na janela. `false`: não foi possível.
     fn freeze(&mut self, on: bool) -> bool;
+    /// Avisa a página de que a saída espera uma verificação e pode ser cancelada.
+    fn waiting(&mut self);
     /// Espera 100 ms.
     fn pause(&mut self);
     /// Milissegundos desde 1970.
@@ -67,6 +69,8 @@ enum Stop {
     Busy,
     /// A oferta mudou ou foi retirada depois da pergunta.
     Withdrawn,
+    /// A pessoa desistiu antes da entrega ao instalador.
+    Cancelled,
     Failed(Failure),
 }
 
@@ -92,7 +96,7 @@ pub fn leave(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port) -> Resu
     port.freeze(false);
     let recorded = match stop {
         Stop::Failed(failure) => state().install_failed(failure),
-        Stop::Busy | Stop::Withdrawn => state().give_up(scheduled),
+        Stop::Busy | Stop::Withdrawn | Stop::Cancelled => state().give_up(scheduled),
     };
     if recorded {
         port.save(&|| state().saved().clone());
@@ -111,20 +115,27 @@ pub fn leave(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port) -> Resu
 fn hand_over(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port, release: &Release) -> Result<(), Stop> {
     let state = || updates.lock().unwrap_or_else(PoisonError::into_inner);
     // Nenhuma verificação começa durante a saída: terminada a que estava em curso, nada mais retira a oferta.
+    let refused = || if state().cancelled { Stop::Cancelled } else { Stop::Withdrawn };
     let mut steps = 0;
-    while state().checking() {
+    while state().awaits_check() {
+        if steps == 0 {
+            port.waiting();
+        }
         if steps == CHECK_STEPS {
             return Err(Stop::Failed(Failure::Timeout));
         }
         steps += 1;
         port.pause();
     }
+    if state().cancelled {
+        return Err(Stop::Cancelled);
+    }
     if !port.freeze(true) || !exit_holds(&port.activity()).is_empty() {
         return Err(Stop::Busy);
     }
     let started = port.clock();
     if !state().attempt(release, started) {
-        return Err(Stop::Withdrawn);
+        return Err(refused());
     }
     // Sem registro da tentativa, a próxima abertura não teria como dizer se ela funcionou.
     if !port.save(&|| state().saved().clone()) {
@@ -135,7 +146,7 @@ fn hand_over(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port, release
         return Err(Stop::Busy);
     }
     if !state().hand(release) {
-        return Err(Stop::Withdrawn);
+        return Err(refused());
     }
     port.install(release, mode, started).map_err(Stop::Failed)
 }

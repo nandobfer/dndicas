@@ -34,3 +34,4 @@ Defina `vars.DESKTOP_TEST_UPDATE_URL`, execute o workflow, abra o pacote criptog
 | 12 | Depois de atualizar | Login, posição da janela e preferências mantidos | Pendente |
 | 13 | Trocar para uma rede limitada no meio do download | O download para em até 10 s e espera | Pendente |
 | 14 | Mudar uma parede em um Battlemap fora da mesa, sem guardar, e fechar com a atualização agendada | O aplicativo avisa e não instala | Pendente |
+| 15 | **Atualizar agora** com uma verificação travada na rede | A central abre, mostra a espera e permite cancelar; fechar a janela também desiste | Pendente |

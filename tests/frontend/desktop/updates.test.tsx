@@ -118,9 +118,20 @@ it.each<[string, string[]]>([
     await waitFor(() => expect(calls(invoke, "check")).toHaveLength(1))
 })
 
-it.each(["checking", "downloading", "verifying", "installing", "unavailable"])("sem verificar durante %s", async (phase) => {
+it.each(["checking", "downloading", "verifying", "awaiting-check", "installing", "unavailable"])("sem verificar durante %s", async (phase) => {
     await open({ phase, release })
     expect(screen.queryByRole("button", { name: "Verificar agora" })).toBeNull()
+})
+
+it("à espera da verificação, a central abre sozinha, explica e permite desistir", async () => {
+    const { invoke } = await open({ phase: "awaiting-check", release }, {}, false)
+    await waitFor(() => expect(calls(invoke, "status").length).toBeGreaterThan(0))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    act(() => void window.dispatchEvent(new CustomEvent("dndicas-desktop-waiting")))
+    expect(await screen.findByText("Esperando a verificação terminar para instalar")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /Atualizar/ })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar atualização" }))
+    await waitFor(() => expect(calls(invoke, "cancel_schedule")).toHaveLength(1))
 })
 
 it("com a janela parada, a página não aceita ações e o texto em digitação ainda impede", async () => {

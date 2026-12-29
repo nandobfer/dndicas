@@ -17,8 +17,11 @@ use activity::{download_holds, exit_holds, Hold, Holds};
 use channel::Distribution;
 use diagnostics::{Failure, UpdateReport};
 use manifest::{Release, Verdict};
-use persistence::{installed_in, Attempt, Ending, Outcome, Saved};
+use persistence::{installed_in, Attempt, Ending, Measure, Outcome, Saved};
 use schedule::Schedule;
+
+/// Prazo para a marca do instalador aparecer depois da confirmação.
+pub const MEASURE_MS: u64 = 60 * 60_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -51,6 +54,8 @@ pub enum Phase {
     Ready,
     InstallHeld,
     Scheduled,
+    /// A pessoa aceitou, e falta terminar a verificação em curso.
+    AwaitingCheck,
     Installing,
     Failed,
 }
@@ -102,6 +107,10 @@ pub struct Updates {
     release: Option<Release>,
     ready: bool,
     installing: bool,
+    /// A saída espera a verificação em curso.
+    awaiting: bool,
+    /// A pessoa desistiu da saída em andamento.
+    cancelled: bool,
     insisted: bool,
     held: bool,
     current: bool,
@@ -112,8 +121,7 @@ pub struct Updates {
 }
 
 impl Updates {
-    /// `mark`: o que o último instalador deixou ao terminar, ou vazio.
-    pub fn new(distribution: Option<Distribution>, installed: &Version, mut saved: Saved, seed: u64, mark: &str) -> Self {
+    pub fn new(distribution: Option<Distribution>, installed: &Version, mut saved: Saved, seed: u64, wall: u64) -> Self {
         let mut report = UpdateReport::default();
         let started = saved.attempt.as_ref().and_then(|attempt| attempt.started);
         if let Some(ending) = saved.resolve(installed) {
@@ -122,7 +130,7 @@ impl Updates {
             match ending {
                 Ending::Confirmed => {
                     report.installs_confirmed = 1;
-                    report.install_ms = started.and_then(|started| installed_in(mark, started));
+                    saved.measure = started.map(|started| Measure { started, until: wall.saturating_add(MEASURE_MS) });
                 }
                 Ending::NotCompleted => report.failed(Failure::Unconfirmed),
             }
@@ -136,6 +144,8 @@ impl Updates {
             release: None,
             ready: false,
             installing: false,
+            awaiting: false,
+            cancelled: false,
             insisted: false,
             held: false,
             current: false,
@@ -153,6 +163,24 @@ impl Updates {
     /// O que precisa sobreviver ao fim do processo.
     pub fn saved(&self) -> &Saved {
         &self.saved
+    }
+
+    /// Falta a duração de uma instalação já confirmada.
+    pub fn measuring(&self) -> bool {
+        self.saved.measure.is_some()
+    }
+
+    /// `mark`: o que o último instalador deixou ao terminar, ou vazio. `true` quando a espera acabou, com ou sem medida.
+    pub fn measure(&mut self, mark: &str, wall: u64) -> bool {
+        let Some(Measure { started, until }) = self.saved.measure else { return false };
+        let took = installed_in(mark, started);
+        if took.is_none() && wall < until {
+            return false;
+        }
+        self.saved.measure = None;
+        self.report.install_ms = took;
+        self.report.lost += u32::from(took.is_none());
+        true
     }
 
     /// Versão do pacote conferido e à disposição do instalador.
@@ -216,8 +244,10 @@ impl Updates {
         self.schedule.manual(now).then_some(()).ok_or(Refusal::TooMany)
     }
 
-    pub fn checking(&self) -> bool {
-        self.checking.is_some()
+    /// A saída aceita ainda precisa esperar a verificação em curso.
+    fn awaits_check(&mut self) -> bool {
+        self.awaiting = self.checking.is_some() && !self.cancelled;
+        self.awaiting
     }
 
     pub fn checked(&mut self, attempt: u64, result: Result<Verdict, Failure>, now: u64, wall: u64) {
@@ -323,8 +353,19 @@ impl Updates {
         Ok(())
     }
 
+    /// Com uma saída em andamento, desiste só dela, até a entrega ao instalador: a intenção de atualizar ao sair continua.
     pub fn cancel_schedule(&mut self) {
-        self.saved.scheduled = false;
+        if self.installing {
+            self.cancelled = true;
+        } else {
+            self.saved.scheduled = false;
+        }
+    }
+
+    /// Fechar a janela durante a espera também desiste. `false`: não havia espera.
+    pub fn cancel_waiting(&mut self) -> bool {
+        self.cancelled |= self.awaiting;
+        self.awaiting
     }
 
     pub fn acknowledge(&mut self) {
@@ -334,6 +375,7 @@ impl Updates {
     fn begin(&mut self) -> Result<Release, Refusal> {
         let release = self.release.clone().filter(|_| self.ready && !self.installing).ok_or(Refusal::Stale)?;
         self.installing = true;
+        self.cancelled = false;
         self.failure = None;
         Ok(release)
     }
@@ -341,19 +383,20 @@ impl Updates {
     /// Fim da saída: só aqui outra pode começar.
     fn stay(&mut self, held: bool) {
         self.installing = false;
+        self.awaiting = false;
         self.report.deferrals += u32::from(held);
     }
 
     /// A oferta que a pessoa aceitou ainda é a que vale, com o mesmo pacote.
     fn offered(&self, release: &Release) -> bool {
-        self.installing && self.ready && self.release.as_ref() == Some(release)
+        self.installing && !self.cancelled && self.ready && self.release.as_ref() == Some(release)
     }
 
     fn attempt(&mut self, release: &Release, started: u64) -> bool {
         let offered = self.offered(release);
         if offered {
             let attempt = Attempt { version: release.version.clone(), notes: release.notes.clone(), started: Some(started) };
-            self.saved = Saved { scheduled: false, attempt: Some(attempt), outcome: None };
+            self.saved = Saved { scheduled: false, attempt: Some(attempt), outcome: None, measure: self.saved.measure };
         }
         offered
     }
@@ -382,6 +425,8 @@ impl Updates {
         let waiting = if self.ready { exit_holds(holds) } else { download_holds(holds, self.insisted) };
         let phase = if self.distribution.is_none() {
             Phase::Unavailable
+        } else if self.awaiting {
+            Phase::AwaitingCheck
         } else if self.installing {
             Phase::Installing
         } else if self.ready {

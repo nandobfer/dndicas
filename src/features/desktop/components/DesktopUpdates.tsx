@@ -27,10 +27,11 @@ const TITLES: Record<UpdatePhase, string> = {
     ready: "Atualização pronta",
     "install-held": "Atualização pronta, esperando você terminar",
     scheduled: "A atualização será instalada ao sair",
+    "awaiting-check": "Esperando a verificação terminar para instalar",
     installing: "Abrindo o instalador...",
     failed: "Não foi possível atualizar",
 }
-const BUSY: UpdatePhase[] = ["checking", "verifying", "installing"]
+const BUSY: UpdatePhase[] = ["checking", "verifying", "awaiting-check", "installing"]
 /** Fases com uma operação em curso, em que o pedido não teria efeito. */
 const UNCHECKABLE: UpdatePhase[] = [...BUSY, "downloading"]
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`
@@ -72,6 +73,7 @@ export function UpdatePanel({ status, outcome }: { status: UpdateStatus; outcome
                     <PhaseIcon phase={phase} />
                     <p className="font-medium">{TITLES[phase]}</p>
                 </div>
+                {phase === "awaiting-check" && <p className="text-sm text-white/70">Você ainda pode desistir: cancele aqui ou feche a janela.</p>}
                 {status.failure && <p className="text-sm text-amber-300">{failureLabel(status.failure)}</p>}
                 {progress && phase === "downloading" && (
                     <div className="space-y-1">
@@ -100,7 +102,12 @@ export function UpdatePanel({ status, outcome }: { status: UpdateStatus; outcome
                     </div>
                 )}
             </section>
-            {phase !== "unavailable" && phase !== "installing" && (
+            {phase === "awaiting-check" && (
+                <Button variant="outline" disabled={busy} onClick={() => void run(cancelUpdateSchedule)}>
+                    Cancelar atualização
+                </Button>
+            )}
+            {phase !== "unavailable" && phase !== "installing" && phase !== "awaiting-check" && (
                 <div className="flex flex-wrap items-center gap-2">
                     {(phase === "ready" || phase === "install-held" || scheduled) && (
                         <Button disabled={busy || holds.length > 0} onClick={() => void run(() => requestUpdate("install-now"))}>

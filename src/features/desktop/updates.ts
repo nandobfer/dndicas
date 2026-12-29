@@ -7,6 +7,8 @@ import type { UpdateStatus } from "./update-contract"
 const PROBE_EVENT = "dndicas-desktop-activity"
 /** O aplicativo parou (`true`) ou soltou (`false`) a janela para abrir o instalador. */
 const FREEZE_EVENT = "dndicas-desktop-freeze"
+/** A saída aceita espera uma verificação: a central abre para mostrar isso e permitir desistir. */
+const WAITING_EVENT = "dndicas-desktop-waiting"
 const IDLE_MS = 5_000
 const OPEN_MS = 1_000
 /** O aplicativo esquece o que a página disse depois de 90 s. */
@@ -90,9 +92,11 @@ export function startUpdates(): () => void {
         unfreeze?.()
         unfreeze = (event as CustomEvent<unknown>).detail === true ? freezePage() : undefined
     }
+    const waiting = () => showUpdates(true)
     refreshNow = turn
     window.addEventListener(PROBE_EVENT, probed)
     window.addEventListener(FREEZE_EVENT, froze)
+    window.addEventListener(WAITING_EVENT, waiting)
     const unwatch = [onUpdateHolds(() => void tell(null)), watchEditedDialogs()]
     void turn()
     return () => {
@@ -101,6 +105,7 @@ export function startUpdates(): () => void {
         refreshNow = undefined
         window.removeEventListener(PROBE_EVENT, probed)
         window.removeEventListener(FREEZE_EVENT, froze)
+        window.removeEventListener(WAITING_EVENT, waiting)
         unfreeze?.()
         unwatch.forEach((stop) => stop())
         publish(EMPTY)

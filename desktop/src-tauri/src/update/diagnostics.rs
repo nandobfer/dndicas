@@ -46,9 +46,9 @@ pub struct UpdateReport {
     /// Duração da última verificação e do último download concluídos.
     pub check_ms: Option<u64>,
     pub download_ms: Option<u64>,
-    /// Do aceite ao fim do instalador, sem o tempo fechado. Só na abertura que confirmou.
+    /// Do aceite ao fim do instalador, sem o tempo fechado. Aparece uma vez, na abertura que leu a marca do instalador.
     pub install_ms: Option<u64>,
-    /// Respostas que chegaram depois de a tentativa ter sido substituída.
+    /// Respostas que chegaram depois de a tentativa ter sido substituída e durações que não puderam ser lidas.
     pub lost: u32,
 }
 

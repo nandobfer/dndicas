@@ -188,9 +188,12 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => remember(&handle),
         WindowEvent::CloseRequested { api, .. } => {
             save(&handle);
-            if handle.state::<Shell>().updater.intercepts_exit() {
+            let shell = handle.state::<Shell>();
+            if shell.updater.intercepts_exit() {
                 api.prevent_close();
-                updater::start_leaving(&handle, Mode::OnExit);
+                if !shell.updater.cancel_waiting() {
+                    updater::start_leaving(&handle, Mode::OnExit);
+                }
             }
         }
         _ => {}

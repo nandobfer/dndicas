@@ -76,7 +76,8 @@ impl Updater {
         let distribution =
             Distribution::parse(env!("DNDICAS_DESKTOP_CHANNEL"), env!("DNDICAS_DESKTOP_UPDATE_KEY"), env!("DNDICAS_DESKTOP_UPDATE_URL"))?;
         let store = Store::new(folder);
-        let updates = Updates::new(distribution, &installed, store.load(), wall() ^ u64::from(std::process::id()), &mark());
+        let mut updates = Updates::new(distribution, &installed, store.load(), wall() ^ u64::from(std::process::id()), wall());
+        updates.measure(&mark(), wall());
         // Se não gravar, o desfecho é calculado de novo na próxima abertura.
         let _ = store.save(|| updates.saved().clone());
         Ok(Self {
@@ -122,6 +123,11 @@ impl Updater {
 
     pub fn frozen(&self) -> bool {
         self.frozen.load(Ordering::SeqCst)
+    }
+
+    /// Fechar a janela enquanto a saída espera uma verificação desiste da atualização.
+    pub fn cancel_waiting(&self) -> bool {
+        lock(&self.updates).cancel_waiting()
     }
 
     pub fn intercepts_exit(&self) -> bool {
@@ -182,6 +188,15 @@ pub fn tick(app: &AppHandle, tick: u64) {
     if tick % NETWORK_EVERY_TICKS == 1 {
         let network = network();
         *lock(&updater.network) = network;
+        // Aberto antes de o instalador terminar: a marca dele ainda vai chegar.
+        let measuring = lock(&updater.updates).measuring();
+        if measuring {
+            let mark = mark();
+            let finished = lock(&updater.updates).measure(&mark, wall());
+            if finished {
+                let _ = updater.persist();
+            }
+        }
     }
     let holds = updater.holds();
     let command = {
@@ -413,6 +428,12 @@ impl Port for Exit<'_> {
             let _ = window.set_focus();
         }
         enabled.is_ok() && told.is_ok()
+    }
+
+    fn waiting(&mut self) {
+        if let Some(window) = self.app.get_webview_window(MAIN_WINDOW) {
+            let _ = window.eval("window.dispatchEvent(new CustomEvent('dndicas-desktop-waiting'))");
+        }
     }
 
     fn pause(&mut self) {

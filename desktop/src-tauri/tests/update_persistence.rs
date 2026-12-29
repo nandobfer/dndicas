@@ -27,6 +27,7 @@ fn trying(version: &str) -> Saved {
         scheduled: true,
         attempt: Some(Attempt { version: Version::parse(version).unwrap(), notes: "Novidades".into(), started: None }),
         outcome: None,
+        measure: None,
     }
 }
 

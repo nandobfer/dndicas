@@ -4,7 +4,7 @@ import { z } from "zod"
 export type UpdateHold = "table" | "call" | "recording" | "preparation" | "map" | "sheet" | "journal" | "play-queue" | "uploads" | "editing"
 export type UpdateRequest = "install-now" | "install-on-exit" | "download"
 
-export const UPDATE_PHASES = ["unavailable", "idle", "checking", "current", "available", "download-held", "downloading", "verifying", "ready", "install-held", "scheduled", "installing", "failed"] as const
+export const UPDATE_PHASES = ["unavailable", "idle", "checking", "current", "available", "download-held", "downloading", "verifying", "ready", "install-held", "scheduled", "awaiting-check", "installing", "failed"] as const
 export type UpdatePhase = (typeof UPDATE_PHASES)[number]
 
 const count = z.number().int().nonnegative()

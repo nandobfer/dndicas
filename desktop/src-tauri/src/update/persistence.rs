@@ -37,12 +37,21 @@ pub struct Outcome {
     pub notes: String,
 }
 
+/// Instalação confirmada que ainda espera a marca do instalador: o executável novo já abre antes de ele terminar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Measure {
+    pub started: u64,
+    /// Depois disto a marca não vem mais. Milissegundos desde 1970.
+    pub until: u64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
     pub scheduled: bool,
     pub attempt: Option<Attempt>,
     pub outcome: Option<Outcome>,
+    pub measure: Option<Measure>,
 }
 
 impl Saved {

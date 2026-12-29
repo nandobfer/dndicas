@@ -2,17 +2,20 @@ use dndicas_desktop::update::{
     activity::Holds,
     diagnostics::{Failure, UpdateReport},
     persistence::{Attempt, Ending, Saved},
-    Updates,
+    Updates, MEASURE_MS,
 };
 use semver::Version;
 
 const STARTED: u64 = 1_767_000_000_000;
+const OPENED: u64 = STARTED + 100_000;
 
 fn opened(installed: &str, saved: Saved) -> Updates {
     opened_with(installed, saved, &mark(STARTED, STARTED + 95_000))
 }
 fn opened_with(installed: &str, saved: Saved, mark: &str) -> Updates {
-    Updates::new(None, &Version::parse(installed).unwrap(), saved, 1, mark)
+    let mut updates = Updates::new(None, &Version::parse(installed).unwrap(), saved, 1, OPENED);
+    updates.measure(mark, OPENED);
+    updates
 }
 /// Como `installer.nsh` grava.
 fn mark(started: u64, finished: u64) -> String {
@@ -58,6 +61,41 @@ fn a_duracao_vai_do_aceite_ao_fim_do_instalador() {
     ] {
         assert_eq!(measured(opened_with("0.2.1", pending(), &mark)), None, "{reason}");
     }
+}
+
+/// O executável novo já abre antes de o instalador gravar a marca.
+#[test]
+fn marca_que_chega_depois_da_confirmacao_ainda_e_medida_uma_vez() {
+    let finished = mark(STARTED, STARTED + 95_000);
+    let report = |updates: &Updates| updates.status(None, &Holds::new()).report;
+
+    let mut same = opened_with("0.2.1", pending(), "");
+    assert!(same.measuring());
+    assert_eq!((report(&same).installs_confirmed, report(&same).install_ms), (1, None));
+    let saved = same.saved().clone();
+    assert!(!same.measure("", OPENED + 1));
+    assert!(same.measure(&finished, OPENED + 2));
+    assert!(!same.measure(&finished, OPENED + 3));
+    assert_eq!((report(&same).installs_confirmed, report(&same).install_ms, report(&same).lost), (1, Some(95_000), 0));
+
+    // Fechou antes de a marca chegar: a abertura seguinte mede, sem confirmar de novo.
+    let next = opened_with("0.2.1", saved, &finished);
+    assert_eq!((report(&next).installs_confirmed, report(&next).install_ms), (0, Some(95_000)));
+    assert_eq!(report(&opened_with("0.2.1", next.saved().clone(), &finished)), UpdateReport::default());
+}
+
+#[test]
+fn marca_que_nunca_chega_e_abandonada_no_prazo() {
+    let mut updates = opened_with("0.2.1", pending(), "");
+    assert!(!updates.measure("", OPENED + MEASURE_MS - 1));
+    assert!(updates.measure("", OPENED + MEASURE_MS));
+    let report = updates.status(None, &Holds::new()).report;
+    assert_eq!((report.install_ms, report.lost, report.installs_confirmed), (None, 1, 1));
+    assert!(!updates.measuring() && updates.saved().measure.is_none());
+    // Marca presente vale mesmo se a abertura seguinte demorou mais que o prazo.
+    let mut late = opened_with("0.2.1", pending(), "");
+    assert!(late.measure(&mark(STARTED, STARTED + 95_000), OPENED + 2 * MEASURE_MS));
+    assert_eq!(late.status(None, &Holds::new()).report.install_ms, Some(95_000));
 }
 
 #[test]
