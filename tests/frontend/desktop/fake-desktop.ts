@@ -1,0 +1,25 @@
+import { vi } from "vitest"
+
+export const info = { contract: 1, version: "0.1.0", platform: "windows", arch: "x86_64", channel: "teste", capabilities: ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics"] }
+export const report = {
+    uptimeMs: 9_000, launches: 3, interfaceMs: 2_400, tableMs: null,
+    auth: { started: 2, completed: 1, cancelled: 1, failedStart: 0, failedApproval: 0, failedExchange: 0 },
+    recovery: { lost: 1, restored: 1, failed: 0, pageFailures: 0 },
+    mainMemory: { current: 50 * 1024 ** 2, peak: 60 * 1024 ** 2 }, webviewMemory: null, webviewProcesses: null,
+    samples: { taken: 0, unavailable: 4, dropped: 0 },
+}
+
+/** Ponte do Tauri simulada. Chame antes de importar os módulos do app: o ambiente é lido uma vez por página. */
+export function installDesktop(answers: Record<string, (args: Record<string, unknown>) => unknown> = {}) {
+    const invoke = vi.fn(async (command: string, args: Record<string, unknown> = {}) => {
+        if (answers[command]) return answers[command](args)
+        return command === "desktop_info" ? info : command === "desktop_diagnostics" ? report : null
+    })
+    Object.assign(window, { __DNDICAS_DESKTOP__: { contract: 1 }, __TAURI_INTERNALS__: { invoke } })
+    const signals = () => invoke.mock.calls.filter(([command]) => command === "desktop_diagnostics_mark").map(([, args]) => args?.signal)
+    return { invoke, signals }
+}
+export function removeDesktop() {
+    Reflect.deleteProperty(window, "__DNDICAS_DESKTOP__")
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__")
+}

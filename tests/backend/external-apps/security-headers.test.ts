@@ -17,6 +17,6 @@ describe("cabeçalhos da página /conectar", () => {
     it("não aplica a restrição às rotas que precisam ser enquadradas (actions do Owlbear)", async () => {
         const rules = (await nextConfig.headers?.()) ?? []
         const framed = rules.filter((rule) => rule.headers.some((header) => header.key.toLowerCase() === "x-frame-options"))
-        expect(framed.map((rule) => rule.source).sort()).toEqual(["/conectar", "/conectar/:path*"])
+        expect(framed.map((rule) => rule.source).sort()).toEqual(["/conectar", "/conectar/:path*", "/desktop/auth"])
     })
 })

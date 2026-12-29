@@ -15,6 +15,8 @@ Para reproduzir os quatro PNGs, com Node 22.6+ e dependências instaladas, rode 
 - `install` busca `/offline.html?v=…` sem credenciais nem redirecionamento e confere o hash do HTML público antes de armazená-lo. Só então chama `skipWaiting`. `activate` limpa versões anteriores do prefixo `dndicas-offline:<raiz codificada>:` e chama `clients.claim()`. O registro confirma prontidão por `MessageChannel` e recompõe o aviso se o navegador descartou o cache. A atualização não recarrega documentos. `ChunkLoadRecovery` mantém seu tratamento de erros de chunks.
 - O endereço legado `/campanhas/mesa-offline.js` compartilha o gerador, com aviso embutido e sem manipular os caches da raiz. O registrador só remove o escopo antigo exato após confirmação do worker global ativo. A confirmação distingue o PWA do antigo script de push no mesmo endereço. Preserve a rota enquanto houver instalações antigas.
 
+No [Dndicas Desktop](desktop.md), `registerPwa` não registra o worker e remove o que existir: a recuperação de rede é da janela do aplicativo.
+
 ## Navegação
 
 Somente GET de documento principal elegível usa o fallback. A rede é consultada primeiro. Respostas HTTP seguem intactas, exceto 5xx na [mesa humana](campaign-table.md). Não armazenar respostas de navegação, API, sessão, RSC, arquivos, convites ou dados de jogo. O único item do Cache Storage é o aviso público autossuficiente. Se o cache sumir ou ficar inacessível, o worker ativo serve a mesma página embutida. Antes da primeira ativação, a tela depende do navegador.

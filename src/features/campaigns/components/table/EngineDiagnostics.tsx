@@ -3,6 +3,7 @@ import { AnimatePresence } from "framer-motion"
 import { Activity, Cpu, Lightbulb, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
+import { DesktopDiagnostics } from "@/features/desktop/components/DesktopDiagnostics"
 import { capabilities, ENGINE_ABI, type Capability, type EngineKind, type FailureReason, type Preference } from "@/features/vtt-engine/contracts"
 import { bands, mixes, type Band, type FrameReport, type Mix, type PassageCosts, type PassageReport, type Stats } from "@/features/vtt-engine/diagnostics"
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
@@ -358,6 +359,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                 />
                 <p className="text-xs text-muted-foreground">Nenhum destes valores é a memória total do navegador ou do aparelho.</p>
             </WindowSection>
+            <DesktopDiagnostics />
         </>
     )
 }

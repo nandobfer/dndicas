@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Dndicas Desktop</title>
+        <link rel="stylesheet" href="style.css" />
+    </head>
+    <body>
+        <main>
+            <img src="logo.webp" alt="" width="112" height="112" />
+            <h1>Dndicas Desktop <small>Versão de teste</small></h1>
+            <section id="loading">
+                <div class="bar" aria-hidden="true"><span></span></div>
+                <p role="status">Abrindo o Dungeons &amp; Dicas…</p>
+            </section>
+            <section id="failure" role="alert" hidden>
+                <h2 id="title"></h2>
+                <p id="description"></p>
+                <button id="retry" type="button">Tentar novamente</button>
+            </section>
+        </main>
+        <script src="bootstrap.js"></script>
+    </body>
+</html>

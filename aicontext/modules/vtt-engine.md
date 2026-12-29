@@ -104,6 +104,7 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 - Colisão: custo por consulta separado por motor e por faixa de obstáculos (0, até 50, até 250, até 1.000 e acima), preparação do índice à parte, conferências, divergências e falhas. O tempo da conferência não entra na amostra. **Zerar amostra** limpa tudo.
 - Iluminação: custo por região, por motor e por faixa de fontes e de paredes; luz e desenho por quadro; intervalos acima de 16,67 e 33,33 ms, no total e por faixa (a da região mais complexa do quadro, uma vez por fontes e uma por paredes); resolução menor, refinamentos, conferências e falhas. Um quadro conta uma vez, pelo motor que calculou a última região, e só se calculou alguma: repouso, aba oculta e vídeo ficam fora.
 - Memória: heap do JavaScript (só onde o navegador informa) e memória linear reservada pelo WASM. Nenhuma é a RAM do aparelho. A leitura é refeita quando o núcleo entra ou sai.
+- No aplicativo de Windows, a seção **Dndicas Desktop** soma versão, capacidades e memória dos processos ([desktop.md](desktop.md)). O motor é o mesmo WASM.
 
 ### Mapas
 

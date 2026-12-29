@@ -1,0 +1,89 @@
+import { useSyncExternalStore } from "react"
+import { DESKTOP_CONTRACT, infoSchema, reportSchema, type DesktopCapability, type DesktopInfo, type DesktopReport, type DesktopSignal } from "./contracts"
+
+declare global {
+    interface Window {
+        /** Marca criada pela janela do aplicativo antes da página. Indica o ambiente, nunca autoriza nada. */
+        __DNDICAS_DESKTOP__?: { contract: number }
+    }
+}
+
+export type DesktopState =
+    | { status: "absent" }
+    | { status: "loading" }
+    | { status: "ready"; info: DesktopInfo }
+    /** Contrato de outra versão ou resposta inválida: a página segue como na web, sem recursos nativos. */
+    | { status: "incompatible"; info: DesktopInfo | null }
+
+const ABSENT: DesktopState = { status: "absent" }
+const LOADING: DesktopState = { status: "loading" }
+let state: DesktopState | undefined
+const listeners = new Set<() => void>()
+
+export const isDesktop = () => typeof window !== "undefined" && Boolean(window.__DNDICAS_DESKTOP__)
+
+function current(): DesktopState {
+    return (state ??= isDesktop() ? LOADING : ABSENT)
+}
+
+function publish(next: DesktopState) {
+    state = next
+    for (const listener of listeners) listener()
+}
+
+async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
+    const tauri = await import("@tauri-apps/api/core")
+    return tauri.invoke(command, args)
+}
+
+let loading: Promise<void> | undefined
+/** Negocia o contrato uma vez por página. */
+export function connectDesktop(): Promise<void> {
+    if (current().status !== "loading") return Promise.resolve()
+    return (loading ??= invoke("desktop_info").then(
+        (value) => {
+            const info = infoSchema.safeParse(value).data ?? null
+            publish(info?.contract === DESKTOP_CONTRACT && info.capabilities.includes("desktop.info") ? { status: "ready", info } : { status: "incompatible", info })
+        },
+        () => publish({ status: "incompatible", info: null }),
+    ))
+}
+
+export function hasCapability(capability: DesktopCapability, of: DesktopState = current()) {
+    return of.status === "ready" && of.info.capabilities.includes(capability)
+}
+
+function subscribe(listener: () => void) {
+    listeners.add(listener)
+    return () => void listeners.delete(listener)
+}
+
+/** No servidor e na hidratação o ambiente é sempre a web. */
+export function useDesktop(): DesktopState {
+    return useSyncExternalStore(subscribe, current, () => ABSENT)
+}
+
+async function call(capability: DesktopCapability, command: string, args?: Record<string, unknown>) {
+    if (!hasCapability(capability)) throw new Error("Recurso indisponível nesta versão do Dndicas Desktop.")
+    return invoke(command, args)
+}
+
+export const openExternalAuth = (reference: string) => call("desktop.externalAuth", "desktop_external_auth", { reference })
+export const endExternalAuth = (reference: string, completed: boolean) => call("desktop.externalAuth", "desktop_external_auth_end", { reference, completed })
+export const openExternalLink = (url: string) => call("desktop.externalLinks", "desktop_external_link", { url })
+
+export async function readDesktopReport(): Promise<DesktopReport | null> {
+    try {
+        return reportSchema.safeParse(await call("desktop.diagnostics", "desktop_diagnostics")).data ?? null
+    } catch {
+        return null
+    }
+}
+
+/** Conta um acontecimento no diagnóstico local. Falha da coleta nunca chega a quem usa. */
+export function markDesktop(signal: DesktopSignal) {
+    if (!isDesktop()) return
+    void connectDesktop()
+        .then(() => call("desktop.diagnostics", "desktop_diagnostics_mark", { signal }))
+        .catch(() => undefined)
+}
