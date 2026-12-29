@@ -25,7 +25,7 @@ beforeEach(() => {
             currentTime: { get: () => time, set: (v: number) => (time = v) },
             play: { value: play },
             pause: { value: () => (playing = false) },
-            load: { value: () => {} },
+            load: { value: () => {}, configurable: true },
         })
         return video
     }) as typeof document.createElement)
@@ -53,6 +53,22 @@ it("troca a imagem estática pelo vídeo no primeiro quadro, já na posição da
     expect([video.currentTime, playing]).toEqual([3.5, false])
     player.destroy()
     expect(control.show).toHaveBeenLastCalledWith(image)
+})
+it("sair solta o decodificador, o arquivo e a conta de memória", async () => {
+    const held = { resize: vi.fn(), shown: vi.fn(), release: vi.fn() },
+        track = vi.fn(() => held),
+        player = playMap({ ...control, track }, async () => new Blob(["1234"]), vi.fn())
+    player.apply(state)
+    await vi.advanceTimersByTimeAsync(0)
+    video.dispatchEvent(new Event("loadeddata"))
+    expect(track).toHaveBeenCalledExactlyOnceWith("video", 4 + video.videoWidth * video.videoHeight * 4)
+    const load = vi.fn()
+    Object.defineProperty(video, "load", { value: load, configurable: true })
+    player.destroy()
+    expect(video.hasAttribute("src")).toBe(false)
+    expect(load).toHaveBeenCalledOnce()
+    expect(held.release).toHaveBeenCalledOnce()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:mapa")
 })
 it("desvio pequeno não salta, nem na virada da repetição", async () => {
     const player = await open()

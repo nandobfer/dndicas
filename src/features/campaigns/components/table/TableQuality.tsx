@@ -19,7 +19,7 @@ const hints: Record<Quality, string> = {
 
 /** Qualidade do desenho neste aparelho. Não muda posições, resultados nem o que cada pessoa pode ver. */
 export function TableQuality() {
-    const { quality } = useQuality()
+    const { quality, limited } = useQuality()
     return (
         <GlassDropdownMenu>
             <GlassDropdownMenuTrigger asChild>
@@ -40,6 +40,11 @@ export function TableQuality() {
                         </GlassDropdownMenuRadioItem>
                     ))}
                 </GlassDropdownMenuRadioGroup>
+                {limited && (
+                    <p role="status" className="max-w-64 px-2 py-1.5 text-xs text-amber-300">
+                        Reduzida agora para poupar a memória do aparelho. Sua escolha volta sozinha.
+                    </p>
+                )}
             </GlassDropdownMenuContent>
         </GlassDropdownMenu>
     )

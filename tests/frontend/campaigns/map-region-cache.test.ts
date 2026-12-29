@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { blockSize, RegionCache, type Block } from "@/features/campaigns/maps/region-cache"
+import { Rank, TableResources } from "@/features/campaigns/engine/resources"
 import type { MapRegion } from "@/features/vtt-engine/contracts"
 
 const region = (col: number, row = 0): MapRegion => ({ col, row, x: col * 1024, y: row * 1024, width: 1024, height: 1024 })
@@ -14,8 +15,7 @@ const done = vi.fn(),
     held = vi.fn()
 const make = (blocks: number, concurrency = 2, wrong = false) =>
     new RegionCache<Block>({
-        bytes: blocks * one,
-        concurrency,
+        scope: new TableResources(() => ({ bytes: blocks * one, concurrency })).scope(Rank.seen),
         done,
         failed,
         held,

@@ -27,6 +27,19 @@ type Device = { coarse: boolean; memory?: number; cores?: number }
 export const effectsOf = (quality: Quality, { coarse, memory = 8, cores = 8 }: Device): Effects =>
     levels[quality === "auto" ? (coarse && (memory <= 4 || cores <= 4) ? "medium" : "high") : quality]
 
+/** Teto de cada nível de falta de memória (DND-200). A preferência salva não muda, e a volta é automática. */
+const relief: Effects[] = [levels.high, levels.medium, levels.low]
+export const limitEffects = (effects: Effects, level: number): Effects => {
+    const cap = relief[level] ?? levels.low,
+        density = Math.min(effects.density ?? Infinity, cap.density ?? Infinity)
+    return {
+        ...(density < Infinity ? { density } : {}),
+        blur: effects.blur && cap.blur,
+        dice: effects.dice && cap.dice,
+        video: effects.video && cap.video,
+    }
+}
+
 const KEY = "dndicas:campaign-table-quality"
 const listeners = new Set<() => void>()
 let chosen: Quality | undefined
@@ -61,6 +74,13 @@ const subscribe = (notify: () => void) => {
         window.removeEventListener("storage", other)
     }
 }
+let shortage = 0
+/** Chamado pela mesa aberta. 0 devolve a qualidade escolhida. */
+export function limitQuality(level: number) {
+    if (level === shortage) return
+    shortage = level
+    listeners.forEach((notify) => notify())
+}
 function device(): Device {
     if (typeof window === "undefined") return { coarse: false }
     return {
@@ -72,5 +92,6 @@ function device(): Device {
 /** Preferência salva neste aparelho e o efeito dela aqui. */
 export function useQuality() {
     const quality = useSyncExternalStore(subscribe, current, () => "auto" as const)
-    return { quality, effects: effectsOf(quality, device()) }
+    const level = useSyncExternalStore(subscribe, () => shortage, () => 0)
+    return { quality, effects: limitEffects(effectsOf(quality, device()), level), /** Reduzida agora para poupar memória. */ limited: level > 0 }
 }

@@ -703,6 +703,7 @@ function Session({
                 map={map}
                 veiled={!owner && !draft}
                 cover={!draft}
+                retain={draft ? undefined : `${campaign.id}:${map.id}`}
                 onControl={attach}
                 retained={camera}
                 extra={draft && map.video && <MapVideoControls playback={playback} commands />}

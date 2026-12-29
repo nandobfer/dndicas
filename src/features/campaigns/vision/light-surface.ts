@@ -1,3 +1,4 @@
+import type { Handle, Track } from "../engine/resources"
 import type { Frame } from "../maps/renderer"
 import type { Rect } from "./light-channels"
 
@@ -46,6 +47,8 @@ type Options = {
     /** Identifica as fontes que alcançam o recorte; vazio quando não há o que calcular nele. */
     key: (rect: Rect) => string
     render: (rect: Rect, step: number) => Pixels
+    /** Registra os Canvas na memória da mesa. */
+    track?: Track
 }
 
 /** Rect que envolve os recortes. */
@@ -60,14 +63,22 @@ function around(rects: Rect[]): Rect {
  * só os blocos cuja chave mudou são refeitos, em resolução reduzida quando passam do orçamento, e refinados depois que a
  * luz para.
  */
-export function lightSurface({ width, height, layers, budget, single, limit, key: keyOf, render }: Options) {
+export function lightSurface({ width, height, layers, budget, single, limit, key: keyOf, render, track }: Options) {
     const blocks = new Map<string, { key: string; step: number }>()
     let canvases: (HTMLCanvasElement | undefined)[] = [],
         draft: HTMLCanvasElement | undefined,
         region: Region | undefined,
         // Divisor do orçamento em aparelhos que passam do limite de tempo.
-        pace = 1
+        pace = 1,
+        held: Handle | undefined
+    function weigh() {
+        const bytes = [...canvases, draft].reduce((sum, canvas) => sum + (canvas ? canvas.width * canvas.height * 4 : 0), 0)
+        if (held) held.resize(bytes)
+        else held = track?.("light", bytes)
+    }
     function release() {
+        held?.release()
+        held = undefined
         for (const canvas of [...canvases, draft]) if (canvas) canvas.width = canvas.height = 1
         canvases = []
         draft = region = undefined
@@ -223,6 +234,7 @@ export function lightSurface({ width, height, layers, budget, single, limit, key
             else if (spent < limit / 4) pace = Math.max(1, pace / 2)
         }
         for (const { id } of [...changed, ...refined]) painted.push(id)
+        if (!fits || changed.length || refined.length) weigh()
         return {
             rect: [left, top, right - left, bottom - top],
             canvases,

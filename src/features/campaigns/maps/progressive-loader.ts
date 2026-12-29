@@ -1,7 +1,9 @@
 import type { EngineKind, MapPlan, MapRegion, MapView } from "@/features/vtt-engine/contracts"
 import type { MapOpening } from "../engine/map-telemetry"
 import type { ProgressiveSource } from "./map-source"
-import { deviceBudget, blockSize, RegionCache, type Budget } from "./region-cache"
+import type { Scope } from "../engine/resources"
+import { blockSize, RegionCache } from "./region-cache"
+import { confirmTag, tagOf, type RegionStore } from "./region-store"
 import { plannable } from "./regions"
 import { resolution, type Frame } from "./renderer"
 import type { Dimensions } from "./schema"
@@ -26,11 +28,18 @@ type Options = {
     report: (state: MapState, source: ProgressiveSource) => void
     /** Há algo novo para desenhar. */
     invalidate: () => void
-    budget?: Budget
+    /** Dono de tudo o que esta abertura guarda. */
+    scope: Scope
+    /** Volta rápida: onde ficam as regiões prontas depois de fechar, e o nome desta cena lá. */
+    retain?: { store: RegionStore; key: string }
 }
+/** Pixels de uma imagem decodificada pelo navegador. É uma estimativa: ele não informa o valor. */
+const pixels = ({ naturalWidth, naturalHeight }: HTMLImageElement) => naturalWidth * naturalHeight * 4
 export type OpenedMap = {
     /** Lê o original de novo, mantendo a miniatura e a câmera. Só vale em `degraded`. */
     retry: () => void
+    /** O mapa saiu da tela sem fechar, como numa janela minimizada: as regiões podem ceder o lugar. */
+    rest: () => void
     destroy: () => void
 }
 
@@ -49,7 +58,7 @@ export function openMap(file: MapFile, options: Options): OpenedMap {
 }
 
 /** Caminho clássico: a imagem inteira, decodificada pelo navegador e desenhada de uma vez. */
-function openDirect(file: MapFile, { report, opening }: Options): OpenedMap {
+function openDirect(file: MapFile, { report, opening, scope }: Options): OpenedMap {
     const abort = new AbortController(),
         { signal } = abort,
         { width, height } = file
@@ -73,6 +82,7 @@ function openDirect(file: MapFile, { report, opening }: Options): OpenedMap {
         (original) => {
             if (signal.aborted) return
             image = original
+            scope.track("image", pixels(original))
             report("ready", source)
         },
         () => {
@@ -83,7 +93,9 @@ function openDirect(file: MapFile, { report, opening }: Options): OpenedMap {
     )
     return {
         retry: () => {},
+        rest: () => {},
         destroy() {
+            if (!image) scope.resources.usage.cancelled()
             abort.abort()
             opening.end()
             image = undefined
@@ -91,7 +103,7 @@ function openDirect(file: MapFile, { report, opening }: Options): OpenedMap {
     }
 }
 
-function openProgressive(file: MapFile, { plan, engine, opening, report, invalidate, budget }: Options): OpenedMap {
+function openProgressive(file: MapFile, { plan, engine, opening, report, invalidate, scope, retain }: Options): OpenedMap {
     const { width, height } = file,
         abort = new AbortController(),
         { signal } = abort
@@ -104,7 +116,9 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
         native = typeof createImageBitmap !== "function",
         planned: { key: string; engine: EngineKind; plan: MapPlan } | undefined,
         level: number | null = null,
-        cache: RegionCache<ImageBitmap> | undefined
+        cache: RegionCache<ImageBitmap> | undefined,
+        /** Identidade do arquivo, dada pelo servidor. Sem ela, nada é guardado ao fechar. */
+        tag: string | undefined
 
     const say = (next: MapState) => {
         if (signal.aborted || state === next) return
@@ -143,6 +157,8 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
             opening.usable()
             if (!original || !next) {
                 ctx.drawImage(image, 0, 0, width, height)
+                // Regiões guardadas da última visita, já confirmadas: nítidas antes de o original chegar.
+                if (!original) for (const { image: bitmap, region: r } of cache?.others(-1) ?? []) ctx.drawImage(bitmap, r.x, r.y, r.width, r.height)
                 if (original) settle()
                 return
             }
@@ -196,8 +212,11 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
             if (!late) settle()
         },
     }
+    /** O original pode ter sido recusado: o que veio da última visita não fica no lugar dele. */
     function fall() {
         broken = true
+        cache?.close()
+        cache = undefined
         if (preview) {
             opening.interrupted()
             say("degraded")
@@ -210,28 +229,53 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
         void read(file.image, signal).then((image) => {
             if (signal.aborted) return
             original = image
+            scope.track("image", pixels(image))
             // Recorte em pixel fracionário deslocaria o mapa: só prepara regiões se o arquivo tiver o tamanho registrado.
             native ||= image.naturalWidth !== width || image.naturalHeight !== height
-            if (!native)
-                cache = new RegionCache({
-                    ...(budget ?? deviceBudget()),
-                    load: async (level, r) => {
-                        const { width: resizeWidth, height: resizeHeight } = blockSize(level, r)
-                        return createImageBitmap(image, r.x, r.y, r.width, r.height, { resizeWidth, resizeHeight, resizeQuality: "medium" })
-                    },
-                    done: invalidate,
-                    failed() {
-                        native = true
-                        opening.recovered()
-                        invalidate()
-                    },
-                    held: opening.buffers,
-                })
+            if (native) {
+                cache?.close()
+                cache = undefined
+            } else {
+                cache ??= regions()
+                if (retain && !tag) void tagOf(file.image, signal).then((found) => (tag ??= found))
+            }
             say("refining")
             invalidate()
         }, () => !signal.aborted && fall())
+    const regions = () =>
+        new RegionCache<ImageBitmap>({
+            scope,
+            load: async (level, r) => {
+                const { width: resizeWidth, height: resizeHeight } = blockSize(level, r)
+                // Só há pedido depois que o original chega.
+                return createImageBitmap(original!, r.x, r.y, r.width, r.height, { resizeWidth, resizeHeight, resizeQuality: "medium" })
+            },
+            done: invalidate,
+            failed() {
+                native = true
+                opening.recovered()
+                invalidate()
+            },
+            held: opening.buffers,
+        })
+    /** Volta à mesma cena: aproveita as regiões guardadas, se o servidor confirmar o acesso e o arquivo. */
+    async function resume({ store, key }: NonNullable<Options["retain"]>) {
+        const kept = store.tag(key, file)
+        if (!kept) return
+        const same = await confirmTag(file.image, kept, signal)
+        if (signal.aborted || !scope.current) return
+        if (!same || native) return store.drop(key)
+        tag = kept
+        const found = store.take(key, kept)
+        if (!found) return
+        cache ??= regions()
+        cache.adopt(found.blocks)
+        found.done()
+        invalidate()
+    }
     say("loading")
     loadOriginal()
+    if (retain) void resume(retain)
     if (file.thumbnail)
         void read(file.thumbnail, signal).then(
             (image) => {
@@ -239,6 +283,7 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
                 // Atrasada: o original já está na tela.
                 if (signal.aborted || original) return
                 preview = image
+                scope.track("image", pixels(image))
                 if (broken) return fall()
                 say("preview")
                 invalidate()
@@ -256,11 +301,16 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
             say("preview")
             loadOriginal()
         },
+        rest: () => cache?.rest(),
         destroy() {
+            if (signal.aborted) return
+            if (!original && !broken) scope.resources.usage.cancelled()
             say("cancelled")
             abort.abort()
             opening.end()
-            cache?.close()
+            // Mudou a pessoa ou o acesso desde a abertura: nada fica para depois.
+            if (cache && retain && tag && !native && scope.current) retain.store.keep(retain.key, tag, file, cache.detach())
+            else cache?.close()
             cache = undefined
             preview = original = undefined
         },

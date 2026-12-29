@@ -26,6 +26,7 @@ export function MapViewport({
     dice,
     veiled = false,
     cover = false,
+    retain,
 }: {
     map: Preview
     tool: Tool
@@ -42,6 +43,8 @@ export function MapViewport({
     veiled?: boolean
     /** Abre preenchendo a área; sem borda nem canto arredondado, porque o mapa vai até as bordas da tela. */
     cover?: boolean
+    /** Identidade da cena na mesa: ao voltar logo a ela, as regiões prontas são aproveitadas. */
+    retain?: string
     /** Há uma imagem utilizável, ainda que só a miniatura. */
     ready?: (loaded: boolean) => void
     /** O original foi lido inteiro. Use para confirmar algo sobre a imagem: a miniatura não basta. */
@@ -104,12 +107,19 @@ export function MapViewport({
                     if (coords.current) coords.current.textContent = `X: ${p.x.toFixed(1)}   Y: ${p.y.toFixed(1)}`
                 },
                 (available) => {
+                    if (!available) maps.resources.strain("context")
                     update(available ? latest : "failed")
                     ready?.(available)
                     complete.current?.(available && isWhole(latest))
                 },
-                { back: back.current, veiled, cover },
+                { back: back.current, veiled, cover, track: current.track },
             )
+            const surface = current.track("canvas", 0)
+            next.onDraw(() => {
+                const { current: ground } = back
+                surface.resize(4 * (el.width * el.height + (ground ? ground.width * ground.height : 0)))
+                maps.resources.sample()
+            })
             control.current = next
             notify.current?.(next)
             ready?.(true)
@@ -130,7 +140,13 @@ export function MapViewport({
             if (latest !== "loading") complete.current?.(isWhole(latest))
             update(latest)
         }
-        const current = maps.open({ width, height, image, thumbnail, video }, cover ? "table" : "preparation", report, () => control.current?.invalidate())
+        const current = maps.open(
+            { width, height, image, thumbnail, video, retain },
+            cover ? "table" : "preparation",
+            report,
+            () => control.current?.invalidate(),
+            () => !document.hidden && el.clientWidth > 0,
+        )
         opened.current = current
         return () => {
             if (control.current) notify.current?.(null)
@@ -139,7 +155,7 @@ export function MapViewport({
             current.destroy()
             opened.current = undefined
         }
-    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover])
+    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover, retain])
     const waiting = state === "loading" || state === "failed"
     return (
         <div className={`relative min-w-0 flex-1 overflow-hidden bg-slate-950 ${cover ? "" : "rounded-xl"}`}>

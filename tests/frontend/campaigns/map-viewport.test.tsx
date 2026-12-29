@@ -13,12 +13,16 @@ import type { Preview } from "@/features/campaigns/scenes/schema"
 const m = vi.hoisted(() => ({ attach: vi.fn() }))
 vi.mock("@/features/campaigns/maps/interaction", () => ({ attachMap: m.attach }))
 
-type Opened = { file: { image: string; thumbnail?: string }; origin: string; go: (state: MapState) => void; retry: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+type Opened = { file: { image: string; thumbnail?: string; retain?: string }; origin: string; go: (state: MapState) => void; retry: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
 let opened: Opened[], controls: { update: () => void; destroy: ReturnType<typeof vi.fn>; invalidate: () => void }[]
+const surface = { resize: vi.fn(), shown: vi.fn(), release: vi.fn() },
+    resources = { strain: vi.fn(), sample: vi.fn() }
 const maps = {
+    resources,
     open(file: Opened["file"], origin: string, report: (state: MapState, source: ProgressiveSource) => void) {
         const source = {} as ProgressiveSource,
             entry: Opened = { file, origin, go: (state) => act(() => report(state, source)), retry: vi.fn(), destroy: vi.fn() }
+        Object.assign(entry, { track: () => surface })
         opened.push(entry)
         report("loading", source)
         return entry
@@ -28,7 +32,7 @@ beforeEach(() => {
     opened = []
     controls = []
     m.attach.mockReset().mockImplementation(() => {
-        const control = { update: vi.fn(), destroy: vi.fn(), invalidate: vi.fn() }
+        const control = { update: vi.fn(), destroy: vi.fn(), invalidate: vi.fn(), onDraw: vi.fn() }
         controls.push(control)
         return control
     })
@@ -117,4 +121,18 @@ it("trocar de mapa encerra a abertura e o controle anteriores antes de abrir o n
     expect(screen.getByText("Carregando mapa…")).toBeTruthy()
     ui.unmount()
     expect(opened[1].destroy).toHaveBeenCalledOnce()
+})
+
+it("o Canvas perdido denuncia falta de memória, e cada quadro atualiza o que ele ocupa", () => {
+    render(view())
+    opened[0].go("ready")
+    const availability = m.attach.mock.calls[0][8] as (available: boolean) => void,
+        drawn = (controls[0] as unknown as { onDraw: ReturnType<typeof vi.fn> }).onDraw.mock.calls[0][0] as () => void
+    act(() => availability(true))
+    expect(resources.strain).not.toHaveBeenCalled()
+    act(() => availability(false))
+    expect(resources.strain).toHaveBeenCalledExactlyOnceWith("context")
+    drawn()
+    expect(surface.resize).toHaveBeenCalledWith(expect.any(Number))
+    expect(resources.sample).toHaveBeenCalledOnce()
 })

@@ -15,6 +15,7 @@ export function SceneViewport({
     veiled,
     cover,
     extra,
+    retain,
 }: {
     map: Preview
     onControl?: (control: Control | null) => void
@@ -25,6 +26,8 @@ export function SceneViewport({
     cover?: boolean
     /** Botões do mapa, abaixo do zoom. Não aparecem com `cover`. */
     extra?: React.ReactNode
+    /** Ver `MapViewport`. */
+    retain?: string
     /** Resultado da leitura da imagem (falso quando a decodificação falha). Passe uma função estável. */
     onReady?: (loaded: boolean) => void
 }) {
@@ -39,6 +42,7 @@ export function SceneViewport({
                 dice={dice}
                 veiled={veiled}
                 cover={cover}
+                retain={retain}
                 map={map}
                 grid={map.grid}
                 tool="move"

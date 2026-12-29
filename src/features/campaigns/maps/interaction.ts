@@ -14,6 +14,7 @@ import {
     type Handle,
     type Point,
 } from "./geometry"
+import type { Track } from "../engine/resources"
 import { createRenderer, type Frame, type Tool, type Renderer, type RendererOptions } from "./renderer"
 import type { MapSource } from "./map-source"
 import type { Dimensions, Grid } from "./schema"
@@ -43,6 +44,8 @@ export function attachMap(
     options?: RendererOptions & {
         /** Sem câmera guardada, abre preenchendo a área em vez de mostrar o mapa inteiro. */
         cover?: boolean
+        /** Registra na memória da mesa o que as camadas guardam. */
+        track?: Track
     },
 ) {
     const open = options?.cover ? coverViewport : fitToViewport
@@ -577,6 +580,7 @@ export function attachMap(
             }
         },
         element: () => canvas,
+        track: options?.track,
         focused: () => document.activeElement === canvas,
         centerOn,
         discardFocus: () => {

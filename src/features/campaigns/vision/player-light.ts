@@ -1,3 +1,4 @@
+import type { Track } from "../engine/resources"
 import { spatialIndex } from "../barriers/collision"
 import type { Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
@@ -29,6 +30,8 @@ type Field = {
     sight?: ReturnType<typeof observerField>
 }
 type Options = {
+    /** Registra os Canvas na memória da mesa. */
+    track?: Track
     grid: Grid
     width: number
     height: number
@@ -50,7 +53,7 @@ export function locate(s: SceneSource, drawn: ReadonlyMap<string, Drawn>, moved?
 }
 
 /** Luz, sombra e visão do jogador, calculadas no navegador com a mesma regra do servidor. */
-export function playerLight({ grid, width, height, items, moved }: Options) {
+export function playerLight({ grid, width, height, items, moved, track }: Options) {
     const unit = grid.size / grid.distance,
         fields = new Map<string, Field>(),
         drawn = new Map<string, Drawn>()
@@ -97,6 +100,7 @@ export function playerLight({ grid, width, height, items, moved }: Options) {
             return `${tint}|${seen.map((f) => f.version).join()}|${lights.map((f) => f.version).join()}`
         },
         render: pixels,
+        track,
     })
     /** Troca só as entradas de quem mudou de lugar. */
     function locateDrawn(list: readonly Drawn[]) {

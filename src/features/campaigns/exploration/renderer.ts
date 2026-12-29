@@ -1,5 +1,6 @@
 import { api } from "@/lib/api"
 import type { Manifest } from "./schema"
+import type { Handle, Track } from "../engine/resources"
 import type { Frame } from "../maps/renderer"
 import type { TableSession } from "../table/realtime/session"
 import { isDetailed, type MapSource } from "../maps/map-source"
@@ -22,14 +23,19 @@ export function region({ camera: c, view }: Pick<Frame, "camera" | "view">, part
 /** Lembranças refeitas por quadro quando o original chega: cada uma lê os pixels de volta. */
 const UPGRADES = 4
 /** `still`: imagem estática do mapa, escurecida aqui nos pontos que o servidor informa. */
-export function memoryLayer(room: TableSession, paint: () => void, map: Dimensions, still: () => MapSource | undefined) {
+export function memoryLayer(room: TableSession, paint: () => void, map: Dimensions, still: () => MapSource | undefined, track?: Track) {
     let state: Manifest | undefined,
         as: string | undefined,
         abort = new AbortController(),
         busy = false,
         retry: ReturnType<typeof setTimeout> | undefined,
         retries = 0
-    const images = new Map<string, { img: HTMLCanvasElement; revision: number; scale: number; /** Máscara guardada enquanto o bloco veio da miniatura do mapa. */ mask?: HTMLImageElement }>()
+    const images = new Map<string, { held?: Handle; img: HTMLCanvasElement; revision: number; scale: number; /** Máscara guardada enquanto o bloco veio da miniatura do mapa. */ mask?: HTMLImageElement }>()
+    function drop(key: string) {
+        const part = images.get(key)
+        images.delete(key)
+        part?.held?.release()
+    }
     function reset() {
         abort.abort()
         abort = new AbortController()
@@ -37,7 +43,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         clearTimeout(retry)
         retry = undefined
         retries = 0
-        images.clear()
+        for (const key of [...images.keys()]) drop(key)
         state = undefined
     }
     async function load(manifest: Manifest, keys: string[], scale: number) {
@@ -58,7 +64,11 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
                     const source = still()
                     if (!source || signal.aborted || state?.parts[key] !== manifest.parts[key]) return
                     const [x, y] = key.split(":").map(Number)
-                    images.set(key, { img: remember(source, map, x, y, img), revision: manifest.parts[key], scale, ...(isDetailed(source) ? {} : { mask: img }) })
+                    const tile = remember(source, map, x, y, img)
+                    drop(key)
+                    // Fora da tela, o bloco pode sair para dar lugar a outra coisa. Ele volta a ser pedido quando aparecer.
+                    const held = track?.("exploration", tile.width * tile.height * 4, () => images.delete(key))
+                    images.set(key, { held, img: tile, revision: manifest.parts[key], scale, ...(isDetailed(source) ? {} : { mask: img }) })
                 }),
             )
             if (!signal.aborted) retries = 0
@@ -88,7 +98,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         state = next
         as = target
         // A lembrança anterior fica até a nova chegar: apagá-la antes piscaria o que acabou de sair da visão.
-        for (const key of images.keys()) if (next?.parts[key] === undefined) images.delete(key)
+        for (const key of [...images.keys()]) if (next?.parts[key] === undefined) drop(key)
     }
     /** O original chegou: refaz, com a mesma máscara autorizada, os blocos visíveis tirados da miniatura. */
     function upgrade(keys: string[]) {
@@ -99,6 +109,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
             const part = images.get(key)!,
                 [x, y] = key.split(":").map(Number)
             part.img = remember(source, map, x, y, part.mask!)
+            part.held?.resize(part.img.width * part.img.height * 4)
             part.mask = undefined
         }
         if (old.length > UPGRADES) paint()
@@ -119,7 +130,9 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
             }
         if (!state || !near || room.switching || !room.ready || !still()) return
         const { scale, keys } = near,
-            missing: string[] = []
+            missing: string[] = [],
+            onScreen = new Set(keys)
+        for (const [key, { held }] of images) held?.shown(onScreen.has(key))
         for (const key of keys) {
             const part = images.get(key)
             if (!part || part.revision !== state.parts[key] || part.scale > scale) missing.push(key)

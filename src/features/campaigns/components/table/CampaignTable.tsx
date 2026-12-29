@@ -32,6 +32,7 @@ import { EngineDiagnosticsButton } from "./EngineDiagnostics"
 import { usePreparationStay } from "../../hooks/usePreparationTelemetry"
 import { useTableTelemetry } from "../../hooks/useTableTelemetry"
 import { MapEngineContext, MeasureEngineContext, useTableEngine } from "../../hooks/useTableEngine"
+import { useTableResources } from "../../hooks/useTableResources"
 import type { ToolMemory } from "../../hooks/useTableTools"
 import type { TableSignals } from "../../table/telemetry"
 import { useCampaignFloors } from "../../hooks/useCampaignFloors"
@@ -81,7 +82,9 @@ export default function CampaignTable({
         [tight, setTight] = useState(false)
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
-    const usable = useTableTelemetry(signals, room, { scene: table.data && (scene ? `${scene.id}:${table.data.version}` : null), lost: !!table.lost, disconnected })
+    const engine = useTableEngine()
+    const accepted = useTableTelemetry(signals, room, { scene: table.data && (scene ? `${scene.id}:${table.data.version}` : null), lost: !!table.lost, disconnected })
+    const usable = useTableResources(engine, campaign, scene, !!table.lost, accepted)
     const floors = useCampaignFloors(campaign, table.data, disconnected)
     // "Ver como" de quem está em outro andar: o mestre vai até lá e a visão abre quando a sala do andar responder.
     const following = useRef<{ sceneId: string; member: string }>(undefined),
@@ -99,8 +102,7 @@ export default function CampaignTable({
         floors.visit(at.id, { onError: () => (following.current = undefined) })
     }
     const { compact, side } = useTableShell()
-    const toolMemory = useRef<ToolMemory>(null),
-        engine = useTableEngine()
+    const toolMemory = useRef<ToolMemory>(null)
     const reconnecting = disconnected || (!!room && !room.ready)
     return (
         // O mapa vai de borda a borda. Só os controles sobre ele recuam, pelas variáveis `--table-*` do `globals.css`.

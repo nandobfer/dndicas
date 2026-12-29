@@ -177,6 +177,26 @@ it("a porta que fecha vale no arraste seguinte, com a geometria nova", async () 
     expect(t.x()).toBe(145)
 })
 
+it("trocar as paredes ou sair da mesa solta o índice anterior no Rust", async () => {
+    const clear = vi.fn(),
+        own = new TableEngine(async () => createWasmCore({ ...(fakeExports() as object), meridiano_collision_clear: clear } as unknown as WebAssembly.Exports)),
+        exit = own.enter()
+    await own.runtime.request()
+    clear.mockClear()
+    const check = (walls: Wall[]) => {
+        const field = own.collision.walls(walls)
+        field.begin?.()
+        field.prefix([{ position: { x: 0, y: 0 }, size: 1 }] as never, [{ x: 10, y: 0 }], 70, { x: 0, y: 0 })
+    }
+    check([wall])
+    check([wall])
+    expect(clear).not.toHaveBeenCalled()
+    check([[300, 0, 300, 100]])
+    expect(clear).toHaveBeenCalledOnce()
+    exit()
+    expect(clear).toHaveBeenCalledTimes(2)
+})
+
 it("a animação entre dois quadros não atravessa a parede e aparece no Diagnóstico, sem arraste local", async () => {
     const client = new QueryClient(),
         room = new TableSession({ id: "c", me: { userId: "u" }, members: [] } as unknown as Campaign, "s", 1, client, vi.fn()),

@@ -51,7 +51,7 @@
 - [Som da mesa](modules/campaign-sound.md): acervo, música, ambiente e efeitos compartilhados, volumes pessoais e importação do acervo (DND-105).
 - [Pedidos de teste](modules/campaign-checks.md): o mestre pede perícia, atributo ou salvaguarda aos jogadores na mesa.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
-- [Motor da mesa em Rust](modules/vtt-engine.md): Meridiano, grade, régua, colisão e movimentação dos tokens, regiões de mapas grandes e luz do mestre em WASM, volta ao clássico, Diagnóstico e distribuição. **Leia ao mexer em encaixe, medição, colisão, arraste de tokens, abertura de mapas ou luz do mestre** (DND-190, DND-191, DND-192, DND-194, DND-195).
+- [Motor da mesa em Rust](modules/vtt-engine.md): Meridiano, grade, régua, colisão e movimentação dos tokens, regiões de mapas grandes e luz do mestre em WASM, memória e descarte dos recursos da mesa, volta ao clássico, Diagnóstico e distribuição. **Leia ao mexer em encaixe, medição, colisão, arraste de tokens, abertura de mapas, luz do mestre ou qualquer recurso que ocupe memória no mapa** (DND-190, DND-191, DND-192, DND-194, DND-195, DND-200).
 - [Paredes e portas por cena](modules/campaign-barriers.md): edição privada e publicada, colisão contínua, trajetória de grupos e sigilo.
 - [Iluminação e visão](modules/campaign-vision.md): percepção, luz calculada no navegador, percepção durante o arraste e entrega por conexão.
 - [Andares e passagens](modules/campaign-floors.md): lugares com vários andares, travessia de tokens, pedidos ao mestre e salas por andar (DND-107).

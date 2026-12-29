@@ -28,7 +28,7 @@ export function classicWalls(segments: Segment[]): Walls {
 export const segmentsOf = (walls?: Wall[], voids?: Wall[]) => decodeWalls(solidWalls({ walls, voids }))
 
 const sameWalls = (a: Wall[] = [], b: Wall[] = []) => a === b || (a.length === b.length && a.every((wall, i) => wall.every((n, j) => n === b[i][j])))
-type Field = { walls?: Wall[]; voids?: Wall[]; count: number; on: (core: EngineCore) => Obstacles; view: Walls }
+type Field = { walls?: Wall[]; voids?: Wall[]; count: number; on: (core: EngineCore) => Obstacles; release: () => void; view: Walls }
 
 /**
  * Colisão da mesa pelo motor escolhido. Recebe só o que a projeção do jogador já traz: coordenadas, sem dizer o que é porta. O índice é
@@ -69,7 +69,7 @@ export class TableCollision {
             return held
         }
         const segments = segmentsOf(walls, voids),
-            indexes = new WeakMap<EngineCore, Obstacles>()
+            indexes = new Map<EngineCore, Obstacles>()
         const on = (core: EngineCore) => {
             let index = indexes.get(core)
             if (!index) indexes.set(core, (index = core.collision.prepare(segments)))
@@ -80,6 +80,15 @@ export class TableCollision {
             voids,
             count: segments.length,
             on,
+            release() {
+                for (const index of indexes.values())
+                    try {
+                        index.release()
+                    } catch {
+                        // Um núcleo que parou não impede trocar de andar.
+                    }
+                indexes.clear()
+            },
             view: {
                 // Sem parede não há o que carregar: vale o motor que estiver pronto.
                 begin: () => this.runtime.begin(names, !segments.length),
@@ -88,6 +97,7 @@ export class TableCollision {
                     this.runtime.use("collision", (core) => this.prefix(field, core, bodies, path, cell, start), !segments.length),
             },
         }
+        held?.release()
         return (this.field = field)
     }
     private prefix(field: Field, core: EngineCore, bodies: readonly Body[], path: readonly Point[], cell: number, start: Point) {
@@ -110,6 +120,7 @@ export class TableCollision {
     /** Saída da mesa. */
     release() {
         this.runtime.end(names)
+        this.field?.release()
         this.field = undefined
         this.comparedAt = -Infinity
     }

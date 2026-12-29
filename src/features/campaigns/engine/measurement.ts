@@ -15,6 +15,7 @@ import { LightUsage } from "./light-telemetry"
 import { MapEngine } from "./map"
 import { mapUsage } from "./map-telemetry"
 import { TableMovement } from "./movement"
+import type { TableResources } from "./resources"
 import { CheckedUsage, EngineUsage, MovementUsage } from "./telemetry"
 
 /** Capacidades que o gesto de medir prende. A colisão e a movimentação têm o próprio gesto. */
@@ -47,6 +48,8 @@ export class TableEngine {
     readonly runtime: EngineRuntime
     /** Mapas da mesa e da Preparação aberta sobre ela, no mesmo núcleo. */
     readonly maps: MapEngine
+    /** Memória da mesa, dividida com os mapas da Preparação. */
+    readonly resources: TableResources
     readonly diagnostics: Diagnostics
     private ruler?: Ruler
     private measuring = false
@@ -82,6 +85,7 @@ export class TableEngine {
         this.collision = new TableCollision(this.runtime, () => this.diagnostics, this.collisionUsage)
         this.light = new TableLight(this.runtime, this.lightUsage, this.lightChecks)
         this.maps = new MapEngine(this.runtime)
+        this.resources = this.maps.resources
         this.movement = new TableMovement(this.runtime, () => this.diagnostics, this.movementUsage)
         this.diagnostics = new Diagnostics(
             () => {
@@ -97,10 +101,12 @@ export class TableEngine {
     /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste de token, a primeira luz acesa do mestre ou o Diagnóstico. */
     enter() {
         const leave = this.diagnostics.enter()
+        this.resources.enter()
         return () => {
             this.end()
             this.collision.release()
             this.movement.release()
+            this.resources.leave()
             leave()
             this.runtime.dispose()
         }
@@ -224,6 +230,7 @@ export class TableEngine {
         this.lightUsage.clear()
         mapUsage.clear()
         this.movementUsage.clear()
+        this.resources.usage.clear()
         this.diagnostics.clear()
     }
 }
