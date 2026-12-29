@@ -8,13 +8,17 @@
 | Interface do binário, em Rust nativo | `meridiano-wasm`: `abi` e `movement` | Verde |
 | Referência em TypeScript e adaptador, com binário de mentira | `movement.test.ts` | Posições idênticas nos vetores |
 | Arraste, grupo, acompanhante travado, Shift, Esc, seleção mista, troca de motor e falha no gesto | `engine-movement.test.ts`, nos dois motores | Verde |
-| Mesa montada, do ponteiro ao comando e à confirmação | `engine-movement-table.test.tsx` | Verde |
+| Mesa montada: posições pintadas no arraste, na soltura, ao desfazer e depois de uma nova admissão | `engine-movement-table.test.tsx` | Verde |
 | Um desfecho por arraste e tempo até o desenho | `engine-movement-telemetry.test.ts` | Verde |
 | Quadro atrasado, repetido ou de gesto encerrado | `realtime-session.test.ts` e `vision-perspective.test.ts` | Verde |
 | Numeração por destinatário, sem denunciar o que é oculto | `realtime-room.test.ts` | Verde |
-| Seleção mista gravada sem quadro oficial | `table-editor.test.tsx` | Verde |
+| Seleção mista: confirmada só com as duas revisões, sem confirmação no prazo | `table-editor.test.tsx` | Verde |
+| Núcleo de quem só observa em dia com a confirmação e o desfazer | `movement.test.ts` | Verde |
+| Mover um token não percorre nem refaz a lista da cena | `drawn-tokens.test.ts` | Verde |
 
 Doze defeitos provocados de propósito, um por vez, deixaram os testes vermelhos: ordem de entrega ignorada, gesto encerrado que volta, perspectiva antiga aceita, ordem mantida na reconexão, revisão antiga que apaga prévia, numeração que conta quadro oculto, estado mantido na troca de cena, conferência desligada, lista congelada, desfecho em dobro, seleção mista presa e conta refeita por camada.
+
+Na revisão, outros catorze: gesto superado aceito, quadro repetido aceito, gesto que volta depois do lote que o encerrou, observador sem quadro oficial, mesa que não entrega o quadro, revisão antiga aplicada, posição pendente ignorada, confirmação só com o ACK, prazo sem desfecho, lista refeita a cada movimento, posição que não volta, projeção perdida na soltura, desfazer que não aparece e prévia que sobrevive à reconexão.
 
 ## Ainda não conferido
 

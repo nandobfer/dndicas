@@ -185,7 +185,8 @@ function verify(core: EngineCore, capability: Capability): FailureReason | null 
             const space = core.movement.open(),
                 size = { width: 1, height: 1 }
             space.apply({
-                sequence: 1,
+                revision: 1,
+                lot: 1,
                 replace: true,
                 upserts: [
                     { key: 1, group: 1, position: { x: 25, y: 50 }, size },
@@ -193,7 +194,7 @@ function verify(core: EngineCore, capability: Capability): FailureReason | null 
                 ],
                 removed: [],
             })
-            const held = space.grab([{ key: 2, position: { x: 75, y: 50 } }]),
+            const held = space.grab([{ key: 2, position: { x: 75, y: 50 }, size }]),
                 moved = space.carry({ x: 10, y: -5 }),
                 end = space.land(grid, { x: 62, y: -18 })
             space.follow(1, 100, [{ from: { x: 0, y: 0 }, to: { x: 10, y: 20 } }])

@@ -154,6 +154,7 @@ it("a movimentação tem preferência, contagem de arrastes, tempo até o desenh
             view.end()
             engine.movementUsage.settle(cmd, outcome, adjusted)
         })
+    view.confirm({ items, revision: 1 })
     drag("confirmed")
     await waitFor(() => expect(resource("movement").getByText(/Motor Rust disponível\. A troca vale a partir do próximo arraste\./)).toBeTruthy())
     drag("refused")

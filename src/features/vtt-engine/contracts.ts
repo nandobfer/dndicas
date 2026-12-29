@@ -58,15 +58,23 @@ export interface CollisionEngine {
 
 /** Um token em cena. `key` é um número só deste aparelho; `group` zero é sem grupo; `size` em células. */
 export type Mover = { key: number; group: number; position: Point; size: { width: number; height: number } }
-/** Só o que mudou. `sequence` cresce a cada lote da mesma cena; `replace` troca a cena inteira. */
-export type MoverBatch = { sequence: number; replace: boolean; upserts: readonly Mover[]; removed: readonly number[] }
+/** De onde um token parte no gesto, com o tamanho que ele mostra. Pode ainda não estar confirmado, e nunca altera a cena. */
+export type Origin = Omit<Mover, "group">
+/**
+ * Só o que mudou no quadro oficial. `revision` é a dele, e `lot` ordena os lotes da mesma revisão: a perspectiva muda sem revisão nova.
+ * `replace` troca a cena inteira.
+ */
+export type MoverBatch = { revision: number; lot: number; replace: boolean; upserts: readonly Mover[]; removed: readonly number[] }
 export type Glide = { from: Point; to: Point }
 /** Cena em memória. Só guarda posições: não sabe quem pode mover, nem o que cada pessoa vê. */
 export interface MovementSpace {
     /** Aplica o lote inteiro ou lança. `false`: repetido ou mais antigo, e nada mudou. Encerra o que `grab` pegou. */
     apply(batch: MoverBatch): boolean
-    /** Pega os condutores, cada um na origem dele no gesto, e os demais membros dos grupos. Devolve as chaves de quem anda junto. */
-    grab(leaders: readonly { key: number; position: Point }[]): number[]
+    /**
+     * Pega os condutores, cada um na origem dele no gesto, e os demais membros dos grupos: os de `pending` partem de lá, e os outros, da
+     * posição confirmada. Devolve as chaves de quem anda junto.
+     */
+    grab(leaders: readonly Origin[], pending?: readonly Origin[]): number[]
     /** Posições de quem foi pego, na ordem de `grab`, com o mesmo deslocamento desde a origem. */
     carry(delta: Point): Point[]
     /** Onde o primeiro condutor encaixa se for solto em `p`. */

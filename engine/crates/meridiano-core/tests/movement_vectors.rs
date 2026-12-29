@@ -1,6 +1,6 @@
 //! Os mesmos vetores conferidos em TypeScript e no binário WASM (`tests/fixtures/vtt-engine/movement.json`), sem folga.
 
-use meridiano_core::{Glide, Grid, Mover, Point, Rotation, Space};
+use meridiano_core::{Glide, Grid, Mover, Origin, Point, Rotation, Space};
 use serde_json::Value;
 
 fn num(v: &Value) -> f64 {
@@ -14,6 +14,9 @@ fn pair(v: &Value) -> Point {
 }
 fn data() -> Value {
     serde_json::from_str(include_str!("../../../../tests/fixtures/vtt-engine/movement.json")).unwrap()
+}
+fn origin(m: &Mover) -> Origin {
+    Origin { key: m.key, position: m.position, width: m.width, height: m.height }
 }
 fn key(v: &Value) -> u32 {
     v.as_u64().unwrap() as u32
@@ -33,10 +36,11 @@ fn grupos_deslocados() {
         })
         .collect();
     let mut space = Space::new();
-    space.apply(1.0, true, &movers, &[]);
+    space.apply((1.0, 1.0), true, &movers, &[]);
     for case in list(&data["carries"]) {
         let leaders: Vec<_> = list(&case["leaders"]).iter().map(key).collect();
-        assert!(space.grab(leaders.iter().map(|k| (*k, movers.iter().find(|m| m.key == *k).unwrap().position))));
+        let origins: Vec<_> = leaders.iter().map(|k| origin(movers.iter().find(|m| m.key == *k).unwrap())).collect();
+        assert!(space.grab(&origins, &[]));
         let found: Vec<_> = space.held().iter().map(|m| m.key).zip(space.carry(pair(&case["delta"]))).collect();
         let expected: Vec<_> = list(&case["held"]).iter().map(|h| (key(&h[0]), Point::new(num(&h[1]), num(&h[2])))).collect();
         assert_eq!(found, expected, "{leaders:?}");
@@ -51,8 +55,8 @@ fn encaixe() {
         let grid = Grid::new(Point::new(num(&grid["x"]), num(&grid["y"])), num(&grid["size"]), turn).unwrap();
         let mover = Mover { key: 1, group: 0, position: Point::new(0.0, 0.0), width: num(&case["size"][0]), height: num(&case["size"][1]) };
         let mut space = Space::new();
-        space.apply(1.0, true, &[mover], &[]);
-        space.grab([(1, mover.position)].into_iter());
+        space.apply((1.0, 1.0), true, &[mover], &[]);
+        space.grab(&[origin(&mover)], &[]);
         assert_eq!(space.land(&grid, pair(&case["point"])), Some(pair(&case["end"])), "{case}");
     }
 }

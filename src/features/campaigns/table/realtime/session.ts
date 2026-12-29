@@ -643,7 +643,8 @@ export class TableSession {
             const at = Date.now(),
                 memberId = m.member,
                 moving = m.items?.length || m.gone?.length || m.sources?.length
-            if (!this.arrivals.accept(m, this.assembly.generation, !moving && !m.visual)) return
+            // Lista vazia é um gesto que saiu da visão e ainda pode voltar.
+            if (!this.arrivals.accept(m, this.assembly.generation, !moving && !m.visual && !m.items)) return
             if (moving) {
                 const items = m.items ?? []
                 this.moves.set(memberId, {

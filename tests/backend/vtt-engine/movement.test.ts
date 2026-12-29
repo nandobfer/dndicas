@@ -16,14 +16,15 @@ function patched(name: string, make: (real: (...n: number[]) => number) => (...n
     const base = fakeExports() as unknown as Fake
     return createWasmCore({ ...base, [name]: make(base[name]) } as unknown as WebAssembly.Exports)
 }
-const batch = (sequence: number, patch: Partial<MoverBatch> = {}): MoverBatch => ({ sequence, replace: false, upserts: [], removed: [], ...patch })
+const batch = (revision: number, patch: Partial<MoverBatch> = {}): MoverBatch => ({ revision, lot: 1, replace: false, upserts: [], removed: [], ...patch })
+const at = (key: number, x: number) => ({ key, position: { x, y: 0 }, size: { width: 1, height: 1 } })
 const pair = [mover([1, 7, 0, 0, 1, 1]), mover([2, 7, 10, 0, 1, 1])]
 
 describe.each([["clássico", () => classicCore], ["adaptador WASM", () => createWasmCore(fakeExports())]] as const)("cena em movimento: %s", (_, make) => {
     it("responde exatamente o que está nos vetores", () => checkMovement(make()))
     it("lote repetido ou antigo não muda nada, e o inválido não deixa posição pela metade", () => {
         const space = make().movement.open(),
-            places = () => (space.grab([{ key: 1, position: { x: 0, y: 0 } }]), space.carry({ x: 0, y: 0 }))
+            places = () => (space.grab([at(1, 0)]), space.carry({ x: 0, y: 0 }))
         expect(space.apply(batch(2, { replace: true, upserts: pair }))).toBe(true)
         const moved = [mover([2, 7, 99, 99, 1, 1])]
         expect([space.apply(batch(2, { upserts: moved })), space.apply(batch(1, { upserts: moved }))]).toEqual([false, false])
@@ -37,9 +38,20 @@ describe.each([["clássico", () => classicCore], ["adaptador WASM", () => create
         expect(places()).toEqual([{ x: 0, y: 0 }, { x: 10, y: 0 }])
         expect(space.apply(batch(3, { removed: [2] }))).toBe(true)
         expect(places()).toEqual([{ x: 0, y: 0 }])
-        expect(() => space.grab([{ key: 2, position: { x: 0, y: 0 } }])).toThrow()
+        expect(() => space.grab([at(2, 0)])).toThrow()
         space.clear()
-        expect(() => space.grab([{ key: 1, position: { x: 0, y: 0 } }])).toThrow()
+        expect(() => space.grab([at(1, 0)])).toThrow()
+    })
+    it("a mesma revisão aceita um lote seguinte, e a posição pendente só vale no gesto", () => {
+        const space = make().movement.open(),
+            xs = () => space.carry({ x: 1, y: 0 }).map((p) => p.x)
+        space.apply(batch(5, { replace: true, upserts: pair }))
+        expect(space.apply(batch(5, { lot: 2, upserts: [mover([2, 7, 20, 0, 1, 1])] }))).toBe(true)
+        expect(space.apply(batch(4, { lot: 9, removed: [2] }))).toBe(false)
+        space.grab([at(1, 100)], [at(2, 120)])
+        expect(xs()).toEqual([101, 121])
+        space.grab([at(1, 0)])
+        expect(xs()).toEqual([1, 21])
     })
 })
 
@@ -58,7 +70,7 @@ describe("adaptador da movimentação", () => {
         for (const count of [-1, 0, 3, 1.5]) {
             const space = wrong("meridiano_movement_grab", count)
             space.apply(batch(1, { replace: true, upserts: pair }))
-            expect(() => space.grab([{ key: 1, position: { x: 0, y: 0 } }]), String(count)).toThrow(expect.objectContaining({ reason: "result" }))
+            expect(() => space.grab([at(1, 0)]), String(count)).toThrow(expect.objectContaining({ reason: "result" }))
         }
     })
     it("uma cena por vez: a anterior não responde pela nova", () => {
@@ -96,15 +108,57 @@ describe("movimentação da mesa", () => {
         const view = engine.movement.view("a"),
             items = [token("a", 0, "g"), token("b", 10, "g"), ...Array.from({ length: 50 }, (_, i) => token(`t${i}`, i))],
             group = [items[0]]
+        view.confirm({ items, revision: 4 })
         view.begin()
         for (let x = 1; x <= 20; x++) expect(xs(view.carry(items, group, { x, y: 0 }))).toEqual({ a: x, b: 10 + x })
-        expect(apply.mock.calls).toEqual([[1, 1, 52, 0]])
+        expect(apply.mock.calls).toEqual([[4, 1, 1, 52, 0]])
         // Um token mudou de lugar e outro saiu da visão.
         const next = items.filter((t) => t.id !== "t3").map((t) => (t.id === "b" ? { ...t, position: { x: 12, y: 35 } } : t))
+        view.confirm({ items: next, revision: 5 })
         expect(xs(view.carry(next, group, { x: 1, y: 0 }))).toEqual({ a: 1, b: 13 })
-        // Lista nova com o mesmo conteúdo não gera lote.
-        view.carry(next.map((t) => ({ ...t })), group, { x: 2, y: 0 })
-        expect(apply.mock.calls.slice(1)).toEqual([[2, 0, 1, 1]])
+        // Lista nova com o mesmo conteúdo não gera lote, nem um quadro mais antigo.
+        view.confirm({ items: next.map((t) => ({ ...t })), revision: 5 })
+        view.confirm({ items, revision: 4 })
+        expect(xs(view.carry(next, group, { x: 2, y: 0 }))).toEqual({ a: 2, b: 14 })
+        expect(apply.mock.calls.slice(1)).toEqual([[5, 2, 0, 1, 1]])
+        view.end()
+    })
+    it("quem só observa mantém o núcleo em dia com a confirmação e o desfazer, sem pedir carregamento", async () => {
+        const apply = vi.fn(),
+            base = fakeExports() as unknown as Fake,
+            load = vi.fn(async () => createWasmCore({ ...base, meridiano_movement_apply: (...n: number[]) => (apply(...n), base.meridiano_movement_apply(...n)) } as unknown as WebAssembly.Exports))
+        leave?.()
+        engine = new TableEngine(load)
+        leave = engine.enter()
+        const view = engine.movement.view("a"),
+            board = (x: number) => [token("a", x, "g"), token("b", x + 70, "g"), token("c", 500)]
+        view.confirm({ items: board(0), revision: 1 })
+        expect(load).not.toHaveBeenCalled()
+        await engine.runtime.request()
+        apply.mockClear()
+        view.confirm({ items: board(100), revision: 2 })
+        const undone = board(0)
+        view.confirm({ items: undone, revision: 3 })
+        // A cena entra com a confirmação, e o desfazer leva só o grupo.
+        expect(apply.mock.calls).toEqual([[2, 1, 1, 3, 0], [3, 2, 0, 2, 0]])
+        view.begin()
+        expect(xs(view.carry(undone, [undone[0]], { x: 5, y: 0 }))).toEqual({ a: 5, b: 75 })
+        expect([apply.mock.calls.length, kind()]).toEqual([2, "rust"])
+        view.end()
+    })
+    it("a posição que espera confirmação conduz o gesto sem entrar na cena confirmada", async () => {
+        const apply = vi.fn()
+        await mount(patched("meridiano_movement_apply", (real) => (...n) => (apply(...n), real(...n))))
+        apply.mockClear()
+        const view = engine.movement.view("a"),
+            official = [token("a", 0, "g"), token("b", 10, "g")],
+            waiting = official.map((t) => ({ ...t, position: { x: t.position.x + 100, y: 35 } }))
+        view.confirm({ items: official, revision: 1 })
+        view.begin()
+        expect(xs(view.carry(waiting, [waiting[0]], { x: 1, y: 0 }))).toEqual({ a: 101, b: 111 })
+        // Recusada: a mesa volta ao quadro oficial, que o núcleo nunca perdeu.
+        expect(xs(view.carry(official, [official[0]], { x: 1, y: 0 }))).toEqual({ a: 1, b: 11 })
+        expect([apply.mock.calls.length, kind()]).toEqual([1, "rust"])
         view.end()
     })
     it("outra cena, perspectiva ou acesso começa do zero", async () => {
@@ -114,10 +168,11 @@ describe("movimentação da mesa", () => {
         for (const scope of ["andar 1", "andar 2"]) {
             apply.mockClear()
             const view = engine.movement.view(scope)
+            view.confirm({ items, revision: 1 })
             view.begin()
             view.carry(items, items, { x: 1, y: 0 })
             view.end()
-            expect(apply.mock.calls).toEqual([[1, 1, 1, 0]])
+            expect(apply.mock.calls).toEqual([[1, 1, 1, 1, 0]])
             view.discard()
         }
     })
@@ -131,6 +186,7 @@ describe("movimentação da mesa", () => {
             items = [token("a", 0, "g"), token("b", 10, "g")],
             group = [items[1]],
             cmd = {}
+        view.confirm({ items, revision: 1 })
         view.begin()
         expect([xs(view.carry(items, group, { x: 5, y: 0 })), kind()]).toEqual([{ b: 15, a: 5 }, "rust"])
         broken = true
@@ -150,6 +206,7 @@ describe("movimentação da mesa", () => {
         vi.spyOn(performance, "now").mockImplementation(() => clock)
         const view = engine.movement.view("a"),
             items = [token("a", 0)]
+        view.confirm({ items, revision: 1 })
         view.begin()
         for (let x = 1; x < 5; x++) view.carry(items, items, { x, y: 0 })
         expect(engine.movementUsage.snapshot()).toMatchObject({ compared: 1, diverged: 0 })
@@ -201,6 +258,7 @@ describe("movimentação da mesa", () => {
         await mount(patched("meridiano_movement_clear", (real) => () => (clear(), real())))
         const view = engine.movement.view("a"),
             items = [token("a", 0)]
+        view.confirm({ items, revision: 1 })
         view.begin()
         view.carry(items, items, { x: 1, y: 0 })
         clear.mockClear()

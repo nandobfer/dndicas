@@ -34,9 +34,14 @@ beforeEach(() => {
 })
 afterEach(() => leave())
 
-function table(items: View[], patch: Partial<Actions> = {}) {
+const scene = (scope: string, items: View[]) => {
+    const view = engine.movement.view(scope)
+    view.confirm({ items, revision: 1 })
+    return view
+}
+function table(items: View[], patch: Partial<Actions> = {}, scope = "cena") {
     const actions = {
-        movement: engine.movement.view("cena"), stamp: "s", items, selected: [] as View[], grid: initialGrid, owner: true, blocked: false, pan: false,
+        movement: scene(scope, items), stamp: "s", items, selected: [] as View[], grid: initialGrid, owner: true, blocked: false, pan: false,
         select: vi.fn(), send: vi.fn(), commit: vi.fn(), escape: vi.fn(), shortcut: vi.fn(), warnPath: vi.fn(), ...patch,
     }
     const t = tokenTool(() => actions, vi.fn(), () => 1)
@@ -160,7 +165,7 @@ it("trocar de cena no meio encerra o gesto, e o seguinte não vê nada da anteri
     t.release()
     t.tool.cancel()
     // Os mesmos ids em outro andar, sem o grupo.
-    const next = table([token("a", 35), token("b", 700)], { movement: engine.movement.view("outro andar") })
+    const next = table([token("a", 35), token("b", 700)], {}, "outro andar")
     next.down()
     next.move(100)
     expect(next.xs()).toEqual({ a: 95 })
@@ -172,7 +177,7 @@ it("outra perspectiva da mesma cena abre um estado vazio, mesmo sem a anterior t
     load.mockResolvedValue(core)
     await engine.runtime.request()
     const drag = (scope: string) => {
-        const t = table(group(), { movement: engine.movement.view(scope) })
+        const t = table(group(), {}, scope)
         t.down()
         t.move(100)
         t.tool.cancel()

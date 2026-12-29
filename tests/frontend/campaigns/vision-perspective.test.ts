@@ -7,7 +7,7 @@ import { fragments, type Batch } from "@/features/campaigns/vision/reconciliatio
 import type { Vision } from "@/features/campaigns/vision/schema"
 import type { Campaign } from "@/features/campaigns/types"
 import { newToken, type Board } from "@/features/campaigns/tokens/schema"
-import { drawnTokens } from "@/features/campaigns/tokens/reconciliation"
+import { DrawnTokens } from "@/features/campaigns/tokens/reconciliation"
 vi.mock("@/lib/api", () => ({ api: {} }))
 const token = (id: string, x: number, revision = 1): Board["items"][number] => ({
     ...newToken({ kind: "character", characterId: id, name: id }, id, revision, { x, y: 35 }, 1),
@@ -33,7 +33,7 @@ function observer(role: "owner" | "player" = "player") {
     /** Onde o Canvas pinta cada token, dado o quadro que ele já aplicou. */
     const painted = (board: Board) => {
         session.beginFrame(Date.now() + 1000)
-        return Object.fromEntries(drawnTokens(board.items, session.motion(), [], session.glimpse).map((t) => [t.id, t.position.x]))
+        return Object.fromEntries(new DrawnTokens().compose(board.items, session.motion(), [], session.glimpse).map((t) => [t.id, t.position.x]))
     }
     const end = () => {
         session.disconnect()

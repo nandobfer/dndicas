@@ -14,7 +14,7 @@ export const movementExports = [
 type Name = (typeof movementExports)[number]
 /** Números por item na entrada, como em `engine/crates/meridiano-wasm/src/movement.rs`. */
 const MOVER = 6
-const LEADER = 3
+const ORIGIN = 5
 const GLIDE = 4
 
 /** Movimentação no binário. A cena fica lá dentro: cada chamada leva só o que mudou e devolve só quem andou. */
@@ -49,14 +49,14 @@ export function createWasmMovement(call: (name: Name, ...values: number[]) => nu
                 if (resident !== space) throw new EngineFailure("result")
             }
             const space: MovementSpace = {
-                apply({ sequence, replace, upserts, removed }) {
+                apply({ revision, lot, replace, upserts, removed }) {
                     own()
                     const view = room(upserts.length * MOVER + removed.length)
                     let at = 0
                     for (const { key, group, position, size } of upserts)
                         for (const n of [key, group, position.x, position.y, size.width, size.height]) view[at++] = n
                     for (const key of removed) view[at++] = key
-                    const answer = call("meridiano_movement_apply", sequence, Number(replace), upserts.length, removed.length)
+                    const answer = call("meridiano_movement_apply", revision, lot, Number(replace), upserts.length, removed.length)
                     if (answer === 0) return false
                     expect(answer, 1)
                     if (replace) present.clear()
@@ -65,16 +65,13 @@ export function createWasmMovement(call: (name: Name, ...values: number[]) => nu
                     held = 0
                     return true
                 },
-                grab(leaders) {
+                grab(leaders, pending = []) {
                     own()
-                    const view = room(Math.max(leaders.length * LEADER, present.size))
-                    leaders.forEach(({ key, position }, i) => {
-                        view[i * LEADER] = key
-                        view[i * LEADER + 1] = position.x
-                        view[i * LEADER + 2] = position.y
-                    })
+                    const origins = [...leaders, ...pending],
+                        view = room(Math.max(origins.length * ORIGIN, present.size))
+                    origins.forEach(({ key, position, size }, i) => view.set([key, position.x, position.y, size.width, size.height], i * ORIGIN))
                     held = 0
-                    const count = call("meridiano_movement_grab", leaders.length)
+                    const count = call("meridiano_movement_grab", leaders.length, pending.length)
                     if (!Number.isInteger(count) || count < leaders.length || count > present.size) throw new EngineFailure("result")
                     held = count
                     return Array.from(room(count).subarray(0, count))

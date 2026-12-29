@@ -2,12 +2,12 @@
 
 use std::cell::RefCell;
 
-use meridiano_core::{Applied, Glide, Grid, Mover, Point, Rotation, Space};
+use meridiano_core::{Applied, Glide, Grid, Mover, Origin, Point, Rotation, Space};
 
 /// Números por token: `chave, grupo, x, y, largura, altura`. Grupo zero é sem grupo.
 pub const MOVER: usize = 6;
-/// Números por condutor: `chave, x, y` da origem dele no gesto.
-pub const LEADER: usize = 3;
+/// Números por origem no gesto: `chave, x, y, largura, altura`.
+pub const ORIGIN: usize = 5;
 /// Números por trecho de um arraste alheio: `x, y` de onde está e `x, y` de onde vai.
 pub const GLIDE: usize = 4;
 /// Teto de um pedido, contra uma contagem corrompida.
@@ -57,7 +57,7 @@ pub extern "C" fn meridiano_movement_buffer(len: u32) -> *mut f64 {
 
 /// Entrada: `upserts` tokens e, em seguida, `removed` chaves. 1 aplicado, 0 repetido ou antigo, -1 inválido: nesse caso nada mudou.
 #[no_mangle]
-pub extern "C" fn meridiano_movement_apply(sequence: f64, replace: u32, upserts: u32, removed: u32) -> i32 {
+pub extern "C" fn meridiano_movement_apply(revision: f64, lot: f64, replace: u32, upserts: u32, removed: u32) -> i32 {
     STATE.with_borrow_mut(|State { data, space }| {
         let (upserts, removed) = (upserts as usize, removed as usize);
         if upserts > MAX_LEN || removed > MAX_LEN {
@@ -73,7 +73,7 @@ pub extern "C" fn meridiano_movement_apply(sequence: f64, replace: u32, upserts:
             .collect();
         let keys: Option<Vec<_>> = keys.iter().map(|n| key(*n)).collect();
         let Some((movers, keys)) = movers.zip(keys) else { return -1 };
-        match space.apply(sequence, replace != 0, &movers, &keys) {
+        match space.apply((revision, lot), replace != 0, &movers, &keys) {
             Applied::Done => 1,
             Applied::Stale => 0,
             Applied::Invalid => -1,
@@ -81,17 +81,22 @@ pub extern "C" fn meridiano_movement_apply(sequence: f64, replace: u32, upserts:
     })
 }
 
-/// Entrada: `count` condutores. Devolve quantos tokens andam juntos e deixa as chaves deles no buffer, ou -1.
+/// Entrada: `count` condutores e, em seguida, `pending` acompanhantes que ainda não estão na posição confirmada. Devolve quantos tokens andam juntos e deixa as chaves deles no buffer, ou -1.
 #[no_mangle]
-pub extern "C" fn meridiano_movement_grab(count: u32) -> i32 {
+pub extern "C" fn meridiano_movement_grab(count: u32, pending: u32) -> i32 {
     STATE.with_borrow_mut(|State { data, space }| {
-        let count = count as usize;
-        if count == 0 || count > MAX_LEN {
+        let (count, pending) = (count as usize, pending as usize);
+        if count == 0 || count > MAX_LEN || pending > MAX_LEN {
             return -1;
         }
-        let Some(values) = data.get(..count * LEADER) else { return -1 };
-        let leaders: Option<Vec<_>> = values.as_chunks::<LEADER>().0.iter().map(|n| Some((key(n[0])?, Point::new(n[1], n[2])))).collect();
-        if !leaders.is_some_and(|leaders| space.grab(leaders.into_iter())) || data.len() < space.held().len() {
+        let Some(values) = data.get(..(count + pending) * ORIGIN) else { return -1 };
+        let origins: Option<Vec<_>> = values
+            .as_chunks::<ORIGIN>()
+            .0
+            .iter()
+            .map(|n| Some(Origin { key: key(n[0])?, position: Point::new(n[1], n[2]), width: n[3], height: n[4] }))
+            .collect();
+        if !origins.is_some_and(|origins| space.grab(&origins[..count], &origins[count..])) || data.len() < space.held().len() {
             return -1;
         }
         for (to, mover) in data.iter_mut().zip(space.held()) {

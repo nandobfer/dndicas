@@ -33,8 +33,8 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
         const wall = core.collision.prepare([{ a: { x: 5, y: -5 }, b: { x: 5, y: 5 } }]),
             space = core.movement.open(),
             upserts = Array.from({ length: 1000 }, (_, i) => ({ key: i + 1, group: 1, position: { x: i, y: 0 }, size: { width: 1, height: 1 } }))
-        space.apply({ sequence: 1, replace: true, upserts, removed: [] })
-        expect(space.grab([{ key: 1000, position: { x: 999, y: 0 } }])).toHaveLength(1000)
+        space.apply({ revision: 1, lot: 1, replace: true, upserts, removed: [] })
+        expect(space.grab([upserts[999]])).toHaveLength(1000)
         expect(space.carry({ x: 1, y: 1 }).at(-1)).toEqual({ x: 999, y: 1 })
         expect(wall.crosses({ x: 0, y: 0 }, { x: 10, y: 0 })).toBe(true)
         expect(core.memory()).toBeLessThanOrEqual(2 * 1024 * 1024)

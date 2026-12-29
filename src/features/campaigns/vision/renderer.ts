@@ -18,14 +18,14 @@ import { context, shade, VEIL } from "./light-mask"
 const budget = 2 * block * block
 
 /** Luz do mestre: calculada por blocos do mapa e aplicada de uma vez com `multiply`, como na máscara do jogador (`shade`). */
-function masterLight(control: Control, graph: Graph, grid: Grid, width: number, height: number, items: () => View[]) {
+function masterLight(control: Control, graph: Graph, grid: Grid, width: number, height: number, items: () => readonly View[]) {
     const ambient = graph.ambient ?? daylight,
         floor = masterFloor(ambient),
         neutral = floor.every((channel) => channel === 1),
         shadow = cssColor(floor)
     const tree = spatialIndex(resolveSightSegments(graph)),
         unit = grid.size / grid.distance
-    const sources = new Map<string, { key: string; light?: LightSource }>()
+    const sources = new Map<string, { view: View; key: string; light?: LightSource }>()
     let lights = new Map<string, LightSource>()
     const near = (rect: Rect) => [...lights].filter(([, light]) => touches(light, rect))
     const surface = lightSurface({
@@ -53,10 +53,12 @@ function masterLight(control: Control, graph: Graph, grid: Grid, width: number, 
         for (const t of items()) {
             if (!t.light?.enabled) continue
             ids.add(t.id)
-            const key = JSON.stringify([t.position, t.rotation, t.light, t.missing])
             let source = sources.get(t.id)
-            if (source?.key !== key) {
-                source = { key, light: lightFields([{ ...t, public: true }], tree, unit)[0] }
+            // O mesmo objeto é o mesmo token no mesmo lugar.
+            const key = source?.view === t ? source.key : JSON.stringify([t.position, t.rotation, t.light, t.missing])
+            if (source?.key === key) source.view = t
+            else {
+                source = { view: t, key, light: lightFields([{ ...t, public: true }], tree, unit)[0] }
                 sources.set(t.id, source)
             }
             if (source.light) active.set(`${t.id}${key}`, source.light)
@@ -85,7 +87,7 @@ function masterLight(control: Control, graph: Graph, grid: Grid, width: number, 
     return { destroy, update: () => {} }
 }
 /** Luz, visão e cobertura do jogador, calculadas a cada quadro na posição em que os tokens aparecem. */
-function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => View[], room: TableSession | null) {
+function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => readonly View[], room: TableSession | null) {
     const light = playerLight({ grid, width, height, items, moved: () => room?.movedSources() })
     const memory = room ? memoryLayer(room, control.invalidate, { width, height }, control.still) : undefined
     /** Lembranças já pintadas na cobertura, por bloco. */
@@ -151,7 +153,7 @@ export function mountVision(
     grid: Grid,
     width: number,
     height: number,
-    items: () => View[],
+    items: () => readonly View[],
     room: TableSession | null,
 ): { destroy: () => void; update: (vision?: Vision) => void; conceals?: (t: View, provisional: boolean) => boolean } {
     if (graph) return masterLight(control, graph, grid, width, height, items)

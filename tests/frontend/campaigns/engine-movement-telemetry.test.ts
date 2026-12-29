@@ -79,6 +79,7 @@ it("o tempo até o desenho vai do último movimento ao quadro, por motor, e igno
         view.aim()
         view.carry(items, items, { x, y: 0 })
     }
+    view.confirm({ items, revision: 1 })
     // Sem movimento, o quadro não vale amostra.
     diagnostics.shown()
     view.begin()

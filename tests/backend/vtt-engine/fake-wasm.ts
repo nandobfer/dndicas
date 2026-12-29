@@ -99,11 +99,12 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         meridiano_collision_crosses: (ax: number, ay: number, bx: number, by: number) =>
             walls ? Number(walls.crosses({ x: ax, y: ay }, { x: bx, y: by })) : -1,
         meridiano_movement_buffer: (length: number) => (length <= moves.length ? 98304 : 0),
-        meridiano_movement_apply: (sequence: number, replace: number, upserts: number, removed: number) =>
+        meridiano_movement_apply: (revision: number, lot: number, replace: number, upserts: number, removed: number) =>
             answer(() =>
                 Number(
                     space.apply({
-                        sequence,
+                        revision,
+                        lot,
                         replace: !!replace,
                         upserts: Array.from({ length: upserts }, (_, i) => {
                             const [key, group, x, y, width, height] = moves.subarray(i * 6, i * 6 + 6)
@@ -113,9 +114,13 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
                     }),
                 ),
             ),
-        meridiano_movement_grab: (count: number) =>
+        meridiano_movement_grab: (count: number, pending: number) =>
             answer(() => {
-                const keys = space.grab(Array.from({ length: count }, (_, i) => ({ key: moves[i * 3], position: at(i * 3 + 1) })))
+                const origins = Array.from({ length: count + pending }, (_, i) => {
+                    const [key, x, y, width, height] = moves.subarray(i * 5, i * 5 + 5)
+                    return { key, position: { x, y }, size: { width, height } }
+                })
+                const keys = space.grab(origins.slice(0, count), origins.slice(count))
                 moves.set(keys)
                 return (held = keys.length)
             }),

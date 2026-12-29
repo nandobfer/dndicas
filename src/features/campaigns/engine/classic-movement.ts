@@ -1,4 +1,4 @@
-import { EngineFailure, type Glide, type GridParams, type Mover, type MovementSpace, type Point } from "@/features/vtt-engine/contracts"
+import { EngineFailure, type Glide, type GridParams, type Mover, type MovementSpace, type Origin, type Point } from "@/features/vtt-engine/contracts"
 import { add } from "../maps/geometry"
 import { initialGrid, type Grid } from "../maps/schema"
 import { interpolate } from "../table/realtime/motion"
@@ -38,7 +38,7 @@ export function classicSpace(): MovementSpace {
     const movers = new Map<number, Mover>(),
         groups = new Map<number, Set<number>>(),
         tracks = new Map<number, { at: number; glides: readonly Glide[] }>()
-    let last = 0,
+    let last = { revision: 0, lot: 0 },
         held: Mover[] = []
     const remove = (key: number) => {
         const old = movers.get(key)
@@ -48,15 +48,15 @@ export function classicSpace(): MovementSpace {
         members?.delete(key)
         if (!members?.size) groups.delete(old.group)
     }
-    const valid = ({ key, position, size }: Mover) =>
+    const valid = ({ key, position, size }: Origin) =>
         Number.isInteger(key) && key > 0 && finite(position) && size.width > 0 && size.height > 0 && size.width < Infinity && size.height < Infinity
     return {
-        apply({ sequence, replace, upserts, removed }) {
-            if (sequence <= last) return false
+        apply({ revision, lot, replace, upserts, removed }) {
+            if (revision < last.revision || (revision === last.revision && lot <= last.lot)) return false
             const keys = new Set([...upserts.map((m) => m.key), ...removed])
             if (!upserts.every(valid) || keys.size !== upserts.length + removed.length || !removed.every((key) => !replace && movers.has(key)))
                 throw new EngineFailure("result")
-            last = sequence
+            last = { revision, lot }
             held = []
             if (replace) {
                 movers.clear()
@@ -70,16 +70,16 @@ export function classicSpace(): MovementSpace {
             }
             return true
         },
-        grab(leaders) {
+        grab(leaders, pending = []) {
             held = []
             const taken = new Set(leaders.map((l) => l.key)),
-                picked = leaders.flatMap(({ key, position }) => {
-                    const mover = movers.get(key)
-                    return mover && finite(position) ? { ...mover, position } : []
-                })
+                from = (origin: Origin) => ({ ...movers.get(origin.key)!, ...origin }),
+                picked = leaders.filter((origin) => movers.has(origin.key) && valid(origin)).map(from)
             if (!picked.length || picked.length !== leaders.length || taken.size !== leaders.length) throw new EngineFailure("result")
             const mates = [...new Set(picked.map((m) => m.group))].flatMap((g) => [...(groups.get(g) ?? [])]).filter((key) => !taken.has(key))
-            held = [...picked, ...mates.sort((a, b) => a - b).map((key) => movers.get(key)!)]
+            const followers = mates.sort((a, b) => a - b).map((key) => from(pending.find((o) => o.key === key) ?? movers.get(key)!))
+            if (!followers.every(valid)) throw new EngineFailure("result")
+            held = [...picked, ...followers]
             return held.map((m) => m.key)
         },
         carry: (delta) => held.map((m) => add(m.position, delta)),
@@ -96,7 +96,7 @@ export function classicSpace(): MovementSpace {
             groups.clear()
             tracks.clear()
             held = []
-            last = 0
+            last = { revision: 0, lot: 0 }
         },
     }
 }

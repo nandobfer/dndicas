@@ -67,7 +67,6 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
             }
         },
         onSuccess(result, cmd) {
-            settle?.(cmd, "confirmed")
             if (result.created?.length) select(result.created)
             else if (cmd.action === "delete") select([])
         },

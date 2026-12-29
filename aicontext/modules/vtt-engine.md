@@ -67,9 +67,11 @@ A capacidade `movement` diz onde desenhar quem é arrastado, aqui ou por outra p
 **Cena em memória**
 
 - `engine.movement.view(escopo)` identifica campanha, publicação, andar, participante, perspectiva, acesso e conexão. Trocar qualquer um esvazia tudo, e `discard` faz o mesmo no desmonte. Ao criar algo que muda o que a pessoa vê, inclua no escopo, em `TokenWorkspace`.
-- A primeira lista vai inteira (`replace`); as seguintes, só com quem entrou, mudou ou saiu. Lote repetido ou mais antigo é ignorado; lote inválido é recusado sem alterar nada.
-- `grab` recebe os condutores na origem do gesto e devolve quem anda junto. `carry` aplica o mesmo deslocamento a todos desde a origem, sem acumular arredondamento. `land` encaixa pelo primeiro condutor.
+- `TokenWorkspace` entrega cada quadro oficial a `confirm`, **também para quem só observa**, sem carregar o Rust. O primeiro vai inteiro (`replace`); os seguintes, só com quem entrou, mudou ou saiu. O lote leva a revisão do quadro e uma ordem dentro dela (`lot`), porque a perspectiva muda sem revisão nova. Lote repetido ou mais antigo é ignorado; lote inválido é recusado sem alterar nada.
+- Posição que espera confirmação **nunca** entra na cena: vai só em `grab`, como origem daquele gesto. Se a lista da mesa e o quadro oficial não têm os mesmos tokens e grupos, a conta é feita direto, sem o núcleo.
+- `grab` recebe os condutores e os acompanhantes pendentes na origem do gesto e devolve quem anda junto. `carry` aplica o mesmo deslocamento a todos desde a origem, sem acumular arredondamento. `land` encaixa pelo primeiro condutor.
 - `follow`/`sample` animam os arrastes alheios. Todas as camadas do quadro usam a mesma lista (`TableSession.motion`).
+- `DrawnTokens` (`tokens/reconciliation.ts`) monta a lista do Canvas uma vez e, ao mover, troca só a entrada de quem andou, **na mesma lista**. Não a guarde de um quadro para o outro.
 
 **Gesto**
 
@@ -77,9 +79,9 @@ A capacidade `movement` diz onde desenhar quem é arrastado, aqui ou por outra p
 - Falha no meio refaz a mesma conta no clássico, com a mesma origem: o token não salta e o comando é um só.
 - Uma vez por segundo, no máximo, cada conta do Rust é conferida com a clássica. Divergência tira só a movimentação do Rust.
 
-**Ordem dos quadros recebidos**: a sala manda `delivery` (contagem por autor e **por destinatário**) e `generation` (lote da perspectiva) em cada `frame`. `FrameOrder` descarta o repetido, o atrasado e o de perspectiva já trocada, então um gesto encerrado não reaparece. Quadro que o destinatário não vê não conta, para a numeração não denunciar nada: envie `frame` sempre por `sendFrame`. Os dois campos são opcionais, e sem eles vale a sequência da sessão.
+**Ordem dos quadros recebidos**: a sala manda `delivery` (contagem por autor e **por destinatário**) e `generation` (lote da perspectiva) em cada `frame`. `FrameOrder` descarta o repetido, o atrasado e o de perspectiva já trocada, então um gesto encerrado não reaparece. Quadro que o destinatário não vê não conta, para a numeração não denunciar nada: envie `frame` sempre por `sendFrame`. Os dois campos são opcionais. Sem eles, vale a sequência da sessão, sempre crescente, e uma sessão nova aposenta a anterior do participante.
 
-**Confirmação**: `CONFIRM_WITHIN` (9 s) é o prazo único. Passado ele, a projeção sai, a pessoa é avisada e a mesa é relida, também na seleção mista.
+**Confirmação**: `CONFIRM_WITHIN` (9 s) é o prazo único. Passado ele, a projeção sai, a pessoa é avisada e a mesa é relida, também na seleção mista. No Diagnóstico, a seleção mista só conta como confirmada quando o quadro oficial traz as revisões novas de todos os alvos; o ACK sozinho não basta.
 
 ## Equivalência
 

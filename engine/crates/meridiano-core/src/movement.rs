@@ -27,6 +27,15 @@ impl Mover {
     }
 }
 
+/// De onde um token parte no gesto, com o tamanho que ele mostra. Pode ainda não estar confirmado, e nunca altera a cena.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Origin {
+    pub key: u32,
+    pub position: Point,
+    pub width: f64,
+    pub height: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
     Done,
@@ -77,12 +86,17 @@ fn insert<T: Copy + Ord>(sorted: &mut Vec<T>, value: T) -> bool {
     }
 }
 
+fn from(mover: Mover, Origin { position, width, height, .. }: Origin) -> Mover {
+    Mover { position, width, height, ..mover }
+}
+
 /// Uma cena por vez. O chamador esvazia o espaço ao trocar de andar, de perspectiva ou de acesso.
 ///
 /// Os índices são listas ordenadas: na quantidade de tokens de uma mesa, a busca binária basta e o binário fica pequeno.
 #[derive(Default)]
 pub struct Space {
-    sequence: f64,
+    /// Revisão oficial e lote dentro dela: a perspectiva pode mudar sem que a revisão mude.
+    version: (f64, f64),
     /// Por chave.
     movers: Vec<Mover>,
     /// Pares de grupo e chave.
@@ -95,7 +109,7 @@ pub struct Space {
 
 impl Space {
     pub const fn new() -> Self {
-        Self { sequence: 0.0, movers: Vec::new(), groups: Vec::new(), held: Vec::new(), tracks: Vec::new() }
+        Self { version: (0.0, 0.0), movers: Vec::new(), groups: Vec::new(), held: Vec::new(), tracks: Vec::new() }
     }
     pub fn len(&self) -> usize {
         self.movers.len()
@@ -113,11 +127,11 @@ impl Space {
         self.place(key).ok().map(|at| self.movers[at])
     }
     /// Aplica um lote inteiro ou nada. Encerra o gesto em curso: quem arrasta volta a pegar os tokens sobre as posições novas.
-    pub fn apply(&mut self, sequence: f64, replace: bool, upserts: &[Mover], removed: &[u32]) -> Applied {
-        if !sequence.is_finite() {
+    pub fn apply(&mut self, version: (f64, f64), replace: bool, upserts: &[Mover], removed: &[u32]) -> Applied {
+        if !version.0.is_finite() || !version.1.is_finite() {
             return Applied::Invalid;
         }
-        if sequence <= self.sequence {
+        if version <= self.version {
             return Applied::Stale;
         }
         let mut seen = Vec::with_capacity(upserts.len() + removed.len());
@@ -127,7 +141,7 @@ impl Space {
         {
             return Applied::Invalid;
         }
-        self.sequence = sequence;
+        self.version = version;
         self.held.clear();
         if replace {
             self.movers.clear();
@@ -154,16 +168,16 @@ impl Space {
             self.groups.remove(at);
         }
     }
-    /// Começa a mover os condutores, a partir da origem de cada um no gesto, com os demais membros dos grupos deles. `false` se algum
-    /// não está na cena.
-    pub fn grab(&mut self, leaders: impl Iterator<Item = (u32, Point)>) -> bool {
+    /// Começa a mover os condutores, a partir da origem de cada um no gesto, com os demais membros dos grupos deles. Um acompanhante em
+    /// `pending` parte de lá, e os outros partem da posição confirmada. `false` se algum condutor não está na cena.
+    pub fn grab(&mut self, leaders: &[Origin], pending: &[Origin]) -> bool {
         self.held.clear();
         let (mut taken, mut groups, mut followers) = (Vec::new(), Vec::new(), Vec::new());
-        for (key, origin) in leaders {
-            match self.mover(key) {
-                Some(mover) if origin.is_finite() && insert(&mut taken, key) => {
+        for &origin in leaders {
+            match self.mover(origin.key).map(|mover| from(mover, origin)) {
+                Some(mover) if mover.valid() && insert(&mut taken, mover.key) => {
                     insert(&mut groups, mover.group);
-                    self.held.push(Mover { position: origin, ..mover });
+                    self.held.push(mover);
                 }
                 _ => {
                     self.held.clear();
@@ -180,7 +194,13 @@ impl Space {
             }
         }
         for key in followers {
-            self.held.extend(self.mover(key));
+            let origin = pending.iter().find(|o| o.key == key);
+            let mover = self.mover(key).map(|mover| origin.map_or(mover, |&o| from(mover, o)));
+            if !mover.is_some_and(|m| m.valid()) {
+                self.held.clear();
+                return false;
+            }
+            self.held.extend(mover);
         }
         true
     }

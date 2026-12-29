@@ -1,4 +1,4 @@
-import { EngineFailure, type EngineCore, type EngineKind, type Glide, type MovementSpace, type Mover, type Point } from "@/features/vtt-engine/contracts"
+import { EngineFailure, type EngineCore, type EngineKind, type Glide, type MovementSpace, type Mover, type Origin, type Point } from "@/features/vtt-engine/contracts"
 import type { Diagnostics } from "@/features/vtt-engine/diagnostics"
 import type { EngineRuntime } from "@/features/vtt-engine/runtime"
 import type { Grid } from "../maps/schema"
@@ -17,13 +17,17 @@ const samePlaces = (a: View[], b: View[]) => {
     const places = new Map(b.map((t) => [t.id, t.position]))
     return a.length === b.length && a.every((t) => same(t.position, places.get(t.id) ?? { x: NaN, y: NaN }))
 }
+/** Quadro oficial, já filtrado pelo servidor para este participante. */
+type Official = { items: View[]; revision: number; byId: Map<string, View> }
+const index = (items: View[]) => new Map(items.map((t) => [t.id, t]))
 /** O que um núcleo já sabe desta cena. */
 type Scene = {
     space: MovementSpace
-    sequence: number
-    /** Lista já aplicada, e o token por trás de cada chave. */
+    /** Último quadro oficial aplicado, e a ordem do lote. */
+    official?: Official
+    lot: number
+    /** Lista da mesa sobre a qual `group` foi pego. */
     items?: View[]
-    known: Map<string, View>
     /** Tokens pegos e quem anda junto, na ordem do núcleo. */
     group?: View[]
     held: View[]
@@ -32,8 +36,9 @@ type Scene = {
 }
 
 /**
- * Tokens em movimento pelo motor escolhido. O núcleo guarda a cena autorizada deste participante e recebe só o que muda: a lista da mesa já
- * vem filtrada pelo servidor, e as posições daqui nunca voltam para ela. Trocar de andar, perspectiva ou acesso (`scope`) esvazia tudo.
+ * Tokens em movimento pelo motor escolhido. O núcleo acompanha o quadro oficial deste participante (`confirm`), também de quem só observa,
+ * e recebe só o que muda. Posições ainda não confirmadas entram à parte, no começo de cada gesto, e nada daqui volta para o quadro. Trocar
+ * de andar, perspectiva ou acesso (`scope`) esvazia tudo.
  */
 export class TableMovement {
     private readonly scenes = new Map<EngineCore, Scene>()
@@ -42,7 +47,9 @@ export class TableMovement {
     private keys = new Map<string, number>()
     private ids = new Map<number, string>()
     private groups = new Map<string, number>()
-    private present?: { items: View[]; ids: Set<string> }
+    private official?: Official
+    /** Lista da mesa comparada com o quadro oficial. `pending`: quem aparece fora dele. Ausente se as duas não têm os mesmos tokens. */
+    private present?: { items: View[]; official?: Official; byId: Map<string, View>; pending?: View[] }
     private readonly comparedAt = { carry: -Infinity, land: -Infinity, glide: -Infinity }
     /** Instante do último movimento do ponteiro, até `carry` responder. */
     private asked?: number
@@ -54,11 +61,24 @@ export class TableMovement {
     ) {}
 
     /** Movimento de uma cena vista por alguém. `scope` identifica campanha, publicação, andar, pessoa, perspectiva e acesso. */
-    view(scope: string): Movement & { discard(): void } {
+    view(scope: string): Movement & { confirm(board: { items: View[]; revision: number }): void; discard(): void } {
+        const enter = () => {
+            if (this.scope !== scope) this.forget()
+            this.scope = scope
+        }
         return {
+            /** Chegou um quadro oficial. Um mais antigo não muda nada. */
+            confirm: ({ items, revision }) => {
+                enter()
+                if (this.official && (items === this.official.items || revision < this.official.revision)) return
+                this.official = { items, revision, byId: index(items) }
+                this.safely(
+                    () => undefined,
+                    () => this.runtime.use("movement", (core) => void this.scene(core), true),
+                )
+            },
             begin: () => {
-                if (this.scope !== scope) this.forget()
-                this.scope = scope
+                enter()
                 this.asked = undefined
                 this.runtime.begin(names)
                 this.usage.begin(this.runtime.kind("movement"))
@@ -162,56 +182,65 @@ export class TableMovement {
             return next === undefined ? frame : placeFrame(frame, () => points[next!++])
         })
     }
-    /** Todos os tokens pegos estão na lista. Um que acabou de sair dela interrompe o arraste logo em seguida. */
+    /** A lista da mesa e o quadro oficial têm os mesmos tokens e grupos, e todos os pegos estão lá. Fora disso, vale a conta direta. */
     private holds(items: View[], group: View[]) {
-        if (this.present?.items !== items) this.present = { items, ids: new Set(items.map((t) => t.id)) }
-        return !!group.length && group.every((t) => this.present!.ids.has(t.id))
+        const { official } = this
+        if (this.present?.items !== items || this.present.official !== official) {
+            const byId = index(items),
+                before = (t: View) => official?.byId.get(t.id),
+                matches = byId.size === official?.byId.size && items.every((t) => before(t) && before(t)!.groupId === t.groupId)
+            this.present = { items, official, byId, pending: matches ? items.filter((t) => t !== before(t) && !sameView(t, before(t)!)) : undefined }
+        }
+        return !!this.present.pending && !!group.length && group.every((t) => this.present!.byId.has(t.id))
     }
+    /** A cena deste núcleo, em dia com o quadro oficial. */
     private scene(core: EngineCore) {
         let scene = this.scenes.get(core)
-        if (scene) return scene
-        // Só um núcleo Rust por vez: o anterior já foi solto.
-        for (const old of this.scenes.keys()) if (old.kind === core.kind) this.scenes.delete(old)
-        scene = { space: core.movement.open(), sequence: 0, known: new Map(), held: [], tracks: new Map(), lastTrack: 0 }
-        this.scenes.set(core, scene)
+        if (!scene) {
+            // Só um núcleo Rust por vez: o anterior já foi solto.
+            for (const old of this.scenes.keys()) if (old.kind === core.kind) this.scenes.delete(old)
+            scene = { space: core.movement.open(), lot: 0, held: [], tracks: new Map(), lastTrack: 0 }
+            this.scenes.set(core, scene)
+        }
+        if (this.official && scene.official !== this.official) this.sync(scene, this.official)
         return scene
     }
     private hold(core: EngineCore, items: View[], group: View[]) {
         const scene = this.scene(core)
-        if (scene.items !== items) this.sync(scene, items)
-        if (scene.group === group) return scene
+        if (scene.group === group && scene.items === items) return scene
         scene.group = undefined
-        const taken = new Map(group.map((t) => [t.id, t])),
-            held = scene.space.grab(group.map((t) => ({ key: this.key(t.id), position: t.position })))
-        scene.held = held.map((key) => {
+        const { byId, pending = [] } = this.present!,
+            taken = index(group),
+            groups = new Set(group.map((t) => t.groupId)),
+            origin = (t: View): Origin => ({ key: this.key(t.id), position: t.position, size: { width: t.size.width, height: t.size.height } }),
+            mates = pending.filter((t) => t.groupId && groups.has(t.groupId) && !taken.has(t.id))
+        scene.held = scene.space.grab(group.map(origin), mates.map(origin)).map((key) => {
             const id = this.ids.get(key) ?? "",
-                t = taken.get(id) ?? scene.known.get(id)
+                t = taken.get(id) ?? byId.get(id)
             if (!t) throw new EngineFailure("result")
             return t
         })
         scene.group = group
+        scene.items = items
         return scene
     }
-    /** Leva ao núcleo só o que mudou desde a última lista. A primeira vai inteira. */
-    private sync(scene: Scene, items: View[]) {
-        const { known } = scene,
-            replace = !scene.items,
-            upserts: Mover[] = [],
-            next = new Map<string, View>()
-        for (const t of items) {
-            if (next.has(t.id)) continue
-            next.set(t.id, t)
-            const before = known.get(t.id)
+    /** Leva ao núcleo só o que mudou desde o último quadro oficial. O primeiro vai inteiro. */
+    private sync(scene: Scene, official: Official) {
+        const known = scene.official?.byId,
+            upserts: Mover[] = []
+        for (const [id, t] of official.byId) {
+            const before = known?.get(id)
             if (before && (before === t || sameView(before, t))) continue
             const { width, height } = t.size
-            upserts.push({ key: this.key(t.id), group: t.groupId ? this.number(this.groups, t.groupId) : 0, position: t.position, size: { width, height } })
+            upserts.push({ key: this.key(id), group: t.groupId ? this.number(this.groups, t.groupId) : 0, position: t.position, size: { width, height } })
         }
-        const removed = [...known.keys()].filter((id) => !next.has(id)).map((id) => this.key(id))
-        scene.items = scene.group = undefined
-        if (replace || upserts.length || removed.length)
-            if (!scene.space.apply({ sequence: ++scene.sequence, replace, upserts, removed })) throw new EngineFailure("result")
-        scene.known = next
-        scene.items = items
+        const removed = [...(known?.keys() ?? [])].filter((id) => !official.byId.has(id)).map((id) => this.key(id))
+        if (!known || upserts.length || removed.length) {
+            scene.group = undefined
+            const { revision } = official
+            if (!scene.space.apply({ revision, lot: ++scene.lot, replace: !known, upserts, removed })) throw new EngineFailure("result")
+        }
+        scene.official = official
     }
     private number(numbers: Map<string, number>, id: string) {
         let n = numbers.get(id)
@@ -257,7 +286,7 @@ export class TableMovement {
         this.keys = new Map()
         this.ids = new Map()
         this.groups = new Map()
-        this.scope = this.present = this.asked = undefined
+        this.scope = this.official = this.present = this.asked = undefined
     }
     /** Saída da mesa. */
     release() {
