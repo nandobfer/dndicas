@@ -21,11 +21,13 @@ const pathOf = (campaignId: string) => `/campaigns/${campaignId}/atlas`
 export const placeImageUrl = (campaignId: string, placeId: string, key: string, as: string | null, thumbnail = false) =>
     withBasePath(`/api${pathOf(campaignId)}/nodes/${placeId}/image?${new URLSearchParams({ v: key, ...(as ? { as } : {}), ...(thumbnail ? { thumbnail: "1" } : {}) })}`)
 
+const readKey = (userId: string | null | undefined, campaignId: string, as: string | null, path: string) => [...campaignAtlasKey(userId, campaignId), as ?? "me", path]
+
 /** `as`: "Ver como jogador". Cada pessoa vista tem o próprio cache. */
 function useAtlasRead<T>(campaignId: string, path: string, as: string | null, enabled: boolean) {
     const { userId } = useAuth()
     return useQuery({
-        queryKey: [...campaignAtlasKey(userId, campaignId), as ?? "me", path],
+        queryKey: readKey(userId, campaignId, as, path),
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<T>>(`${pathOf(campaignId)}${path}`, { params: as ? { as } : {}, signal })).data),
         enabled,
         retry: false,
@@ -33,6 +35,19 @@ function useAtlasRead<T>(campaignId: string, path: string, as: string | null, en
 }
 export const useCampaignAtlas = (campaignId: string, as: string | null, enabled = true) => useAtlasRead<AtlasDto>(campaignId, "", as, enabled)
 export const useAtlasMap = (campaignId: string, placeId: string | null, as: string | null) => useAtlasRead<AtlasMapDto>(campaignId, `/nodes/${placeId}`, as, !!placeId)
+/** Prazo da consulta que antecede uma nova leitura da imagem. */
+const CHECK_TIMEOUT = 10_000
+/** Consulta o mapa de novo e diz se a imagem continua a mesma. Sem resposta no prazo, ou sem rede, vale a conhecida: a rota da imagem recusa a que foi trocada. */
+export function useAtlasImageCheck(campaignId: string, placeId: string | null, as: string | null) {
+    const { userId } = useAuth()
+    const client = useQueryClient()
+    return async (key: string | undefined) => {
+        const queryKey = readKey(userId, campaignId, as, `/nodes/${placeId}`)
+        const timer = setTimeout(() => void client.cancelQueries({ queryKey, exact: true }), CHECK_TIMEOUT)
+        await client.refetchQueries({ queryKey, exact: true }).finally(() => clearTimeout(timer))
+        return client.getQueryData<AtlasMapDto>(queryKey)?.image?.key === key
+    }
+}
 export const useAtlasCard = (campaignId: string, entryId: string, as: string | null) => useAtlasRead<AtlasCardDto>(campaignId, `/places/${entryId}`, as, true)
 
 export function useAtlasSuggestions(campaignId: string, journeyId: string, enabled: boolean) {

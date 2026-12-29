@@ -675,6 +675,47 @@ describe("coleta da abertura", () => {
         })
     })
 
+    it.each(["botão", "volta da rede"])("a consulta sem resposta expira, e a nova tentativa pelo %s abre a imagem atual", async (way) => {
+        maps[ID(1)]!.image = { width: 8000, height: 4000, key: "k1" }
+        const reads: string[] = []
+        vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(async function (this: HTMLImageElement) {
+            const src = this.getAttribute("src")!
+            reads.push(src)
+            if (src.endsWith("v=k1")) throw new Error("404")
+        })
+        const originals = (key: string) => reads.filter((src) => src.endsWith(`v=${key}`)).length
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        await screen.findByText("O mapa está em qualidade reduzida.")
+        const button = () => screen.getByRole("button", { name: "Tentar novamente" }) as HTMLButtonElement
+        const answer = http.get.getMockImplementation()!
+        let signal: AbortSignal | undefined
+        http.get.mockImplementation((url: string, config: { signal: AbortSignal }) => {
+            if (!url.endsWith(`/nodes/${ID(1)}`)) return answer(url, config)
+            signal = config.signal
+            return new Promise(() => {})
+        })
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        try {
+            fireEvent.click(button())
+            await act(() => vi.advanceTimersByTimeAsync(9_000))
+            expect([button().disabled, signal?.aborted, originals("k1")]).toEqual([true, false, 1])
+            await act(() => vi.advanceTimersByTimeAsync(2_000))
+        } finally {
+            vi.useRealTimers()
+        }
+        expect(signal?.aborted).toBe(true)
+        expect(originals("k1")).toBe(2)
+        await waitFor(() => expect(button().disabled).toBe(false))
+
+        http.get.mockImplementation(answer)
+        maps[ID(1)] = { ...maps[ID(1)]!, image: { width: 6000, height: 3000, key: "k2" } }
+        if (way === "botão") fireEvent.click(button())
+        else fireEvent(window, new Event("online"))
+        await waitFor(() => expect(originals("k2")).toBe(1))
+        await waitFor(() => expect(screen.queryByText("O mapa está em qualidade reduzida.")).toBeNull())
+        expect(originals("k1")).toBe(2)
+    })
+
     it("a imagem que não abre é uma abertura que falhou", async () => {
         asMaster()
         vi.spyOn(HTMLImageElement.prototype, "decode").mockRejectedValue(new Error("quebrada"))
