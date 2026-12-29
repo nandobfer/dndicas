@@ -13,7 +13,7 @@ const m = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), update: vi.fn(), d
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: m }))
 vi.mock("@/features/campaigns/components/preparation/CampaignCharacters", () => ({ CampaignCharacters: () => null }))
 vi.mock("@/features/campaigns/components/preparation/CampaignNpcs", () => ({ CampaignNpcs: () => null }))
-vi.mock("@/features/campaigns/maps/interaction", () => ({ attachMap: () => ({ ...m, cancel: () => false }) }))
+vi.mock("@/features/campaigns/maps/interaction", () => ({ attachMap: () => ({ ...m, cancel: () => false, onDraw: () => () => {} }) }))
 vi.mock("@/components/ui/glass-window", () => ({
     GlassWindow: ({ isMinimized, onMinimize, children }: { isMinimized: boolean; onMinimize: () => void; children: ReactNode }) => (
         <>

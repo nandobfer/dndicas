@@ -44,6 +44,7 @@ vi.mock("@/features/campaigns/maps/interaction", () => ({
                 return () => void layers.delete(draw)
             },
             invalidate: paint,
+            onDraw: () => () => {},
             addTool: (tool: Tool) => {
                 tools.add(tool)
                 return () => void tools.delete(tool)
