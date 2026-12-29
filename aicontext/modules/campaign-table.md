@@ -91,6 +91,8 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 
 O cabeçalho do mestre tem **Preparação** ([central](campaign-preparation.md), volta onde parou) e **Cenas** (a mesma janela, direto em Cenas). Se a janela já está aberta ou minimizada, os botões a trazem de volta sem remontar (`attention` no `PreparationWindow`). **Escudo** abre o [Escudo do Mestre](campaign-shield.md), numa janela à parte.
 
+No Dndicas Desktop, as janelas de `PreparationWindow` com `detach` podem ser [destacadas](desktop.md#janelas-destacadas) (DND-198).
+
 As janelas e os painéis da mesa usam as [peças comuns](../use-componentes-ui.md) de `components/window/` (DND-148). O tamanho vem de `size` em `PreparationWindow`; perda de acesso ou reconexão tira a janela da tela sem transição. Veja a [validação](../../docs/campaigns/validacao-dnd-148.md).
 
 Se a cena da mesa guarda outro nome ou mapa, `active` e `live` trazem o que os jogadores veem, em separado do que está guardado. O editor registra a confirmação de descarte na janela pai durante toda a montagem, inclusive minimizado. As janelas abrem em `WINDOW_OPEN_TOP`, abaixo do cabeçalho da mesa, e podem ser movidas até o topo da tela, como em qualquer página. `initialPosition` só reposiciona a janela se os valores mudarem (veja [Janelas glass](../use-componentes-ui.md)).

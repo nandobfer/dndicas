@@ -4,17 +4,50 @@ import { basename } from "node:path"
 
 /**
  * Site e servidor de atualizações de mentira para `verify-app-update.mjs`. A página faz o papel do Dndicas: informa que não há
- * nada aberto, para quando o aplicativo pede, conta o que o aplicativo respondeu e repassa os pedidos do teste.
+ * nada aberto, para quando o aplicativo pede, conta o que o aplicativo respondeu, repassa os pedidos do teste e destaca uma janela.
  */
 
 const REPORT = "/__teste/estado"
+const SURFACE = "/desktop/janela"
 
-function page(report) {
+function page(report, surface) {
     const call = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args)
     const tell = async (probe) => {
         const { page } = await call("desktop_update_status")
         if (page !== null) await call("desktop_update_activity", { page, probe, holds: [], frozen: document.documentElement.hasAttribute("inert") })
     }
+    /** O que o site faz ao destacar: autorização, janela, conteúdo levado vivo, janela à vista e volta. */
+    const detach = async () => {
+        const target = { kind: "sheet", context: "teste:janelas:owner", key: "sheet:teste" }
+        // Recusado, `window.open` ainda devolve um objeto: quem sabe é o aplicativo.
+        const openAfter = async (address) => {
+            window.open(address, "_blank", "popup")
+            await new Promise((done) => setTimeout(done, 1_000))
+            return (await call("desktop_diagnostics")).windows.open
+        }
+        const unauthorized = await openAfter(surface)
+        const field = document.body.appendChild(document.createElement("input"))
+        let inputs = 0
+        field.addEventListener("input", () => inputs++)
+        field.value = "rascunho"
+        const { id, ticket } = await call("desktop_window_prepare", { ...target, restored: false })
+        const address = `${surface}?pedido=${ticket}`
+        const view = window.open(address, "_blank", "popup")
+        for (let turn = 0; turn < 200 && !view.document.querySelector("[data-desktop-surface]"); turn++) await new Promise((done) => setTimeout(done, 50))
+        view.document.body.append(field)
+        await call("desktop_window_control", { id, action: "ready" })
+        field.dispatchEvent(new view.Event("input"))
+        const frame = await Promise.race([new Promise((done) => view.requestAnimationFrame(() => done(true))), new Promise((done) => setTimeout(done, 5_000, false))])
+        const moved = field.ownerDocument === view.document && field.value === "rascunho" && inputs === 1
+        const afterReuse = await openAfter(address)
+        const native = typeof view.__TAURI_INTERNALS__?.invoke === "function" ? await view.__TAURI_INTERNALS__.invoke("desktop_info").then(() => true, () => false) : false
+        document.body.append(field)
+        await call("desktop_window_control", { id, action: "close" })
+        const saved = (await call("desktop_window_saved", { context: target.context })).map(({ key, detached }) => ({ key, detached }))
+        const { windows } = await call("desktop_diagnostics")
+        return { unauthorized, moved, frame, afterReuse, native, returned: field.ownerDocument === document && field.value === "rascunho", saved, detached: windows.detached, failed: windows.failed }
+    }
+    let windows = null
     // `false`: um site que responde à pergunta, mas não conhece o bloqueio.
     let freezes = true
     window.addEventListener("dndicas-desktop-freeze", (event) => freezes && document.documentElement.toggleAttribute("inert", event.detail === true))
@@ -23,9 +56,10 @@ function page(report) {
         await tell(null).catch(() => undefined)
         try {
             const [{ version }, status] = [await call("desktop_info"), await call("desktop_update_status")]
-            const { action } = await (await fetch(report, { method: "POST", body: JSON.stringify({ version, status }) })).json()
+            const { action } = await (await fetch(report, { method: "POST", body: JSON.stringify({ version, status, windows }) })).json()
             if (action?.startsWith("install")) freezes = action === "install"
             if (action?.startsWith("install")) await call("desktop_update_request", { request: "install-now" })
+            if (action === "windows") windows = await detach().catch((error) => ({ error: JSON.stringify(error) ?? String(error) }))
             if (action === "acknowledge") await call("desktop_update_acknowledge")
         } catch (error) {
             await fetch(report, { method: "POST", body: JSON.stringify({ error: JSON.stringify(error) ?? String(error) }) }).catch(() => undefined)
@@ -35,8 +69,8 @@ function page(report) {
     void turn()
 }
 
-/** `folder`: o que `manifest.mjs` gerou, servido no endereço de `manifest`. */
-export function startTestSite({ manifest, folder, key, cert, ports }) {
+/** `prefix`: o do site, sem barra no fim. `folder`: o que `manifest.mjs` gerou, servido no endereço de `manifest`. */
+export function startTestSite({ prefix, manifest, folder, key, cert, ports }) {
     const reports = []
     let action = null
     const root = manifest.pathname.slice(0, manifest.pathname.lastIndexOf("/") + 1)
@@ -51,9 +85,12 @@ export function startTestSite({ manifest, folder, key, cert, ports }) {
             action = null
         } else if (request.headers.host?.split(":")[0] === manifest.hostname && pathname.startsWith(root) && /\.(json|exe)$/.test(pathname)) {
             response.end(readFileSync(`${folder}/${basename(pathname)}`))
+        } else if (pathname.endsWith(SURFACE)) {
+            response.setHeader("content-type", "text/html; charset=utf-8")
+            response.end("<!doctype html><title>Teste</title><p data-desktop-surface>Aguardando</p>")
         } else {
             response.setHeader("content-type", "text/html; charset=utf-8")
-            response.end(`<!doctype html><title>Teste</title><h1>Teste</h1><script>(${page})(${JSON.stringify(REPORT)})</script>`)
+            response.end(`<!doctype html><title>Teste</title><h1>Teste</h1><script>(${page})(${JSON.stringify(REPORT)}, ${JSON.stringify(prefix + SURFACE)})</script>`)
         }
     }
     const servers = [...new Set(ports)].map((port) =>

@@ -12,6 +12,7 @@ import { assertInstalled, runInstaller, uninstall, until } from "./windows.mjs"
  * Atualiza pelo próprio aplicativo: ele acha a versão, baixa, confere, pergunta, chama o instalador e confirma ao reabrir.
  * O site e o endereço de atualização são de mentira, nesta máquina: por isso mexe no arquivo de hosts e nos certificados
  * confiáveis, e só roda na máquina descartável do GitHub Actions.
+ * No fim, destaca uma janela auxiliar (DND-198) e confere que o conteúdo vai e volta vivo.
  * Antes, com um site que não confirma o bloqueio da página, exige que nada seja instalado. Roda depois de `verify-update.mjs`,
  * que diz se esta máquina deixa o instalador reabrir o aplicativo.
  * Uso: node scripts/desktop/verify-app-update.mjs <instalador anterior> <pasta gerada por manifest.mjs>
@@ -43,7 +44,7 @@ const HOSTS = join(process.env.SystemRoot, "System32", "drivers", "etc", "hosts"
 const original = readFileSync(HOSTS)
 appendFileSync(HOSTS, `\r\n${hosts.map((host) => `127.0.0.1 ${host}\r\n`).join("")}`)
 
-const lab = startTestSite({ manifest, folder: signed, key: readFileSync(key), cert: readFileSync(cert), ports: [site, manifest].map((url) => Number(url.port || 443)) })
+const lab = startTestSite({ prefix: site.pathname.replace(/\/$/, ""), manifest, folder: signed, key: readFileSync(key), cert: readFileSync(cert), ports: [site, manifest].map((url) => Number(url.port || 443)) })
 const last = () => lab.reports.at(-1)
 const from = (wanted) => lab.reports.find((report) => report.version === wanted)
 const running = () => execFileSync("tasklist", ["/FI", `IMAGENAME eq ${EXECUTABLE}`, "/NH"], { encoding: "utf8" }).includes(EXECUTABLE)
@@ -85,6 +86,7 @@ const watch = () => promisify(execFile)("powershell", ["-NoProfile", "-Command",
 const reopens = JSON.parse(readFileSync("desktop-report/atualizacao.json", "utf8")).reabertura === "observada"
 let reopened = false
 let installMs = null
+let windows = null
 try {
     runInstaller(previous, ["/S"], folder)
     await until(() => existsSync(executable), "A instalação inicial não terminou.")
@@ -125,6 +127,13 @@ try {
     open()
     await until(() => from(next), "").catch(() => check(false, "O aplicativo não abriu de novo."))
     check(from(next).status.outcome === null && from(next).status.report.installsConfirmed === 0, "A confirmação se repetiu.")
+
+    lab.ask("windows")
+    await until(() => last()?.windows, "").catch(() => check(false, "A janela auxiliar não respondeu."))
+    windows = last().windows
+    const expected = { unauthorized: 0, moved: true, frame: true, afterReuse: 1, native: false, returned: true, detached: 1, failed: 0 }
+    for (const [name, value] of Object.entries(expected)) check(windows[name] === value, `Janela auxiliar: "${name}" deveria ser ${value}.`)
+    check(windows.saved.length === 1 && windows.saved[0].key === "sheet:teste", "A organização das janelas não foi guardada.")
     await close()
     await uninstall(folder, executable)
 } finally {
@@ -136,6 +145,6 @@ try {
 mkdirSync("desktop-report", { recursive: true })
 writeFileSync(
     "desktop-report/atualizacao-pelo-aplicativo.json",
-    `${JSON.stringify({ de: version, para: next, commit: process.env.GITHUB_SHA ?? null, reabertura: reopened ? "pelo instalador" : "pedida ao instalador; esta máquina não a permite", confirmacao: "uma vez", duracaoMs: installMs }, null, 4)}\n`,
+    `${JSON.stringify({ de: version, para: next, commit: process.env.GITHUB_SHA ?? null, reabertura: reopened ? "pelo instalador" : "pedida ao instalador; esta máquina não a permite", confirmacao: "uma vez", duracaoMs: installMs, janelas: windows }, null, 4)}\n`,
 )
 console.log(`Atualização pelo aplicativo verificada: ${version} -> ${next}`)

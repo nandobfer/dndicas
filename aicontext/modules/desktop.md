@@ -1,4 +1,4 @@
-# Dndicas Desktop — DND-193 e DND-196
+# Dndicas Desktop — DND-193, DND-196 e DND-198
 
 Aplicativo Tauri 2 para Windows x64 que abre o site em uma janela WebView2. O backend, a sessão, o Perfix e a mesa são os mesmos da web: não há servidor embarcado, banco local nem regra de jogo no aplicativo. Estar no desktop **nunca** dá permissão no servidor, e a entrega não criou chave no Perfix.
 
@@ -9,9 +9,11 @@ Aplicativo Tauri 2 para Windows x64 que abre o site em uma janela WebView2. O ba
 | `desktop/src-tauri/src/{scope,navigation,contracts,auth,window,diagnostics}.rs` | Políticas puras, testadas em qualquer sistema |
 | `desktop/src-tauri/src/platform/windows.rs` | Única parte que conhece Tauri, WebView2 e Windows. Pertence ao executável |
 | `desktop/src-tauri/src/update/` · `platform/updater.rs` | Atualizador: decisões puras e a execução no Windows |
+| `desktop/src-tauri/src/windows/` · `platform/auxiliary.rs` | Janelas auxiliares: decisões puras e a execução no Windows |
 | `desktop/src-tauri/{capabilities,permissions}` · `build.rs` | Comandos negados por padrão e liberados por página |
 | `desktop/bootstrap/` | Tela local de carregamento, erro e **Tentar novamente** |
 | `src/features/desktop/` | Contrato, login, links, saída e diagnóstico no site |
+| `src/features/desktop/windows/` · `src/app/desktop/janela` | Coordenador das janelas destacadas e a superfície vazia delas |
 | `src/app/desktop/page.tsx` | Página pública de download, ligada no rodapé |
 | `src/app/desktop/auth` · `src/app/api/desktop/auth/*` | Autorização no navegador e rotas da tentativa |
 | `scripts/desktop/` · `.github/workflows/desktop-{windows,release}.yml` | Conferência do instalador e da atualização; publicação |
@@ -33,7 +35,7 @@ O projeto Rust é independente do `engine/` e tem `Cargo.lock` próprio. A pasta
 
 ## Navegação
 
-A janela só carrega o site (origem, porta e prefixo exatos) e a tela local. Não há novas abas. `links.ts` abre na própria janela os links do site que pediriam outra aba, porque o navegador padrão tem outra sessão: é uma navegação completa, que sai da mesa e respeita os avisos de alteração não salva (voltar: Alt+Seta para a esquerda). Vão ao navegador padrão, com ação da pessoa, os endereços externos e os textos públicos (`/termos`, `/privacidade`).
+A janela só carrega o site (origem, porta e prefixo exatos) e a tela local. Não há novas abas; as únicas outras janelas são as [auxiliares](#janelas-destacadas) autorizadas. `links.ts` abre na própria janela os links do site que pediriam outra aba, porque o navegador padrão tem outra sessão: é uma navegação completa, que sai da mesa e respeita os avisos de alteração não salva (voltar: Alt+Seta para a esquerda). Vão ao navegador padrão, com ação da pessoa, os endereços externos e os textos públicos (`/termos`, `/privacidade`).
 
 `LoadState` só considera o fim da navegação atual, pelo número que o WebView2 dá a ela. Conexão abortada vira falha de rede depois de 2 s, tempo para saber se o endereço era um download. A tela de falha é aberta na thread da janela e só se nenhuma navegação começou, nem o site apareceu, depois da decisão (`still_applies`).
 
@@ -91,6 +93,38 @@ Avisos aparecem uma vez por versão e nunca na mesa. Categoria nova no site é a
 
 Desligado por padrão. Preparo, chaves, Authenticode e recuperação: [distribuicao.md](../../docs/desktop/distribuicao.md). A página `/desktop` lê o mesmo manifesto (`server/releases.ts`), confere a assinatura com `DESKTOP_UPDATE_KEY_{ESTAVEL,BETA}` do ambiente do site e mostra o canal como indisponível enquanto não houver publicação.
 
+## Janelas destacadas
+
+Fichas, Diário, itens do Diário, Preparação e Escudo podem ir para outra janela do Windows e outro monitor. O mapa, os dados e a chamada ficam na principal. Usa a capacidade `desktop.windows`; na web e em aplicativo antigo, nada aparece nem muda.
+
+**Uma mesa, várias superfícies.** O React, a sessão, os dados, o tempo real e a mídia são só da página principal. A auxiliar carrega `/desktop/janela`, uma página vazia da mesma origem, e o coordenador muda de documento o elemento em que o conteúdo é desenhado. Nada é remontado, então rascunho, foco de edição e conexões continuam. Não crie outra raiz do React, provedor ou conexão numa auxiliar.
+
+### No site
+
+- `useDetachable(alvo, opções)` dá a uma janela o elemento estável, e `DetachButton` é o botão. Já está em `PreparationWindow`, `JournalWindowShell` e nas janelas de itens do Diário (`window-context.tsx`).
+- `bridge.ts` reúne tudo o que muda de documento: estilos, atributos do `<html>`, eventos, foco, observadores e quadros de animação. Diferença nova entre documentos se resolve ali, não nos componentes.
+- **Portal novo** (menu, diálogo, dica) usa `usePortalHost()` como `container`. Aberto direto em `document.body`, ele aparece na janela errada.
+- **Medida de tela** dentro de conteúdo destacável usa `viewOf(elemento)`, nunca `window.innerWidth`.
+- **`instanceof HTMLElement`** falha com elemento criado em outra janela; o elemento que já existia continua valendo.
+- Fechar pelo X ou Alt+F4 chama o `close` da própria janela, com as perguntas de sempre. Conteúdo que pode ter alteração não salva precisa também de `useUpdateHold`: é por ele que fechar o aplicativo sabe que deve esperar ou perguntar.
+- `hidden` em `useDetachable` tira o título e cobre a janela quando o acesso acaba.
+- Na mesa cabe uma ficha por vez; cada ficha destacada tem a sua janela, e pedir a mesma de novo a traz à frente, sem um segundo editor.
+- A autorização é a mesma da mesa: nenhuma chave nova no Perfix e nenhum dado lido por estar no aplicativo.
+
+### No aplicativo
+
+- A página pede uma autorização (`desktop_window_prepare`), de uso único e válida por 10 s, e abre o endereço da superfície com ela. Sem autorização, `window.open` não abre nada. Até 12 janelas.
+- A auxiliar não recebe nenhum comando nativo e não navega. Sem conteúdo em 15 s, é fechada. Se a página principal sai, recarrega ou cai, todas fecham.
+- Fechar o aplicativo com auxiliares passa por `exit.rs`: a página responde se pode sair; sem resposta em 10 s, um novo pedido fecha.
+- O congelamento do atualizador vale também para as auxiliares.
+- **Principal minimizada:** o WebView2 para os quadros de animação dela. `FRAMES_SCRIPT`, antes da página, deixa a ponte pedi-los a uma auxiliar visível. `additional_browser_args` substitui os argumentos do Tauri: ao mexer, mantenha os dele.
+
+### Organização
+
+`janelas.json`, na pasta do aplicativo, guarda por conta, campanha e papel: tipo e identificador da janela, se está destacada, zoom, monitor e posição. **Nunca título nem conteúdo.** As medidas são lógicas e relativas à área útil do monitor (`layout.rs`): na volta usam a escala atual, cabem inteiras na tela e, sem o monitor, abrem no centro do da principal. Entrada inválida é descartada sozinha.
+
+Ao abrir a mesa, cada módulo reabre o que era dele (`useRestoredWindows`) depois de conferir o acesso; o que não existe mais é dispensado. **Janelas**, no cabeçalho da mesa, traz à frente, reintegra, restaura e redefine.
+
 ## Diagnóstico
 
 A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do aplicativo. **Nada é publicado**: as 1.629 séries estão ocupadas ([telemetry.md](telemetry.md)), e por isso o Prognóstico não tem dados do desktop.
@@ -99,7 +133,8 @@ A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do apli
 - Os números de `desktop.update` (verificações, downloads, instalações, adiamentos e falhas) aparecem na mesma seção. A duração da instalação vai do aceite ao fim do instalador, nas duas modalidades e sem o tempo com o aplicativo fechado: `installer.nsh` grava o término em `instalacao.txt`, ao lado do executável, com o início que o aplicativo passou em `/INICIO=`. A confirmação não espera a marca: se o aplicativo abrir antes dela, `Saved::measure` guarda a medição pendente, inclusive entre aberturas, por até 1 h; sem marca, conta em **respostas descartadas**.
 - São gravados no computador só o número de aberturas e o necessário para concluir uma atualização. O resto vale para o processo aberto.
 - Memória é a privada do processo principal e a soma dos processos do WebView2, que já inclui JavaScript e WASM: não some. Um processo sem leitura torna o total **Indisponível**.
-- Coleta a cada 30 s, só com a janela à vista.
+- Coleta a cada 30 s, só com alguma janela à vista.
+- `desktop.windows`: destacadas, restauradas, falhas, tempo de abertura e memória do WebView2 com 0, 1, 2 e 3 ou mais auxiliares. A diferença entre as faixas é a estimativa do custo de cada janela.
 
 ## Compilar e testar
 
@@ -111,7 +146,7 @@ pnpm desktop:dev
 pnpm desktop:build
 ```
 
-O workflow compila, instala em silêncio, confere arquitetura, versão e identidade, e desinstala. Depois compila uma versão seguinte, assina com chaves descartáveis, recusa pacote adulterado e chave de outro canal, e atualiza de uma para a outra: primeiro só com o instalador (`verify-update.mjs`), depois pelo próprio aplicativo, com site e endereço de atualização de mentira na máquina do Actions (`verify-app-update.mjs`). O repositório é público, então o instalador só é guardado criptografado:
+O workflow compila, instala em silêncio, confere arquitetura, versão e identidade, e desinstala. Depois compila uma versão seguinte, assina com chaves descartáveis, recusa pacote adulterado e chave de outro canal, e atualiza de uma para a outra: primeiro só com o instalador (`verify-update.mjs`), depois pelo próprio aplicativo, com site e endereço de atualização de mentira na máquina do Actions (`verify-app-update.mjs`), que no fim também destaca uma janela e confere a ida e a volta do conteúdo. O repositório é público, então o instalador só é guardado criptografado:
 
 - `vars.DESKTOP_TEST_CERTIFICATE`: certificado X.509 (PEM) do destinatário. Só a parte pública.
 - `vars.DESKTOP_TEST_URL`: endereço de teste, opcional.
@@ -119,4 +154,4 @@ O workflow compila, instala em silêncio, confere arquitetura, versão e identid
 
 Para abrir: `openssl cms -decrypt -binary -inform DER -in instalador.cms -inkey chave.pem -out teste.tar`. O arquivo traz `anterior/` (instalador) e `atualizacao/` (o que hospedar no endereço de teste).
 
-Fora desta versão: cache local (E13), dispositivos (E14), dados (E15) e várias janelas (E16). Roteiros de validação: [aplicativo](../../docs/desktop/validacao-dnd-193.md) e [atualizações](../../docs/desktop/validacao-dnd-196.md).
+Fora desta versão: cache local (E13), dispositivos (E14) e dados (E15). Roteiros de validação: [aplicativo](../../docs/desktop/validacao-dnd-193.md), [atualizações](../../docs/desktop/validacao-dnd-196.md) e [janelas](../../docs/desktop/validacao-dnd-198.md).
