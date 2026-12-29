@@ -264,7 +264,7 @@ it("coleta desligada com um POST que nunca responde: encerra no prazo e diz que 
     await start()
     collection.window.frame(record)
     let late: (response: Response) => void = () => {}
-    send.mockImplementation(async (url, init) => (init?.method === "POST" ? new Promise<Response>((resolve) => (late = resolve)) : answer({ enabled: false })(url, init)))
+    send.mockImplementation(async (url, init) => (init?.method === "POST" ? new Promise<Response>((resolve) => (late = resolve)) : answer({ enabled: false })()))
     await vi.advanceTimersByTimeAsync(60_000)
     expect(collection.snapshot()).toMatchObject({ phase: "on", unknown: 0 })
     collection.halt()
@@ -288,7 +288,7 @@ it("o POST pendurado não impede de saber o desfecho dos outros envios, e a conf
     send.mockImplementation(answer({ batch: "e1", accepted: 5 }))
     await vi.advanceTimersByTimeAsync(60_000)
     collection.window.frame(record)
-    send.mockImplementation(async (url, init) => (init?.method === "POST" ? new Promise<Response>(() => {}) : answer({ enabled: false })(url, init)))
+    send.mockImplementation(async (url, init) => (init?.method === "POST" ? new Promise<Response>(() => {}) : answer({ enabled: false })()))
     await vi.advanceTimersByTimeAsync(3 * 60_000)
     const { unknown } = collection.snapshot()
     expect(unknown).toBeGreaterThan(0)
