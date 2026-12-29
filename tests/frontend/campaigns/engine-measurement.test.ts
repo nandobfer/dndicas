@@ -334,6 +334,54 @@ it("vértice posto ou tirado sem mover a ponta vale um quadro próprio, sem o en
     }
 })
 
+it("no toque, só conta quadro o que muda a trajetória: nem pinça nem soltar, inclusive com os 128 pontos", async () => {
+    await engine.runtime.request()
+    vi.useFakeTimers()
+    try {
+        const { tool, points, paint, actions } = measure("path"),
+            update = vi.spyOn(actions, "update"),
+            touch = (intent: "tap" | "drag") => Object.assign(pointer(), { intent }),
+            /** Quadros contados por esta ação, com um redesenho depois dela. */
+            counted = (act: () => unknown) => {
+                const total = () => engine.diagnostics.snapshot().frames.rust.draws?.count ?? 0,
+                    before = total()
+                act()
+                engine.diagnostics.frame(2)
+                vi.advanceTimersByTime(10)
+                paint()
+                engine.diagnostics.frame(2)
+                return total() - before
+            }
+        tool.start(route[0], touch("tap"))
+        tool.finish(route[0], touch("tap"))
+        // Ponta solta: a pinça a retira, e isso muda a trajetória.
+        expect(counted(() => tool.start(route[1], touch("drag")))).toBe(1)
+        expect(counted(() => tool.pause?.())).toBe(1)
+        expect(counted(() => tool.pause?.())).toBe(0)
+        expect(counted(() => tool.start(route[1], touch("drag")))).toBe(1)
+        expect(counted(() => tool.move(route[2], touch("drag")))).toBe(1)
+        expect(counted(() => tool.finish(route[2], touch("drag")))).toBe(0)
+
+        for (let i = points().length; i < 128; i++) {
+            tool.start(route[(i + 1) % 4], touch("tap"))
+            tool.finish(route[(i + 1) % 4], touch("tap"))
+        }
+        engine.diagnostics.frame(2)
+        const full = structuredClone(points())
+        expect(full).toHaveLength(128)
+        expect(counted(() => tool.start({ x: 700, y: 700 }, touch("drag")))).toBe(0)
+        expect(counted(() => tool.move({ x: 800, y: 700 }, touch("drag")))).toBe(0)
+        update.mockClear()
+        expect(counted(() => tool.pause?.())).toBe(0)
+        // A prévia segue publicada: é ela que renova o prazo de quem está vendo.
+        expect(update).toHaveBeenCalledOnce()
+        expect(points()).toEqual(full)
+    } finally {
+        engine.end()
+        vi.useRealTimers()
+    }
+})
+
 it("o marcador sob o ponteiro não carrega o Rust, mas o usa quando está pronto", async () => {
     engine.hover(grid, route[0], "center", 1)
     expect(load).not.toHaveBeenCalled()

@@ -176,6 +176,11 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
         reset(points)
     }
     function draftStart(a: ToolActions, p: Point, e: ToolEvent) {
+        // Cheio: o toque não põe ponto nem ponta, então não há o que encaixar.
+        if (state && state.points.length >= limit()) {
+            showDraft(a)
+            return true
+        }
         if (!state && a.mode === "measure") a.engine?.begin(a.options.mode)
         const q = aim(a, p, e.shiftKey)
         if (seeded && state) {
@@ -196,7 +201,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
             fresh: true,
             ...(a.mode === "draw" ? { drawKind: a.drawKind } : {}),
         }
-        if ((!first || e.intent === "drag") && state.points.length < limit()) {
+        if (!first || e.intent === "drag") {
             state.points.push(q)
             state.floating = true
         }

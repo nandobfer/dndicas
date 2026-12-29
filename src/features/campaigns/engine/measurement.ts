@@ -13,6 +13,7 @@ import { EngineUsage } from "./telemetry"
 
 const finite = (p: Point) => Number.isFinite(p.x) && Number.isFinite(p.y)
 const same = (a: Point, b: Point) => a.x === b.x && a.y === b.y
+const sameAll = (a: Point[], b: Point[]) => a.length === b.length && a.every((p, i) => same(p, b[i]))
 /** O núcleo aceita isto de uma vez. É também o teto de um desenho guardado. */
 const MAX_POINTS = 1024
 type Ruler = { core: EngineCore; grid: Grid; trail: Trail; fixed: Point[]; lengths: number[] }
@@ -32,6 +33,10 @@ export class TableEngine {
     private ruler?: Ruler
     private measuring = false
     private step?: Step
+    /** Onde o ponteiro estava no último movimento, antes do encaixe. */
+    private pointer?: Point
+    /** Última prévia entregue. */
+    private shown?: { points: Point[]; pointer?: Point; step: Step }
     /** Mudança que cada prévia mostra. */
     private readonly steps = new WeakMap<Visual, Step>()
     /** Mudança que o quadro em curso pinta pela primeira vez. */
@@ -80,29 +85,31 @@ export class TableEngine {
     readonly end = (final?: Final) => {
         if (this.usage.counting) this.usage.end(final && this.answered(final))
         this.measuring = false
-        this.ruler = this.step = this.painting = this.answer = undefined
+        this.ruler = this.step = this.painting = this.answer = this.pointer = this.shown = undefined
         this.runtime.end()
         this.diagnostics.rest()
     }
     /** Motor que respondeu pelos pontos finais. Soltar antes do quadro deixa a ponta sem conta: ela é feita aqui. */
     private answered({ grid, points }: Final) {
         const last = this.answer
-        if (last && sameScale(last.grid, grid) && last.points.length === points.length && last.points.every((p, i) => same(p, points[i]))) return last.kind
+        if (last && sameScale(last.grid, grid) && sameAll(last.points, points)) return last.kind
         this.answer = undefined
         this.measure(grid, points.slice(), false)
         return (this.answer as typeof last)?.kind
     }
-    private change(): Step {
-        this.diagnostics.moved()
-        return (this.step = {})
-    }
     /**
      * A ferramenta entregou uma prévia: ela mostra a última mudança. Se essa já foi pintada, a prévia veio de um vértice posto ou tirado
-     * sem mover a ponta, e vale uma mudança própria, sem o encaixe da anterior.
+     * sem mover a ponta, e vale uma mudança própria, sem o encaixe da anterior. Com os mesmos pontos e o ponteiro parado, nada mudou: a
+     * pinça e o dedo que solta só republicam a prévia.
      */
     readonly preview = (visual: Visual) => {
         if (!this.measuring || visual.kind !== "measure") return
-        this.steps.set(visual, this.step && !this.step.painted ? this.step : this.change())
+        const { pointer, shown } = this,
+            still = shown && shown.pointer === pointer && sameAll(shown.points, visual.points)
+        this.step = still ? shown.step : this.step && !this.step.painted ? this.step : {}
+        if (!still) this.diagnostics.moved()
+        this.shown = { points: visual.points.slice(), pointer, step: this.step }
+        this.steps.set(visual, this.step)
     }
     /** O Canvas vai pintar esta prévia. Repintar a mesma, ou outra da mesma mudança, não vale outro quadro. */
     readonly paint = (visual?: Visual) => {
@@ -127,7 +134,8 @@ export class TableEngine {
     /** Encaixe pedido pelo próprio gesto: a régua andou. */
     readonly aim: typeof snapPoint = (...args) => {
         if (!this.measuring) return this.snap(...args)
-        const step = this.change()
+        const step: Step = (this.step = {})
+        if (!this.pointer || !same(this.pointer, args[1])) this.pointer = { ...args[1] }
         return this.fit(args, false, (kind) => (step.grid = kind))
     }
     /** Medição de quem está neste aparelho, refeita a cada movimento. */
