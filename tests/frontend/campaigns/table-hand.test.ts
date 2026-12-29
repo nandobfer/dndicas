@@ -12,7 +12,7 @@ import type { Drawing } from "@/features/campaigns/drawings/schema"
 import type { Group, Ref } from "@/features/campaigns/table/editor/schema"
 
 vi.mock("@/features/campaigns/maps/renderer", () => ({
-    createRenderer: () => ({ load: vi.fn(), draw: vi.fn(), destroy: vi.fn(), register: () => vi.fn() }),
+    createRenderer: () => ({ load: vi.fn(), draw: vi.fn(), reset: vi.fn(), interrupt: vi.fn(), destroy: vi.fn(), register: () => vi.fn() }),
 }))
 afterEach(() => {
     vi.unstubAllGlobals()
