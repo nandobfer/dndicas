@@ -4,6 +4,7 @@ import { capabilities, capabilityVersions, ENGINE_ABI, type EngineCore } from "@
 import { loadServerCore } from "@/features/vtt-engine/server/wasm-loader"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { checkCollision } from "./collision-vectors"
+import { checkMovement } from "./movement-vectors"
 import { checkMapVectors, checkVectors } from "./vectors"
 
 /**
@@ -23,13 +24,25 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
     it("o manifesto, a aplicação e o binário falam a mesma versão", () => {
         expect(manifest).toMatchObject({ name: "meridiano", abi: ENGINE_ABI, capabilities: capabilityVersions })
         expect(manifest.version).toBe(core.version)
-        expect(capabilities.map((c) => core.problem(c))).toEqual([null, null, null, null])
+        expect(capabilities.map((c) => core.problem(c))).toEqual([null, null, null, null, null])
     })
     it("responde exatamente o mesmo que o TypeScript", () => {
         checkVectors(core)
         checkMapVectors(core)
     })
     it("decide a colisão exatamente como o TypeScript", () => checkCollision(core))
+    it("desloca, encaixa e interpola exatamente como o TypeScript", () => checkMovement(core))
+    it("uma mesa cheia cabe na memória, e a geometria carregada continua valendo", () => {
+        const wall = core.collision.prepare([{ a: { x: 5, y: -5 }, b: { x: 5, y: 5 } }]),
+            space = core.movement.open(),
+            upserts = Array.from({ length: 1000 }, (_, i) => ({ key: i + 1, group: 1, position: { x: i, y: 0 }, size: { width: 1, height: 1 } }))
+        space.apply({ revision: 1, lot: 1, replace: true, upserts, removed: [] })
+        expect(space.grab([upserts[999]])).toHaveLength(1000)
+        expect(space.carry({ x: 1, y: 1 }).at(-1)).toEqual({ x: 999, y: 1 })
+        expect(wall.crosses({ x: 0, y: 0 }, { x: 10, y: 0 })).toBe(true)
+        expect(core.memory()).toBeLessThanOrEqual(2 * 1024 * 1024)
+        space.clear()
+    })
     it("o teto de paredes da mesa cabe na memória, e a grade continua respondendo", () => {
         const walls = Array.from({ length: 2500 }, (_, i) => ({ a: { x: i * 10, y: 100 }, b: { x: i * 10 + 10, y: 100 } })),
             index = core.collision.prepare(walls),

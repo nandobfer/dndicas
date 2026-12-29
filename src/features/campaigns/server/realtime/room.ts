@@ -53,6 +53,8 @@ const GLIMPSE_INTERVAL = 100
 type Peer = {
     /** Gesto que este destinatário acompanha de cada membro. `drag`: arraste de tokens, que um lote pode encerrar. */
     gesturesSeen?: Map<string, { session: string; drag: boolean }>
+    /** Quadros de gesto já enviados a este destinatário, por autor: a ordem que ele usa para descartar os atrasados. */
+    deliveries?: Map<string, number>
     /** Percepção com os arrastes em curso, refeita quando a perspectiva ou algum arraste muda. */
     sight?: { base: Perspective; version: number; view: Sight }
     /** O que este destinatário recebeu por causa de um arraste ainda não gravado. */
@@ -608,13 +610,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (closed || campaignId !== s.id || sceneId === s.sceneId) return
         for (const [id, q] of [...peers]) if (q.member === memberId) drop(id)
     }
+    /** Só o que sai conta: a numeração não denuncia um gesto que este destinatário não vê. */
+    function sendFrame(id: string, q: Peer, frame: { member: string; session: string; sequence: number } & Record<string, unknown>) {
+        const delivery = (q.deliveries?.get(frame.member) ?? 0) + 1
+        ;(q.deliveries ??= new Map()).set(frame.member, delivery)
+        link.send(id, { type: "frame", ...frame, delivery, generation: q.generation })
+    }
     function releaseEnds(id: string, p: Peer) {
         const ends = p.heldEnds
         p.heldEnds = undefined
         for (const [member, end] of ends ?? []) {
             if (p.gesturesSeen?.get(member)?.session !== end.session) continue
             p.gesturesSeen.delete(member)
-            link.send(id, { type: "frame", member, session: end.session, sequence: end.sequence })
+            sendFrame(id, p, { member, session: end.session, sequence: end.sequence })
         }
     }
     /**
@@ -1269,8 +1277,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (value && "kind" in value && ((view && !visibleVisual(view, value)) || (from && !visibleVisual(from, value)))) continue
             if (!pulse && value && shows) (q.gesturesSeen ??= new Map()).set(p.member, { session, drag: !!dragging })
             const name = gestures.current.get(p.member)?.name
-            link.send(peer, {
-                type: "frame",
+            sendFrame(peer, q, {
                 member: p.member,
                 session,
                 sequence: m.sequence,

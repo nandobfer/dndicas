@@ -62,6 +62,10 @@ export type Report = {
     passages: PassageReport
     /** Teste da animação dos arrastes alheios, sempre no clássico. Não entra em `operations`. */
     crossings: PassageCosts
+    /** Do movimento do ponteiro ao quadro que mostra o token no lugar novo. */
+    responses: Record<EngineKind, Stats | null>
+    /** Movimentos substituídos por outro antes de aparecer: ficam fora de `responses`. */
+    superseded: number
     memory: Memory
 }
 
@@ -97,6 +101,10 @@ export class Diagnostics {
     private operations!: Record<Capability, Record<EngineKind, Sample>>
     private passages!: Record<EngineKind, Passages>
     private crossings!: Passages
+    private responses!: Record<EngineKind, Sample>
+    private superseded = 0
+    /** Movimento de token ainda sem quadro. */
+    private steering?: { kind: EngineKind; at: number }
     private peaks = { heap: null as number | null, wasm: null as number | null }
     private moving = false
     private movedAt = 0
@@ -121,6 +129,9 @@ export class Diagnostics {
         this.operations = Object.fromEntries(capabilities.map((c) => [c, { classic: new Sample(), rust: new Sample() }])) as typeof this.operations
         this.passages = { classic: new Passages(), rust: new Passages() }
         this.crossings = new Passages()
+        this.responses = { classic: new Sample(), rust: new Sample() }
+        this.superseded = 0
+        this.steering = undefined
         this.peaks = { heap: null, wasm: null }
     }
     readonly snapshot = () => (this.report ??= this.read())
@@ -145,7 +156,11 @@ export class Diagnostics {
     }
     /** Liga a escuta da página. Devolve a saída, que encerra o que estiver aberto. */
     enter() {
-        const hide = () => document.hidden && this.rest()
+        const hide = () => {
+            if (!document.hidden) return
+            this.rest()
+            this.steering = undefined
+        }
         document.addEventListener("visibilitychange", hide)
         return () => {
             document.removeEventListener("visibilitychange", hide)
@@ -216,6 +231,22 @@ export class Diagnostics {
         this.crossings.add(segments, ms, indexing)
         this.changed()
     }
+    /** O token arrastado mudou de lugar em `at`, por conta deste motor. */
+    readonly steered = (kind: EngineKind, at: number) => {
+        if (document.hidden) return
+        if (this.steering) this.superseded++
+        this.steering = { kind, at }
+    }
+    /** O Canvas do arraste terminou um quadro: ele já mostra o último movimento. */
+    readonly shown = () => {
+        const { steering } = this
+        if (!steering) return
+        this.steering = undefined
+        this.responses[steering.kind].add(performance.now() - steering.at)
+        this.changed()
+    }
+    /** O arraste acabou. O que não chegou à tela não é medido. */
+    readonly steady = () => void (this.steering = undefined)
     /** O núcleo entrou ou saiu: a memória reservada mudou sem que nada tenha sido medido. */
     readonly remeasure = () => this.changed(true)
     readonly clear = () => {
@@ -253,6 +284,8 @@ export class Diagnostics {
             ) as Report["operations"],
             passages: { classic: this.passages.classic.report(), rust: this.passages.rust.report() },
             crossings: this.crossings.report(),
+            responses: { classic: this.responses.classic.stats(), rust: this.responses.rust.stats() },
+            superseded: this.superseded,
             memory: { heap, heapLimit: known(memory?.jsHeapSizeLimit), wasm, heapPeak: this.peaks.heap, wasmPeak: this.peaks.wasm },
         }
     }

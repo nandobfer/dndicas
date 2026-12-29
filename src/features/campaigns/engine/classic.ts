@@ -1,5 +1,6 @@
 import type { EngineCore, GridParams, Point, Reach, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
 import { spatialIndex, validPrefix } from "../barriers/collision"
+import { classicSpace } from "./classic-movement"
 import { segmentTest } from "../vision/scene"
 import { cellAtPoint, gridToWorld, worldToGrid } from "../maps/geometry"
 import { initialGrid, type Grid } from "../maps/schema"
@@ -42,6 +43,7 @@ export const classicCore: EngineCore = {
         },
     },
     map: { plan: planRegions },
+    movement: { open: classicSpace },
     measurement: {
         path,
         trail(scale): Trail {

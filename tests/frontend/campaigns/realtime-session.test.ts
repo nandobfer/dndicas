@@ -9,7 +9,7 @@ import { act, renderHook, waitFor } from "@testing-library/react"
 import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
 import type { Campaign } from "@/features/campaigns/types"
 import type { Board } from "@/features/campaigns/tokens/schema"
-import { isTransformEdit, projected } from "@/features/campaigns/tokens/reconciliation"
+import { DrawnTokens, isTransformEdit } from "@/features/campaigns/tokens/reconciliation"
 import { api } from "@/lib/api"
 vi.mock("@/lib/api", () => ({ api: { post: vi.fn(), get: vi.fn() } }))
 const move = (...ids: string[]) => ({
@@ -185,8 +185,9 @@ const resize = (revision = 1) => ({
 it("projeta tamanho e ângulo da prévia de quem gira ou redimensiona", () => {
     const token = { id: "a", revision: 1, position: { x: 0, y: 0 }, size: { width: 1, height: 1 }, rotation: 0 } as Board["items"][number]
     const preview = { member: "gm", items: [{ id: "a", revision: 1, position: { x: 5, y: 5 }, size: { width: 2, height: 3 }, rotation: 45 }] }
-    expect(projected([token], [preview as never])[0]).toMatchObject({ position: { x: 5, y: 5 }, size: { width: 2, height: 3 }, rotation: 45 })
-    expect(projected([token], [{ member: "gm", items: [{ id: "a", revision: 1, position: { x: 5, y: 5 } }] } as never])[0]).toMatchObject({
+    const drawn = (frame: object) => new DrawnTokens().compose([token], [frame as never], [])[0]
+    expect(drawn(preview)).toMatchObject({ position: { x: 5, y: 5 }, size: { width: 2, height: 3 }, rotation: 45 })
+    expect(drawn({ member: "gm", items: [{ id: "a", revision: 1, position: { x: 5, y: 5 } }] })).toMatchObject({
         size: { width: 1, height: 1 },
         rotation: 0,
     })
@@ -518,4 +519,109 @@ it("arrastar por vários quadros usa só a sala, sem HTTP, e solta com um cancel
     } finally {
         vi.useRealTimers()
     }
+})
+
+it.each([true, false])("quadro repetido, atrasado ou de gesto encerrado não muda nada (com entrega=%s)", (counted) => {
+    const client = new QueryClient(),
+        room = new TableSession({ id: "a", me: { userId: "b" } } as Campaign, "scene", 1, client, vi.fn())
+    const frame = (session: string, sequence: number, delivery: number, x?: number) =>
+        room.receive({
+            type: "frame", member: "m", session, sequence, ...(counted ? { delivery, generation: 0 } : {}),
+            ...(x === undefined ? {} : { items: [{ id: "a", revision: 1, position: { x, y: 0 } }] }),
+        } as unknown as Parameters<TableSession["receive"]>[0])
+    const x = () => room.frames()[0]?.items[0].position.x
+    frame("g", 2, 2, 20)
+    frame("g", 1, 1, 10)
+    expect(x()).toBe(20)
+    frame("g", 4, 4)
+    frame("g", 3, 3, 30)
+    frame("g", 4, 4, 40)
+    expect(x()).toBeUndefined()
+    // O UUID não ordena os gestos: o encerramento atrasado do antigo não derruba o novo.
+    frame("h", 1, 5, 50)
+    frame("g", 4, 4)
+    expect(x()).toBe(50)
+    // Nem um movimento do antigo, mesmo com sequência que ainda não tinha chegado.
+    frame("g", 5, 4, 60)
+    expect(x()).toBe(50)
+    // Depois de reconectar, a sala conta de novo.
+    room.disconnect()
+    frame("i", 1, 1, 70)
+    expect(x()).toBe(70)
+    client.clear()
+})
+it("sala anterior: gesto superado não volta e quadro repetido não reinicia a interpolação", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1000 })
+    const client = new QueryClient(),
+        room = new TableSession({ id: "a", me: { userId: "b" } } as Campaign, "scene", 1, client, vi.fn())
+    const receive = (m: object) => room.receive(m as Parameters<TableSession["receive"]>[0]),
+        frame = (session: string, sequence: number, x?: number, revision = 1) =>
+            receive({ type: "frame", member: "m", session, sequence, ...(x === undefined ? {} : { items: [{ id: "a", revision, position: { x, y: 0 } }] }) })
+    const seen = () => room.frames().map((f) => [f.session, f.items[0]?.position.x, f.at])
+    try {
+        frame("g", 1, 10)
+        frame("h", 1, 50)
+        vi.setSystemTime(1030)
+        frame("g", 2, 20)
+        frame("h", 1, 50)
+        expect(seen()).toEqual([["h", 50, 1000]])
+        // Saiu da visão e voltou: o gesto é o mesmo.
+        receive({ type: "frame", member: "m", session: "h", sequence: 2, items: [] })
+        expect(seen()).toEqual([])
+        frame("h", 3, 60)
+        expect(seen()).toEqual([["h", 60, 1030]])
+        // Outra aba tomou o lugar sem aparecer: o encerramento traz a sequência dela, menor.
+        frame("h", 1)
+        frame("h", 4, 70)
+        expect(seen()).toEqual([])
+        frame("i", 1, 80)
+        room["arrivals"].end("i")
+        room["moves"].clear()
+        frame("i", 2, 90)
+        expect(seen()).toEqual([])
+        // Quem continua arrastando depois do lote já manda a revisão nova.
+        frame("i", 3, 95, 2)
+        expect(seen()).toEqual([["i", 95, 1030]])
+    } finally {
+        vi.useRealTimers()
+        client.clear()
+    }
+})
+it("sala anterior: gesto aposentado não volta nem depois de centenas de outros sobre a mesma revisão", () => {
+    const client = new QueryClient(),
+        room = new TableSession({ id: "a", me: { userId: "b" } } as Campaign, "scene", 1, client, vi.fn())
+    const frame = (session: string, x?: number) =>
+        room.receive({
+            type: "frame", member: "m", session, sequence: x === undefined ? 2 : 1, ...(x === undefined ? {} : { items: [{ id: "a", revision: 1, position: { x, y: 0 } }] }),
+        } as unknown as Parameters<TableSession["receive"]>[0])
+    const seen = () => room.frames().map((f) => [f.session, f.items[0].position.x])
+    // `g` foi cancelado; `s`, só superado pelo seguinte.
+    frame("g", 10)
+    frame("g")
+    frame("s", 20)
+    for (let i = 0; i < 300; i++) {
+        frame(`n${i}`, i)
+        frame(`n${i}`)
+    }
+    frame("h", 50)
+    frame("g", 10)
+    frame("s", 20)
+    expect(seen()).toEqual([["h", 50]])
+    room.disconnect()
+    expect(room["arrivals"]["sessions"].size).toBe(0)
+    client.clear()
+})
+it("a mensagem de movimento antiga não apaga a prévia de um arraste mais novo", () => {
+    const client = new QueryClient(),
+        room = new TableSession({ id: "a", me: { userId: "b" } } as Campaign, "scene", 1, client, vi.fn())
+    const receive = (m: object) => room.receive(m as Parameters<TableSession["receive"]>[0])
+    client.setQueryData(room.key, { version: 1, revision: 5, conflicts: [], items: [{ id: "a", revision: 5, position: { x: 0, y: 0 } }] })
+    receive({ type: "frame", member: "m", session: "g", sequence: 1, items: [{ id: "a", revision: 5, position: { x: 9, y: 0 } }] })
+    receive({ type: "move", member: "m", revision: 4, items: [{ id: "a", revision: 4, position: { x: 3, y: 0 } }] })
+    expect(room.frames()).toHaveLength(1)
+    expect(client.getQueryData<Board>(room.key)?.items[0].position.x).toBe(0)
+    receive({ type: "move", member: "m", revision: 6, items: [{ id: "a", revision: 6, position: { x: 12, y: 0 } }] })
+    expect(room.frames()).toHaveLength(0)
+    expect(client.getQueryData<Board>(room.key)?.items[0].position.x).toBe(12)
+    client.clear()
 })

@@ -119,7 +119,9 @@ type Tool = Parameters<Control["registerTool"]>[0]
 const event = (type: string) => new PointerEvent(type)
 const reveal = (glimpse: Glimpse) => ({ type: "glimpse", first: true, last: true, chunk: JSON.stringify(glimpse) })
 const nothing = reveal({ items: [], drawings: [] })
-const move = (patch: object) => ({ type: "frame", member: "p", session: "g", sequence: 1, items: [], ...patch })
+/** Como na sala, cada quadro do gesto tem uma sequência maior. */
+let sequence = 0
+const move = (patch: object) => ({ type: "frame", member: "p", session: "g", sequence: ++sequence, items: [], ...patch })
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 })
@@ -386,7 +388,7 @@ it("o token que sai da visão no arraste de outra pessoa some, em vez de voltar 
     const { receive, paint } = table([hero(), token("inimigo", 130)])
     receive(move({ gone: ["inimigo"], sources: [{ key: "k-inimigo", position: { x: 300, y: 100 } }] }))
     expect(paint()).toEqual([["hero", 100]])
-    receive({ type: "frame", member: "p", session: "g", sequence: 2 })
+    receive({ type: "frame", member: "p", session: "g", sequence: ++sequence })
     expect(paint()).toEqual([
         ["inimigo", 130],
         ["hero", 100],

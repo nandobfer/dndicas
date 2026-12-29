@@ -35,7 +35,7 @@ type Options = {
     width: number
     height: number
     /** Tokens na posição em que aparecem neste quadro. */
-    items: () => Drawn[]
+    items: () => readonly Drawn[]
     /** Fontes anônimas em movimento, por `key`. */
     moved?: () => ReadonlyMap<string, Point> | undefined
 }
@@ -54,7 +54,8 @@ export function locate(s: SceneSource, drawn: ReadonlyMap<string, Drawn>, moved?
 /** Luz, sombra e visão do jogador, calculadas no navegador com a mesma regra do servidor. */
 export function playerLight({ grid, width, height, items, moved }: Options) {
     const unit = grid.size / grid.distance,
-        fields = new Map<string, Field>()
+        fields = new Map<string, Field>(),
+        drawn = new Map<string, Drawn>()
     let vision: Pick<Vision, "scene" | "walls"> | undefined,
         tree = spatialIndex([]),
         versions = 0,
@@ -99,9 +100,19 @@ export function playerLight({ grid, width, height, items, moved }: Options) {
         },
         render: pixels,
     })
+    /** Troca só as entradas de quem mudou de lugar. */
+    function locateDrawn(list: readonly Drawn[]) {
+        const update = () => {
+            for (const t of list) if (drawn.get(t.id) !== t) drawn.set(t.id, t)
+        }
+        update()
+        if (drawn.size === list.length) return
+        drawn.clear()
+        update()
+    }
     function read() {
-        const drawn = new Map(items().map((t) => [t.id, t])),
-            shifts = moved?.(),
+        locateDrawn(items())
+        const shifts = moved?.(),
             sources = vision?.scene?.sources ?? [],
             keys = new Set(sources.map((s) => s.key))
         for (const key of fields.keys()) if (!keys.has(key)) fields.delete(key)
@@ -147,6 +158,7 @@ export function playerLight({ grid, width, height, items, moved }: Options) {
         release() {
             surface.release()
             fields.clear()
+            drawn.clear()
         },
     }
 }
