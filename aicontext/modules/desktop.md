@@ -155,7 +155,7 @@ Só o **original** e a **miniatura** em imagem do mapa publicado na mesa. Vídeo
 Falha ou lentidão do disco nunca impede a abertura: ela segue pela rede e é contada.
 
 - **Geração:** `find` devolve um número que toda limpeza aumenta. Uma gravação com o número antigo é recusada, então nada volta depois de limpar, sair ou perder o acesso. A abertura usa a mesma geração até o fim, inclusive quando volta à rede: **não consulte `find` de novo para gravar**.
-- **Lugar reservado:** `stage` reserva bytes e vaga antes de gravar o provisório, e gravações simultâneas não dividem o mesmo espaço.
+- **Lugar reservado:** `stage` reserva bytes e vaga antes de gravar o provisório, e gravações simultâneas não dividem o mesmo espaço. O que o provisório já escreveu volta ao cálculo do limite, porque já saiu do espaço livre.
 - **Limpeza:** saída, troca de conta (`DesktopIdentity`, que inclui a simulada), saída ou perda da campanha (`useCampaignRealtime`, `useCampaigns`), inclusive quando o acesso acabou com o aplicativo fechado e a primeira consulta da campanha é recusada, e o botão no Diagnóstico. Um jeito novo de perder acesso chama `forgetMaps`.
 - Arquivo que o Windows não deixa apagar já não vale; a remoção é tentada de novo.
 

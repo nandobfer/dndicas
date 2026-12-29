@@ -194,7 +194,14 @@ impl MapCache {
     }
 
     fn limit(&self, state: &State) -> Option<u64> {
-        (self.ports.free)(&self.folder).map(|free| budget::limit(free, state.index.bytes()))
+        // Os provisórios já saíram do espaço livre e continuam na reserva: sem devolvê-los aqui, contariam em dobro.
+        // Medidos antes do livre: o que for escrito entre um e outro só diminui o limite.
+        let staged: u64 = state.reserved.keys().filter_map(|file| fs::metadata(self.temp(file)).ok()).map(|file| file.len()).sum();
+        (self.ports.free)(&self.folder).map(|free| budget::limit(free, state.index.bytes() + staged))
+    }
+
+    fn temp(&self, file: &str) -> PathBuf {
+        self.folder.join(format!("{file}.parte"))
     }
 
     /// Candidato para este lugar. Outra conta ou outro acesso à mesma campanha apaga o que era do anterior.
@@ -302,7 +309,7 @@ impl MapCache {
         };
         let staged = Staged {
             cache: self,
-            temp: self.folder.join(format!("{file}.parte")),
+            temp: self.temp(&file),
             entry: Entry {
                 file,
                 account: place.account.clone(),

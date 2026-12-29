@@ -89,8 +89,13 @@ fn duas_gravacoes_ao_mesmo_tempo_nao_dividem_o_mesmo_espaco() {
     let stage = |slot: &str| cache.stage(header(slot, "\"1\"", generation), MAP.to_vec());
 
     let first = stage("a").unwrap().unwrap();
+    lab.free.store(RESERVE + size / 2, Ordering::SeqCst);
     assert_eq!(stage("b").err(), Some(Refusal::Failed));
     assert_eq!((cache.status().faults.space, lab.files().len()), (1, 1));
+    // Reservado e ainda sem nada escrito: o disco parece livre, mas o lugar já tem dono.
+    std::fs::remove_file(lab.files().remove(0)).unwrap();
+    lab.free.store(RESERVE + size + size / 2, Ordering::SeqCst);
+    assert_eq!(stage("b").err(), Some(Refusal::Failed));
     // Desistir devolve o lugar.
     drop(first);
     let second = stage("b").unwrap().unwrap();
@@ -136,4 +141,52 @@ fn as_gravacoes_em_curso_contam_no_teto_de_quantidade() {
         cache.commit(staged).unwrap();
     }
     assert_eq!(cache.status().files as usize, MAX_ENTRIES);
+}
+
+#[test]
+fn o_provisorio_que_ja_ocupa_o_disco_nao_conta_em_dobro() {
+    let lab = Lab::new();
+    let cache = lab.open();
+    save(&cache, "a", "\"1\"", MAP).unwrap();
+    let size = cache.status().bytes;
+    cache.clear();
+    // Cabem dois e quase meio.
+    let room = RESERVE + size * 12 / 5;
+    lab.free.store(room, Ordering::SeqCst);
+    let limit = cache.status().limit;
+    let generation = cache.find(&at("a")).unwrap().generation;
+    let stage = |slot: &str| cache.stage(header(slot, "\"1\"", generation), MAP.to_vec());
+
+    let first = stage("a").unwrap().unwrap();
+    lab.free.store(room - size, Ordering::SeqCst);
+    assert_eq!(cache.status().limit, limit, "gravar o provisório não encolhe o limite");
+    let second = stage("b").unwrap().unwrap();
+    lab.free.store(room - size * 2, Ordering::SeqCst);
+    // O terceiro não cabe: a reserva dos outros dois continua inteira.
+    assert_eq!(stage("c").err(), Some(Refusal::Failed));
+    cache.commit(first).unwrap();
+    cache.commit(second).unwrap();
+    cache.maintain();
+    let status = cache.status();
+    assert_eq!((status.files, status.bytes, status.limit, status.discards.space), (2, size * 2, limit, 0));
+}
+
+#[test]
+fn o_provisorio_pela_metade_devolve_so_o_que_ja_escreveu() {
+    let lab = Lab::new();
+    let cache = lab.open();
+    save(&cache, "a", "\"1\"", MAP).unwrap();
+    let size = cache.status().bytes;
+    cache.clear();
+    let room = RESERVE + size * 2;
+    lab.free.store(room, Ordering::SeqCst);
+    let generation = cache.find(&at("a")).unwrap().generation;
+    let stage = |slot: &str| cache.stage(header(slot, "\"1\"", generation), MAP.to_vec());
+
+    let _first = stage("a").unwrap().unwrap();
+    std::fs::OpenOptions::new().write(true).open(lab.files().remove(0)).unwrap().set_len(size / 2).unwrap();
+    lab.free.store(room - size / 2 - 1, Ordering::SeqCst);
+    assert_eq!(stage("b").err(), Some(Refusal::Failed), "falta um byte");
+    lab.free.store(room - size / 2, Ordering::SeqCst);
+    assert!(stage("b").unwrap().is_some());
 }
