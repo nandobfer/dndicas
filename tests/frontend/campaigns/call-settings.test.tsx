@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { CallContext } from "@/features/campaigns/components/call/CampaignCallProvider"
+import { defaults } from "@/features/campaigns/call/preferences"
 import { CallSettingsWindow } from "@/features/campaigns/components/call/CallSettingsWindow"
 
 type State = NonNullable<React.ContextType<typeof CallContext>>
@@ -11,7 +12,7 @@ function setup({ role = "owner", ...extra }: { role?: string } & Record<string, 
     const state = {
         ...fns,
         campaign: { me: { id: "m", role } },
-        prefs: { volume: {}, order: ["p"], positions: { p: {} }, small: {}, hidden: true },
+        prefs: { volume: { p: 40 }, order: ["p"], small: { p: true }, hidden: true, panel: { ...defaults.panel, orientation: "horizontal", tile: 300 } },
         people: [
             { peer: { local: true, mic: true }, member: member("m", "Ana", role) },
             { peer: { local: false, mic: true }, member: member("p", "Bia", "player") },
@@ -42,7 +43,7 @@ it("reúne dispositivos, modo e participantes, com os mesmos comandos de antes",
     fireEvent.click(window.getByRole("switch", { name: "Push-to-talk" }))
     expect(changePtt).toHaveBeenCalledOnce()
     fireEvent.click(window.getByRole("button", { name: "Reorganizar vídeos" }))
-    expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ order: [], positions: {}, hidden: false, small: {} }))
+    expect(set).toHaveBeenLastCalledWith({ ...defaults, volume: { p: 40 } })
     fireEvent.click(window.getByRole("button", { name: "Opções de Bia" }))
     fireEvent.click(screen.getByRole("button", { name: "Silenciar microfone" }))
     expect(mute).toHaveBeenCalledWith("p")
@@ -63,4 +64,19 @@ it("Esc fecha o menu do participante antes da janela, e o erro aparece dentro de
     expect(screen.queryByRole("button", { name: "Silenciar para mim" })).toBeNull()
     fireEvent.keyDown(window.getByRole("switch", { name: "Somente áudio" }), { key: "Escape" })
     expect(close).toHaveBeenCalledOnce()
+})
+it("o menu do participante muda a ordem sem arrastar, e não oferece o que não muda nada", () => {
+    const { window, set } = setup()
+    // Bia vem primeiro na ordem guardada, e Ana, que não estava nela, no fim.
+    fireEvent.click(window.getByRole("button", { name: "Opções de Bia" }))
+    const order = within(screen.getByRole("group", { name: "Ordem de Bia" }))
+    expect(order.getByRole("button", { name: "Mover para antes" })).toBeDisabled()
+    expect(order.getByRole("button", { name: "Mover para o início" })).toBeDisabled()
+    fireEvent.click(order.getByRole("button", { name: "Mover para depois" }))
+    expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ order: ["m", "p"], hidden: false, volume: { p: 40 }, small: { p: true } }))
+    fireEvent.keyDown(order.getByRole("button", { name: "Mover para depois" }), { key: "Escape" })
+    fireEvent.click(window.getByRole("button", { name: "Opções de Ana" }))
+    expect(screen.getByRole("button", { name: "Mover para depois" })).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "Mover para antes" }))
+    expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ order: ["m", "p"] }))
 })

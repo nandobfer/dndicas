@@ -98,7 +98,7 @@ it("preserva uma sala e o mesmo áudio entre lobby, mesa vazia e retorno", async
     v.rerender(await page(true))
     await screen.findByText("Aguardando uma cena")
     expect(mocks.stop).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole("button", { name: "Recolher vídeos" }))
+    fireEvent.click(screen.getByRole("button", { name: "Ocultar vídeos" }))
     expect(document.querySelector("audio")).toBe(audio)
     published = true
     v.rerender(await page(true))

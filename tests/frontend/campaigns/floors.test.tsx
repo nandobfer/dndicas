@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FloorCurtain } from "@/features/campaigns/components/floors/FloorCurtain"
-import { FloorRequests } from "@/features/campaigns/components/floors/FloorRequests"
+import { FloorRequests, FloorRequestsMenu } from "@/features/campaigns/components/floors/FloorRequests"
 import { FloorSwitcher } from "@/features/campaigns/components/floors/FloorSwitcher"
 import { PassageBar } from "@/features/campaigns/components/floors/PassageBar"
 import { PlaceEditorWindow } from "@/features/campaigns/components/floors/PlaceEditorWindow"
@@ -16,6 +16,7 @@ import { crossings, crossLabel } from "@/features/campaigns/floors/view"
 import { useCampaignFloors, type CampaignFloors } from "@/features/campaigns/hooks/useCampaignFloors"
 import type { CampaignPlaces } from "@/features/campaigns/hooks/useCampaignPlaces"
 import type { Scene, Table } from "@/features/campaigns/scenes/schema"
+import { useHeaderAlerts } from "@/features/campaigns/table/header-alerts"
 import { changes } from "@/features/campaigns/tokens/inspector-draft"
 import type { View } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
@@ -161,11 +162,39 @@ it("o pedido chega só ao mestre, com origem e destino, e pode ser liberado ou r
     view.rerender(<FloorRequests campaign={master} floors={floors} />)
     const card = screen.getByRole("region", { name: "Pedido de Ana" })
     expect(card.textContent).toContain("Ana quer levar hero, pet por Escada: Térreo → Torre")
-    // Ao lado da coluna do zoom, e não por cima dela.
-    expect(card.parentElement!.className).toContain("right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)]")
+    // Encostado à direita, sem coluna do zoom. O desvio do painel de vídeos vem dele (`placeRequests`).
+    for (const place of ["right-[calc(var(--table-right,0px)_+_0.5rem_+_var(--requests-right,0px))]", "w-[var(--requests-width,18rem)]", "max-h-[max(var(--requests-least,4rem),"])
+        expect(card.parentElement!.className).toContain(place)
+    expect(card.parentElement!.className).toMatch(/max-h-\S+var\(--requests-top,0px\)_-_var\(--requests-bottom,0px\)/)
     fireEvent.click(within(card).getByRole("button", { name: "Liberar" }))
     fireEvent.click(within(card).getByRole("button", { name: "Recusar" }))
     expect(floors.send.mock.calls.map(([a]) => a.action)).toEqual(["approve", "refuse"])
+})
+it("no cabeçalho, um menu conta os pedidos, avisa no ícone e deixa responder a cada um", async () => {
+    const request = (operation: string) => ({ operation, status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" })
+    const floors = floorsOf(state({ requests: [request("op1"), request("op2")] }))
+    const Alerts = () => <output>{useHeaderAlerts().map(({ text }) => text).join()}</output>
+    const menu = (campaign: Campaign, on: CampaignFloors) => (
+        <>
+            <Alerts />
+            <FloorRequestsMenu campaign={campaign} floors={on} />
+        </>
+    )
+    const view = render(menu(player, floors))
+    expect(screen.queryByRole("button")).toBeNull()
+    expect(screen.getByRole("status").textContent).toBe("")
+    view.rerender(menu(master, floors))
+    expect(screen.getByRole("status").textContent).toBe("Pedidos de travessia: 2")
+    for (const [action, name] of [["approve", "Liberar"], ["refuse", "Recusar"]] as const) {
+        fireEvent.pointerDown(screen.getByRole("button", { name: "Pedidos de travessia: 2" }), { button: 0, ctrlKey: false })
+        const second = (await screen.findAllByRole("group", { name: "Pedido de Ana" }))[1]!
+        expect(second.textContent).toContain("Ana quer levar hero por uma passagem: Térreo → Torre")
+        fireEvent.click(within(second).getByRole("menuitem", { name }))
+        expect(floors.send).toHaveBeenLastCalledWith({ action, target: "op2" })
+    }
+    view.rerender(menu(master, floorsOf(state())))
+    expect(screen.queryByRole("button")).toBeNull()
+    expect(screen.getByRole("status").textContent).toBe("")
 })
 it("o pedido desce para baixo do botão de voltar à visão do mestre", () => {
     const back = vi.fn()
@@ -176,12 +205,12 @@ it("o pedido desce para baixo do botão de voltar à visão do mestre", () => {
     const place = button.parentElement!
     expect(place).toHaveAttribute("data-table-watch")
     expect(place.className).toContain("top-[calc(var(--table-top,0px)_+_0.5rem)]")
-    // Fora da coluna do zoom.
-    expect(place.className).toContain("right-[calc(var(--table-right,0px)_+_var(--table-zoom,0px)_+_0.5rem)]")
+    // Centralizado entre as duas bordas.
+    expect(place.className).toContain("right-[calc(var(--table-right,0px)_+_0.5rem)]")
     const request = { operation: "op", status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" }
     render(<FloorRequests campaign={master} floors={floorsOf(state({ requests: [request] }))} />)
     expect(screen.getByRole("region", { name: "Pedido de Ana" }).parentElement!.className).toContain(
-        "top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem)]",
+        "top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem_+_var(--requests-top,0px))]",
     )
     // Os dois partem do mesmo topo: a reserva precisa caber o botão, que no toque tem 2.75rem.
     const reserve = readFileSync("src/app/globals.css", "utf8").match(/:has\(\[data-table-watch\]\) \{ --table-watch: ([\d.]+)rem/)![1]

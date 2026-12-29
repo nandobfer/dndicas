@@ -45,7 +45,7 @@ import { hitTestToken } from "../../tokens/geometry"
 import { TokenToolbar, type Panel } from "./TokenToolbar"
 import { useTableLayout } from "../../hooks/useTableLayout"
 import { useLocalPlayback, useMapPlayback } from "../../hooks/useMapPlayback"
-import { MapVideoControls } from "../maps/MapVideoControls"
+import { MapVideoControls, TableMapVideo } from "../maps/MapVideoControls"
 import { useQuality } from "../../table/quality"
 import { closeDock, isWindow, useDock } from "../../table/dock"
 import { TableModeBar } from "../table/TableModeBar"
@@ -687,7 +687,7 @@ function Session({
                 cover={!draft}
                 onControl={attach}
                 retained={camera}
-                extra={map.video && <MapVideoControls playback={playback} commands={draft || owner} />}
+                extra={draft && map.video && <MapVideoControls playback={playback} commands />}
                 dice={
                     !draft && (
                         <>
@@ -697,6 +697,7 @@ function Session({
                     )
                 }
             />
+            {!draft && map.video && <TableMapVideo playback={playback} commands={owner} />}
             {/* Sem conexão com a página, a mesa mostra a própria reconexão: o diálogo sai da frente e volta depois. */}
             {!draft && !paused && <CheckRequestDialog campaignId={campaign.id} control={control} />}
             {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !view?.scene)))) && (

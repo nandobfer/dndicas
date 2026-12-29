@@ -33,7 +33,7 @@ function Desk(){
             {['Som','Gravação','Ocultar cursores','Escudo','Preparação','Cenas','Biblioteca','Diário','Fichas','Combate','Testes','Histórico','Qualidade']
                 .map(name=><button key={name} className="h-9 shrink-0 px-3" onClick={()=>window.used.push(name)}>{name}</button>)}
         </TableHeader>
-        <SceneViewport map={{image:'/m',grid:{}}}/>
+        <SceneViewport cover map={{image:'/m',grid:{}}}/>
         <ReturnToMaster name="Aurélio Vasconcelos de Albuquerque" onReturn={()=>window.used.push('master')}/>
         {/* Dois pedidos de descrição longa: não cabem juntos no celular deitado. */}
         <FloorRequests campaign={{me:{role:'owner'},members:[{id:'p',name:'Ana'},{id:'q',name:'Bia'}]}} floors={{busy:false,send:({action,target})=>window.used.push(action+' '+target),
@@ -165,12 +165,13 @@ async function run() {
                 await page.mouse.move(width / 2, height * 0.6)
                 await page.mouse.up()
             }
-            // Em "Ver como" com um pedido pendente: o zoom, a volta e a resposta, os três à mão.
+            // Em "Ver como" com um pedido pendente: a volta e a resposta, as duas à mão, e nada da barra de zoom.
             await used()
             const first = page.getByRole("region", { name: "Pedido de Ana" }), last = page.getByRole("region", { name: "Pedido de Bia" })
-            for (const button of [page.getByRole("button", { name: /^Aproximar$/ }), page.getByRole("button", { name: /Voltar à visão do mestre/ }), first.getByRole("button", { name: "Recusar" })])
+            for (const button of [page.getByRole("button", { name: /Voltar à visão do mestre/ }), first.getByRole("button", { name: "Recusar" })])
                 await button[touch ? "tap" : "click"]()
-            assert.deepEqual(await used(), ["zoom", "master", "refuse p"], `${at}: zoom, volta e pedido recebem o clique`)
+            assert.deepEqual(await used(), ["master", "refuse p"], `${at}: volta e pedido recebem o clique`)
+            assert.equal(await page.getByRole("button", { name: /^(Aproximar|Afastar|Restaurar zoom|Ajustar à tela)$/ }).count(), 0, `${at}: sem barra de zoom`)
 
             // O último pedido, sem sair de "Ver como". O clique do Playwright rolaria até a mesa, que é recortada: aqui só o dedo ou a roda, como a pessoa faria.
             const list = first.locator("xpath=..")

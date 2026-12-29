@@ -18,7 +18,7 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
     useEffect(() => hold.release, [hold.release])
     const disabled = c.busy || c.devices.pending || c.snapshot?.reconnecting
     const camera = me?.video ? "Desligar câmera" : "Ligar câmera"
-    const collapse = prefs.hidden ? "Mostrar vídeos" : "Recolher vídeos"
+    const collapse = prefs.hidden ? "Mostrar vídeos" : "Ocultar vídeos"
     return (
         <div className="flex max-w-full flex-wrap items-center gap-1">
             {!c.joined ? (

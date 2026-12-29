@@ -14,7 +14,7 @@ Desde a DND-97, `commitTable` também registra a [exploração](campaign-explora
 
 Cada cena mantém suas [paredes e portas](campaign-barriers.md) mesmo quando compartilha o mapa com outra cena. Ativar combina preparação e partida; editar a cena da mesa preserva a câmera e a versão dela.
 
-`TableCallControls` no cabeçalho e `TableCallOverlay` na área de jogo consomem a [chamada da campanha](livekit.md), inclusive sem cena. Não vincule a sala de mídia ao `TokenWorkspace`, à publicação ou à presença. Os vídeos usam coordenadas locais da camada sobre a mesa, com captura do ponteiro na alça, margens para as ferramentas e dados, e lista rolável se não couberem. **M** é reservado para falar quando o modo está ativo. Espaço continua disponível para a câmera do mapa.
+`TableCallControls` no cabeçalho e `TableCallOverlay` na área de jogo consomem a [chamada da campanha](livekit.md), inclusive sem cena. Não vincule a sala de mídia ao `TokenWorkspace`, à publicação ou à presença. Os vídeos ficam no [painel de vídeos](#painel-de-vídeos-dnd-186). **M** é reservado para falar quando o modo está ativo. Espaço continua disponível para a câmera do mapa.
 
 ### Mapa de borda a borda (DND-183)
 
@@ -23,15 +23,34 @@ Cada cena mantém suas [paredes e portas](campaign-barriers.md) mesmo quando com
 - Controle novo sobre o mapa usa essas variáveis. Em JavaScript, `readInset` e `onInsets` (`table/insets.ts`) leem em px e avisam quando mudam: o mapa não redimensiona, então um `ResizeObserver` nele não basta.
 - Sem câmera guardada, a mesa abre **preenchendo a tela** (`coverViewport`, opção `cover`): mantém a proporção e deixa a sobra fora da vista. **Ajustar à tela** continua mostrando o mapa inteiro, e a Preparação também abre assim.
 
+### Painel de vídeos (DND-186)
+
+`TableCallOverlay` mede a área livre e `CallPanel` mostra um painel único. A camada `[data-call-overlay]` é `pointer-events-none`: só o painel recebe o ponteiro.
+
+- **Área:** as margens ficam só no `globals.css`: abaixo do cabeçalho e do "Ver como", depois da barra de ferramentas (`--toolbar-space`, que `useToolbarGrid` também publica na raiz da mesa) e acima de `--table-floor`.
+- **Geometria** (`call/layout.ts`, funções puras): `tile`, a largura do vídeo em 16:9, é a única medida escolhida, e o tamanho do painel sai dela. Sem escolha, os vídeos encolhem de 184 px até o mínimo legível (128 px, ou 176 px no toque) e depois a lista rola. Não guarde largura nem altura do painel.
+- **Barra:** nunca encolhe com os vídeos (`BAR_WIDTH`, `BAR_TOUCH_WIDTH`). Quando não cabe um vídeo legível debaixo dela, como no celular deitado, ela passa para o lado da lista (`Frame.beside`).
+- **Limites só na exibição:** tela menor ou gente nova ajusta o que se vê, sem regravar a preferência. Com o espaço de volta, o painel volta ao lugar.
+- **Encaixe:** a até 16 px da borda, em cada eixo (`dockX`, `dockY`). Com pouca folga a faixa encolhe para um quarto dela, e o meio continua livre.
+- **Lista cheia:** a borda no sentido da lista já está no limite. Puxá-la para fora amplia os vídeos, e a lista rola. Por isso o gesto de tamanho não limita o retângulo: quem limita é `resizePanel`.
+- **Pedidos de travessia:** abrem por cima (`z-40`) e desviam do painel. `placeRequests` calcula o lugar, e `CallPanel` publica `--requests-top`, `-right`, `-bottom`, `-width` e `-least` (a altura mínima da lista) na raiz da mesa ao fim de cada gesto. Sem espaço, os pedidos cobrem vídeos, mas nunca a barra. Quando nem isso cabe (`tight`), `CampaignTable` tira a lista da mesa e mostra `FloorRequestsMenu` no cabeçalho, com aviso no ícone (`useHeaderAlert`): nada de pedido fica sobre a área dos vídeos. Se o botão do menu some ou se esconde com o foco nele, o foco vai para "Ações da mesa". Dispensar o menu com o botão direito não devolve o foco, como nos demais menus. Não fixe altura ou largura mínima só no CSS: a conta deixaria de valer.
+- **Gestos:** a barra move e as bordas redimensionam (`useWindowGesture`, o mesmo das janelas); o cartão troca de lugar (`@dnd-kit`, 6 px no mouse e 200 ms parado no toque). O gesto fica no painel e grava uma vez, no fim, sobre o estado mais recente.
+- **Eventos do menu:** o menu do participante sai em portal, mas os eventos do React sobem até o cartão. `CallPanelItem` só começa o arraste com o alvo dentro dele no DOM e fora de botões; sem isso, ajustar o volume mudaria a ordem.
+- **Recolher:** `panel.collapsed` não mexe em `small`, e expandir devolve o estado de cada um. **Ocultar vídeos**, no cabeçalho, tira o painel da tela. O áudio está em `CallAudio` e não depende de nenhum dos dois.
+- **Preferências** (`call/preferences.ts`): cada campo tem o próprio padrão (`catch`). Mantenha assim em campo novo, ou um valor antigo apagaria os volumes. `positions`, de antes do painel, é descartado.
+- **Ordem:** quem sai mantém a vaga em `order`, e quem é novo entra no fim. No teclado, use **Mover para antes** e **Mover para depois** no menu do participante.
+
+O que foi provado e o roteiro da prévia estão na [validação](../../docs/campaigns/validacao-dnd-186.md).
+
 ### Cabeçalho (`TableHeader`, DND-183)
 
 - Recolhido, é uma faixa com voltar, título, participantes e um ícone animado. As ações ficam logo abaixo e **nunca desmontam**: montam janelas e recebem portais.
 - `useTableHeader` abre com o mouse em qualquer ponto da faixa (menos com botão pressionado, que é um arraste), com foco de teclado numa ação ou com toque. Recolhe 250 ms depois de o ponteiro sair, com Esc ou com toque fora. Menu aberto e foco de teclado a mantêm aberta; janela aberta, não. Aberta por toque, ela não recolhe sozinha: espera um toque fora ou no ícone, Esc ou, em tela pequena, a escolha de uma ação.
-- `--table-zoom` é a largura da coluna do zoom. O que divide o canto superior direito com ela, como os pedidos de travessia, começa depois dessa coluna.
-- **Ver como:** `ReturnToMaster` ocupa o topo, também fora da coluna do zoom. Enquanto ele existe, `--table-watch` reserva a altura dele, e os pedidos de travessia descem para baixo. A lista de pedidos termina em `--table-floor`, acima dos botões globais, da barra de janelas e da faixa de modo, e rola quando não cabe.
+- A mesa não tem barra de zoom (DND-186): `SceneViewport` só a mostra sem `cover`. Na mesa, o zoom é por roda, pinça e atalhos, e **Mapa em vídeo** (`TableMapVideo`) fica no cabeçalho, em `#campaign-map-controls`.
+- **Ver como:** `ReturnToMaster` ocupa o topo. Enquanto ele existe, `--table-watch` reserva a altura dele, e os pedidos de travessia descem para baixo. A lista de pedidos termina em `--table-floor`, acima dos botões globais, da barra de janelas e da faixa de modo, e rola quando não cabe.
 - Os eventos são nativos do DOM. Os do React atravessam portais: mexer no Escudo abriria o cabeçalho.
 - Fica em portal no `body`, em `z-40` recolhido e `z-[49]` aberto, acima das janelas e abaixo dos menus.
-- O que precisa ser visto com a faixa recolhida usa `useHeaderAlert(id, texto, live)`: vira um ponto no ícone e texto para leitor de tela. Hoje: gravação (`live`, vem antes dos outros), som bloqueado ou com falha, novidade no Escudo e testes pendentes.
+- O que precisa ser visto com a faixa recolhida usa `useHeaderAlert(id, texto, live)`: vira um ponto no ícone e texto para leitor de tela. Hoje: gravação (`live`, vem antes dos outros), som bloqueado ou com falha, mapa em vídeo que não abriu, novidade no Escudo e testes pendentes.
 
 O cabeçalho agrupa os controles de cursores da sala, Cenas (mestre), Fichas e Combate com rodada (`campaign-combat-controls`) e Histórico de rolagens (`campaign-history-controls`). O mestre também controla o compartilhamento do próprio cursor. O histórico independe do combate e segue disponível na mesa sem cena para os dois papéis. Veja [dados da mesa](campaign-dice.md).
 
@@ -39,7 +58,7 @@ Na publicação, `CombatProvider` dentro de `DiceProvider` liga os botões Ficha
 
 O `DiceProvider` da publicação alimenta o [rolador compartilhado](campaign-dice.md) no overlay de `MapViewport`. A preparação privada usa o mesmo viewport sem esse conteúdo. As rolagens ficam fora da pilha de edição.
 
-O palco oficial reserva as bordas para as ferramentas, o zoom, a barra e os resultados. A composição central acompanha o tamanho da barra e se desloca quando há lançamentos. As superfícies transparentes deixam passar os eventos do mapa. Somente os controles e os alvos de cada unidade preparada capturam o ponteiro. O formulário de modificadores isola as teclas dos atalhos da mesa.
+O palco oficial reserva as bordas para as ferramentas, a barra e os resultados. A composição central acompanha o tamanho da barra e se desloca quando há lançamentos. As superfícies transparentes deixam passar os eventos do mapa. Somente os controles e os alvos de cada unidade preparada capturam o ponteiro. O formulário de modificadores isola as teclas dos atalhos da mesa.
 
 O [editor da publicação](campaign-table-editor.md) reúne a seleção e o histórico de tokens e desenhos. A preparação mantém controles e histórico de rascunho próprios.
 

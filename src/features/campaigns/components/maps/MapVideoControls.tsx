@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useState } from "react"
+import { createPortal } from "react-dom"
 import { Clapperboard, Pause, Play, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import {
@@ -12,6 +13,7 @@ import {
 } from "@/components/ui/glass-dropdown-menu"
 import type { MapVideoState } from "../../hooks/useMapPlayback"
 import { settlePlayback } from "../../maps/playback"
+import { useHeaderAlert } from "../../table/header-alerts"
 
 const notes = {
     loading: "Carregando o vídeo. A imagem estática fica na tela até lá.",
@@ -32,7 +34,7 @@ function usePlaying(state: MapVideoState["state"]) {
 }
 
 /** `commands`: só o mestre controla a mesa. A imagem estática é escolha de cada aparelho. */
-export function MapVideoControls({ playback, commands, className }: { playback: MapVideoState; commands: boolean; className?: string }) {
+export function MapVideoControls({ playback, commands, className, label }: { playback: MapVideoState; commands: boolean; className?: string; label?: boolean }) {
     const { state, still, forced, set, status, retry, command, busy, error } = playback,
         playing = usePlaying(state)
     const note = forced ? "A qualidade gráfica Baixa usa a imagem estática." : still || status === "ready" ? undefined : notes[status]
@@ -41,6 +43,7 @@ export function MapVideoControls({ playback, commands, className }: { playback: 
             <GlassDropdownMenuTrigger asChild>
                 <Button size="sm" variant="ghost" className={className} aria-label="Mapa em vídeo">
                     <Clapperboard className={!still && status === "failed" ? "text-amber-300" : undefined} />
+                    {label && "Mapa em vídeo"}
                 </Button>
             </GlassDropdownMenuTrigger>
             <GlassDropdownMenuContent align="end" collisionPadding={8} className="w-64 bg-slate-950/90">
@@ -104,4 +107,12 @@ export function MapVideoControls({ playback, commands, className }: { playback: 
             </GlassDropdownMenuContent>
         </GlassDropdownMenu>
     )
+}
+
+/** Na mesa, que não tem barra de zoom, o botão fica no cabeçalho. A falha aparece no ícone, mesmo com a faixa recolhida. */
+export function TableMapVideo({ playback, commands }: { playback: MapVideoState; commands: boolean }) {
+    const [target, setTarget] = useState<HTMLElement | null>(null)
+    useLayoutEffect(() => setTarget(document.getElementById("campaign-map-controls")), [])
+    useHeaderAlert("map-video", !playback.still && playback.status === "failed" && "O mapa em vídeo não abriu neste aparelho")
+    return target && createPortal(<MapVideoControls playback={playback} commands={commands} label />, target)
 }

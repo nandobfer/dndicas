@@ -21,7 +21,9 @@ export function useToolbarGrid(size = cell, docked = false) {
         [rows, set] = useState(1)
     useLayoutEffect(() => {
         const bar = ref.current!,
-            area = bar.parentElement!
+            area = bar.parentElement!,
+            // A camada dos vídeos fica fora do palco e também começa depois da barra.
+            hosts = [area, bar.closest<HTMLElement>("[data-campaign-table]")]
         const arrange = () => {
             const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
                 count = Math.max(1, bar.children.length),
@@ -29,7 +31,8 @@ export function useToolbarGrid(size = cell, docked = false) {
                 next = Math.min(count, fit),
                 columns = Math.ceil(count / next)
             set(next)
-            area.style.setProperty("--toolbar-space", `calc(var(--table-left, 0px) + ${docked ? 0.5 : 4 + size - cell + (columns - 1) * (size + gap)}rem)`)
+            const space = `calc(var(--table-left, 0px) + ${docked ? 0.5 : 4 + size - cell + (columns - 1) * (size + gap)}rem)`
+            hosts.forEach((host) => host?.style.setProperty("--toolbar-space", space))
         }
         const observer = new ResizeObserver(arrange),
             buttons = new MutationObserver(arrange)
@@ -43,7 +46,7 @@ export function useToolbarGrid(size = cell, docked = false) {
             off()
             observer.disconnect()
             buttons.disconnect()
-            area.style.removeProperty("--toolbar-space")
+            hosts.forEach((host) => host?.style.removeProperty("--toolbar-space"))
         }
     }, [size, docked])
     return { ref, rows }

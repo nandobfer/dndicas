@@ -35,7 +35,7 @@ import type { TableSignals } from "../../table/telemetry"
 import { useCampaignFloors } from "../../hooks/useCampaignFloors"
 import { EmptyTable } from "./EmptyTable"
 import { FloorCurtain } from "../floors/FloorCurtain"
-import { FloorRequests } from "../floors/FloorRequests"
+import { FloorRequests, FloorRequestsMenu } from "../floors/FloorRequests"
 import { FloorSwitcher } from "../floors/FloorSwitcher"
 import { HistoryButton, SceneLessHistory } from "../dice/TableDiceHistory"
 
@@ -75,7 +75,8 @@ export default function CampaignTable({
         })
     }, [owner, campaign.id, go])
     useEffect(() => onTokenPlacing(campaign.id, () => open(undefined)), [campaign.id])
-    const [history, showHistory] = useState(false)
+    const [history, showHistory] = useState(false),
+        [tight, setTight] = useState(false)
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
     const usable = useTableTelemetry(signals, room, { scene: table.data && (scene ? `${scene.id}:${table.data.version}` : null), lost: !!table.lost, disconnected })
@@ -110,6 +111,7 @@ export default function CampaignTable({
                 compact={compact}
             >
                 <FloorSwitcher campaign={campaign} floors={floors} />
+                {tight && <FloorRequestsMenu campaign={campaign} floors={floors} />}
                 {!table.lost && <CampaignSound campaign={campaign} room={room} paused={disconnected} />}
                 <RecordingPanel compact />
                 {room && (
@@ -146,10 +148,11 @@ export default function CampaignTable({
                 <div id="campaign-history-controls" className="empty:hidden">
                     {!scene && table.data && <HistoryButton open={history} toggle={() => showHistory(!history)} />}
                 </div>
+                <div id="campaign-map-controls" className="empty:hidden" />
                 <TableQuality />
             </TableHeader>
-            <TableCallOverlay />
-            <FloorRequests campaign={campaign} floors={floors} />
+            <TableCallOverlay onTight={setTight} />
+            {!tight && <FloorRequests campaign={campaign} floors={floors} />}
             <FloorCurtain table={table.data} />
             {reconnecting && (
                 <div className="pointer-events-none absolute inset-x-0 top-[calc(var(--table-top)_+_0.5rem)] z-40 flex justify-center px-4">

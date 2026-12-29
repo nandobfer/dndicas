@@ -123,14 +123,21 @@ async function run() {
             await page.addStyleTag({ content: css })
             await page.addScriptTag({ content: outputFiles[0].text })
             await page.getByText("Entrar na chamada").click()
-            await page.getByTitle("Arrastar vídeo").first().waitFor()
+            const grip = page.getByTitle("Arrastar painel de vídeos")
+            await grip.waitFor()
             const target = page.locator('section[aria-label^="Opções"] [role=group] button').first()
+            // O painel vai para baixo das opções da ferramenta, que continuam recebendo o clique.
+            const [from, to] = await Promise.all([grip.boundingBox(), target.boundingBox()])
+            await page.mouse.move(from.x + 10, from.y + 10)
+            await page.mouse.down()
+            await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 5 })
+            await page.mouse.up()
             const { x, y } = await target.evaluate((el) => {
                 const box = el.getBoundingClientRect(),
                     x = box.x + box.width / 2,
                     y = box.y + box.height / 2
                 if (!document.elementsFromPoint(x, y).some((node) => node.closest("[data-call-overlay]")))
-                    throw Error("Sem interseção com cartão")
+                    throw Error("Sem interseção com o painel de vídeos")
                 return { x, y }
             })
             await page.mouse.click(x, y)
