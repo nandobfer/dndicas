@@ -1,0 +1,16 @@
+[[set]]
+identifier = "site"
+description = "Comandos do Dndicas Desktop disponíveis para o site"
+permissions = [
+    "allow-desktop-info",
+    "allow-desktop-external-auth",
+    "allow-desktop-external-auth-end",
+    "allow-desktop-external-link",
+    "allow-desktop-diagnostics",
+    "allow-desktop-diagnostics-mark",
+]
+
+[[set]]
+identifier = "bootstrap"
+description = "Nova tentativa pela tela local de inicialização"
+permissions = ["allow-desktop-retry"]

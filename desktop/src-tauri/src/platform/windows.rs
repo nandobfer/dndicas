@@ -1,0 +1,483 @@
+//! Cola com o Tauri, o WebView2 e o Windows. As decisões ficam nos módulos puros.
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Mutex, MutexGuard, PoisonError},
+    thread,
+    time::{Duration, Instant},
+};
+
+use tauri::{
+    ipc::CapabilityBuilder,
+    webview::{NewWindowResponse, PageLoadEvent},
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+use webview2_com::{
+    take_pwstr, GetNonDefaultPermissionSettingsCompletedHandler,
+    Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2Environment, ICoreWebView2Environment8, ICoreWebView2NavigationCompletedEventArgs2,
+        ICoreWebView2PermissionSettingCollectionView, ICoreWebView2Profile4, ICoreWebView2_13, COREWEBVIEW2_PERMISSION_KIND,
+        COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS, COREWEBVIEW2_PERMISSION_STATE,
+        COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PROCESS_FAILED_KIND,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_WEB_ERROR_STATUS,
+    },
+    NavigationCompletedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler, SetPermissionStateCompletedHandler,
+};
+use windows::{
+    core::{Interface, BOOL, HSTRING, PWSTR},
+    Win32::{
+        Foundation::CloseHandle,
+        System::{
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+            Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ},
+        },
+        UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK},
+    },
+};
+
+use crate::{
+    auth::ExternalAuth,
+    contracts::{authorize, Caller, DesktopInfo, Refusal, Signal, CONTRACT_VERSION, MAIN_WINDOW},
+    diagnostics::{Diagnostics, Report, Sample},
+    navigation::{classify, external_link, may_ask, Destination, LinkGate, Permission},
+    scope::AppScope,
+    window::{fit, load_outcome, read_placement, webview_supported, Action, Area, LoadState, Page, Placement},
+};
+
+const TITLE: &str = "Dndicas Desktop (teste)";
+const WEBVIEW_MISSING: &str = "O Dndicas Desktop precisa do Microsoft Edge WebView2 atualizado.\n\nInstale ou atualize o \"WebView2 Runtime\" pelo site da Microsoft e abra o aplicativo de novo.";
+const WEBVIEW_CLOSED: &str = "O WebView2 foi encerrado e o Dndicas Desktop precisa fechar. Abra o aplicativo de novo.";
+const START_FAILED: &str =
+    "Não foi possível iniciar o Dndicas Desktop. Feche outras cópias do aplicativo e tente de novo. Se continuar, reinstale-o.";
+const PLACEMENT_FILE: &str = "janela.json";
+const DENIALS_EVERY_TICKS: u64 = 5;
+const LAUNCHES_FILE: &str = "aberturas.txt";
+
+struct Shell {
+    scope: AppScope,
+    since: Instant,
+    folder: PathBuf,
+    load: Mutex<LoadState>,
+    auth: Mutex<ExternalAuth>,
+    links: Mutex<LinkGate>,
+    diagnostics: Mutex<Diagnostics>,
+    placement: Mutex<Option<Placement>>,
+}
+
+impl Shell {
+    fn now(&self) -> u64 {
+        self.since.elapsed().as_millis() as u64
+    }
+}
+
+/// Um pânico em outro ponto não deve derrubar a janela inteira.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn alert(message: &str) {
+    unsafe { MessageBoxW(None, &HSTRING::from(message), &HSTRING::from(TITLE), MB_OK | MB_ICONERROR) };
+}
+
+pub fn run() {
+    let since = Instant::now();
+    if !tauri::webview_version().is_ok_and(|version| webview_supported(&version)) {
+        return alert(WEBVIEW_MISSING);
+    }
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
+        .invoke_handler(tauri::generate_handler![
+            desktop_retry,
+            desktop_info,
+            desktop_external_auth,
+            desktop_external_auth_end,
+            desktop_external_link,
+            desktop_diagnostics,
+            desktop_diagnostics_mark
+        ])
+        .setup(move |app| Ok(setup(app, since)?))
+        .run(tauri::generate_context!());
+    if result.is_err() {
+        alert(START_FAILED);
+    }
+}
+
+fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error::Error>> {
+    let scope = AppScope::parse(env!("DNDICAS_DESKTOP_URL"))?;
+    let folder = app.path().app_local_data_dir()?;
+    fs::create_dir_all(&folder)?;
+    let launches =
+        fs::read_to_string(folder.join(LAUNCHES_FILE)).ok().and_then(|text| text.trim().parse::<u32>().ok()).unwrap_or(0).saturating_add(1);
+    // Contador e posição da janela são acessórios: sem gravação, o aplicativo continua.
+    let _ = fs::write(folder.join(LAUNCHES_FILE), launches.to_string());
+
+    let mut capability = CapabilityBuilder::new("site").local(false).window(MAIN_WINDOW).permission("site");
+    for pattern in scope.remote_patterns() {
+        capability = capability.remote(pattern);
+    }
+    app.add_capability(capability)?;
+
+    app.manage(Shell {
+        scope,
+        since,
+        folder: folder.clone(),
+        load: Mutex::default(),
+        auth: Mutex::default(),
+        links: Mutex::default(),
+        diagnostics: Mutex::new(Diagnostics::new(launches)),
+        placement: Mutex::default(),
+    });
+
+    let handle = app.handle().clone();
+    let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
+        .title(TITLE)
+        .inner_size(1280.0, 800.0)
+        .min_inner_size(480.0, 360.0)
+        .visible(false)
+        .data_directory(folder.join("webview"))
+        // A mesa arrasta fichas e arquivos dentro da página; o tratamento do Tauri bloquearia isso no Windows.
+        .disable_drag_drop_handler()
+        .zoom_hotkeys_enabled(true)
+        .initialization_script(format!(
+            "Object.defineProperty(window, '__DNDICAS_DESKTOP__', {{ value: Object.freeze({{ contract: {CONTRACT_VERSION} }}) }})"
+        ))
+        .on_navigation(move |url| navigating(&handle, url))
+        // Nova aba vai para o navegador padrão pelo comando próprio, com a ação da pessoa conferida na página.
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Started) {
+                let shell = window.state::<Shell>();
+                match classify(&shell.scope, payload.url()) {
+                    Destination::Site => lock(&shell.load).committed(Page::Site),
+                    Destination::Bootstrap => lock(&shell.load).committed(Page::Bootstrap),
+                    Destination::Blocked => {}
+                }
+            }
+        })
+        .build()?;
+
+    restore(&window, &folder);
+    let handle = app.handle().clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => remember(&handle),
+        WindowEvent::CloseRequested { .. } => save(&handle),
+        _ => {}
+    });
+    watch(&window)?;
+    window.show()?;
+
+    let handle = app.handle().clone();
+    thread::spawn(move || {
+        for tick in 1_u64.. {
+            thread::sleep(Duration::from_secs(1));
+            let Some(window) = handle.get_webview_window(MAIN_WINDOW) else { return };
+            let shell = handle.state::<Shell>();
+            let action = lock(&shell.load).tick(shell.now());
+            act(&handle, action);
+            let active = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
+            if lock(&shell.diagnostics).sample_due(active, shell.now()) {
+                sample(&window);
+            }
+            if active && tick % DENIALS_EVERY_TICKS == 0 {
+                // Runtime sem este recurso segue com o comportamento padrão de permissões.
+                let _ = window.with_webview(|view| {
+                    let _ = unsafe { view.controller().CoreWebView2().and_then(|core| forget_denials(&core)) };
+                });
+            }
+        }
+    });
+    Ok(())
+}
+
+fn focus(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+// --- Navegação e recuperação ---
+
+fn navigating(app: &AppHandle, url: &Url) -> bool {
+    // A primeira navegação pode ocorrer antes de o estado estar pronto só se a ordem do `setup` mudar.
+    let shell = app.state::<Shell>();
+    let page = match classify(&shell.scope, url) {
+        Destination::Site => Page::Site,
+        Destination::Bootstrap => Page::Bootstrap,
+        Destination::Blocked => return false,
+    };
+    lock(&shell.load).started(page, url, shell.now());
+    true
+}
+
+fn act(app: &AppHandle, action: Action) {
+    let shell = app.state::<Shell>();
+    let target = match action {
+        Action::None => return,
+        Action::Ready => {
+            lock(&shell.diagnostics).interface_ready(shell.now());
+            return;
+        }
+        Action::OpenSite => lock(&shell.load).retry(shell.scope.home()),
+        Action::ShowFailure(failure) => {
+            lock(&shell.diagnostics).page_failed();
+            let Ok(url) = Url::parse(&format!("http://tauri.localhost/index.html?falha={}", failure.code())) else { return };
+            url
+        }
+    };
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.navigate(target);
+    }
+}
+
+/// Eventos do WebView2 que o Tauri não expõe: desfecho do carregamento, origem dos pedidos de permissão e queda do processo.
+fn watch(window: &WebviewWindow) -> tauri::Result<()> {
+    let app = window.app_handle().clone();
+    window.with_webview(move |view| {
+        let watched = unsafe { view.controller().CoreWebView2().and_then(|core| bind(&core, &app)) };
+        if watched.is_err() {
+            alert(START_FAILED);
+            app.exit(1);
+        }
+    })
+}
+
+unsafe fn bind(core: &ICoreWebView2, app: &AppHandle) -> windows::core::Result<()> {
+    let mut token = 0;
+
+    let handle = app.clone();
+    let completed = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut success, mut error, mut http) = (BOOL::default(), COREWEBVIEW2_WEB_ERROR_STATUS::default(), 0);
+        args.IsSuccess(&mut success)?;
+        args.WebErrorStatus(&mut error)?;
+        if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+            args.HttpStatusCode(&mut http)?;
+        }
+        let action = lock(&handle.state::<Shell>().load).completed(load_outcome(success.as_bool(), http, error.0));
+        act(&handle, action);
+        Ok(())
+    }));
+    core.add_NavigationCompleted(&completed, &mut token)?;
+
+    let handle = app.clone();
+    let permission = PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut kind, mut origin) = (COREWEBVIEW2_PERMISSION_KIND::default(), PWSTR::null());
+        args.PermissionKind(&mut kind)?;
+        args.Uri(&mut origin)?;
+        if !may_ask(&handle.state::<Shell>().scope, &take_pwstr(origin), permission_of(kind)) {
+            args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+        }
+        Ok(())
+    }));
+    core.add_PermissionRequested(&permission, &mut token)?;
+
+    let handle = app.clone();
+    let failed = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        args.ProcessFailedKind(&mut kind)?;
+        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+            let action = lock(&handle.state::<Shell>().load).crashed();
+            act(&handle, action);
+        } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+            save(&handle);
+            alert(WEBVIEW_CLOSED);
+            handle.exit(1);
+        }
+        Ok(())
+    }));
+    core.add_ProcessFailed(&failed, &mut token)
+}
+
+fn permission_of(kind: COREWEBVIEW2_PERMISSION_KIND) -> Permission {
+    if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA || kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+        Permission::Media
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+        Permission::Clipboard
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY || kind == COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS {
+        Permission::Playback
+    } else {
+        Permission::Other
+    }
+}
+
+/// O WebView2 guarda a recusa de câmera e microfone e não tem a tela de permissões do navegador para desfazê-la.
+/// A recusa volta a "perguntar" em instantes; o que foi permitido continua permitido.
+unsafe fn forget_denials(core: &ICoreWebView2) -> windows::core::Result<()> {
+    let profile: ICoreWebView2Profile4 = core.cast::<ICoreWebView2_13>()?.Profile()?.cast()?;
+    let owner = profile.clone();
+    let handler = GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(
+        move |result: windows::core::Result<()>, settings: Option<ICoreWebView2PermissionSettingCollectionView>| {
+            result?;
+            let Some(settings) = settings else { return Ok(()) };
+            let mut count = 0;
+            settings.Count(&mut count)?;
+            for index in 0..count {
+                let setting = settings.GetValueAtIndex(index)?;
+                let (mut kind, mut state) = (COREWEBVIEW2_PERMISSION_KIND::default(), COREWEBVIEW2_PERMISSION_STATE::default());
+                setting.PermissionKind(&mut kind)?;
+                setting.PermissionState(&mut state)?;
+                if permission_of(kind) == Permission::Media && state == COREWEBVIEW2_PERMISSION_STATE_DENY {
+                    let mut origin = PWSTR::null();
+                    setting.PermissionOrigin(&mut origin)?;
+                    let done = SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(())));
+                    owner.SetPermissionState(kind, &HSTRING::from(take_pwstr(origin)), COREWEBVIEW2_PERMISSION_STATE_DEFAULT, &done)?;
+                }
+            }
+            Ok(())
+        },
+    ));
+    profile.GetNonDefaultPermissionSettings(&handler)
+}
+
+// --- Posição da janela ---
+
+fn restore(window: &WebviewWindow, folder: &std::path::Path) {
+    let screens: Vec<Area> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| {
+            let area = monitor.work_area();
+            Area { x: area.position.x, y: area.position.y, width: area.size.width, height: area.size.height }
+        })
+        .collect();
+    let saved = fs::read_to_string(folder.join(PLACEMENT_FILE)).ok().and_then(|text| read_placement(&text));
+    let Some(placement) = saved.and_then(|saved| fit(saved, &screens)) else { return };
+    let Area { x, y, width, height } = placement.area;
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+    let _ = window.set_size(PhysicalSize::new(width, height));
+    *lock(&window.state::<Shell>().placement) = Some(placement);
+    if placement.maximized {
+        let _ = window.maximize();
+    }
+}
+
+/// Guarda a medida normal, para a janela maximizada voltar ao tamanho anterior.
+fn remember(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else { return };
+    if window.is_minimized().unwrap_or(true) || window.is_maximized().unwrap_or(true) {
+        return;
+    }
+    if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
+        let area = Area { x: position.x, y: position.y, width: size.width, height: size.height };
+        *lock(&app.state::<Shell>().placement) = Some(Placement { area, maximized: false });
+    }
+}
+
+fn save(app: &AppHandle) {
+    let maximized = app.get_webview_window(MAIN_WINDOW).is_some_and(|window| window.is_maximized().unwrap_or(false));
+    let shell = app.state::<Shell>();
+    let placement = *lock(&shell.placement);
+    if let Some(text) = placement.and_then(|placement| serde_json::to_string(&Placement { maximized, ..placement }).ok()) {
+        let _ = fs::write(shell.folder.join(PLACEMENT_FILE), text);
+    }
+}
+
+// --- Memória ---
+
+fn private_bytes(process: u32) -> Option<u64> {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, process).ok()?;
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+        let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let read = GetProcessMemoryInfo(handle, (&raw mut counters).cast(), size);
+        let _ = CloseHandle(handle);
+        read.ok().map(|()| counters.PrivateUsage as u64)
+    }
+}
+
+/// O perfil do WebView2 é exclusivo desta instância, então todos os processos do ambiente são dela.
+unsafe fn webview_processes(environment: &ICoreWebView2Environment) -> windows::core::Result<Vec<u32>> {
+    let processes = environment.cast::<ICoreWebView2Environment8>()?.GetProcessInfos()?;
+    let mut count = 0;
+    processes.Count(&mut count)?;
+    (0..count)
+        .map(|index| {
+            let mut id = 0;
+            processes.GetValueAtIndex(index)?.ProcessId(&mut id)?;
+            Ok(id as u32)
+        })
+        .collect()
+}
+
+fn sample(window: &WebviewWindow) {
+    let app = window.app_handle().clone();
+    let asked = window.with_webview(move |view| {
+        let processes = unsafe { webview_processes(&view.environment()) }.unwrap_or_default();
+        let webview = processes.into_iter().map(|id| (id, private_bytes(id))).collect();
+        lock(&app.state::<Shell>().diagnostics).sampled(Some(Sample { main: private_bytes(std::process::id()), webview }));
+    });
+    if asked.is_err() {
+        lock(&window.state::<Shell>().diagnostics).sampled(None);
+    }
+}
+
+// --- Comandos ---
+
+fn check(window: &WebviewWindow, shell: &Shell, caller: Caller) -> Result<(), Refusal> {
+    let page = window.url().map_err(|_| Refusal::Forbidden)?;
+    authorize(&shell.scope, window.label(), &page, caller)
+}
+
+fn open(url: Url) -> Result<(), Refusal> {
+    tauri_plugin_opener::open_url(url.as_str(), None::<&str>).map_err(|_| Refusal::Failed)
+}
+
+#[tauri::command(async)]
+fn desktop_retry(window: WebviewWindow, shell: State<'_, Shell>) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Bootstrap)?;
+    act(window.app_handle(), Action::OpenSite);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn desktop_info(window: WebviewWindow, shell: State<'_, Shell>) -> Result<DesktopInfo, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    Ok(DesktopInfo::current())
+}
+
+#[tauri::command(async)]
+fn desktop_external_auth(window: WebviewWindow, shell: State<'_, Shell>, reference: String) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    lock(&shell.auth).open(&reference, shell.now())?;
+    open(shell.scope.external_auth(&reference))
+}
+
+#[tauri::command(async)]
+fn desktop_external_auth_end(window: WebviewWindow, shell: State<'_, Shell>, reference: String, completed: bool) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    lock(&shell.auth).finish(&reference, shell.now())?;
+    if completed {
+        focus(window.app_handle());
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn desktop_external_link(window: WebviewWindow, shell: State<'_, Shell>, url: String) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    let url = external_link(&shell.scope, &url).map_err(|_| Refusal::Invalid)?;
+    if !lock(&shell.links).allow(shell.now()) {
+        return Err(Refusal::TooMany);
+    }
+    open(url)
+}
+
+#[tauri::command(async)]
+fn desktop_diagnostics(window: WebviewWindow, shell: State<'_, Shell>) -> Result<Report, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    Ok(lock(&shell.diagnostics).report(shell.now()))
+}
+
+#[tauri::command(async)]
+fn desktop_diagnostics_mark(window: WebviewWindow, shell: State<'_, Shell>, signal: Signal) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    lock(&shell.diagnostics).mark(signal, shell.now());
+    Ok(())
+}
