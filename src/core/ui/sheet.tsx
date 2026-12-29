@@ -6,6 +6,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { X } from "lucide-react"
 
 import { cn } from "@/core/utils/index"
+import { usePortalHost } from "@/core/context/portal-host"
 
 const Sheet = SheetPrimitive.Root
 
@@ -57,7 +58,7 @@ const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
 >(({ side = "right", className, children, ...props }, ref) => (
-  <SheetPortal>
+  <SheetPortal container={usePortalHost()}>
     <SheetOverlay />
     <SheetPrimitive.Content
       ref={ref}

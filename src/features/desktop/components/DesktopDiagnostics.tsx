@@ -18,6 +18,7 @@ const labels: Record<DesktopCapability, string> = {
     "desktop.externalLinks": "Links no navegador",
     "desktop.diagnostics": "Diagnóstico do aplicativo",
     "desktop.updates": "Atualizações",
+    "desktop.windows": "Janelas destacáveis",
 }
 
 const seconds = (ms: number | null | undefined) => (ms == null ? "Ainda não medido" : `${(ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`)
@@ -47,6 +48,13 @@ const updateRows = ({ report }: UpdateStatus): [string, string][] => [
     ["Falhas de atualização", Object.values(report.failures).reduce((sum, value) => sum + value, 0).toLocaleString("pt-BR")],
     ["Última verificação · último download", `${seconds(report.checkMs)} · ${seconds(report.downloadMs)}`],
     ["Duração da instalação confirmada", seconds(report.installMs)],
+]
+
+const windowRows = (windows: NonNullable<DesktopReport["windows"]>): [string, string][] => [
+    ["Janelas destacadas · restauradas · falhas", `${windows.detached} · ${windows.restored} · ${windows.failed}`],
+    ["Janelas abertas agora (pico)", `${windows.open} (${windows.peak})`],
+    ["Última abertura de janela · mais lenta", `${seconds(windows.lastOpenMs)} · ${seconds(windows.slowestOpenMs)}`],
+    ...["sem janelas", "com 1 janela", "com 2 janelas", "com 3 ou mais janelas"].map((label, index): [string, string] => [`Memória do WebView2 ${label} (pico)`, windows.memory[index] ? memory(windows.memory[index]) : "Ainda não medido"]),
 ]
 
 /** Instalação e consumo do Dndicas Desktop neste computador. Nada é enviado. Fora do aplicativo, não aparece. */
@@ -112,6 +120,7 @@ export function DesktopDiagnostics() {
                                 ["Memória privada do WebView2 (pico)", memory(report.webviewMemory)],
                                 ["Processos do WebView2", report.webviewProcesses?.toLocaleString("pt-BR") ?? UNAVAILABLE],
                                 ["Coletas feitas · indisponíveis · descartadas", `${report.samples.taken} · ${report.samples.unavailable} · ${report.samples.dropped}`],
+                                ...(report.windows ? windowRows(report.windows) : []),
                             ]}
                         />
                         <p className="text-xs text-muted-foreground">A memória do WebView2 já inclui o JavaScript e o motor Rust: não some esses valores. A memória compartilhada fica de fora.</p>

@@ -2,7 +2,7 @@ import { z } from "zod"
 
 /** Versão do contrato com a instalação. Independente da versão do aplicativo e do ABI do Meridiano. */
 export const DESKTOP_CONTRACT = 1
-export const DESKTOP_CAPABILITIES = ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates"] as const
+export const DESKTOP_CAPABILITIES = ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates", "desktop.windows"] as const
 export type DesktopCapability = (typeof DESKTOP_CAPABILITIES)[number]
 
 /** Instalações mais novas podem anunciar capacidades que esta versão do site não conhece: elas são ignoradas. */
@@ -29,8 +29,31 @@ export const reportSchema = z.object({
     webviewMemory: usage,
     webviewProcesses: count.nullable(),
     samples: z.object({ taken: count, unavailable: count, dropped: count }),
+    /** Ausente nas instalações anteriores às janelas destacáveis. */
+    windows: z
+        .object({
+            detached: count,
+            restored: count,
+            failed: count,
+            open: count,
+            peak: count,
+            lastOpenMs: count.nullable(),
+            slowestOpenMs: count.nullable(),
+            /** Com 0, 1, 2 e 3 ou mais auxiliares. */
+            memory: z.array(usage).length(4),
+        })
+        .optional(),
 })
 export type DesktopReport = z.infer<typeof reportSchema>
+
+export const DESKTOP_WINDOW_KINDS = ["sheet", "journal", "journal-item", "preparation", "shield"] as const
+export type DesktopWindowKind = (typeof DESKTOP_WINDOW_KINDS)[number]
+export const windowTicketSchema = z.object({ id: z.number().int().positive(), ticket: z.string().min(1).max(80) })
+/** A posição fica só no aplicativo: a página não a lê nem a escolhe. */
+export const savedWindowSchema = z.object({ key: z.string().max(160), kind: z.enum(DESKTOP_WINDOW_KINDS), detached: z.boolean(), zoom: z.number().nullish() })
+export type SavedDesktopWindow = z.infer<typeof savedWindowSchema>
+/** Avisos do aplicativo no evento `dndicas-desktop-window`. */
+export const windowNoticeSchema = z.object({ type: z.enum(["close", "closed", "exit"]), id: z.number().int().positive().nullable() })
 
 export type DesktopSignal =
     | "auth-started"

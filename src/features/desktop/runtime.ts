@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react"
-import { DESKTOP_CONTRACT, infoSchema, reportSchema, type DesktopCapability, type DesktopInfo, type DesktopReport, type DesktopSignal } from "./contracts"
+import { DESKTOP_CONTRACT, infoSchema, reportSchema, savedWindowSchema, windowTicketSchema, type DesktopCapability, type DesktopInfo, type DesktopReport, type DesktopSignal, type DesktopWindowKind, type SavedDesktopWindow } from "./contracts"
 import { updateStatusSchema, type UpdateHold, type UpdateRequest, type UpdateStatus } from "./update-contract"
 
 declare global {
     interface Window {
         /** Marca criada pela janela do aplicativo antes da página. Indica o ambiente, nunca autoriza nada. */
         __DNDICAS_DESKTOP__?: { contract: number }
+        /** Quadros de animação da página principal. Ausente nas instalações anteriores às janelas destacáveis. */
+        __DNDICAS_FRAMES__?: { request: (callback: FrameRequestCallback) => number; cancel: (id: number) => void }
     }
 }
 
@@ -100,3 +102,17 @@ export const cancelUpdateSchedule = () => update("cancel_schedule")
 /** Desiste só da saída `exit`; recusado se ela já terminou. */
 export const cancelUpdateExit = (exit: number) => update("cancel_exit", { exit })
 export const acknowledgeUpdate = () => update("acknowledge")
+
+const auxiliary = (command: string, args: Record<string, unknown>) => call("desktop.windows", `desktop_window_${command}`, args)
+
+/** Autoriza uma única abertura, por poucos segundos. */
+export const prepareWindow = async (args: { kind: DesktopWindowKind; context: string; key: string; restored: boolean }) => windowTicketSchema.parse(await auxiliary("prepare", args))
+export const controlWindow = (id: number, action: "ready" | "focus" | "close") => auxiliary("control", { id, action })
+/** De trás para a frente. Entradas que esta versão do site não conhece são ignoradas. */
+export async function readSavedWindows(context: string): Promise<SavedDesktopWindow[]> {
+    const saved = await auxiliary("saved", { context })
+    return Array.isArray(saved) ? saved.flatMap((value) => savedWindowSchema.safeParse(value).data ?? []) : []
+}
+export const saveWindow = (args: { context: string; key: string; detached: boolean; zoom: number | null }) => auxiliary("save", args)
+export const resetSavedWindows = (context: string) => auxiliary("reset", { context })
+export const answerExit = (decision: "wait" | "stay" | "leave") => auxiliary("leave", { decision })

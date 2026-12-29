@@ -21,6 +21,7 @@ const FeatFormModal = dynamic(() => import("@/features/feats/components/feat-for
 const SpellFormModal = dynamic(() => import("@/features/spells/components/spell-form-modal").then((mod) => mod.SpellFormModal))
 
 import { createPortal } from "react-dom"
+import { usePortalHost } from "@/core/context/portal-host"
 
 function normalizeProviderMapResult(mapped: ReturnType<EntityProvider["map"]>) {
     return Array.isArray(mapped) ? mapped[0] : mapped
@@ -28,6 +29,7 @@ function normalizeProviderMapResult(mapped: ReturnType<EntityProvider["map"]>) {
 
 function EntityCreatorModal({ provider, isOpen, onClose, onSuccess }: { provider: EntityProvider; isOpen: boolean; onClose: () => void; onSuccess: (entity: any) => void }) {
     const [mounted, setMounted] = useState(false)
+    const host = usePortalHost()
     const ruleMutations = useRuleMutations()
     const traitMutations = useTraitMutations()
     const featMutations = useFeatMutations()
@@ -128,7 +130,7 @@ function EntityCreatorModal({ provider, isOpen, onClose, onSuccess }: { provider
         </div>
     )
 
-    return createPortal(modalContent, document.body)
+    return createPortal(modalContent, host ?? document.body)
 }
 
 const entityIcons: Record<string, any> = {

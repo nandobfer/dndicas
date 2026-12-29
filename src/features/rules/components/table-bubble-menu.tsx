@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { createPortal } from "react-dom"
+import { usePortalHost, viewOf } from "@/core/context/portal-host"
 import type { Editor } from "@tiptap/react"
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns2, Rows2, Trash2 } from "lucide-react"
 import { GlassTooltipProvider, SimpleGlassTooltip } from "@/components/ui/glass-tooltip"
@@ -14,8 +15,8 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 
 /** Parte da tela em que o conteúdo aparece, descontado o que as áreas de rolagem em volta escondem. */
 function visibleArea(element: HTMLElement) {
-    const area = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
-    for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+    const area = { left: 0, top: 0, right: viewOf(element).innerWidth, bottom: viewOf(element).innerHeight }
+    for (let node = element.parentElement; node && node !== node.ownerDocument.body; node = node.parentElement) {
         const { overflowX, overflowY } = getComputedStyle(node)
         if (!/auto|scroll/.test(`${overflowX} ${overflowY}`)) continue
         const { left, top, right, bottom } = node.getBoundingClientRect()
@@ -30,6 +31,7 @@ function visibleArea(element: HTMLElement) {
 /** Ações de linhas e colunas, junto da célula em foco. Fica fora do editor: a rolagem e a escala em volta dele não o cortam nem encolhem. */
 export const TableBubbleMenu = ({ editor, containerRef }: { editor: Editor | null; containerRef: RefObject<HTMLDivElement | null> }) => {
     const [isVisible, setIsVisible] = useState(false)
+    const host = usePortalHost()
     const menuRef = useRef<HTMLDivElement>(null)
 
     useEffect(() => {
@@ -153,6 +155,6 @@ export const TableBubbleMenu = ({ editor, containerRef }: { editor: Editor | nul
                 </div>
             </div>
         </GlassTooltipProvider>,
-        document.body,
+        host ?? document.body,
     )
 }

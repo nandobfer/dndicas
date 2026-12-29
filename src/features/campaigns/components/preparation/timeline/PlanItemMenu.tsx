@@ -2,6 +2,7 @@
 
 import { useRef } from "react"
 import { createPortal } from "react-dom"
+import { usePortalHost } from "@/core/context/portal-host"
 import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, FolderInput, ClipboardList, FlaskConical, GitBranch, GitMerge, MapPin, MapPinOff, PanelRight, Scissors, Sparkles, Trash2 } from "lucide-react"
 import { DropdownMenuSeparator } from "@radix-ui/react-dropdown-menu"
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
@@ -22,6 +23,7 @@ const Separator = () => <DropdownMenuSeparator className="my-1 h-px bg-white/10"
 /** Tudo o que o arraste faz no mapa também está aqui, para toque, teclado e lista. */
 export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: () => void }) {
     const { tree, content, facts } = useTimeline()
+    const host = usePortalHost()
     const { editable, open, add, branch, ask, run } = useTimelineActions()
     const chapters = useTimelineChapters()
     const navigation = usePreparationNavigation()
@@ -45,7 +47,7 @@ export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: ()
                 <GlassDropdownMenuTrigger asChild>
                     <span aria-hidden tabIndex={-1} className="pointer-events-none fixed size-0" style={{ left: state.x, top: state.y }} />
                 </GlassDropdownMenuTrigger>,
-                document.body,
+                host ?? document.body,
             )}
             <GlassDropdownMenuContent
                 align="start"

@@ -3,6 +3,7 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/opex/button"
+import { usePortalHost } from "@/core/context/portal-host"
 
 const AlertDialog = AlertDialogPrimitive.Root
 
@@ -29,7 +30,7 @@ const AlertDialogContent = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content>
 >(({ className, ...props }, ref) => (
-  <AlertDialogPortal>
+  <AlertDialogPortal container={usePortalHost()}>
     <AlertDialogOverlay />
     <AlertDialogPrimitive.Content
       ref={ref}

@@ -4,6 +4,7 @@ import * as React from "react"
 import * as PopoverPrimitive from "@radix-ui/react-popover"
 import { cn } from "@/core/utils"
 import { GlassBackdrop } from "@/components/ui/glass-backdrop"
+import { usePortalHost } from "@/core/context/portal-host"
 
 const Popover = PopoverPrimitive.Root
 
@@ -11,7 +12,7 @@ const PopoverTrigger = PopoverPrimitive.Trigger
 
 const PopoverContent = React.forwardRef<React.ElementRef<typeof PopoverPrimitive.Content>, React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>>(
     ({ className, align = "center", sideOffset = 4, children, ...props }, ref) => (
-        <PopoverPrimitive.Portal>
+        <PopoverPrimitive.Portal container={usePortalHost()}>
             <PopoverPrimitive.Content
                 ref={ref}
                 align={align}

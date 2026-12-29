@@ -2,12 +2,14 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { createPortal } from "react-dom"
-import { AnimatePresence } from "framer-motion"
+import { AnimatePresence, useIsPresent } from "framer-motion"
 import { ChevronDown, ChevronsDown, ChevronsUp, ClipboardCheck, Dices, Files, Minus, Swords } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ArmorClassBadge, HpSummary } from "@/features/campaign-shared/components/initiative"
 import { SheetRollContext, SheetRollSuffix, SheetRoll } from "@/features/campaign-shared/components/sheet-roll"
 import { SKILL_ATTRIBUTE_MAP } from "@/features/character-sheets/utils/dnd-calculations"
+import { focusDetached, isDetached } from "@/features/desktop/windows/coordinator"
+import { useRestoredWindows } from "@/features/desktop/windows/useDetachable"
 import { randomId } from "@/lib/random-id"
 import type { ActorView, Choice, Linked, Change } from "../../combat/schema"
 import { onOpenCombat } from "../../combat/open-combat"
@@ -44,6 +46,17 @@ const RollChip = ({ name, children }: { name: string; children: ReactNode }) => 
         {children}
     </span>
 )
+const sheetKey = (a: ActorView) => `sheet:${a.id}`
+/** Só a ficha fechada pela pessoa sai com animação; a que deixou de ser visível sai na hora. */
+function OpenSheet({ close, children }: { close: () => void; children: (close: () => void) => ReactNode }) {
+    const present = useIsPresent(),
+        [asked, ask] = useState(false)
+    if (!present && !asked) return null
+    return children(() => {
+        ask(true)
+        close()
+    })
+}
 /** Ações de um token. `front` é o token sob o ponteiro, quando não é o próprio: rolagem, pedidos e PV valem para ele e dizem o nome. */
 const Menu = createContext<(id: string, front?: { id: string; name: string }) => Action[]>(() => [])
 export const useCombatMenu = () => useContext(Menu)
@@ -64,11 +77,11 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     const { compact } = useTableLayout(),
         docked = useDock().panel
     const [local, setLocal] = useState<"prepare" | "checks">(),
-        [key, select] = useState<string>(),
+        [keys, setKeys] = useState<readonly string[]>([]),
         [mode, setMode] = useState<Linked["mode"]>("normal"),
         [attention, call] = useState(0)
     const [queue, batch] = useState<{ encounter: string; keys: string[] }>(),
-        [adjust, expand] = useState(false),
+        [adjust, expand] = useState<string>(),
         [quick, adjustHp] = useState<{ token: string; key: string }>(),
         [preset, choose] = useState<CheckPreset>()
     // Fichas e Combate também abrem pelo dock da tela pequena, então o estado delas fica com ele.
@@ -96,16 +109,19 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         fight.current = () => show("fight")
     })
     useEffect(() => (available ? onOpenCombat(campaign.id, () => fight.current()) : undefined), [available, campaign.id])
-    const current = key && view?.actors.find((a) => a.key === key),
+    const opened = keys.flatMap((key) => view?.actors.find((a) => a.key === key) ?? []),
         owner = campaign.me.role === "owner",
         pending = available && owner && checks ? pendingTargets(checks.items) : 0
     useHeaderAlert("checks", pending > 0 && `Testes pendentes: ${pending}`)
+    const addSheet = (a: ActorView) => setKeys((open) => (open.includes(a.key!) ? open : [...open, a.key!]))
     const open = (a: ActorView) => {
-        if (current && current !== a) {
+        if (focusDetached(sheetKey(a))) return
+        // As destacadas têm janela própria: só a que está na mesa impede outra.
+        if (opened.some((other) => other !== a && !isDetached(sheetKey(other)))) {
             toast.info("Feche a ficha atual antes de abrir outra.")
             return
         }
-        select(a.key)
+        addSheet(a)
         // Em tela pequena a ficha ocupa a mesa: a lista de onde ela veio sai de trás.
         if (compact) show(undefined)
     }
@@ -138,12 +154,19 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         if (actor) launch(actor, { roll: "initiative" }, "normal")
     }, [queue, dice?.enabled, view, suspended, busy])
     useEffect(() => {
-        if (key && !current && !suspended) {
-            select(undefined)
-            expand(false)
-            client.removeQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, "npcs"] })
-        }
-    }, [key, current, suspended, client, campaign.me.userId, campaign.id])
+        if (opened.length === keys.length || suspended) return
+        setKeys(opened.map((a) => a.key!))
+        expand(undefined)
+        const npcs = { queryKey: ["campaigns", campaign.me.userId, campaign.id, "npcs"] }
+        // Outra ficha de NPC aberta ainda usa a lista: ela é lida de novo em vez de sumir.
+        if (opened.some((a) => a.kind === "npc")) void client.invalidateQueries(npcs)
+        else client.removeQueries(npcs)
+    }, [keys, opened, suspended, client, campaign.me.userId, campaign.id])
+    useRestoredWindows("sheet", available, (wanted) => {
+        const actor = view?.actors.find((a) => a.key && sheetKey(a) === wanted)
+        if (actor) addSheet(actor)
+        return Boolean(actor)
+    })
     // As parcelas do teste pendente vêm da ficha: atualize-as quando ela mudar.
     const sheets = owner ? "" : (view?.actors ?? []).map((a) => (a.kind === "character" && a.key ? `${a.key}:${a.revision}` : "")).join()
     useEffect(() => {
@@ -162,7 +185,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     useEffect(() => {
         if (moment) void client.invalidateQueries({ queryKey: campaignEncountersKey(campaign.me.userId, campaign.id) })
     }, [moment, client, campaign.me.userId, campaign.id])
-    const npcRevision = current && current.kind === "npc" ? current.revision : undefined
+    const npcRevision = opened.flatMap((a) => (a.kind === "npc" ? `${a.key}:${a.revision}` : [])).join()
     useEffect(() => {
         if (npcRevision) void client.invalidateQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, "npcs"] })
     }, [client, campaign.id, campaign.me.userId, npcRevision])
@@ -219,7 +242,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         const run = () => open(a)
         items.push({ label: a.kind === "character" ? "Abrir ficha" : "Abrir NPC", run }, ...direct)
         const edit = () => {
-            expand(true)
+            expand(a.key)
             run()
         }
         const combat: Action[] = a.edit ? [{ label: "Condições e concentração", run: edit }] : []
@@ -233,26 +256,25 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         if (combat.length) items.push({ label: "Combate", children: combat })
         return items
     }
-    const change = (c: Change, revision?: number) =>
-        send({ action: "state", key: key!, change: c }, revision ?? (current ? current.revision : undefined))
+    const changeOf = (a: ActorView) => (c: Change, revision?: number) => send({ action: "state", key: a.key!, change: c }, revision ?? a.revision)
     const hpAdjust: HpAdjusting = {
         target: quick && wounded && { token: quick.token, actor: wounded },
         busy,
         apply: (change) => void (wounded && send({ action: "state", key: wounded.key!, change }, wounded.revision)),
         close: () => adjustHp(undefined),
     }
-    const leave = () => {
-        select(undefined)
-        expand(false)
+    const leave = (a: ActorView) => {
+        setKeys((open) => open.filter((key) => key !== a.key))
+        expand((key) => (key === a.key ? undefined : key))
     }
-    const toolbar = current && (
+    const toolbarOf = (current: ActorView) => (
         <div className="@container space-y-3 p-2 text-sm">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 {current.hp && <HpSummary {...current.hp} testId={`pv-aberta-${current.id}`} />}
                 {current.ca != null && <ArmorClassBadge value={current.ca} />}
                 <Summary row={current} />
             </div>
-            {current.edit && <CombatantStateEditor expanded={adjust} row={current} apply={change} busy={busy} />}
+            {current.edit && <CombatantStateEditor expanded={adjust === current.key} row={current} apply={changeOf(current)} busy={busy} />}
             <WindowSection title="Rolagens" Icon={Dices}>
                 {rollable(current) ? (
                     <>
@@ -354,33 +376,35 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                         </PreparationWindow>
                     )}
                     </AnimatePresence>
-                    {/* A ficha que deixou de ser visível sai na hora, sem animação. */}
-                    {(!key || current) && (
                     <AnimatePresence>
-                    {current && (
-                        <SheetRollContext.Provider key={current.id} value={rollable(current) && dice.enabled && !queue && !suspended ? (choice) => launch(current, choice) : null}>
-                            <SheetRollSuffix.Provider value={(choice) => suffix(current, choice)}>
-                                {current.kind === "character" ? (
-                                    <CharacterSheetWindow
-                                        hidden={suspended}
-                                        campaign={campaign}
-                                        card={{ _id: current.id.split(":")[1], name: current.name, revision: current.revision! }}
-                                        apply={change}
-                                        toolbar={toolbar}
-                                        hpBusy={busy}
-                                        close={leave}
-                                    />
-                                ) : (
-                                    <PreparationWindow editor hidden={suspended} title={current.name} close={leave}>
-                                        {toolbar}
-                                        <CampaignNpcs campaign={campaign} only={current.id.split(":")[1]} paused={busy} apply={change} />
-                                    </PreparationWindow>
+                        {opened.map((current) => (
+                            <OpenSheet key={current.id} close={() => leave(current)}>
+                                {(close) => (
+                                    <SheetRollContext.Provider value={rollable(current) && dice.enabled && !queue && !suspended ? (choice) => launch(current, choice) : null}>
+                                        <SheetRollSuffix.Provider value={(choice) => suffix(current, choice)}>
+                                            {current.kind === "character" ? (
+                                                <CharacterSheetWindow
+                                                    detach={{ kind: "sheet", key: sheetKey(current) }}
+                                                    hidden={suspended}
+                                                    campaign={campaign}
+                                                    card={{ _id: current.id.split(":")[1], name: current.name, revision: current.revision! }}
+                                                    apply={changeOf(current)}
+                                                    toolbar={toolbarOf(current)}
+                                                    hpBusy={busy}
+                                                    close={close}
+                                                />
+                                            ) : (
+                                                <PreparationWindow editor detach={{ kind: "sheet", key: sheetKey(current) }} hidden={suspended} title={current.name} close={close}>
+                                                    {toolbarOf(current)}
+                                                    <CampaignNpcs campaign={campaign} only={current.id.split(":")[1]} paused={busy} apply={changeOf(current)} />
+                                                </PreparationWindow>
+                                            )}
+                                        </SheetRollSuffix.Provider>
+                                    </SheetRollContext.Provider>
                                 )}
-                            </SheetRollSuffix.Provider>
-                        </SheetRollContext.Provider>
-                    )}
+                            </OpenSheet>
+                        ))}
                     </AnimatePresence>
-                    )}
                 </>
             )}
         </Menu.Provider>

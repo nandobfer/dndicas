@@ -200,8 +200,9 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
         // A mesa arrasta fichas e arquivos dentro da página; o tratamento do Tauri bloquearia isso no Windows.
         .disable_drag_drop_handler()
         .zoom_hotkeys_enabled(true)
+        .additional_browser_args(BROWSER_ARGS)
         .initialization_script(format!(
-            "Object.defineProperty(window, '__DNDICAS_DESKTOP__', {{ value: Object.freeze({{ contract: {CONTRACT_VERSION} }}) }})"
+            "Object.defineProperty(window, '__DNDICAS_DESKTOP__', {{ value: Object.freeze({{ contract: {CONTRACT_VERSION} }}) }});{FRAMES_SCRIPT}"
         ))
         .on_navigation(move |url| navigating(&handle, url))
         // Só as auxiliares autorizadas. Nova aba vai para o navegador padrão pelo comando próprio, com a ação da pessoa conferida na página.
@@ -277,6 +278,21 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
     });
     Ok(())
 }
+
+/// Os do Tauri, que esta opção substitui, e mais um: minimizada por muito tempo, a principal ainda atende as auxiliares, e o
+/// Chromium deixaria os temporizadores dela, como o do salvamento automático, em um por minuto.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IntensiveWakeUpThrottling \
+--autoplay-policy=no-user-gesture-required";
+
+/// Antes da página: as bibliotecas guardam a função de quadros ao carregar. Com a principal minimizada, a página repassa os
+/// pedidos a uma auxiliar visível.
+const FRAMES_SCRIPT: &str = "(() => {
+    const request = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
+    const frames = { request, cancel };
+    Object.defineProperty(window, '__DNDICAS_FRAMES__', { value: frames });
+    window.requestAnimationFrame = (callback) => frames.request(callback);
+    window.cancelAnimationFrame = (id) => frames.cancel(id);
+})()";
 
 fn focus(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
