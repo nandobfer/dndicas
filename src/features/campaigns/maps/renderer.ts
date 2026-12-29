@@ -253,7 +253,14 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled, compos
         },
         drawBack(frame) {
             if (!behind || !below) return this.draw(frame)
-            below.paint(frame, () => world(behind, frame, () => map(behind, { ...frame, ground: true })))
+            const measured = scene?.ground?.()
+            let done = false
+            try {
+                stage("compose", () => below.paint(frame, () => world(behind, frame, () => map(behind, { ...frame, ground: true }))))
+                done = true
+            } finally {
+                measured?.(done)
+            }
         },
         draw(frame, damages = everything(), asked) {
             const measured = scene?.frame?.(frame.camera, asked),

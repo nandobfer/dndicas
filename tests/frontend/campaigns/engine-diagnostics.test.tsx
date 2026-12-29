@@ -463,11 +463,11 @@ it("quadros da mesa: compara os motores só no mesmo contexto e avisa da amostra
     await waitFor(() => expect(frameRow("compare-light")).toBeUndefined())
     expect(text()).toContain("Sem referência comparável.")
 })
-it("quadros da mesa: sem atividade, perdas, envio indisponível e Zerar", async () => {
+it("quadros da mesa: sem atividade, perdas, envio desligado e Zerar", async () => {
     await open()
     const state = () => document.querySelector("[data-frame-collection]")?.textContent
     expect(state()).toContain("Sem atividade no período.")
-    expect(state()).toContain("O envio ao Opex ainda não está disponível.")
+    expect(state()).toContain("Envio ao Opex desativado aqui. Os dados ficam só neste aparelho.")
     frames(1, 9, "classic")
     act(() => engine.samples.dropped())
     await waitFor(() => expect(state()).toContain("Coleta parcial: 1 quadros fora da amostra."))
@@ -475,4 +475,57 @@ it("quadros da mesa: sem atividade, perdas, envio indisponível e Zerar", async 
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(state()).toContain("Sem atividade no período."))
     expect(state()).not.toContain("Coleta parcial")
+})
+it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Zerar não o apaga", async () => {
+    const reply = { enabled: true, publication: "pub", available: true, batch: null as string | null, confirmed: [] as string[], lost: [] as string[] },
+        send = vi.fn(async () => Response.json({ success: true, data: reply }))
+    vi.stubGlobal("fetch", send)
+    let stop = () => {}
+    try {
+        const state = () => document.querySelector("[data-frame-collection]")?.textContent
+        await open()
+        vi.useFakeTimers()
+        const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+        act(() => void (stop = engine.collection.start("c1", { enabled: true, sampleRate: 1 })))
+        await pass(0)
+        expect(state()).toContain("Envio ao Opex ativo")
+        act(() => engine.collection.window.dropped())
+        reply.batch = "e1"
+        await pass(60_000)
+        expect(state()).toContain("Aguardando a confirmação do Opex.")
+        expect(state()).not.toContain("Recebimento confirmado")
+        reply.batch = null
+        reply.confirmed = ["e1"]
+        await pass(60_000)
+        expect(state()).toContain("Recebimento confirmado pelo Opex")
+        act(() => engine.clear())
+        expect(state()).toContain("Recebimento confirmado pelo Opex")
+        act(() => engine.collection.window.dropped())
+        reply.available = false
+        await pass(60_000)
+        expect(state()).toContain("Envio ao Opex temporariamente indisponível.")
+    } finally {
+        act(() => stop())
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+    }
+})
+it("quadros da mesa: só com o vídeo andando, mostra o custo do fundo em vez de dizer que não houve atividade", async () => {
+    act(() => engine.samples.ground({ draw: 12, spent: new Map([["map", 12]]), bridge: new Map(), kinds: {} }))
+    await open()
+    expect(document.querySelector("[data-frame-collection]")?.textContent).toContain("Só o vídeo do mapa foi redesenhado no período.")
+    expect(document.querySelector("[data-frame-ground]")?.textContent).toContain("Quadros só do fundo1")
+    expect(frameRow("ground-map-none")).toContain("12,0 ms")
+})
+it("quadros da mesa: a comparação do quadro inteiro separa o que o Rust não planejou e a volta ao Clássico", async () => {
+    frames(ENOUGH, 9, "classic", { kinds: { light: "classic", compose: "classic" } })
+    frames(ENOUGH, 4, "rust", { kinds: { light: "rust", compose: "rust" } })
+    frames(2, 4, "rust")
+    frames(1, 4, "rust", { kinds: { light: "mixed", compose: "mixed" } })
+    await open()
+    const compared = () => document.querySelector("[data-frame-comparison]")?.textContent
+    expect(compared()).toContain("Quadro inteiro planejado em Rust, sem a conferência")
+    expect(compared()).toContain("Rust escolhido, refeito sem planejar (2)")
+    expect(compared()).toContain("Voltou ao Clássico no meio do quadro (1)")
+    expect(frameRow("light-mixed")).toContain("Iluminação e sombras · Misto")
 })

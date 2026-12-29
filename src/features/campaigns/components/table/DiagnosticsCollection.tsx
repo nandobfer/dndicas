@@ -1,17 +1,32 @@
+import { useSyncExternalStore } from "react"
+import type { CollectionStatus, DiagnosticCollection } from "../../engine/diagnostic-transport"
 import { ENOUGH, type FramesReport, type GroupReport } from "../../engine/frame-samples"
 
-/** Situação da amostra deste aparelho. O envio ao Opex depende do receptor de lá (`docs/campaigns/dnd-207/contrato-agregados.md`). */
-export function DiagnosticsCollection({ report: { dropped, overhead }, group }: { report: FramesReport; group?: GroupReport }) {
+function sending({ phase, waiting, confirmedAt, failing }: CollectionStatus) {
+    if (phase === "off") return "Envio ao Opex desativado aqui. Os dados ficam só neste aparelho."
+    if (phase === "unsampled") return "Esta abertura da mesa ficou fora da amostragem. Os dados ficam só neste aparelho."
+    if (phase === "stale") return "A mesa foi atualizada. Recarregue a página para voltar a enviar os dados."
+    if (failing) return "Envio ao Opex temporariamente indisponível."
+    if (phase === "checking") return "Verificando o envio ao Opex."
+    if (waiting) return "Aguardando a confirmação do Opex."
+    return confirmedAt === null ? "Envio ao Opex ativo, uma vez por minuto de uso." : null
+}
+
+/** Situação da amostra deste aparelho e do envio ao Opex. */
+export function DiagnosticsCollection({ report: { dropped, overhead, ground }, group, collection }: { report: FramesReport; group?: GroupReport; collection: Pick<DiagnosticCollection, "snapshot" | "subscribe"> }) {
+    const status = useSyncExternalStore(collection.subscribe, collection.snapshot, collection.snapshot)
     const states = [
-        !group ? "Sem atividade no período. Mova a câmera ou um token para iniciar a amostra." : group.frames < ENOUGH && "Amostra insuficiente nesta atividade.",
+        !group ? `${ground ? "Só o vídeo do mapa foi redesenhado no período." : "Sem atividade no período."} Mova a câmera ou um token para iniciar a amostra.` : group.frames < ENOUGH && "Amostra insuficiente nesta atividade.",
         dropped > 0 && `Coleta parcial: ${dropped.toLocaleString("pt-BR")} quadros fora da amostra.`,
+        sending(status),
+        status.confirmedAt !== null && `Recebimento confirmado pelo Opex às ${new Date(status.confirmedAt).toLocaleTimeString("pt-BR")}.`,
+        status.lost > 0 && `Envio parcial: ${status.lost.toLocaleString("pt-BR")} medições não chegaram.`,
     ].filter((state) => typeof state === "string")
     return (
         <div role="status" className="space-y-1 text-xs text-muted-foreground" data-frame-collection>
             {states.map((state) => (
                 <p key={state}>{state}</p>
             ))}
-            <p>Dados só neste aparelho. O envio ao Opex ainda não está disponível.</p>
             {overhead && <p>Custo da própria medição: {overhead.median.toLocaleString("pt-BR", { maximumFractionDigits: 3 })} ms por quadro (mediana).</p>}
         </div>
     )

@@ -83,8 +83,8 @@ export function readDesktopReport(): Promise<DesktopReport | null> {
     latest = { at: performance.now(), reading: askReport() }
     return latest.reading
 }
-/** A última leitura, se tiver menos de `age` ms, ou uma nova. Quem mede e quem mostra dividem a mesma consulta. */
-export const recentDesktopReport = (age: number) => (latest && performance.now() - latest.at < age ? latest.reading : readDesktopReport())
+/** A última leitura, se começou depois de `since` e há menos de `age` ms, ou uma nova. Quem mede e quem mostra dividem a mesma consulta. */
+export const recentDesktopReport = (age: number, since = -Infinity) => (latest && latest.at > since && performance.now() - latest.at < age ? latest.reading : readDesktopReport())
 async function askReport(): Promise<DesktopReport | null> {
     try {
         return reportSchema.safeParse(await call("desktop.diagnostics", "desktop_diagnostics")).data ?? null

@@ -4,7 +4,9 @@ import { Button } from "@/components/ui/opex/button"
 import { isDesktop } from "@/features/desktop/runtime"
 import type { Stats } from "@/features/vtt-engine/diagnostics"
 import { APP_VERSION } from "@/lib/config/version"
-import type { Activity, Stage, StageEngine } from "../../engine/frame-context"
+import { stageLabels, type Platform } from "../../engine/diagnostic-catalog"
+import { platformOf } from "../../engine/diagnostic-transport"
+import type { Activity, StageEngine } from "../../engine/frame-context"
 import type { FrameMemoryReport, MemorySource } from "../../engine/frame-memory"
 import { compareStages, ENOUGH, heaviest, type FramesReport, type GroupReport } from "../../engine/frame-samples"
 import type { TableEngine } from "../../engine/measurement"
@@ -12,19 +14,6 @@ import { qualityLabels } from "../../table/quality"
 import type { SceneSize } from "../../engine/memory-telemetry"
 import { DiagnosticsCollection } from "./DiagnosticsCollection"
 
-const stageLabels: Record<Stage, string> = {
-    plan: "Planejamento",
-    map: "Mapa",
-    grid: "Grade",
-    light: "Iluminação e sombras",
-    sight: "Visão",
-    fog: "Névoa",
-    drawings: "Desenhos e ferramentas",
-    tokens: "Tokens",
-    compose: "Composição final",
-    checks: "Conferência com o clássico",
-    other: "Outros custos observados",
-}
 const activityLabels: Record<Activity, string> = {
     opening: "Abertura ou troca de cena",
     camera: "Câmera",
@@ -37,7 +26,7 @@ const activityLabels: Record<Activity, string> = {
     other: "Outros trabalhos",
 }
 const sizeLabels: Record<SceneSize, string> = { small: "complexidade baixa", medium: "complexidade média", large: "complexidade alta" }
-const engineLabels: Record<StageEngine, string> = { classic: "Clássico", rust: "Rust", none: "" }
+const engineLabels: Record<StageEngine, string> = { classic: "Clássico", rust: "Rust", mixed: "Misto", none: "" }
 const sourceLabels: Record<MemorySource, string> = {
     heap: "JavaScript",
     wasm: "Motor Rust (WASM)",
@@ -54,7 +43,7 @@ const three = (stats: Stats | null) => (stats ? `${ms(stats.median)} · ${ms(sta
 const share = (value: number | null) => (value === null ? "—" : `${number(value * 100, 1)}%`)
 const mib = (value: number) => `${number(value / 1024 / 1024, 1)} MB`
 const nameOf = ({ activity, complexity, quality, scene }: GroupReport) => `${activityLabels[activity]} · ${sizeLabels[complexity]} · qualidade ${qualityLabels[quality].toLowerCase()} · cena ${scene}`
-const surroundings = () => (isDesktop() ? "Aplicativo para computador" : window.matchMedia?.("(display-mode: standalone)")?.matches ? "Aplicativo instalado (PWA)" : "Navegador")
+const platformLabels: Record<Platform, string> = { desktop: "Aplicativo para computador", pwa: "Aplicativo instalado (PWA)", browser: "Navegador" }
 
 function Facts({ rows }: { rows: [string, ReactNode][] }) {
     return (
@@ -138,9 +127,42 @@ function Crossings({ costs }: Pick<GroupReport, "costs">) {
     )
 }
 
+function Costs({ name, costs, prefix = "" }: Pick<GroupReport, "costs"> & { name: string; prefix?: string }) {
+    return (
+        <Table
+            name={name}
+            head={["Etapa", "Amostras", "Mediana", "p95", "Pior", "Participação no desenho"]}
+            rows={costs.map(({ stage, engine, stats, share: part }) => ({
+                id: `${prefix}${stage}-${engine}`,
+                cells: [
+                    engine === "none" ? stageLabels[stage] : `${stageLabels[stage]} · ${engineLabels[engine]}`,
+                    `${count(stats.count)}${stats.count < ENOUGH ? " *" : ""}`,
+                    ms(stats.median),
+                    ms(stats.p95),
+                    ms(stats.worst),
+                    share(part),
+                ],
+            }))}
+        />
+    )
+}
+
+/** O vídeo do mapa anda sozinho: o custo dele aparece mesmo sem ninguém mexer na mesa. */
+function Ground({ report: { ground } }: { report: FramesReport }) {
+    if (!ground) return null
+    return (
+        <div className="space-y-1" data-frame-ground>
+            <p className="font-medium">Fundo em vídeo</p>
+            <Facts rows={[["Quadros só do fundo", count(ground.draws.count)], ["Desenho (mediana · p95 · pior)", three(ground.draws)]]} />
+            <Costs name="Custo por etapa do fundo em vídeo" costs={ground.costs} prefix="ground-" />
+            <p className="text-xs text-muted-foreground">Não entram nos quadros por segundo dos gestos.</p>
+        </div>
+    )
+}
+
 function Comparison({ group }: { group: GroupReport }) {
     const pairs = compareStages(group),
-        { classic, rust } = group.composers
+        { classic, rust, mixed, idle } = group.composers
     return (
         <div className="space-y-1" data-frame-comparison>
             <p className="font-medium">Comparação entre motores</p>
@@ -161,7 +183,16 @@ function Comparison({ group }: { group: GroupReport }) {
                             ],
                         }))}
                     />
-                    {classic && rust && <Facts rows={[["Quadro inteiro no Clássico (mediana · p95 · pior)", three(classic)], ["Quadro inteiro com composição em Rust", three(rust)]]} />}
+                    {classic && rust && (
+                        <Facts
+                            rows={[
+                                ["Quadro inteiro no Clássico, sem a conferência (mediana · p95 · pior)", three(classic)],
+                                ["Quadro inteiro planejado em Rust, sem a conferência", three(rust)],
+                                ...(idle ? [[`Rust escolhido, refeito sem planejar (${count(idle.count)})`, three(idle)] as [string, string]] : []),
+                                ...(mixed ? [[`Voltou ao Clássico no meio do quadro (${count(mixed.count)})`, three(mixed)] as [string, string]] : []),
+                            ]}
+                        />
+                    )}
                 </>
             )}
         </div>
@@ -224,7 +255,7 @@ function Memory({ report: { readings, failures, sources } }: { report: FrameMemo
 }
 
 /** Onde o tempo dos quadros da mesa é gasto neste aparelho. */
-export function CompositionDiagnostics({ engine: { samples, memory } }: { engine: Pick<TableEngine, "samples" | "memory"> }) {
+export function CompositionDiagnostics({ engine: { samples, memory, collection } }: { engine: Pick<TableEngine, "samples" | "memory" | "collection"> }) {
     const report = useSyncExternalStore(samples.subscribe, samples.snapshot, samples.snapshot),
         held = useSyncExternalStore(memory.subscribe, memory.snapshot, memory.snapshot),
         [chosen, choose] = useState<string>(),
@@ -232,7 +263,7 @@ export function CompositionDiagnostics({ engine: { samples, memory } }: { engine
         top = group && heaviest(group)
     return (
         <div className="space-y-3" data-frame-diagnostics>
-            <DiagnosticsCollection report={report} group={group} />
+            <DiagnosticsCollection report={report} group={group} collection={collection} />
             {group && (
                 <>
                     <Select value={group.id} onValueChange={choose}>
@@ -249,7 +280,7 @@ export function CompositionDiagnostics({ engine: { samples, memory } }: { engine
                     </Select>
                     <Facts
                         rows={[
-                            ["Aplicativo · versão", `${surroundings()} · ${APP_VERSION}`],
+                            ["Aplicativo · versão", `${platformLabels[platformOf()]} · ${APP_VERSION}`],
                             ["Período observado", `${number(group.period / 1000, 1)} s`],
                             ["Quadros · tempo em movimento", `${count(group.frames)} · ${number((group.intervals?.total ?? 0) / 1000, 1)} s`],
                             ["Quadros por segundo em movimento", group.fps === null ? "—" : number(group.fps, 1)],
@@ -264,27 +295,14 @@ export function CompositionDiagnostics({ engine: { samples, memory } }: { engine
                             ...(top ? [["Etapa mais cara", `${stageLabels[top.stage]} · ${share(top.share)} do desenho`] as [string, string]] : []),
                         ]}
                     />
-                    <Table
-                        name="Custo por etapa"
-                        head={["Etapa", "Amostras", "Mediana", "p95", "Pior", "Participação no desenho"]}
-                        rows={group.costs.map(({ stage, engine, stats, share: part }) => ({
-                            id: `${stage}-${engine}`,
-                            cells: [
-                                engine === "none" ? stageLabels[stage] : `${stageLabels[stage]} · ${engineLabels[engine]}`,
-                                `${count(stats.count)}${stats.count < ENOUGH ? " *" : ""}`,
-                                ms(stats.median),
-                                ms(stats.p95),
-                                ms(stats.worst),
-                                share(part),
-                            ],
-                        }))}
-                    />
+                    <Costs name="Custo por etapa" costs={group.costs} />
                     {group.costs.some(({ stats }) => stats.count < ENOUGH) && <p className="text-xs text-muted-foreground">* Menos de {ENOUGH} amostras: ainda não permite conclusão.</p>}
                     <p className="text-xs text-muted-foreground">Etapa ausente não rodou nesta atividade. O tempo interno da placa de vídeo não é observável pelo site.</p>
                     <Crossings costs={group.costs} />
                     <Comparison group={group} />
                 </>
             )}
+            <Ground report={report} />
             <Outside report={report} />
             {held.readings > 0 && <Memory report={held} />}
         </div>

@@ -1,5 +1,5 @@
 import type { MapPlan, MapView } from "@/features/vtt-engine/contracts"
-import { nativePlan } from "@/features/vtt-engine/bridge"
+import type { NativeCost } from "@/features/vtt-engine/bridge"
 import type { NativePlan } from "./cache-contract"
 import { desktopUsage, type DesktopUsage } from "./cache-telemetry"
 import { hasCapability, planNatively } from "./runtime"
@@ -9,7 +9,10 @@ const SAMPLES = 40
 const EVERY_MS = 2_000
 
 type Answer = NativePlan & { totalMs: number }
-type Held = { key: string; pixels: number; answer?: Answer; against?: { plan: MapPlan; wasmMs: number | null } }
+/** Quem acompanha os planos desta abertura. Chamado a cada pedido, devolve para onde vai o desfecho dele. */
+export type NativeWatch = () => (cost: NativeCost) => void
+type Ask = { key: string; pixels: number; against?: { plan: MapPlan; wasmMs: number | null } }
+type Held = Ask & { tell: (cost: NativeCost) => void; answer?: Answer }
 
 const keyOf = (view: MapView, previous: number | null) => [view.width, view.height, view.x, view.y, view.zoom, view.viewWidth, view.viewHeight, view.density, previous].join()
 export const samePlan = (a: MapPlan, b: MapPlan) =>
@@ -34,8 +37,16 @@ export class NativePlans {
     constructor(
         private readonly ask = planNatively,
         private readonly usage: DesktopUsage = desktopUsage,
+        private readonly watch: NativeWatch = () => () => {},
     ) {}
 
+    private tell(held: Held, cost: NativeCost) {
+        try {
+            held.tell(cost)
+        } catch {
+            // O plano segue sem este sinal.
+        }
+    }
     private wanted(pixels: number) {
         return !this.closed && !this.busy && !this.usage.halted && !document.hidden && (this.usage.worth(pixels) || asked < SAMPLES)
     }
@@ -50,7 +61,7 @@ export class NativePlans {
         if (!held?.answer || held.key !== keyOf(view, previous) || !this.usage.worth(held.pixels)) return
         this.held = undefined
         this.usage.engine("used")
-        nativePlan({ outcome: "used", compute: held.answer.computeMs, total: held.answer.totalMs })
+        this.tell(held, { outcome: "used", compute: held.answer.computeMs, total: held.answer.totalMs })
         return held.answer.plan
     }
     /** O que o caminho síncrono respondeu. `wasmMs`: `null` se quem respondeu foi o TypeScript. */
@@ -68,16 +79,17 @@ export class NativePlans {
     }
     private drop() {
         // A que ainda não respondeu é contada ao chegar.
-        if (this.held?.answer) this.late(this.held.answer)
+        if (this.held?.answer) this.late(this.held, this.held.answer)
         this.held = undefined
     }
-    private late({ computeMs, totalMs }: Answer) {
+    private late(held: Held, { computeMs, totalMs }: Answer) {
         this.usage.engine("late")
-        nativePlan({ outcome: "late", compute: computeMs, total: totalMs })
+        this.tell(held, { outcome: "late", compute: computeMs, total: totalMs })
     }
-    private request(next: Held, view: MapView, previous: number | null) {
-        if (!this.wanted(next.pixels)) return
+    private request(ask: Ask, view: MapView, previous: number | null) {
+        if (!this.wanted(ask.pixels)) return
         this.drop()
+        const next: Held = { ...ask, tell: this.watch() }
         this.held = next
         this.busy = true
         asked++
@@ -87,7 +99,7 @@ export class NativePlans {
                 this.busy = false
                 const totalMs = performance.now() - start
                 this.usage.planned(totalMs)
-                if (this.held !== next) return this.late({ ...answer, totalMs })
+                if (this.held !== next) return this.late(next, { ...answer, totalMs })
                 next.answer = { ...answer, totalMs }
                 this.settle(next)
             },
@@ -95,20 +107,21 @@ export class NativePlans {
                 this.busy = false
                 if (this.held === next) this.held = undefined
                 this.usage.engine("failed")
-                nativePlan({ outcome: "failed" })
+                this.tell(next, { outcome: "failed" })
                 this.usage.stop("failure")
             },
         )
     }
-    private settle({ pixels, answer, against }: Held) {
+    private settle(held: Held) {
+        const { pixels, answer, against } = held
         if (!answer || !against) return
         this.held = undefined
         const agreed = samePlan(answer.plan, against.plan)
-        nativePlan({ outcome: agreed ? "compared" : "different", compute: answer.computeMs, total: answer.totalMs })
+        this.tell(held, { outcome: agreed ? "compared" : "different", compute: answer.computeMs, total: answer.totalMs })
         if (!agreed) {
             this.usage.engine("different")
             this.usage.stop("divergence")
         } else if (against.wasmMs !== null) this.usage.compared(pixels, { native: answer.totalMs, compute: answer.computeMs, wasm: against.wasmMs })
     }
 }
-export const nativePlans = () => (hasCapability("desktop.nativeEngine") ? new NativePlans() : undefined)
+export const nativePlans = (watch?: NativeWatch) => (hasCapability("desktop.nativeEngine") ? new NativePlans(undefined, undefined, watch) : undefined)

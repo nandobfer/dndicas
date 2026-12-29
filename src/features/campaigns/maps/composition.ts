@@ -14,6 +14,8 @@ export interface ComposeScene {
     begin(moved: boolean): object | undefined
     /** Abre a medição do quadro, antes de tudo. Devolve o fechamento: sem superfícies, o quadro falhou. */
     frame?(camera: Camera, asked?: number): (surfaces?: readonly Composed[]) => void
+    /** Abre a medição de um quadro só do fundo. Devolve o fechamento, que recebe se o desenho terminou. */
+    ground?(): ((done: boolean) => void) | undefined
     /** Quem começou o quadro ainda responde. */
     holds(planner: object): boolean
     /** `null`: refaça tudo. */

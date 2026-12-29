@@ -3,11 +3,12 @@ import { enginePreferences } from "@/features/vtt-engine/preferences"
 import { EngineRuntime } from "@/features/vtt-engine/runtime"
 import { loadWasmCore } from "@/features/vtt-engine/wasm-loader"
 import type { PublishedMap } from "@/features/desktop/map-cache"
-import { nativePlans } from "@/features/desktop/native-engine"
+import { nativePlans, type NativeWatch } from "@/features/desktop/native-engine"
 import type { Change } from "../maps/invalidation"
 import { mapFiles } from "../maps/map-file-loader"
 import { openMap, type MapFile, type OpenedMap } from "../maps/progressive-loader"
 import { classicCore } from "./classic"
+import { elsewhere } from "./frame-profiler"
 import { mapUsage, type MapMode, type MapOpening, type MapOrigin } from "./map-telemetry"
 import { sizeOf } from "./memory-telemetry"
 import { RegionStore } from "../maps/region-store"
@@ -34,6 +35,8 @@ export class MapEngine {
         private readonly runtime: EngineRuntime,
         /** Reserva o motor enquanto houver mapa aberto. */
         private readonly lease: () => () => void = () => () => {},
+        /** Acompanha os planos do aplicativo, só dos mapas da mesa. */
+        private readonly watch?: NativeWatch,
     ) {}
 
     /** Vídeo segue o fluxo próprio, com a imagem estática inteira por baixo. */
@@ -68,7 +71,7 @@ export class MapEngine {
             scope = resources.scope(origin === "table" ? Rank.seen : Rank.preparation, sizeOf(file.width * file.height)),
             retain = file.retain ? { store: this.store, key: file.retain } : undefined,
             files = mapFiles(file, scope, origin === "table" && !file.video ? file.published : undefined),
-            native = progressive ? nativePlans() : undefined
+            native = progressive ? nativePlans(origin === "table" ? this.watch : undefined) : undefined
         const plan = (view: MapView, previous: number | null): MapPlan => {
             const ready = native?.take(view, previous)
             if (ready) return ready
@@ -81,7 +84,8 @@ export class MapEngine {
                 cost = performance.now() - start
                 return result
             }
-            const answer = this.runtime.use("map", run, false, preference)
+            const respond = () => this.runtime.use("map", run, false, preference),
+                answer = origin === "table" ? respond() : elsewhere(respond)
             if (tried.length > 1) opening.recovered()
             native?.compare(view, previous, answer, last === "rust" ? cost : null)
             return answer

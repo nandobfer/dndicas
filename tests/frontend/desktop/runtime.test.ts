@@ -110,5 +110,8 @@ it("quem mede e quem mostra dividem a mesma leitura recente do aplicativo", asyn
     now += 1000
     await recentDesktopReport(5000)
     expect(asked()).toBe(2)
+    // Quem zerou a amostra neste instante não aceita o que começou antes.
+    await recentDesktopReport(5000, now)
+    expect(asked()).toBe(3)
     vi.restoreAllMocks()
 })

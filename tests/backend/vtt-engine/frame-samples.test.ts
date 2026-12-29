@@ -30,7 +30,7 @@ const add = (times: number, over?: Parameters<typeof record>[0]) => {
 const only = () => samples.snapshot().groups[0]
 
 it("sem uso, a amostra é vazia, e não zero", () => {
-    expect(samples.snapshot()).toMatchObject({ groups: [], outside: [], dropped: 0, overhead: null, native: { compute: null, total: null } })
+    expect(samples.snapshot()).toMatchObject({ groups: [], ground: null, outside: [], dropped: 0, overhead: null, native: { compute: null, total: null } })
 })
 it("a participação de cada etapa sai do tempo total, não da média das partes", () => {
     add(1, { spent: { map: 10, light: 10 } })
@@ -85,8 +85,8 @@ it("tem teto de contextos: o usado há mais tempo sai e entra na conta das perda
     expect(dropped).toBe(1)
 })
 it("plano do aplicativo sem resposta conta, mas não inventa tempo", () => {
-    samples.native({ outcome: "failed" })
-    samples.native({ outcome: "used", compute: 0, total: 5 })
+    samples.planning()({ outcome: "failed" })
+    samples.planning()({ outcome: "used", compute: 0, total: 5 })
     expect(samples.snapshot().native).toMatchObject({ outcomes: { failed: 1, used: 1 }, compute: { count: 1, median: 0 }, total: { median: 5 } })
 })
 it("zerar apaga tudo e avisa quem está olhando", () => {
@@ -99,4 +99,32 @@ it("zerar apaga tudo e avisa quem está olhando", () => {
     expect(seen).toHaveBeenCalled()
     expect(samples.snapshot()).toMatchObject({ groups: [], outside: [], dropped: 0 })
     off()
+})
+it("plano pedido antes de zerar não conta na amostra nova", () => {
+    const old = samples.planning()
+    samples.clear()
+    old({ outcome: "late", compute: 1, total: 900 })
+    samples.planning()({ outcome: "used", compute: 1, total: 5 })
+    expect(samples.snapshot().native).toMatchObject({ outcomes: { late: 0, used: 1 }, total: { count: 1, worst: 5 } })
+})
+it("quadro inteiro por motor sai sem a conferência, e o tempo percebido continua com ela", () => {
+    add(1, { spent: { map: 8 }, kinds: { compose: "classic" } })
+    add(1, { spent: { map: 4, checks: 90 }, kinds: { compose: "rust" } })
+    expect(only()).toMatchObject({ draws: { worst: 94 }, composers: { classic: { worst: 8 }, rust: { worst: 4 }, mixed: null, idle: null } })
+})
+it("escolhido sem trabalhar e os dois no mesmo quadro ficam fora da comparação", () => {
+    add(1, { kinds: {} })
+    add(1, { spent: { plan: 3 }, kinds: { compose: "mixed" } })
+    add(1, { spent: { drawings: 2 }, kinds: { compose: "rust", measurement: "rust", grid: "classic" } })
+    const { composers, costs } = only()
+    expect(composers).toMatchObject({ classic: null, rust: { count: 1 }, mixed: { count: 1 }, idle: { count: 1 } })
+    expect(costs.map(({ stage, engine }) => `${stage}:${engine}`)).toEqual(["plan:mixed", "map:none", "drawings:mixed"])
+    expect(compareStages(only())).toEqual([])
+})
+it("o fundo em vídeo tem conta própria, fora dos quadros de quem mexe na mesa", () => {
+    const { spent, bridge, kinds } = record({ spent: { map: 9, light: 1 } })
+    samples.ground({ draw: 10, spent, bridge, kinds })
+    expect(samples.snapshot()).toMatchObject({ groups: [], ground: { draws: { count: 1, worst: 10 }, costs: [{ stage: "map", share: 0.9 }, { stage: "light", share: 0.1 }] } })
+    samples.clear()
+    expect(samples.snapshot().ground).toBeNull()
 })

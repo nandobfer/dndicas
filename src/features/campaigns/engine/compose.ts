@@ -46,17 +46,21 @@ export class TableCompose {
         const holds = (planner: object) => this.runtime.kind("compose") === "rust" && this.runtime.current(planner as EngineCore)
         return {
             frame: this.profiler?.canvas(),
+            ground: () => this.profiler?.ground(),
             begin: (moved) => {
                 checking = 0
                 moving = moved
                 const core = this.runtime.use("compose", (core) => core, !moved)
-                return core.kind === "rust" ? core : undefined
+                if (core.kind === "rust") return core
+                // No clássico, desenhar tudo é o próprio trabalho dele.
+                this.profiler?.ran("compose", "classic")
             },
             holds,
             plan: (before, now, dirty) =>
                 this.runtime.use(
                     "compose",
                     (core) => {
+                        this.profiler?.ran("compose", core.kind)
                         if (core.kind === "classic") return null
                         const plan = core.compose.plan(before, now, dirty),
                             at = performance.now()

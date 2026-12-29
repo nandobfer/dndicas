@@ -217,8 +217,11 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
         ]),
     ) as Record<Capability, FailureReason | null>
     // Só depois da conferência: a conta de teste não é trabalho da mesa.
-    return { ...core, ...Object.fromEntries(capabilities.map((capability) => [capability, measured(core[capability])])) }
+    return { ...core, ...Object.fromEntries(capabilities.map((capability) => [capability, measured(core[capability], opens[capability])])) }
 }
+
+/** Operações que devolvem um objeto com operações próprias. */
+const opens: Partial<Record<Capability, readonly string[]>> = { measurement: ["trail"], collision: ["prepare"], light: ["prepare"], sight: ["prepare"], movement: ["open"] }
 
 /** Conta curta de resultado conhecido: um binário que carrega e responde errado não chega à mesa. */
 function verify(core: EngineCore, capability: Capability): FailureReason | null {

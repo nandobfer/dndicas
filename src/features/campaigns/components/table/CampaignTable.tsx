@@ -37,6 +37,7 @@ import { EngineDiagnosticsButton } from "./EngineDiagnostics"
 import { usePreparationStay } from "../../hooks/usePreparationTelemetry"
 import { useTableTelemetry } from "../../hooks/useTableTelemetry"
 import { MapEngineContext, MeasureEngineContext, useTableEngine } from "../../hooks/useTableEngine"
+import { useEngineTelemetry } from "../../hooks/useEngineTelemetry"
 import { usePublishedMap } from "../../hooks/usePublishedMap"
 import { useTableResources } from "../../hooks/useTableResources"
 import type { ToolMemory } from "../../hooks/useTableTools"
@@ -91,6 +92,7 @@ export default function CampaignTable({
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
     const engine = useTableEngine()
+    useEngineTelemetry(engine, campaign.id)
     const accepted = useTableTelemetry(signals, room, { scene: table.data && (scene ? `${scene.id}:${table.data.version}` : null), lost: !!table.lost, disconnected })
     const usable = useTableResources(engine, campaign, scene, !!table.lost, accepted)
     const published = usePublishedMap(campaign, scene)

@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { Composed } from "@/features/campaigns/maps/composition"
-import { checking, FrameProfiler, mark, stage, type FrameRecord } from "@/features/campaigns/engine/frame-profiler"
+import { checking, elsewhere, FrameProfiler, mark, stage, type FrameRecord } from "@/features/campaigns/engine/frame-profiler"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { fakeExports } from "./fake-wasm"
@@ -9,7 +9,7 @@ import { fakeExports } from "./fake-wasm"
 let clock = 0,
     leave: () => void,
     profiler: FrameProfiler
-const observer = { frame: vi.fn<(record: FrameRecord) => void>(), outside: vi.fn(), native: vi.fn(), dropped: vi.fn(), overhead: vi.fn() },
+const observer = { frame: vi.fn<(record: FrameRecord) => void>(), ground: vi.fn(), outside: vi.fn(), dropped: vi.fn(), overhead: vi.fn() },
     surfaces = [{ full: true, regions: 1, area: 100, reused: 0 }] as unknown as Composed[],
     camera = { x: 0, y: 0, zoom: 1 },
     spend = (ms: number) => void (clock += ms)
@@ -91,12 +91,25 @@ it("fora do desenho, a conta do motor fica à parte e também perde a conferênc
     expect(observer.outside.mock.calls).toEqual([["collision", "rust", 4], ["collision", "rust", 3]])
     expect(observer.frame).not.toHaveBeenCalled()
 })
-it("o repouso não vira pausa, mas a página travada com um quadro pedido vira", () => {
+/** Quadros seguidos do mesmo mapa, cada um com 5 ms de desenho. */
+function gestures() {
     const open = profiler.canvas()
-    expect(frame(() => spend(5), { open }).interval).toBeNull()
-    expect(frame(() => spend(5), { open, waited: 700 }).interval).toBe(705)
+    let at = { ...camera }
+    const next = (change: Partial<typeof camera>, waited: number, cost = 5) => frame(() => spend(cost), { open, waited, at: (at = { ...at, ...change }) })
+    next({}, 0)
+    return {
+        pan: (waited = 0) => next({ x: at.x + 1 }, waited),
+        zoom: (cost?: number) => next({ zoom: at.zoom * 1.1 }, 0, cost),
+        drag: () => (mark("tokens"), next({}, 0)),
+        redraw: () => next({}, 0),
+    }
+}
+it("o repouso não vira pausa, mas a página travada com um quadro pedido vira", () => {
+    const { pan } = gestures()
+    expect(pan().interval).toBeNull()
+    expect(pan(700).interval).toBe(705)
     spend(5000)
-    expect(frame(() => spend(5), { open }).interval).toBeNull()
+    expect(pan().interval).toBeNull()
 })
 it("aba oculta: o quadro é descartado e o que foi pedido antes de ela voltar também", () => {
     const open = profiler.canvas(),
@@ -163,4 +176,86 @@ it("fora da mesa nada é medido", () => {
     expect(stage("map", () => checking(() => 3))).toBe(3)
     leave = profiler.enter()
     expect(frame(() => {}).activity).toBe("other")
+})
+it("o intervalo é só entre quadros do mesmo gesto: a troca de gesto e o redesenho sem gesto não entram no FPS", () => {
+    const { zoom, drag, redraw } = gestures()
+    zoom()
+    expect(zoom(120).interval).toBe(5)
+    // O zoom lento não é pausa do arraste que veio depois.
+    expect(drag()).toMatchObject({ activity: "tokens", interval: null })
+    expect(drag().interval).toBe(5)
+    expect(redraw()).toMatchObject({ activity: "other", interval: null })
+    expect(redraw().interval).toBeNull()
+    expect(drag().interval).toBeNull()
+})
+it("mudar de qualidade no meio do gesto começa outra sequência", () => {
+    const { pan } = gestures()
+    pan()
+    expect(pan().interval).toBe(5)
+    profiler.holds({ tokens: 0, walls: 0, quality: "low" })
+    expect(pan().interval).toBeNull()
+})
+it("ao zerar, nem o quadro já pedido, nem o intervalo, nem o anúncio anterior entram na amostra nova", () => {
+    const open = profiler.canvas()
+    mark("tokens")
+    frame(() => spend(5), { open })
+    mark("tokens")
+    const asked = clock
+    spend(300)
+    profiler.restart()
+    observer.frame.mockClear()
+    spend(1)
+    open(camera, asked)(surfaces)
+    expect(observer.frame).not.toHaveBeenCalled()
+    expect(observer.dropped).not.toHaveBeenCalled()
+    expect(frame(() => spend(5), { open })).toMatchObject({ activity: "other", interval: null, waited: 0 })
+})
+it("diz quem trabalhou no quadro: ninguém, um motor ou os dois", () => {
+    expect(frame(() => {}).kinds).toEqual({})
+    expect(frame(() => profiler.operated("fog", "rust", 1)).kinds).toEqual({ fog: "rust" })
+    expect(frame(() => {
+        profiler.ran("fog", "rust")
+        profiler.operated("fog", "classic", 1)
+        profiler.operated("fog", "classic", 1)
+    }).kinds).toEqual({ fog: "mixed" })
+})
+it("conta do motor para outra superfície não entra na amostra da mesa", () => {
+    elsewhere(() => profiler.operated("map", "rust", 3))
+    expect(observer.outside).not.toHaveBeenCalled()
+    profiler.operated("map", "rust", 3)
+    expect(observer.outside).toHaveBeenCalledOnce()
+})
+it("a medição não percorre os buffers das respostas, nem com a mesa aberta nem sem ela", () => {
+    const core = createWasmCore(fakeExports()),
+        side = 256 * 256 * 4,
+        // Um bloco inteiro de lembrança.
+        pixels = new Uint8ClampedArray(side).fill(200),
+        mask = new Uint8ClampedArray(side).fill(255),
+        read = (["values", "entries", "keys"] as const).map((name) => vi.spyOn(Object, name)),
+        walked = () => read.some(({ mock }) => mock.calls.some(([value]) => ArrayBuffer.isView(value)))
+    const answer = frame(() => stage("fog", () => void expect(core.fog.darken(pixels, mask)).toHaveLength(side)))
+    expect(answer.bridge.get("fog")).toMatchObject({ sent: side * 2, received: side })
+    expect(walked()).toBe(false)
+    leave()
+    core.fog.darken(pixels, mask)
+    expect(walked()).toBe(false)
+    leave = profiler.enter()
+})
+it("os objetos que uma capacidade abre continuam medidos", () => {
+    const core = createWasmCore(fakeExports()),
+        grid = { ...initialGrid, diagonal: "simple" } as const,
+        lamp = { origin: { x: 5, y: 5 }, radius: 5, bright: 2, power: 1, color: [1, 1, 1], direction: 0, angle: 360 },
+        trail = core.measurement.trail(grid),
+        walls = core.collision.prepare([{ a: { x: 100, y: 0 }, b: { x: 100, y: 100 } }]),
+        light = core.light.prepare([]),
+        sight = core.sight.prepare([]),
+        space = core.movement.open()
+    for (const run of [
+        () => trail.push({ x: 0, y: 0 }),
+        () => walls.crosses({ x: 0, y: 50 }, { x: 200, y: 50 }),
+        () => light.channels([lamp], [0, 0, 4, 4], 1),
+        () => sight.area([{ ...lamp, dark: 0 }], [lamp], [0, 0, 4, 4], 1),
+        () => space.clear(),
+    ])
+        expect(frame(() => stage("map", () => void run())).bridge.get("map")?.calls).toBeGreaterThan(0)
 })

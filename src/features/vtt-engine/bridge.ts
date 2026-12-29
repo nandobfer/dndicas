@@ -7,7 +7,7 @@ export type BridgeCost = { calls: number; input: number; call: number; output: n
 /** Planejamento de mapa no processo do aplicativo. `compute`: a conta. `total`: ida e volta. Sem eles, a resposta não chegou. */
 export type NativeOutcome = "used" | "late" | "compared" | "different" | "failed"
 export type NativeCost = { outcome: NativeOutcome; compute?: number; total?: number }
-export type BridgeObserver = { crossed(cost: BridgeCost): void; native(cost: NativeCost): void }
+export type BridgeObserver = { crossed(cost: BridgeCost): void }
 
 let observer: BridgeObserver | undefined,
     open: (BridgeCost & { mark: number }) | undefined
@@ -62,18 +62,17 @@ export function sent(bytes: number) {
 export function received(bytes: number) {
     if (open) open.received += bytes
 }
-export const nativePlan = (cost: NativeCost) => tell((observer) => observer.native(cost))
 
-/** Mede cada operação de uma capacidade e dos objetos que ela devolve. */
-export function measured<T extends object>(target: T): T {
+/** Mede cada operação de uma capacidade. `opens`: as que devolvem um objeto com operações próprias, também medidas. As outras respostas passam intactas. */
+export function measured<T extends object>(target: T, opens: readonly string[] = []): T {
     return Object.fromEntries(
         Object.entries(target).map(([name, value]) => [
             name,
             typeof value !== "function"
                 ? value
                 : (...args: unknown[]) => {
-                      const answer: unknown = crossing(() => value(...args))
-                      return answer && typeof answer === "object" && Object.values(answer).some((part) => typeof part === "function") ? measured(answer) : answer
+                      const answer = crossing(() => value(...args))
+                      return opens.includes(name) ? measured(answer) : answer
                   },
         ]),
     ) as T

@@ -67,3 +67,12 @@ it("falha de leitura é contada e não chega ao desenho", async () => {
     refused.sample()
     await vi.waitFor(() => expect(refused.snapshot().failures).toBe(1))
 })
+it("depois de zerar, só aceita do aplicativo o que começar dali em diante", () => {
+    const desktop = vi.fn<DesktopReading>(() => null),
+        memory = new FrameMemory(() => null, () => held, desktop)
+    memory.sample()
+    clock = 1700
+    memory.clear()
+    memory.sample()
+    expect(desktop.mock.calls).toEqual([[-Infinity], [1700]])
+})

@@ -13,10 +13,16 @@ export type Activity = (typeof activities)[number]
 /** O que o próprio trabalho da mesa anuncia. A câmera é comparada no quadro, e a abertura vem da cena. */
 export type Marked = "tokens" | "exploration" | "light" | "drawing"
 
-/** Motores que responderam dentro de um quadro. */
-export type Kinds = Partial<Record<Capability, EngineKind>>
+/** Atividades em que os quadros se seguem por um gesto. Nas outras, a distância entre dois quadros não diz nada sobre a fluidez. */
+export const moving: ReadonlySet<Activity> = new Set<Activity>(["camera", "zoom", "tokens", "drawing", "simultaneous"])
+
+/** `mixed`: os dois motores trabalharam, como na volta ao clássico no meio do quadro. */
+export type Ran = EngineKind | "mixed"
+/** Motores que trabalharam dentro de um quadro. Escolhido e sem trabalho não entra. */
+export type Kinds = Partial<Record<Capability, Ran>>
+export const joined = (before: Ran | undefined, kind: Ran): Ran => (before && before !== kind ? "mixed" : kind)
 /** `none`: a etapa não precisou de motor neste quadro. */
-export type StageEngine = EngineKind | "none"
+export type StageEngine = Ran | "none"
 const served: Partial<Record<Stage, readonly Capability[]>> = {
     plan: ["compose"],
     compose: ["compose"],
@@ -28,8 +34,9 @@ const served: Partial<Record<Stage, readonly Capability[]>> = {
     drawings: ["measurement", "grid"],
 }
 export function engineOf(stage: Stage, kinds: Kinds): StageEngine {
-    for (const capability of served[stage] ?? []) if (kinds[capability]) return kinds[capability]
-    return "none"
+    let ran: Ran | undefined
+    for (const capability of served[stage] ?? []) if (kinds[capability]) ran = joined(ran, kinds[capability])
+    return ran ?? "none"
 }
 
 /**

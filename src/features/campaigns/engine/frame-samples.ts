@@ -2,7 +2,7 @@ import type { BridgeCost, NativeCost, NativeOutcome } from "@/features/vtt-engin
 import type { Capability, EngineKind } from "@/features/vtt-engine/contracts"
 import { Feed, FRAME_30, FRAME_60, PAUSE_MS, Sample, type Stats } from "@/features/vtt-engine/diagnostics"
 import { engineOf, stages, type Activity, type Stage, type StageEngine } from "./frame-context"
-import type { FrameRecord, ProfileObserver } from "./frame-profiler"
+import type { FrameRecord, GroundRecord, ProfileObserver } from "./frame-profiler"
 import type { SceneSize } from "./memory-telemetry"
 import type { QualityLevel } from "../table/quality"
 
@@ -12,13 +12,37 @@ export const MAX_GROUPS = 16
 export const ENOUGH = 30
 
 const noBridge = (): BridgeCost => ({ calls: 0, input: 0, call: 0, output: 0, sent: 0, received: 0 })
-type Cost = { sample: Sample; bridge: BridgeCost }
+/** Tempo de cada etapa, separado pelo motor que trabalhou nela. */
+class Costs {
+    private readonly all = new Map<string, { stage: Stage; engine: StageEngine; sample: Sample; bridge: BridgeCost }>()
+    add({ spent, bridge, kinds }: GroundRecord) {
+        for (const [stage, ms] of spent) {
+            const engine = engineOf(stage, kinds),
+                key = `${stage}:${engine}`
+            let cost = this.all.get(key)
+            if (!cost) this.all.set(key, (cost = { stage, engine, sample: new Sample(), bridge: noBridge() }))
+            cost.sample.add(ms)
+            const crossed = bridge.get(stage)
+            if (crossed) for (const name of Object.keys(crossed) as (keyof BridgeCost)[]) cost.bridge[name] += crossed[name]
+        }
+    }
+    /** `share`: parte do desenho de todos estes quadros, que somou `total`. */
+    report(total: number) {
+        return [...this.all.values()]
+            .map(({ stage, engine, sample, bridge }) => {
+                const stats = sample.stats()!
+                return { stage, engine, stats, share: total > 0 ? stats.total / total : null, bridge: bridge.calls ? { ...bridge } : null }
+            })
+            .sort((a, b) => stages.indexOf(a.stage) - stages.indexOf(b.stage))
+    }
+}
 class Group {
     readonly draws = new Sample()
     readonly waits = new Sample()
     readonly intervals = new Sample()
-    readonly costs = new Map<string, Cost & { stage: Stage; engine: StageEngine }>()
-    readonly composers = { classic: new Sample(), rust: new Sample() }
+    readonly costs = new Costs()
+    /** Quadro inteiro sem a conferência, por quem o compôs. `idle`: Rust escolhido, sem nada para planejar. */
+    readonly composers = { classic: new Sample(), rust: new Sample(), mixed: new Sample(), idle: new Sample() }
     private readonly since = performance.now()
     private until = this.since
     frames = 0
@@ -30,27 +54,20 @@ class Group {
     area = 0
     reused = 0
     constructor(readonly activity: Activity, readonly complexity: SceneSize, readonly quality: QualityLevel, readonly scene: number) {}
-    add({ draw, waited, interval, spent, bridge, kinds, surfaces }: FrameRecord) {
+    add(record: FrameRecord) {
+        const { draw, waited, interval, spent, kinds, surfaces } = record
         this.frames++
         this.until = performance.now()
         this.draws.add(draw)
         this.waits.add(waited)
-        if (kinds.compose) this.composers[kinds.compose].add(draw)
+        this.composers[kinds.compose ?? "idle"].add(draw - (spent.get("checks") ?? 0))
         if (interval !== null) {
             this.intervals.add(interval)
             if (interval > FRAME_60) this.over60++
             if (interval > FRAME_30) this.over30++
             if (interval > PAUSE_MS) this.pauses++
         }
-        for (const [stage, ms] of spent) {
-            const engine = engineOf(stage, kinds),
-                key = `${stage}:${engine}`
-            let cost = this.costs.get(key)
-            if (!cost) this.costs.set(key, (cost = { stage, engine, sample: new Sample(), bridge: noBridge() }))
-            cost.sample.add(ms)
-            const crossed = bridge.get(stage)
-            if (crossed) for (const name of Object.keys(crossed) as (keyof BridgeCost)[]) cost.bridge[name] += crossed[name]
-        }
+        this.costs.add(record)
         if (surfaces.every(({ full }) => full)) this.full++
         for (const { full, regions, area, reused } of surfaces) {
             if (!full) this.regions += regions
@@ -72,14 +89,8 @@ class Group {
             waits: this.waits.stats()!,
             intervals,
             fps: intervals && intervals.total > 0 ? (intervals.count * 1000) / intervals.total : null,
-            composers: { classic: this.composers.classic.stats(), rust: this.composers.rust.stats() },
-            /** `share`: parte do desenho de todos os quadros do contexto. */
-            costs: [...this.costs.values()]
-                .map(({ stage, engine, sample, bridge }) => {
-                    const stats = sample.stats()!
-                    return { stage, engine, stats, share: draws.total > 0 ? stats.total / draws.total : null, bridge: bridge.calls ? { ...bridge } : null }
-                })
-                .sort((a, b) => stages.indexOf(a.stage) - stages.indexOf(b.stage)),
+            composers: { classic: this.composers.classic.stats(), rust: this.composers.rust.stats(), mixed: this.composers.mixed.stats(), idle: this.composers.idle.stats() },
+            costs: this.costs.report(draws.total),
         }
     }
 }
@@ -87,6 +98,8 @@ export type GroupReport = ReturnType<Group["report"]>
 export type FramesReport = {
     /** Do contexto usado por último ao mais antigo. */
     groups: GroupReport[]
+    /** Quadros só do fundo em vídeo. Não contam como movimento. */
+    ground: { draws: Stats; costs: GroupReport["costs"] } | null
     outside: { capability: Capability; kind: EngineKind; stats: Stats }[]
     native: { outcomes: Record<NativeOutcome, number>; compute: Stats | null; total: Stats | null }
     dropped: number
@@ -97,8 +110,10 @@ export type FramesReport = {
 export class FrameSamples implements ProfileObserver {
     private data = this.blank()
     private readonly feed = new Feed((): FramesReport => {
-        const { groups, outside, native, dropped, overhead } = this.data
+        const { groups, ground, outside, native, dropped, overhead } = this.data,
+            draws = ground.draws.stats()
         return {
+            ground: draws && { draws, costs: ground.costs.report(draws.total) },
             groups: [...groups].reverse().map(([id, group]) => group.report(id)),
             outside: [...outside.values()].map(({ capability, kind, sample }) => ({ capability, kind, stats: sample.stats()! })),
             native: { outcomes: { ...native.outcomes }, compute: native.compute.stats(), total: native.total.stats() },
@@ -112,6 +127,7 @@ export class FrameSamples implements ProfileObserver {
     private blank() {
         return {
             groups: new Map<string, Group>(),
+            ground: { draws: new Sample(), costs: new Costs() },
             outside: new Map<string, { capability: Capability; kind: EngineKind; sample: Sample }>(),
             native: { outcomes: { used: 0, late: 0, compared: 0, different: 0, failed: 0 }, compute: new Sample(), total: new Sample() },
             dropped: 0,
@@ -134,6 +150,12 @@ export class FrameSamples implements ProfileObserver {
         }
         this.feed.changed()
     }
+    ground(record: GroundRecord) {
+        const { ground } = this.data
+        ground.draws.add(record.draw)
+        ground.costs.add(record)
+        this.feed.changed()
+    }
     outside(capability: Capability, kind: EngineKind, ms: number) {
         const { outside } = this.data,
             key = `${capability}:${kind}`
@@ -142,7 +164,14 @@ export class FrameSamples implements ProfileObserver {
         own.sample.add(ms)
         this.feed.changed()
     }
-    native({ outcome, compute, total }: NativeCost) {
+    /** Um plano pedido ao aplicativo agora. Se a amostra for zerada antes do desfecho, ele não conta. */
+    readonly planning = () => {
+        const { data } = this
+        return (cost: NativeCost) => {
+            if (data === this.data) this.native(cost)
+        }
+    }
+    private native({ outcome, compute, total }: NativeCost) {
         const { native } = this.data
         native.outcomes[outcome]++
         if (compute !== undefined) native.compute.add(compute)
