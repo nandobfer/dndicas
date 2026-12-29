@@ -3,8 +3,8 @@
 ## Situação
 
 - **Pronto:** medição por etapa em todo quadro da mesa publicada e leitura no Diagnóstico.
-- **Não implementado:** envio ao Opex (Etapa 5 do plano). O receptor ainda não existe lá. Ver o [contrato proposto](dnd-207/contrato-agregados.md).
-- **Aceite da E17 em aberto:** exige o Prognóstico lendo dados de uso real.
+- **Pronto, sem uso real:** envio ao Opex pelo [contrato da OPE-293](dnd-207/contrato-agregados.md).
+- **Aceite da E17 em aberto:** exige a OPE-293 publicada, uma publicação de teste do épico e o Prognóstico lendo dados de uso real dela.
 
 ## Conferido nesta entrega
 
@@ -25,11 +25,21 @@ Tudo com relógio simulado e Canvas de mentira. Nenhuma tela foi aberta.
 | Memória por fonte, com pico, ausência e falha | `engine-frame-memory.test.ts` |
 | Planos do aplicativo e leitura dividida com o Diagnóstico | `native-engine.test.ts`, `runtime.test.ts` |
 | Coleta com o Diagnóstico fechado, estados vazios e **Zerar amostra** | `engine-diagnostics.test.tsx` |
+| Motor do quadro é o que trabalhou; volta ao clássico fica à parte | `engine-frame-renderer.test.ts` |
+| Buffers das respostas não são percorridos | `frame-profiler.test.ts` |
+| Planos da Preparação e leituras anteriores a **Zerar** ficam fora | `table-samples.test.ts` |
+| Vídeo de fundo medido em separado | `engine-frame-renderer.test.ts` |
+| Envio da mesa: um por minuto, perdas, confirmação e desligado | `engine-diagnostic-transport.test.ts` |
+| Rota: acesso, catálogo, totais, tamanho, frequência e reenvio | `engine-diagnostics-route.test.ts` |
+| Envio ao Opex: destino, janelas, reenvio, recusas e encerramento | `epic-diagnostics.test.ts` |
 | Séries e cotas atuais inalteradas | `budget.test.ts` |
+
+O catálogo inteiro também foi conferido uma vez com o validador real da OPE-293 (`parseBatch` e `checkWindow`, em `da7581dd`), sem recusas. Esse teste não ficou no repositório.
 
 ## Ainda não conferido
 
 - **TypeScript do projeto**, suíte completa e motor Rust: GitHub Actions.
+- **Envio de verdade:** nenhuma chamada foi feita ao Opex.
 - **Aparência** do painel em tela grande, na mesa compacta, na PWA e no aplicativo.
 - **Custo da medição em aparelho real.** O painel mostra a parte de fechar e guardar cada quadro; os pontos de medição dentro do desenho não entram nesse número.
 
@@ -51,3 +61,9 @@ Tudo com relógio simulado e Canvas de mentira. Nenhuma tela foi aberta.
 6. Fique parado 10 s e volte a mover: nenhuma pausa nova. Troque de aba no meio de um arraste: a conta de quadros fora da amostra pode subir.
 7. **Zerar amostra** limpa tudo e mantém as escolhas de motor.
 8. Repita como jogador com visão, na PWA e no aplicativo de Windows, onde aparecem os planos e a memória do processo.
+
+### Envio, na publicação de teste do épico
+
+1. Ligue **Integrações › Telemetria** para prévia e abra a mesa. O painel mostra **Envio ao Opex ativo**.
+2. Jogue por um minuto. Em até dois minutos depois, **Recebimento confirmado pelo Opex**.
+3. No Opex, peça ao Prognóstico a análise dessa publicação e confira atividades, motores e versão.

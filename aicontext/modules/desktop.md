@@ -178,7 +178,7 @@ Falha ou lentidão do disco nunca impede a abertura: ela segue pela rede e é co
 
 ## Diagnóstico
 
-A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do aplicativo. A leitura do processo é dividida com a memória por etapa da mesa (`recentDesktopReport`, DND-207). **Nada é publicado**: as 1.629 séries estão ocupadas ([telemetry.md](telemetry.md)), e por isso o Prognóstico não tem dados do desktop.
+A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do aplicativo. A leitura do processo é dividida com a memória por etapa da mesa (`recentDesktopReport`, DND-207). **Nada é publicado**: as 1.629 séries estão ocupadas ([telemetry.md](telemetry.md)), e por isso o Prognóstico não tem os dados desta seção. A exceção é a mesa aberta no aplicativo no ambiente de teste do épico: o custo dos quadros, os planos antecipados e a memória do processo vão com os agregados da DND-207.
 
 - `useTableTelemetry` alimenta `DesktopTableWatch` no mesmo ponto de `TableSignals.usable()`. As quedas vêm da pausa da mesa e do fechamento do tempo real (`TableSession.bindSignals`).
 - Os números de `desktop.update` (verificações, downloads, instalações, adiamentos e falhas) aparecem na mesma seção. A duração da instalação vai do aceite ao fim do instalador, nas duas modalidades e sem o tempo com o aplicativo fechado: `installer.nsh` grava o término em `instalacao.txt`, ao lado do executável, com o início que o aplicativo passou em `/INICIO=`. A confirmação não espera a marca: se o aplicativo abrir antes dela, `Saved::measure` guarda a medição pendente, inclusive entre aberturas, por até 1 h; sem marca, conta em **respostas descartadas**.

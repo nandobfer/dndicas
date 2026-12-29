@@ -1,73 +1,53 @@
-# DND-207 · Contrato dos agregados do motor com o Opex
+# DND-207 · Agregados do motor para o Opex
 
-**Situação: proposta. Nada aqui está implementado, nem no Dndicas nem no Opex.** Conferido em 29/12/2026: a `main` do Opex (`2b79c5ac`) não tem receptor, e o Prognóstico só lê produção. O envio começa a ser escrito quando os itens de [Falta definir](#falta-definir) estiverem fechados com a entrega de lá.
-
-## Por que um caminho próprio
-
-O SDK de telemetria leva operações com resultado e duração, sem distribuições, e as 1.629 séries permitidas estão ocupadas. Esses agregados não viram séries do Prometheus nem mudam as cotas.
+**Situação:** o lado do Dndicas está implementado. O receptor é a OPE-293, que em 29/12/2026 está só em uma branch local do Opex (`da7581dd`), sem Pull Request. Nenhum dado foi enviado ainda.
 
 ## Caminho
 
-Navegador → API autenticada do Dndicas → receptor do Opex → leitura pelo Prognóstico. O navegador nunca fala com o Opex, e o destino e a credencial ficam só no servidor.
+Mesa → `POST /api/campaigns/[id]/table/diagnostics` → servidor do Dndicas → `opex.test-telemetry` v1 → Prognóstico.
 
-## Lote proposto
+O navegador nunca fala com o Opex. O contrato com o Opex está em `aicontext/modules/epic-test-telemetry.md`, no repositório de lá; `tests/fixtures/opex-test-telemetry/v1` são os exemplos dele.
 
-Uma janela de até 60 s com atividade real, em até 16 KiB.
+## Quando há envio
 
-```json
-{
-    "version": 1,
-    "batch": "chave aleatória, só deste lote",
-    "window": { "startedAt": "2026-12-29T12:00:00.000Z", "activeMs": 18400 },
-    "sampling": 1,
-    "platform": "browser",
-    "frames": [
-        {
-            "activity": "tokens",
-            "complexity": "medium",
-            "quality": "high",
-            "frames": 920,
-            "full": 40,
-            "area": 1900800000,
-            "reused": 1330560000,
-            "pauses": 1,
-            "wait": { "count": 920, "sum": 1840, "max": 31, "buckets": [] },
-            "draw": { "count": 920, "sum": 6440, "max": 44, "buckets": [] },
-            "interval": { "count": 919, "sum": 15300, "max": 120, "buckets": [] },
-            "stages": [{ "stage": "light", "engine": "rust", "time": { "count": 610, "sum": 2440, "max": 19, "buckets": [] }, "calls": 1220, "sent": 409600, "received": 9830400 }]
-        }
-    ],
-    "memory": { "heap": 188743680, "wasm": 4194304 },
-    "lost": { "frames": 0, "batches": 0 },
-    "overhead": { "count": 920, "sum": 18.4, "max": 0.3, "buckets": [] }
-}
-```
+Precisa de tudo isto:
 
-- **`buckets`**: contagem por faixa fixa de tempo, com as mesmas faixas nos dois lados, incluindo cortes em 16,67, 33,33 e 100 ms. Assim o Prognóstico soma janelas e estima percentis, sem tirar média de percentis.
-- **Categorias**: só as listas de `engine/frame-context.ts` (`stages`, `activities`, motores), `memory-telemetry.ts` (`sceneSizes`) e os três níveis de qualidade. Valor desconhecido recusa o lote.
-- **`platform`**: `browser`, `pwa` ou `desktop`.
-- **Ambiente, publicação e versão** são acrescentados pelo servidor do Dndicas, nunca aceitos do navegador.
-- **Ausência** é campo fora do lote, nunca zero.
+1. `OPEX_TELEMETRY_URL`, `OPEX_TELEMETRY_TOKEN` e `OPEX_TELEMETRY_VERSION=1`, que o Opex grava no `.env` de cada publicação de teste. `OPEX_PREVIEW=1` sozinho não basta, e produção nunca envia.
+2. **Integrações › Telemetria** ligada para **prévia**. Ela nasce desligada.
+3. Pessoa com sessão, participando da campanha, dentro da amostragem e sem DNT nem GPC.
 
-## Nunca vai no lote
+## Da mesa ao servidor
 
-Usuário, campanha, cena, token ou aparelho; nomes e textos; coordenadas e geometria; imagens, arquivos e URLs; luz, paredes, visão ou preparação; credenciais; mensagens de erro. O número local da cena também fica no aparelho.
+- Uma vez por minuto de uso e ao sair da mesa, em lotes de até 16 KiB. Sem uso, nada é enviado.
+- Até 8 lotes em memória, por 5 minutos, com três tentativas. Nada é gravado no aparelho.
+- O reenvio usa o mesmo identificador e não soma duas vezes.
+- O servidor confere origem, sessão, participação, tamanho, frequência (30 por minuto), catálogo, dimensões e totais. Página de outra publicação é recusada.
+- A pessoa e a campanha servem só para autorizar. Não seguem com os dados.
 
-## O que cada lado garante
+## Do servidor ao Opex
 
-| Dndicas | Opex |
+- Soma todas as mesas em uma janela de 1 minuto com uso, ou de 4 minutos vazia, sem atravessar a hora cheia.
+- Até 200 séries por envio e 500 por hora. O que passa conta em `discarded.limit`.
+- Falha de rede, 429, 5xx e publicação pendente reenviam o mesmo lote em 5, 15, 60 e 300 s. Até 60 lotes ou 5 MB em memória.
+- 401, 403 e 410 encerram o envio. As demais recusas contam como perda.
+- Ao encerrar o processo, tenta entregar o que falta, no tempo que o Next leva para sair.
+
+## O que vai
+
+Operações, métricas, dimensões e faixas estão em `src/features/campaigns/engine/diagnostic-catalog.ts`. São distribuições, totais e razões; nunca percentis prontos. Faixas com outros limites não se somam: mudar `limits` começa outra série.
+
+| Operação | Conteúdo |
 |---|---|
-| Sessão, participação na campanha, origem, tamanho e frequência conferidos | Credencial só de envio, só deste ambiente, revogável |
-| Telemetria ligada, amostragem vigente, DNT e GPC respeitados | Recusa de campo desconhecido e de totais incoerentes |
-| Envio só na publicação de teste do épico. `OPEX_PREVIEW=1` sozinho não basta | Vínculo com projeto, épico, ambiente e publicação |
-| Fila em memória com teto e validade, até três tentativas, perdas contadas | Chave repetida confirma sem duplicar |
-| Falha ou demora não chega à mesa | Confirmação só depois de gravar |
-| **Recebimento confirmado** só com a confirmação do Opex | Leitura do Prognóstico por período, contexto e motor, com perdas, separada de produção |
+| `campaigns.table.frame` | Desenho, desenho sem a conferência por motor, espera, intervalo, pausas, quadros completos e área aproveitada |
+| `campaigns.table.frame.<etapa>` | Duração por motor e travessia do WASM |
+| `campaigns.table.engine.<capacidade>` | Contas fora do quadro, falhas, retornos ao clássico e conferências |
+| `campaigns.table.ground` | Fundo em vídeo |
+| `campaigns.table.native-plan` | Planos do aplicativo |
+| `campaigns.table.memory` | Memória por fonte, que não se soma |
+| `campaigns.table.collection` | Custo da medição e perdas |
 
-## Falta definir
+A travessia do WASM não separa a atividade, e a comparação entre motores no Opex usa atividade, complexidade, qualidade e plataforma, porque a cena não sai do aparelho.
 
-1. Endereço e autenticação entre os servidores.
-2. Como o Dndicas prova qual publicação de teste está rodando.
-3. Retenção.
-4. Limites finais de lote e de combinações.
-5. Formato da confirmação e da consulta do Prognóstico.
+## Nunca vai
+
+Usuário, campanha, cena, token ou aparelho; nomes e textos; coordenadas e geometria; imagens, arquivos e URLs; luz, paredes, visão ou preparação; credenciais; mensagens de erro.
