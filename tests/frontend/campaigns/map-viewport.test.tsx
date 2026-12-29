@@ -13,12 +13,16 @@ import type { Preview } from "@/features/campaigns/scenes/schema"
 const m = vi.hoisted(() => ({ attach: vi.fn() }))
 vi.mock("@/features/campaigns/maps/interaction", () => ({ attachMap: m.attach }))
 
-type Opened = { file: { image: string; thumbnail?: string }; origin: string; go: (state: MapState) => void; retry: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
+type Opened = { file: { image: string; thumbnail?: string; retain?: string }; origin: string; go: (state: MapState) => void; retry: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }
 let opened: Opened[], controls: { update: () => void; destroy: ReturnType<typeof vi.fn>; invalidate: () => void }[]
+const surface = { resize: vi.fn(), shown: vi.fn(), release: vi.fn() },
+    resources = { strain: vi.fn(), sample: vi.fn() }
 const maps = {
-    open(file: Opened["file"], origin: string, report: (state: MapState, source: ProgressiveSource) => void) {
+    resources,
+    open(file: Opened["file"], origin: string, report: (state: MapState, source: ProgressiveSource) => void, _: () => void, __: () => boolean, empty: () => boolean) {
         const source = {} as ProgressiveSource,
             entry: Opened = { file, origin, go: (state) => act(() => report(state, source)), retry: vi.fn(), destroy: vi.fn() }
+        Object.assign(entry, { track: () => surface, empty })
         opened.push(entry)
         report("loading", source)
         return entry
@@ -28,7 +32,7 @@ beforeEach(() => {
     opened = []
     controls = []
     m.attach.mockReset().mockImplementation(() => {
-        const control = { update: vi.fn(), destroy: vi.fn(), invalidate: vi.fn() }
+        const control = { update: vi.fn(), destroy: vi.fn(), invalidate: vi.fn(), onDraw: vi.fn() }
         controls.push(control)
         return control
     })
@@ -117,4 +121,43 @@ it("trocar de mapa encerra a abertura e o controle anteriores antes de abrir o n
     expect(screen.getByText("Carregando mapa…")).toBeTruthy()
     ui.unmount()
     expect(opened[1].destroy).toHaveBeenCalledOnce()
+})
+
+it("o Canvas perdido denuncia falta de memória, e cada quadro atualiza o que ele ocupa", () => {
+    render(view())
+    opened[0].go("ready")
+    const availability = m.attach.mock.calls[0][8] as (available: boolean) => void,
+        drawn = (controls[0] as unknown as { onDraw: ReturnType<typeof vi.fn> }).onDraw.mock.calls[0][0] as () => void
+    act(() => availability(true))
+    expect(resources.strain).not.toHaveBeenCalled()
+    act(() => availability(false))
+    expect(resources.strain).toHaveBeenCalledExactlyOnceWith("context")
+    drawn()
+    expect(surface.resize).toHaveBeenCalledWith(expect.any(Number))
+    expect(resources.sample).toHaveBeenCalledOnce()
+})
+it("sob falta de memória, só o mapa fora da tela esvazia o Canvas, sem refazer o controle", () => {
+    render(view())
+    const { empty } = opened[0] as unknown as { empty: () => boolean },
+        area = screen.getByLabelText("Mapa")
+    // Ainda sem controle, vale a área do Canvas: à vista, a leitura segue.
+    Object.defineProperties(area, { clientWidth: { configurable: true, value: 800 }, clientHeight: { configurable: true, value: 600 } })
+    expect(empty()).toBe(false)
+    Object.defineProperty(area, "clientWidth", { configurable: true, value: 0 })
+    expect(empty()).toBe(true)
+    opened[0].go("ready")
+    const rest = vi.fn(() => false)
+    Object.assign(controls[0], { rest })
+    expect(empty()).toBe(false)
+    expect(surface.resize).not.toHaveBeenCalled()
+    rest.mockReturnValue(true)
+    expect(empty()).toBe(true)
+    expect(surface.resize).toHaveBeenCalledExactlyOnceWith(0)
+    // Na volta, a imagem é lida de novo no mesmo mapa.
+    opened[0].go("loading")
+    expect(whole).toHaveBeenLastCalledWith(false)
+    opened[0].go("ready")
+    expect(whole).toHaveBeenLastCalledWith(true)
+    expect(m.attach).toHaveBeenCalledOnce()
+    expect(controls[0].destroy).not.toHaveBeenCalled()
 })

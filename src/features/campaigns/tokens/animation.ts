@@ -1,5 +1,6 @@
+import type { Handle, Track } from "../engine/resources"
 import type { View } from "./schema"
-type Asset = { source?: HTMLImageElement | HTMLCanvasElement; destroy: () => void }
+type Asset = { held?: Handle; source?: HTMLImageElement | HTMLCanvasElement; destroy: () => void }
 async function animate(url: string, invalidate: () => void, signal: AbortSignal) {
     const { parseGIF, decompressFrame } = await import("gifuct-js")
     const file = await fetch(url, { signal, cache: "no-store" })
@@ -44,12 +45,13 @@ async function animate(url: string, invalidate: () => void, signal: AbortSignal)
     draw()
     return canvas
 }
-export function imagePool(invalidate: () => void, failed: () => void) {
+export function imagePool(invalidate: () => void, failed: () => void, track?: Track) {
     const pool = new Map<string, Asset>()
     function retain(urls: Set<string>) {
         for (const [url, asset] of pool)
             if (!urls.has(url)) {
                 asset.destroy()
+                asset.held?.release()
                 pool.delete(url)
             }
     }
@@ -75,6 +77,8 @@ export function imagePool(invalidate: () => void, failed: () => void) {
                 .then((source) => {
                     if (!abort.signal.aborted) {
                         asset.source = source
+                        const [width, height] = "naturalWidth" in source ? [source.naturalWidth, source.naturalHeight] : [source.width, source.height]
+                        asset.held = track?.("token", width * height * 4)
                         invalidate()
                     }
                 })

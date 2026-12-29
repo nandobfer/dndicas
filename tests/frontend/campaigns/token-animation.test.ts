@@ -30,6 +30,21 @@ it("aborta a leitura do GIF ao perder a visibilidade e aceita descarte repetido"
     pool.destroy()
     expect(paint).not.toHaveBeenCalled()
 })
+it("o retrato conta na memória da mesa até o token sair da visão", async () => {
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(async function (this: HTMLImageElement) {
+        Object.defineProperties(this, { naturalWidth: { value: 10 }, naturalHeight: { value: 5 } })
+    })
+    const held = { resize: vi.fn(), shown: vi.fn(), release: vi.fn() },
+        track = vi.fn(() => held),
+        paint = vi.fn(),
+        pool = imagePool(paint, vi.fn(), track)
+    pool.get({ ...item, gif: false })
+    await vi.waitFor(() => expect(paint).toHaveBeenCalled())
+    expect(track).toHaveBeenCalledExactlyOnceWith("token", 200)
+    pool.retain(new Set())
+    pool.destroy()
+    expect(held.release).toHaveBeenCalledOnce()
+})
 it("redesenha o anel com a cor atual e usa iniciais sem retrato", () => {
     const ctx = {
         save: vi.fn(),

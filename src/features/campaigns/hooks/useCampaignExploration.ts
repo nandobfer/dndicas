@@ -62,7 +62,7 @@ export function useCampaignExploration(
     useLayoutEffect(() => {
         if (!editing || !as || as === "players") return
         const abort = new AbortController(),
-            preview = memoryLayer(room, control.invalidate, { width, height }, control.still)
+            preview = memoryLayer(room, control.invalidate, { width, height }, control.still, control.track)
         layer.current = preview
         void api
             .get(`${room.base}/exploration`, {

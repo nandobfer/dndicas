@@ -11,6 +11,8 @@ import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
 import { lampBands, type LampBand, type LightReport, type Slow } from "../../engine/light-telemetry"
 import { mapModes, mapOrigins, mapUsage, type MapMode, type MapOrigin, type MapUsageReport } from "../../engine/map-telemetry"
+import { sceneSizes, type DropReason, type MemoryReport, type SceneSize } from "../../engine/memory-telemetry"
+import type { Level } from "../../engine/resource-budget"
 import type { CheckedReport, MovementReport, MoveOutcome } from "../../engine/telemetry"
 import { TableWindow, WindowError, WindowSection } from "../window"
 
@@ -313,6 +315,48 @@ function Lighting({ report, checks }: { report: LightReport; checks: CheckedRepo
     )
 }
 
+const levels: Record<Level, string> = { 0: "Normal", 1: "Reduzida", 2: "Mínima" }
+const reasons: Record<DropReason, string> = { space: "por espaço", pressure: "por falta de memória", ended: "no fim do uso" }
+const areas: Record<SceneSize, string> = { small: "Cena pequena", medium: "Cena média", large: "Cena grande" }
+/** O que a mesa e a Preparação sobre ela guardam, e o que já soltaram. */
+function Held({ report }: { report: MemoryReport }) {
+    const { level, budget, active, reserved, kept, estimated, peak, afterExit, drops, reused, cancelled, started, completed, reductions, recoveries, lost, scenes, relief } = report
+    return (
+        <div className="space-y-1" data-engine-memory>
+            <p className="font-medium">Recursos da mesa</p>
+            <Facts
+                rows={[
+                    ["Uso de memória", levels[level]],
+                    ["Em uso · em preparo · guardadas", `${mib(active)} · ${mib(reserved)} · ${mib(kept)}`],
+                    ["Ocupado agora (pico) · limite", `${mib(active + reserved + kept)} (${mib(peak)}) · ${mib(budget)}`],
+                    ["Imagens, Canvas e vídeo (estimativa)", mib(estimated)],
+                    ...(Object.keys(reasons) as DropReason[]).map((reason): [string, string] => [`Liberações ${reasons[reason]}`, `${count(drops[reason].count)} · ${mib(drops[reason].bytes)}`]),
+                    ["Regiões reaproveitadas", `${count(reused.count)} · ${mib(reused.bytes)}`],
+                    ["Trabalhos cancelados", count(cancelled)],
+                    ["Trocas de cena concluídas", `${count(completed)} de ${count(started)}`],
+                    ["Reduções · recuperações de qualidade", `${count(reductions)} · ${count(recoveries)}`],
+                    ...sceneSizes.flatMap((size) =>
+                        mapModes.flatMap((mode): [string, string][] => {
+                            const { completed, peak } = scenes[size][mode]
+                            return completed || peak ? [[`${areas[size]} · ${modes[mode]} (${count(completed)})`, `pico de ${mib(peak)}`]] : []
+                        }),
+                    ),
+                    ...sceneSizes.flatMap((size): [string, string][] => {
+                        const { drops, reductions, recoveries } = relief[size],
+                            all = Object.values(drops)
+                        return [
+                            ...(all.some(({ count }) => count) ? [[`${areas[size]} · liberações (${(Object.keys(reasons) as DropReason[]).map((reason) => reasons[reason]).join(" · ")})`, (Object.keys(reasons) as DropReason[]).map((reason) => `${count(drops[reason].count)} (${mib(drops[reason].bytes)})`).join(" · ")] as [string, string]] : []),
+                            ...(reductions || recoveries ? [[`${areas[size]} · reduções · recuperações`, `${count(reductions)} · ${count(recoveries)}`] as [string, string]] : []),
+                        ]
+                    }),
+                    ["Restante na última saída da mesa", afterExit === null ? "—" : mib(afterExit)],
+                    ...(lost ? [["Registros perdidos", count(lost)] as [string, string]] : []),
+                ]}
+            />
+        </div>
+    )
+}
+
 function Diagnostics({ engine }: { engine: TableEngine }) {
     const { runtime, diagnostics, usage, collisionUsage, movementUsage, lightUsage, lightChecks } = engine
     const chosen = useEnginePreferences(),
@@ -323,6 +367,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
         dragged = useSyncExternalStore(movementUsage.subscribe, movementUsage.snapshot, movementUsage.snapshot),
         lighting = useSyncExternalStore(lightUsage.subscribe, lightUsage.snapshot, lightUsage.snapshot),
         checked = useSyncExternalStore(lightChecks.subscribe, lightChecks.snapshot, lightChecks.snapshot),
+        held = useSyncExternalStore(engine.resources.usage.subscribe, engine.resources.usage.snapshot, engine.resources.usage.snapshot),
         opened = useSyncExternalStore(mapUsage.subscribe, mapUsage.snapshot, mapUsage.snapshot)
     const measured = mixes.some((mix) => report.frames[mix].draws),
         { heap, heapLimit, heapPeak, wasm, wasmPeak } = report.memory
@@ -405,6 +450,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                 />
             </WindowSection>
             <WindowSection title="Memória" Icon={MemoryStick}>
+                <Held report={held} />
                 <Facts
                     rows={[
                         ["JavaScript em uso (pico)", heap === null ? "Memória indisponível neste navegador." : `${mib(heap)} (${mib(heapPeak ?? heap)})`],

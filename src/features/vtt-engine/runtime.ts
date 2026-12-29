@@ -47,6 +47,10 @@ export class EngineRuntime {
     memory() {
         return this.core?.memory() ?? null
     }
+    /** Este núcleo ainda pode responder: é o atual ou está preso a um gesto que não terminou. */
+    holds(core: EngineCore) {
+        return core === this.options.classic || core === this.core || Object.values(this.pinned).includes(core)
+    }
     private hold(core?: EngineCore) {
         if (this.core === core) return
         this.core = core

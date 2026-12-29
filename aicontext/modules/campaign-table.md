@@ -81,7 +81,7 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 - **Cabeçalho compacto:** a mesma faixa do desktop, com os participantes num botão de avatares. As ações são o painel `more`, logo abaixo dela. Mantenha os nós `campaign-combat-controls` e `campaign-history-controls`, que recebem portais.
 - **Faixa de modo** (`TableModeBar`): ferramenta ativa, **Livre**, **Múltipla** e só as ações do momento. Aparece no compacto e no toque.
 - **Teclado virtual:** `useKeyboardInset` publica `--keyboard`. O editor de texto e as janelas sobem; o mapa não muda de tamanho, para a câmera não saltar.
-- **Qualidade** (`table/quality.ts`): Automática, Alta, Média ou Baixa, salva só no aparelho. Muda a densidade do canvas, os desfoques e a animação dos dados. Nunca use o nível para câmera, acerto, encaixe, visão ou comandos.
+- **Qualidade** (`table/quality.ts`): Automática, Alta, Média ou Baixa, salva só no aparelho. Muda a densidade do canvas, os desfoques e a animação dos dados. Nunca use o nível para câmera, acerto, encaixe, visão ou comandos. Com pouca memória, `limitQuality` reduz o efeito por um tempo, avisa no menu e não altera a escolha salva ([memória](vtt-engine.md)).
 - **Diagnóstico** (`EngineDiagnostics`): motor da grade, da régua, da colisão, dos mapas e da luz, aberturas, quadros e memória deste aparelho ([motor da mesa](vtt-engine.md)).
 - **Dndicas Desktop:** a mesa é a mesma. `useTableTelemetry` também avisa o aplicativo da primeira ação possível e das quedas ([desktop.md](desktop.md)).
 

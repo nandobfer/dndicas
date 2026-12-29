@@ -55,6 +55,7 @@ function masterLight(control: Control, first: Graph, grid: Grid, width: number, 
             const { data, width, height } = light.tile(lamps, tone, rect, step)
             return { width, height, layers: [data] }
         },
+        track: control.track,
     })
     /** Troca paredes, portas e ambiente na mesma superfície: só as fontes que alcançam um trecho alterado refazem os blocos delas. */
     function update(next: Graph) {
@@ -124,12 +125,14 @@ function masterLight(control: Control, first: Graph, grid: Grid, width: number, 
         light.watch?.lit({ ms: performance.now() - began, reduced, refined, pending })
         if (pending) control.invalidate()
     })
+    const unrested = control.onRest?.(surface.release)
     const undrawn = light.watch && control.onDraw?.(light.watch.drawn)
     return {
         update: (_?: Vision, next?: Graph) => void (next && update(next)),
         destroy() {
             off()
             undrawn?.()
+            unrested?.()
             surface.release()
             light.release()
         },
@@ -137,8 +140,8 @@ function masterLight(control: Control, first: Graph, grid: Grid, width: number, 
 }
 /** Luz, visão e cobertura do jogador, calculadas a cada quadro na posição em que os tokens aparecem. */
 function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => readonly View[], room: TableSession | null) {
-    const light = playerLight({ grid, width, height, items, moved: () => room?.movedSources() })
-    const memory = room ? memoryLayer(room, control.invalidate, { width, height }, control.still) : undefined
+    const light = playerLight({ grid, width, height, items, moved: () => room?.movedSources(), track: control.track })
+    const memory = room ? memoryLayer(room, control.invalidate, { width, height }, control.still, control.track) : undefined
     /** Lembranças já pintadas na cobertura, por bloco. */
     const painted = new Map<string, HTMLCanvasElement>()
     let area: Area | undefined,
@@ -176,6 +179,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         }
         ctx.drawImage(canvas, ...area.from, ...area.rect)
     })
+    const unrested = control.onRest?.(light.release)
     return {
         update(next?: Vision) {
             vision = next
@@ -191,6 +195,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         destroy() {
             off()
             end()
+            unrested?.()
             memory?.reset()
             light.release()
         },

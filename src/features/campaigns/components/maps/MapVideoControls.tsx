@@ -35,9 +35,9 @@ function usePlaying(state: MapVideoState["state"]) {
 
 /** `commands`: só o mestre controla a mesa. A imagem estática é escolha de cada aparelho. */
 export function MapVideoControls({ playback, commands, className, label }: { playback: MapVideoState; commands: boolean; className?: string; label?: boolean }) {
-    const { state, still, forced, set, status, retry, command, busy, error } = playback,
+    const { state, still, forced, spared, set, status, retry, command, busy, error } = playback,
         playing = usePlaying(state)
-    const note = forced ? "A qualidade gráfica Baixa usa a imagem estática." : still || status === "ready" ? undefined : notes[status]
+    const note = spared ? "Imagem estática por enquanto, para poupar a memória do aparelho." : forced ? "A qualidade gráfica Baixa usa a imagem estática." : still || status === "ready" ? undefined : notes[status]
     return (
         <GlassDropdownMenu>
             <GlassDropdownMenuTrigger asChild>

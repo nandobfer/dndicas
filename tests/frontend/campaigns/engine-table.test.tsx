@@ -56,6 +56,8 @@ beforeEach(() => {
     let id = 0
     vi.stubGlobal("requestAnimationFrame", (run: () => void) => (frames.set(++id, run), id))
     vi.stubGlobal("cancelAnimationFrame", (key: number) => frames.delete(key))
+    // Sem cópia do mapa no navegador: a volta rápida não guarda nada, e nenhum pedido sai para a rede.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 504 })))
     vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(800)
     vi.spyOn(HTMLCanvasElement.prototype, "clientHeight", "get").mockReturnValue(600)
     vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 600))

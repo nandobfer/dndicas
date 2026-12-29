@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { openMap, type MapFile, type MapState, type OpenedMap } from "@/features/campaigns/maps/progressive-loader"
 import type { ProgressiveSource } from "@/features/campaigns/maps/map-source"
+import { Rank, TableResources } from "@/features/campaigns/engine/resources"
 import { planRegions } from "@/features/campaigns/maps/regions"
 import type { Frame } from "@/features/campaigns/maps/renderer"
 import { initialGrid } from "@/features/campaigns/maps/schema"
@@ -41,11 +42,12 @@ afterEach(() => {
 })
 
 function open(patch: Partial<MapFile> = {}, options: { progressive?: boolean } = {}) {
-    const states: MapState[] = []
+    const states: MapState[] = [],
+        table = new TableResources(() => ({ bytes: 64 * 1024 * 1024, concurrency: 4 }))
     let source!: ProgressiveSource
     const map: OpenedMap = openMap(
         { ...file, ...patch },
-        { progressive: true, plan: planRegions, engine: () => "classic", opening, invalidate, budget: { bytes: 64 * 1024 * 1024, concurrency: 4 }, report: (state, from) => (states.push(state), (source = from)), ...options },
+        { progressive: true, plan: planRegions, engine: () => "classic", opening, invalidate, scope: table.scope(Rank.seen), report: (state, from) => (states.push(state), (source = from)), ...options },
     )
     /** Desenha com a câmera dada e devolve o que foi pintado: `[origem, x, y, largura, altura]` em pixels do mapa. */
     const paint = (zoom = 0.2, x = 0, y = 0) => {
@@ -58,7 +60,7 @@ function open(patch: Partial<MapFile> = {}, options: { progressive?: boolean } =
         source.paint(ctx, frame)
         return drawn
     }
-    return { map, states, paint, source: () => source }
+    return { map, states, paint, table, source: () => source }
 }
 /** Conclui toda região pedida, redesenhando como o Canvas faria. */
 async function refine(paint: () => unknown) {
@@ -266,4 +268,127 @@ it("no clássico, espera o original inteiro, sem miniatura nem regiões", async 
     expect(paint()).toEqual([{ from: read("/a").img, to: [0, 0, 4096, 3000] }])
     expect(blocks).toHaveLength(0)
     expect(opening.refined).toHaveBeenCalledOnce()
+})
+it("quando a memória volta, prepara regiões de novo e mantém o desenho direto até elas ficarem prontas", async () => {
+    const { paint, table, states } = open()
+    await read("/a-mini").resolve()
+    await read("/a").resolve()
+    paint()
+    // Sem nada dispensável a soltar, a recusa reduz o orçamento na hora.
+    for (const block of blocks.splice(0)) await block.settle(false)
+    expect(table.budget.level()).toBe(1)
+    paint()
+    paint()
+    expect(blocks).toHaveLength(0)
+    invalidate.mockClear()
+    table.budget.reset()
+    expect(invalidate).toHaveBeenCalled()
+    const waiting = paint()
+    expect(blocks.length).toBeGreaterThan(0)
+    expect(waiting.length).toBeGreaterThan(0)
+    expect(waiting.every(({ from }) => from === read("/a").img)).toBe(true)
+    await refine(paint)
+    expect(paint().some(({ from }) => from === read("/a").img)).toBe(false)
+    expect(states.at(-1)).toBe("ready")
+})
+it("depois de três recusas passageiras, a volta da memória ainda prepara as regiões", async () => {
+    const { paint, table } = open()
+    await read("/a-mini").resolve()
+    await read("/a").resolve()
+    for (let i = 0; i < 3; i++) {
+        vi.spyOn(performance, "now").mockReturnValue(1e6 * (i + 1))
+        paint()
+        expect(blocks.length).toBeGreaterThan(0)
+        for (const block of blocks.splice(0)) await block.settle(false)
+        expect(paint().map(({ from }) => from)).toEqual([read("/a").img])
+        expect(blocks).toHaveLength(0)
+        table.budget.reset()
+    }
+    await refine(paint)
+    expect(paint().some(({ from }) => from === read("/a").img)).toBe(false)
+})
+it("sem redução do orçamento, a espera dobra a cada recusa seguida, até quatro minutos", async () => {
+    const { map, paint, table } = open()
+    await read("/a-mini").resolve()
+    await read("/a").resolve()
+    // Outro mapa cede memória a cada recusa: o orçamento não cai e não avisa volta nenhuma.
+    vi.spyOn(table, "strain").mockImplementation(() => {})
+    const timeout = vi.spyOn(globalThis, "setTimeout"),
+        waits: number[] = []
+    for (let i = 0; i < 5; i++) {
+        paint()
+        expect(blocks.length).toBeGreaterThan(0)
+        for (const block of blocks.splice(0)) await block.settle(false)
+        timeout.mockClear()
+        paint()
+        const [again, ms] = timeout.mock.calls.find(([, wait]) => (wait ?? 0) >= 1000)!
+        waits.push(ms!)
+        ;(again as () => void)()
+    }
+    expect(waits).toEqual([30_000, 60_000, 120_000, 240_000, 240_000])
+    await refine(paint)
+    expect(paint().some(({ from }) => from === read("/a").img)).toBe(false)
+    map.destroy()
+})
+it("um navegador que ignora o tamanho pedido não é tentado de novo", async () => {
+    const { paint, table } = open()
+    await read("/a").resolve()
+    paint()
+    const [block, ...others] = blocks.splice(0)
+    block.bitmap.width++
+    await block.settle()
+    for (const other of others) await other.settle()
+    paint()
+    table.strain("context")
+    table.budget.reset()
+    paint()
+    expect(blocks).toHaveLength(0)
+})
+it.each([["por etapas", true], ["no clássico", false]])("o original que chega com a janela recolhida não fica guardado, e é lido na volta: %s", async (_, progressive) => {
+    const { map, paint, table, states, source } = open({}, { progressive })
+    const before = table.usage.snapshot().estimated
+    map.rest(true)
+    await read("/a").resolve()
+    expect(source().detailed).toBe(false)
+    expect(table.usage.snapshot().estimated).toBe(before)
+    expect(states).toEqual(progressive ? ["loading"] : ["loading", "loading"])
+    expect(read("/a", 0).img.hasAttribute("src")).toBe(false)
+    map.wake()
+    map.wake()
+    expect(reads["/a"]).toHaveLength(2)
+    invalidate.mockClear()
+    await read("/a").resolve()
+    expect(invalidate).toHaveBeenCalled()
+    await refine(paint)
+    expect(states.at(-1)).toBe("ready")
+})
+it.each([["por etapas", true], ["no clássico", false]])("fechar com a janela recolhida não deixa nada para a volta: %s", async (_, progressive) => {
+    const { map } = open({}, { progressive })
+    map.rest(true)
+    map.destroy()
+    map.wake()
+    expect(reads["/a"]).toHaveLength(1)
+})
+it.each([["por etapas", true], ["no clássico", false]])("fora da tela, o original sai da memória e é lido de novo ao voltar: %s", async (_, progressive) => {
+    const { map, paint, table, states } = open({}, { progressive })
+    if (progressive) await read("/a-mini").resolve()
+    await read("/a").resolve()
+    await refine(paint)
+    const before = table.usage.snapshot().estimated,
+        old = read("/a").img
+    map.rest(false)
+    expect(old.getAttribute("src")).toBe("/a")
+    map.rest(true)
+    map.rest(true)
+    expect(old.hasAttribute("src")).toBe(false)
+    expect(table.usage.snapshot().estimated).toBe(before - file.width * file.height * 4)
+    expect(reads["/a"]).toHaveLength(1)
+    paint()
+    paint()
+    expect(reads["/a"]).toHaveLength(2)
+    expect(states.at(-1)).toBe(progressive ? "preview" : "loading")
+    await read("/a").resolve()
+    await refine(paint)
+    expect(states.at(-1)).toBe("ready")
+    expect(table.usage.snapshot().estimated).toBe(before)
 })

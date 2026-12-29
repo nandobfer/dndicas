@@ -5,6 +5,7 @@ import { renderWithQueryClient } from "../test-utils"
 import { WindowProvider } from "@/core/context/window-context"
 import { EngineDiagnosticsButton } from "@/features/campaigns/components/table/EngineDiagnostics"
 import { TableEngine } from "@/features/campaigns/engine/measurement"
+import { Rank } from "@/features/campaigns/engine/resources"
 import { mapUsage } from "@/features/campaigns/engine/map-telemetry"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
@@ -99,6 +100,41 @@ it("mostra a amostra, as medições e a memória; Zerar volta ao começo", async
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(text()).toContain("Nenhuma medição realizada."))
     expect(text()).toContain("0 de 0 concluídas")
+})
+it("os recursos da mesa aparecem à parte do heap, e Zerar mantém o que está em uso", async () => {
+    await open()
+    const { resources } = engine,
+        held = () => document.querySelector("[data-engine-memory]")?.textContent
+    act(() => {
+        const scope = resources.scope(Rank.seen),
+            item = resources.reserve(scope, 1024 * 1024, Rank.seen, 0, vi.fn())
+        if (typeof item === "string") throw Error(item)
+        resources.settle(item, vi.fn())
+        resources.usage.cancelled()
+        resources.strain("context")
+    })
+    await waitFor(() => expect(held()).toContain("Uso de memóriaReduzida"))
+    expect(held()).toContain("1,0 MB · 0,0 MB · 0,0 MB")
+    expect(held()).toContain("Trabalhos cancelados1")
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(held()).toContain("Trabalhos cancelados0"))
+    expect(held()).toContain("1,0 MB · 0,0 MB · 0,0 MB")
+})
+it("mostra o pico do motor que trabalhou, mesmo que a cena tenha aberto por outro, e o alívio da faixa", async () => {
+    await open()
+    act(() => {
+        const { resources } = engine,
+            scope = resources.scope(Rank.seen, "large")
+        resources.usage.enter("a", 9_000_000)
+        resources.usage.opened()
+        const item = resources.reserve(scope, 1024 * 1024, Rank.seen, 0, vi.fn())
+        if (typeof item === "string") throw Error(item)
+        resources.settle(item, vi.fn())
+        scope.close()
+    })
+    const held = () => document.querySelector("[data-engine-memory]")?.textContent
+    await waitFor(() => expect(held()).toContain("Cena grande · Clássico (imagem inteira) (0)pico de 1,0 MB"))
+    expect(held()).toContain("Cena grande · liberações (por espaço · por falta de memória · no fim do uso)0 (0,0 MB) · 0 (0,0 MB) · 1 (1,0 MB)")
 })
 it("a colisão tem preferência, custo por faixa, preparação do índice e divergências próprias", async () => {
     const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>

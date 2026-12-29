@@ -73,7 +73,16 @@ export class TableLight {
             // Paredes novas entram no lugar das anteriores, com os mesmos buffers de trabalho. Até lá, as anteriores ficam aqui para serem soltas.
             if (own?.segments !== segments) {
                 // Depois de uma nova tentativa o núcleo é outro: o anterior não fica preso aqui.
-                if (core !== classicCore) for (const old of fields.keys()) if (old !== classicCore) fields.delete(old)
+                if (core !== classicCore)
+                    for (const [old, { field }] of fields)
+                        if (old !== classicCore && old !== core) {
+                            fields.delete(old)
+                            try {
+                                field.release()
+                            } catch {
+                                // O núcleo anterior já parou.
+                            }
+                        }
                 fields.set(core, (own = { field: core.light.prepare(segments), segments }))
             }
             return own.field

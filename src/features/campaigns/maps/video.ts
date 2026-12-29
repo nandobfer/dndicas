@@ -1,4 +1,5 @@
 import type { Control } from "../components/maps/MapViewport"
+import type { Handle } from "../engine/resources"
 import { catchUpRate, PLAYBACK_DRIFT, playbackPosition, settlePlayback, type MapPlayback } from "./playback"
 
 /** `loading`: a imagem estática segue na tela até o primeiro quadro. `blocked`: o navegador espera um toque. */
@@ -13,7 +14,7 @@ const STILL_DRIFT = 20
  * Qualquer falha volta à imagem estática, sem mexer em câmera, grade ou tokens.
  */
 export function playMap(
-    control: Pick<Control, "show" | "refresh" | "still">,
+    control: Pick<Control, "show" | "refresh" | "still"> & Partial<Pick<Control, "track">>,
     load: (signal: AbortSignal) => Promise<Blob>,
     report: (status: VideoStatus) => void,
 ) {
@@ -23,7 +24,9 @@ export function playMap(
     let state: (MapPlayback & { offset: number }) | undefined,
         url = "",
         status: VideoStatus = "loading",
-        frame = 0
+        frame = 0,
+        size = 0,
+        held: Handle | undefined
     video.muted = video.playsInline = true
     video.preload = "auto"
     const say = (next: VideoStatus) => {
@@ -85,6 +88,8 @@ export function playMap(
         "loadeddata",
         () => {
             control.show(video)
+            // O arquivo inteiro e um quadro: o navegador não informa quantos mantém decodificados.
+            held = control.track?.("video", size + video.videoWidth * video.videoHeight * 4)
             say("ready")
             if ("requestVideoFrameCallback" in video) follow()
             else (video as HTMLVideoElement).addEventListener("play", () => !frame && poll(), { signal })
@@ -98,6 +103,7 @@ export function playMap(
     void load(signal).then(
         (file) => {
             if (signal.aborted) return
+            size = file.size
             video.src = url = URL.createObjectURL(file)
             video.load()
         },
@@ -116,6 +122,9 @@ export function playMap(
             else cancelAnimationFrame(frame)
             video.pause()
             video.removeAttribute("src")
+            // Sem isto, o navegador mantém o decodificador até recolher o elemento.
+            video.load()
+            held?.release()
             if (url) URL.revokeObjectURL(url)
             still()
         },

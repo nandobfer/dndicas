@@ -34,7 +34,8 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                 control.invalidate,
                 () => control.camera().zoom,
             ),
-            pool = imagePool(control.invalidate, () => toast.warning("Imagem indisponível. Reabra a cena para tentar novamente."))
+            pool = imagePool(control.invalidate, () => toast.warning("Imagem indisponível. Reabra a cena para tentar novamente."), control.track)
+        const unrested = control.onRest?.(pool.destroy)
         active.current = tool
         const { state } = tool
         // As camadas do mesmo quadro usam a mesma lista, e mover um token troca só a entrada dele.
@@ -208,6 +209,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             remove()
             selection()
             layers.forEach((off) => off())
+            unrested?.()
             pool.destroy()
         }
     }, [control, room, vision, engine])

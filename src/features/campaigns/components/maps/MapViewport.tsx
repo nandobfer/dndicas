@@ -5,6 +5,7 @@ import type { Preview } from "../../scenes/schema"
 import type { Camera } from "../../maps/geometry"
 import type { Tool } from "../../maps/renderer"
 import { attachMap } from "../../maps/interaction"
+import type { Handle } from "../../engine/resources"
 import type { MapSource } from "../../maps/map-source"
 import { isWhole, type MapState, type OpenedMap } from "../../maps/progressive-loader"
 import { useMapEngine } from "../../hooks/useTableEngine"
@@ -26,6 +27,7 @@ export function MapViewport({
     dice,
     veiled = false,
     cover = false,
+    retain,
 }: {
     map: Preview
     tool: Tool
@@ -42,6 +44,8 @@ export function MapViewport({
     veiled?: boolean
     /** Abre preenchendo a área; sem borda nem canto arredondado, porque o mapa vai até as bordas da tela. */
     cover?: boolean
+    /** Identidade da cena na mesa: ao voltar logo a ela, as regiões prontas são aproveitadas. */
+    retain?: string
     /** Há uma imagem utilizável, ainda que só a miniatura. */
     ready?: (loaded: boolean) => void
     /** O original foi lido inteiro. Use para confirmar algo sobre a imagem: a miniatura não basta. */
@@ -89,7 +93,9 @@ export function MapViewport({
     }, [state, reopen])
     useEffect(() => {
         const el = canvas.current!
-        let latest: MapState = "loading"
+        let latest: MapState = "loading",
+            surface: Handle | undefined
+        const visible = () => el.clientWidth > 0 && el.clientHeight > 0
         function attach(source: MapSource) {
             const next = attachMap(
                 el,
@@ -104,12 +110,19 @@ export function MapViewport({
                     if (coords.current) coords.current.textContent = `X: ${p.x.toFixed(1)}   Y: ${p.y.toFixed(1)}`
                 },
                 (available) => {
+                    if (!available) maps.resources.strain("context")
                     update(available ? latest : "failed")
                     ready?.(available)
                     complete.current?.(available && isWhole(latest))
                 },
-                { back: back.current, veiled, cover },
+                { back: back.current, veiled, cover, track: current.track },
             )
+            surface = current.track("canvas", 0)
+            next.onDraw(() => {
+                const { current: ground } = back
+                surface?.resize(4 * (el.width * el.height + (ground ? ground.width * ground.height : 0)))
+                maps.resources.sample()
+            })
             control.current = next
             notify.current?.(next)
             ready?.(true)
@@ -127,19 +140,35 @@ export function MapViewport({
                     ready?.(false)
                 }
             }
-            if (latest !== "loading") complete.current?.(isWhole(latest))
+            complete.current?.(isWhole(latest))
             update(latest)
         }
-        const current = maps.open({ width, height, image, thumbnail, video }, cover ? "table" : "preparation", report, () => control.current?.invalidate())
+        const current = maps.open(
+            { width, height, image, thumbnail, video, retain },
+            cover ? "table" : "preparation",
+            report,
+            () => control.current?.invalidate(),
+            () => !document.hidden && visible(),
+            () => {
+                // Sem controle, o mapa ainda não apareceu: não há Canvas a esvaziar, só a leitura a cancelar.
+                if (control.current ? !control.current.rest() : visible()) return false
+                surface?.resize(0)
+                return true
+            },
+        )
         opened.current = current
+        // O desenho também retoma a leitura, mas não existe antes do primeiro controle nem passa por ela quando o vídeo está na tela.
+        const observer = new ResizeObserver(() => visible() && current.wake())
+        observer.observe(el)
         return () => {
+            observer.disconnect()
             if (control.current) notify.current?.(null)
             control.current?.destroy()
             control.current = null
             current.destroy()
             opened.current = undefined
         }
-    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover])
+    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover, retain])
     const waiting = state === "loading" || state === "failed"
     return (
         <div className={`relative min-w-0 flex-1 overflow-hidden bg-slate-950 ${cover ? "" : "rounded-xl"}`}>

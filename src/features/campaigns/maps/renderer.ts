@@ -42,6 +42,8 @@ export interface Renderer {
     drawBack: (frame: Frame) => void
     load: (image: MapSource) => void
     register: (slot: (typeof order)[number], layer: Layer) => () => void
+    /** Esvazia os Canvas. O próximo desenho devolve o tamanho deles. */
+    rest: () => void
     destroy: () => void
 }
 /** Pixels do Canvas por pixel de CSS, com o teto da qualidade e o da área. */
@@ -188,6 +190,10 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled }: Rend
             layers.set(slot, set)
             set.add(layer)
             return () => set.delete(layer)
+        },
+        rest() {
+            canvas.width = canvas.height = 1
+            if (back) back.width = back.height = 1
         },
         destroy() {
             image = undefined

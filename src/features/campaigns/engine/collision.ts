@@ -28,7 +28,7 @@ export function classicWalls(segments: Segment[]): Walls {
 export const segmentsOf = (walls?: Wall[], voids?: Wall[]) => decodeWalls(solidWalls({ walls, voids }))
 
 const sameWalls = (a: Wall[] = [], b: Wall[] = []) => a === b || (a.length === b.length && a.every((wall, i) => wall.every((n, j) => n === b[i][j])))
-type Field = { walls?: Wall[]; voids?: Wall[]; count: number; on: (core: EngineCore) => Obstacles; view: Walls }
+type Field = { walls?: Wall[]; voids?: Wall[]; count: number; on: (core: EngineCore) => Obstacles; /** Solta os índices dos núcleos que saíram de uso, ou todos. */ release: (keep?: (core: EngineCore) => boolean) => void; view: Walls }
 
 /**
  * Colisão da mesa pelo motor escolhido. Recebe só o que a projeção do jogador já traz: coordenadas, sem dizer o que é porta. O índice é
@@ -42,7 +42,11 @@ export class TableCollision {
         private readonly runtime: EngineRuntime,
         private readonly diagnostics: () => Diagnostics,
         private readonly usage: CheckedUsage,
-    ) {}
+    ) {
+        // Uma nova tentativa troca o núcleo sem mudar a geometria: o índice do anterior sairia só na próxima parede.
+        runtime.subscribe(this.prune)
+    }
+    private readonly prune = () => this.field?.release((core) => this.runtime.holds(core))
 
     /** As mesmas paredes devolvem o mesmo objeto, ainda que cheguem noutra lista: o índice só é refeito quando a geometria muda. */
     readonly walls = (walls?: Wall[], voids?: Wall[]): Walls => this.of(walls, voids).view
@@ -69,7 +73,7 @@ export class TableCollision {
             return held
         }
         const segments = segmentsOf(walls, voids),
-            indexes = new WeakMap<EngineCore, Obstacles>()
+            indexes = new Map<EngineCore, Obstacles>()
         const on = (core: EngineCore) => {
             let index = indexes.get(core)
             if (!index) indexes.set(core, (index = core.collision.prepare(segments)))
@@ -80,14 +84,29 @@ export class TableCollision {
             voids,
             count: segments.length,
             on,
+            release(keep) {
+                for (const [core, index] of indexes) {
+                    if (keep?.(core)) continue
+                    indexes.delete(core)
+                    try {
+                        index.release()
+                    } catch {
+                        // Um núcleo que parou não impede trocar de andar.
+                    }
+                }
+            },
             view: {
                 // Sem parede não há o que carregar: vale o motor que estiver pronto.
                 begin: () => this.runtime.begin(names, !segments.length),
-                end: () => this.runtime.end(names),
+                end: () => {
+                    this.runtime.end(names)
+                    this.prune()
+                },
                 prefix: (bodies, path, cell, start = origin) =>
                     this.runtime.use("collision", (core) => this.prefix(field, core, bodies, path, cell, start), !segments.length),
             },
         }
+        held?.release()
         return (this.field = field)
     }
     private prefix(field: Field, core: EngineCore, bodies: readonly Body[], path: readonly Point[], cell: number, start: Point) {
@@ -110,6 +129,7 @@ export class TableCollision {
     /** Saída da mesa. */
     release() {
         this.runtime.end(names)
+        this.field?.release()
         this.field = undefined
         this.comparedAt = -Infinity
     }

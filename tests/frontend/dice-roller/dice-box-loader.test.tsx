@@ -11,6 +11,7 @@ import {
     releaseSharedDiceBox,
     resetDiceBoxPoolForTests,
     syncDiceBoxSize,
+    trimDiceBoxPool,
     warmDiceBoxPool,
 } from "@/features/dice-roller/dice-box-loader"
 
@@ -146,6 +147,18 @@ describe("pool de motores (DND-61)", () => {
         expect(shared.container.isConnected).toBe(false)
         expect(acquireWarmDiceBox()).toBeNull()
         expect(dispose).toHaveBeenCalledOnce()
+    })
+
+    it("a falta de memória solta só os motores parados, e a próxima rolagem monta outro", async () => {
+        const rolling = await getSharedDiceBox(),
+            parked = await getSharedDiceBox()
+        releaseSharedDiceBox(parked)
+        trimDiceBoxPool()
+        trimDiceBoxPool()
+        expect(dispose).toHaveBeenCalledOnce()
+        expect([parked.container.isConnected, rolling.container.isConnected]).toEqual([false, true])
+        expect(getDiceBoxPoolStats()).toMatchObject({ idle: 0, inUse: 1 })
+        expect(await getSharedDiceBox()).not.toBe(parked)
     })
 
     it("liberar o mesmo motor duas vezes não o duplica no pool", async () => {
