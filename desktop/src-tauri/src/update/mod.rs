@@ -115,6 +115,8 @@ pub struct Updates {
     exit: u64,
     leaving: Option<Mode>,
     intent: bool,
+    /// Entregue ao instalador: daqui em diante a saída não pode mais ser cancelada.
+    handed: bool,
     /// A pessoa desistiu da saída em andamento.
     cancelled: bool,
     insisted: bool,
@@ -154,6 +156,7 @@ impl Updates {
             exit: 0,
             leaving: None,
             intent: false,
+            handed: false,
             cancelled: false,
             insisted: false,
             held: false,
@@ -362,16 +365,21 @@ impl Updates {
         Ok(())
     }
 
-    /// Tira a intenção de atualizar ao sair. Se a saída em andamento veio dela, desiste dessa saída também.
-    pub fn cancel_schedule(&mut self) {
+    /// Tira a intenção de atualizar ao sair. Se a saída em andamento veio dela, desiste dessa saída também; entregue ao
+    /// instalador, não há mais o que cancelar.
+    pub fn cancel_schedule(&mut self) -> Result<(), Refusal> {
+        if self.handed && self.leaving == Some(Mode::OnExit) {
+            return Err(Refusal::Stale);
+        }
         self.saved.scheduled = false;
         self.intent = false;
         self.cancelled |= self.installing && self.leaving == Some(Mode::OnExit);
+        Ok(())
     }
 
     /// Desiste só da saída `exit`, até a entrega ao instalador. A intenção de atualizar ao sair continua.
     pub fn cancel_exit(&mut self, exit: u64) -> Result<(), Refusal> {
-        if !self.installing || exit != self.exit {
+        if !self.installing || self.handed || exit != self.exit {
             return Err(Refusal::Stale);
         }
         self.cancelled = true;
@@ -403,6 +411,7 @@ impl Updates {
     fn stay(&mut self, held: bool) {
         self.installing = false;
         self.awaiting = false;
+        self.handed = false;
         self.report.deferrals += u32::from(held);
     }
 
@@ -420,9 +429,10 @@ impl Updates {
         offered
     }
 
-    /// Última conferência antes do instalador.
+    /// Última conferência antes do instalador. Aceita, fecha o cancelamento sob a mesma trava.
     fn hand(&mut self, release: &Release) -> bool {
         let offered = self.offered(release);
+        self.handed = offered;
         self.report.installs_requested += u32::from(offered);
         offered
     }

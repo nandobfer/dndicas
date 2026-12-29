@@ -593,10 +593,39 @@ fn tirar_o_agendamento_durante_a_saida_vale_mesmo_com_a_tentativa_registrada() {
         ready.request(Request::InstallOnExit).unwrap();
         let updates = Mutex::new(ready);
         let mut port = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
-        port.while_saving = Box::new(|| updates.lock().unwrap().cancel_schedule());
+        port.while_saving = Box::new(|| updates.lock().unwrap().cancel_schedule().unwrap());
         assert_eq!(leave(&updates, mode, &mut port), Ok(ending));
         drop(port);
         assert!(!updates.lock().unwrap().saved().scheduled);
+    }
+}
+
+/// Cancelar depois da última conferência não pode responder que deu certo: o instalador já vai abrir.
+#[test]
+fn cancelar_depois_da_entrega_e_recusado() {
+    for (mode, installer) in [Mode::Now, Mode::OnExit].into_iter().flat_map(|mode| [(mode, Ok(())), (mode, Err(Failure::Installer))]) {
+        let updates = Mutex::new(lab(Saved::default()).ready());
+        let mut port = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
+        port.installer = installer;
+        port.while_installing = Box::new(|| {
+            let mut updates = updates.lock().unwrap();
+            assert!((0..100).all(|exit| updates.cancel_exit(exit) == Err(Refusal::Stale)));
+            assert_eq!(updates.cancel_schedule().is_err(), mode == Mode::OnExit);
+        });
+        let ending = if installer.is_ok() { Leaving::Handed } else { Leaving::Stay };
+        assert_eq!(leave(&updates, mode, &mut port), Ok(ending));
+        assert_eq!(port.installed, [mode]);
+        drop(port);
+        if installer.is_err() {
+            // O instalador não abriu: a saída seguinte volta a poder ser cancelada.
+            let mut next = Fake::new(vec![free()], vec![Answer::Proceed]);
+            next.while_asking = Box::new(|| {
+                let mut updates = updates.lock().unwrap();
+                assert!((0..100).any(|exit| updates.cancel_exit(exit).is_ok()));
+            });
+            assert_eq!(leave(&updates, mode, &mut next), Ok(Leaving::Stay));
+            assert!(next.installed.is_empty());
+        }
     }
 }
 
@@ -653,7 +682,7 @@ fn intencao_pode_ser_cancelada_e_so_existe_com_uma_versao() {
     let mut updates = lab(Saved::default()).ready();
     updates.request(Request::InstallOnExit).unwrap();
     assert_eq!(updates.status(None, &free()).phase, Phase::Scheduled);
-    updates.cancel_schedule();
+    updates.cancel_schedule().unwrap();
     assert!(!updates.intercepts_exit());
 }
 

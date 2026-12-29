@@ -161,7 +161,7 @@ impl Updater {
     }
 
     pub fn cancel_schedule(&self) -> Result<(), Refusal> {
-        lock(&self.updates).cancel_schedule();
+        lock(&self.updates).cancel_schedule()?;
         self.persist()
     }
 
