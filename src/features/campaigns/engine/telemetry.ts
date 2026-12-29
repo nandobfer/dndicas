@@ -77,7 +77,7 @@ export type CheckedReport = Readonly<{
 }>
 const untouched: CheckedReport = { compared: 0, diverged: 0, failures: 0, fallbacks: 0 }
 /**
- * Conferências e falhas de um recurso que é comparado com o clássico (colisão, DND-191, e luz, DND-195), à parte da régua e também só
+ * Conferências e falhas de um recurso que é comparado com o clássico (colisão, DND-191, luz, DND-195, e visão, DND-199), à parte da régua e também só
  * neste aparelho. O desfecho oficial de cada soltura já é contado no servidor em `table.move`.
  */
 export class CheckedUsage {

@@ -30,16 +30,19 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ onControl }: { onControl: (control: object) => void }) => {
         useLayoutEffect(() => {
             const still = document.createElement("img"),
-                element = (m.canvas = document.createElement("canvas"))
+                element = (m.canvas = document.createElement("canvas")),
+                drawn = new Set<(ms: number) => void>()
+            m.draw = (ms) => drawn.forEach((callback) => callback(ms))
             onControl({
                 element: () => element,
                 addTool: tools.add,
                 camera: () => ({ zoom: 1 }),
                 toScreen: () => ({ x: 10, y: 10 }),
                 toWorldClient: () => ({ x: 0, y: 0 }),
+                // Como no mapa de verdade, vários ouvintes: a telemetria e a visão.
                 onDraw: (callback: (ms: number) => void) => {
-                    m.draw = callback
-                    return () => (m.draw = undefined)
+                    drawn.add(callback)
+                    return () => void drawn.delete(callback)
                 },
                 focus: vi.fn(), cancel: vi.fn(), interrupt: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(), source: () => still, still: () => still,
             })

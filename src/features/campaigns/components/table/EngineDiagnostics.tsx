@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { AnimatePresence } from "framer-motion"
-import { Activity, Cpu, Lightbulb, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lucide-react"
+import { Activity, Cpu, Eye, Lightbulb, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { DesktopDiagnostics } from "@/features/desktop/components/DesktopDiagnostics"
@@ -10,13 +10,14 @@ import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
 import { lampBands, type LampBand, type LightReport, type Slow } from "../../engine/light-telemetry"
+import { sightModes, type SightMode, type SightReport } from "../../engine/sight-telemetry"
 import { mapModes, mapOrigins, mapUsage, type MapMode, type MapOrigin, type MapUsageReport } from "../../engine/map-telemetry"
 import { sceneSizes, type DropReason, type MemoryReport, type SceneSize } from "../../engine/memory-telemetry"
 import type { Level } from "../../engine/resource-budget"
 import type { CheckedReport, MovementReport, MoveOutcome } from "../../engine/telemetry"
 import { TableWindow, WindowError, WindowSection } from "../window"
 
-const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens", map: "Mapas e imagens", movement: "Movimentação de tokens", light: "Iluminação e sombras" }
+const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens", map: "Mapas e imagens", movement: "Movimentação de tokens", light: "Iluminação e sombras", sight: "Visão do jogador" }
 /** Em que momento o recurso trabalha: é quando a troca passa a valer. */
 const moments: Record<Capability, { next: string; first: string }> = {
     grid: { next: "da próxima medição", first: "na primeira medição" },
@@ -25,6 +26,7 @@ const moments: Record<Capability, { next: string; first: string }> = {
     map: { next: "do próximo mapa aberto", first: "ao abrir um mapa grande" },
     movement: { next: "do próximo arraste", first: "no primeiro arraste de token" },
     light: { next: "da próxima mudança de luz", first: "na primeira luz acesa no mapa do mestre" },
+    sight: { next: "da próxima mudança na visão", first: "ao abrir o mapa como jogador ou em Ver como" },
 }
 const sizes: Record<Band, string> = {
     none: "Sem obstáculos",
@@ -315,6 +317,44 @@ function Lighting({ report, checks }: { report: LightReport; checks: CheckedRepo
     )
 }
 
+const visions: Record<SightMode, string> = { own: "individual", shared: "compartilhada" }
+/** Visão do jogador e de "Ver como": custo por recorte e por quadro que a calculou. */
+function Sights({ report, checks }: { report: SightReport; checks: CheckedReport }) {
+    const used = (["classic", "rust"] as const).filter((kind) => report.engines[kind].areas)
+    return (
+        <WindowSection title="Visão" Icon={Eye}>
+            {!used.length && <p className="text-xs text-muted-foreground">Mova um token como jogador, ou em Ver como, para iniciar a amostra.</p>}
+            {used.map((kind) => {
+                const { areas, frames, delays, slow, reduced, refined } = report.engines[kind]
+                return (
+                    <div key={kind} className="space-y-1" data-engine-sight={kind}>
+                        <p className="font-medium">{engines[kind]}</p>
+                        <Facts
+                            rows={[
+                                ["Recortes calculados", count(areas!.count)],
+                                ["Por recorte (mediana · p95 · pior)", three(areas!)],
+                                ["Visão por quadro (mediana · p95 · pior)", frames ? three(frames) : "—"],
+                                ["Quadros acima de 8 ms", count(slow)],
+                                ["Da mudança recebida ao desenho (mediana · p95 · pior)", delays ? three(delays) : "—"],
+                                ["Regiões em resolução menor · refinadas", `${count(reduced)} · ${count(refined)}`],
+                            ]}
+                        />
+                    </div>
+                )
+            })}
+            <Facts
+                rows={[
+                    ...sightModes.map((mode): [string, string] => [`Períodos com visão ${visions[mode]}`, count(report.windows[mode])]),
+                    ["Com visão no escuro", count(report.dark)],
+                    ["Recortes conferidos com o clássico · divergências", `${count(checks.compared)} · ${count(checks.diverged)}`],
+                    ["Falhas na visão · retornos ao clássico", `${count(checks.failures)} · ${count(checks.fallbacks)}`],
+                    ["Mudanças e quadros sem medida", count(report.dropped)],
+                ]}
+            />
+        </WindowSection>
+    )
+}
+
 const levels: Record<Level, string> = { 0: "Normal", 1: "Reduzida", 2: "Mínima" }
 const reasons: Record<DropReason, string> = { space: "por espaço", pressure: "por falta de memória", ended: "no fim do uso" }
 const areas: Record<SceneSize, string> = { small: "Cena pequena", medium: "Cena média", large: "Cena grande" }
@@ -358,7 +398,7 @@ function Held({ report }: { report: MemoryReport }) {
 }
 
 function Diagnostics({ engine }: { engine: TableEngine }) {
-    const { runtime, diagnostics, usage, collisionUsage, movementUsage, lightUsage, lightChecks } = engine
+    const { runtime, diagnostics, usage, collisionUsage, movementUsage, lightUsage, lightChecks, sightUsage, sightChecks } = engine
     const chosen = useEnginePreferences(),
         state = useSyncExternalStore(runtime.subscribe, runtime.snapshot, runtime.snapshot),
         report = useSyncExternalStore(diagnostics.subscribe, diagnostics.snapshot, diagnostics.snapshot),
@@ -367,6 +407,8 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
         dragged = useSyncExternalStore(movementUsage.subscribe, movementUsage.snapshot, movementUsage.snapshot),
         lighting = useSyncExternalStore(lightUsage.subscribe, lightUsage.snapshot, lightUsage.snapshot),
         checked = useSyncExternalStore(lightChecks.subscribe, lightChecks.snapshot, lightChecks.snapshot),
+        seen = useSyncExternalStore(sightUsage.subscribe, sightUsage.snapshot, sightUsage.snapshot),
+        verified = useSyncExternalStore(sightChecks.subscribe, sightChecks.snapshot, sightChecks.snapshot),
         held = useSyncExternalStore(engine.resources.usage.subscribe, engine.resources.usage.snapshot, engine.resources.usage.snapshot),
         opened = useSyncExternalStore(mapUsage.subscribe, mapUsage.snapshot, mapUsage.snapshot)
     const measured = mixes.some((mix) => report.frames[mix].draws),
@@ -407,6 +449,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                 ))}
             </WindowSection>
             <Lighting report={lighting} checks={checked} />
+            <Sights report={seen} checks={verified} />
             <Maps usage={opened} />
             <WindowSection
                 title="Comparação"

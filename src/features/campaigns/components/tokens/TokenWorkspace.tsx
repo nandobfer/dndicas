@@ -3,7 +3,7 @@ import { focusMap, useTableEditor } from "../../hooks/useTableEditor"
 import { BrickWall } from "lucide-react"
 import { useLayoutEffect } from "react"
 import { useRoom } from "../../table/realtime/session"
-import { mountVision } from "../../vision/renderer"
+import { mountVision, type MountedVision } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
 import { classicWalls, segmentsOf } from "../../engine/collision"
 import { useMeasureEngine } from "../../hooks/useTableEngine"
@@ -278,7 +278,9 @@ function Session({
     })
     const blocked = saving || table.working || !!watch,
         snap = { value: tools.snap, change: tools.setSnap, enabled: map.grid.enabled }
+    const vision = useRef<MountedVision | null>(null)
     useTableToolCanvas({
+        vision,
         control,
         campaign,
         map,
@@ -423,7 +425,6 @@ function Session({
     useLayoutEffect(() => {
         if (settled) movement?.confirm(settled)
     }, [movement, settled])
-    const vision = useRef<ReturnType<typeof mountVision> | null>(null)
     const positions = useTokenInteraction(
         control,
         {
@@ -472,6 +473,7 @@ function Session({
             () => positions?.current?.() ?? [],
             room,
             engine?.light,
+            { sight: engine?.sight, gesturing: () => !!positions?.current?.gesturing?.() },
         ))
         return () => {
             current.destroy()

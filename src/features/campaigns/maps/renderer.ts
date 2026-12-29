@@ -24,6 +24,8 @@ export type Frame = {
     map: Dimensions
     /** Teto da resolução interna (qualidade gráfica). Não participa de nenhuma coordenada. */
     density?: number
+    /** Só o fundo é repintado: o que anda com o tempo fica como no último quadro inteiro. */
+    ground?: boolean
 }
 // A luz do mestre (`vision`) altera só o mapa: grade, tokens e marcações ficam por cima dela.
 const order = ["terrain", "vision", "objects", "tokens", "tools", "selection", "mask", "self"] as const
@@ -203,7 +205,7 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled }: Rend
         },
         drawBack(frame) {
             if (!behind) return this.draw(frame)
-            map(behind, frame)
+            map(behind, { ...frame, ground: true })
             behind.restore()
         },
         draw(frame) {

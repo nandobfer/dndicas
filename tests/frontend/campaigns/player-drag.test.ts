@@ -104,7 +104,9 @@ function table(items: View[], sources: SceneSource[] = [eye], walls: Wall[] = []
     const wrapper = ({ children }: { children: ReactNode }) =>
         createElement(QueryClientProvider, { client }, createElement(TableContext.Provider, { value: room }, children))
     const hook = renderHook(() => useTokenInteraction(control, actions, [], vision), { wrapper })
-    vision.current = mountVision(control, undefined, grid, size.width, size.height, () => hook.result.current.current?.() ?? [], room)
+    vision.current = mountVision(control, undefined, grid, size.width, size.height, () => hook.result.current.current?.() ?? [], room, undefined, {
+        gesturing: () => !!hook.result.current.current?.gesturing?.(),
+    })
     vision.current.update(board.vision)
     /** Pinta um quadro e devolve os tokens desenhados, na ordem, com a posição de cada um. */
     function paint() {
@@ -113,7 +115,7 @@ function table(items: View[], sources: SceneSource[] = [eye], walls: Wall[] = []
         for (const slot of ["terrain", "objects", "tokens"]) for (const layer of layers.get(slot) ?? []) layer(blank(), viewport)
         return drawn.mock.calls.map(([, t]) => [t.id, Math.round(t.position.x)])
     }
-    return { room, receive, client, control, layers, tool: tools[0], paint, wrapper, invalidate, cached: () => client.getQueryData<Board>(room.key)! }
+    return { vision, room, receive, client, control, layers, tool: tools[0], paint, wrapper, invalidate, cached: () => client.getQueryData<Board>(room.key)! }
 }
 type Tool = Parameters<Control["registerTool"]>[0]
 const event = (type: string) => new PointerEvent(type)
@@ -393,6 +395,75 @@ it("o token que sai da visão no arraste de outra pessoa some, em vez de voltar 
         ["inimigo", 130],
         ["hero", 100],
     ].reverse())
+})
+
+it("de volta à origem no meio do gesto, quem só foi revelado pelo arraste não fica na tela", () => {
+    const { tool, receive, paint } = table([hero(), token("inimigo", 130)])
+    tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    tool.move({ x: 280, y: 100 }, event("pointermove"))
+    receive(reveal({ items: [token("orc", 300)], drawings: [] }))
+    expect(paint().map(([id]) => id)).toContain("orc")
+    tool.move({ x: 100, y: 100 }, event("pointermove"))
+    expect(Object.fromEntries(paint())).toEqual({ hero: 100, inimigo: 130 })
+})
+
+/** Ferramentas da mesa sobre a mesma visão. Devolve os ids dos desenhos pintados. */
+function tools({ control, wrapper, layers, vision }: ReturnType<typeof table>, items: Drawing[], frames: object[] = []) {
+    type Args = Parameters<typeof useTableToolCanvas>[0]
+    renderHook(
+        () =>
+            useTableToolCanvas({
+                control,
+                vision,
+                campaign: { me: { id: "j" }, members: [] } as unknown as Campaign,
+                map: { grid } as Args["map"],
+                publication: 1,
+                draft: false,
+                paused: false,
+                placing: false,
+                working: false,
+                tools: useTableTools(false, "#fff"),
+                drawings: { items, blocked: false } as unknown as Args["drawings"],
+                realtime: { frames } as unknown as Args["realtime"],
+                onOpenEditor: vi.fn(),
+                onClear: vi.fn(),
+            }),
+        { wrapper },
+    )
+    return () => {
+        const draw = vi.mocked(drawingRenderer.drawDrawings)
+        draw.mockClear()
+        for (const layer of layers.get("tools")!) layer(blank(), viewport)
+        return draw.mock.calls.flatMap(([, list]) => list.map((d) => d.id))
+    }
+}
+const near = (id: string): Drawing => ({ ...drawing(id), shape: newShape("line", [{ x: 110, y: 100 }, { x: 130, y: 100 }])! })
+
+it("o desenho some e volta no mesmo quadro do arraste, sem mensagem da sala; parado, vale a lista dela", () => {
+    const mesa = table([hero()]),
+        painted = tools(mesa, [near("perto"), drawing("longe")]),
+        frame = () => (mesa.paint(), painted())
+    expect(frame()).toEqual(["perto", "longe"])
+    mesa.tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    mesa.tool.move({ x: 310, y: 100 }, event("pointermove"))
+    expect(frame()).toEqual(["longe"])
+    mesa.tool.move({ x: 104, y: 100 }, event("pointermove"))
+    expect(frame()).toEqual(["perto"])
+    mesa.tool.cancel!()
+    expect(frame()).toEqual(["perto", "longe"])
+})
+
+it("o desenho que cruza a borda da visão só aparece inteiro, como na sala", () => {
+    const mesa = table([hero()]),
+        half = { ...drawing("meio"), shape: newShape("line", [{ x: 130, y: 100 }, { x: 170, y: 100 }])! },
+        painted = tools(mesa, [half])
+    mesa.tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    mesa.tool.move({ x: 105, y: 100 }, event("pointermove"))
+    mesa.paint()
+    expect(painted()).toEqual([])
+    mesa.tool.move({ x: 150, y: 100 }, event("pointermove"))
+    mesa.paint()
+    expect(painted()).toEqual(["meio"])
 })
 
 it("pinta o desenho revelado sem acrescentá-lo à lista de desenhos", () => {

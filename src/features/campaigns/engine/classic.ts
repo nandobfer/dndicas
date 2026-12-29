@@ -1,4 +1,4 @@
-import type { EngineCore, GridParams, Lamp, Point, Reach, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
+import type { EngineCore, GridParams, Lamp, Point, Reach, ScaleParams, Segment, Trail, Watcher } from "@/features/vtt-engine/contracts"
 import { spatialIndex, validPrefix } from "../barriers/collision"
 import { classicSpace } from "./classic-movement"
 import { segmentTest } from "../vision/scene"
@@ -8,14 +8,28 @@ import { planRegions } from "../maps/regions"
 import { measurePath, measureStep } from "../tools/measurements"
 import { snapPoint } from "../tools/snapping"
 import { field } from "../vision/geometry"
-import { lightChannels, touches, type LightSource } from "../vision/light-channels"
+import { lightChannels, reduced, touches } from "../vision/light-channels"
 import { paintMaster } from "../vision/master-light"
+import { sightRaster } from "../vision/raster"
 
 const gridOf = (params: GridParams | ScaleParams): Grid => ({ ...initialGrid, enabled: true, ...params })
 const path = (scale: ScaleParams, points: readonly Point[]) => {
     const { segments, total } = measurePath(gridOf(scale), [...points])
     return { segments: segments.map((s) => s.length), total }
 }
+
+/** Campo de cada fonte ou observador, guardado pelo objeto: mover um não refaz as sombras dos outros. */
+function fieldsOn(segments: Segment[]) {
+    const tree = spatialIndex(segments),
+        known = new WeakMap<object, unknown>()
+    return <T extends Pick<Lamp, "origin" | "radius" | "direction" | "angle">>(item: T) => {
+        const build = () => ({ ...item, ...field(item.origin, item.radius, item.direction, item.angle, tree) })
+        let own = known.get(item) as ReturnType<typeof build> | undefined
+        if (!own) known.set(item, (own = build()))
+        return own
+    }
+}
+const wallsOf = (near: { segments: () => unknown[] }[]) => near.reduce((sum, f) => sum + f.segments().length, 0)
 
 /** As funções da mesa pelo mesmo contrato do Rust. São a referência: nenhuma conta é feita aqui. */
 export const classicCore: EngineCore = {
@@ -49,20 +63,28 @@ export const classicCore: EngineCore = {
     movement: { open: classicSpace },
     light: {
         prepare(segments) {
-            const tree = spatialIndex(segments)
-            /** Mover uma fonte não refaz as sombras das outras. */
-            const known = new WeakMap<Lamp, LightSource & Pick<ReturnType<typeof field>, "segments">>()
-            const source = (lamp: Lamp) => {
-                let own = known.get(lamp)
-                if (!own) known.set(lamp, (own = { ...lamp, ...field(lamp.origin, lamp.radius, lamp.direction, lamp.angle, tree) }))
-                return own
-            }
+            const source = fieldsOn(segments)
             return {
                 master(lamps, tone, rect, step) {
-                    const near = lamps.filter((lamp) => touches(lamp, rect)).map(source)
-                    return { ...paintMaster(near, tone, rect, step), lamps: near.length, walls: near.reduce((sum, l) => sum + l.segments().length, 0) }
+                    const near = lamps.filter((lamp) => touches(lamp, rect)).map((lamp) => source(lamp))
+                    return { ...paintMaster(near, tone, rect, step), lamps: near.length, walls: wallsOf(near) }
                 },
-                channels: (lamps, rect, step) => lightChannels(lamps.map(source), rect, step),
+                channels: (lamps, rect, step) => lightChannels(lamps.map((lamp) => source(lamp)), rect, step),
+                release() {},
+            }
+        },
+    },
+    sight: {
+        prepare(segments) {
+            const placed = fieldsOn(segments)
+            return {
+                area(watchers: readonly Watcher[], lamps, rect, step) {
+                    const near = <T extends Watcher | Lamp>(list: readonly T[]) => list.filter((item) => touches(item, rect)).map((item) => placed(item)),
+                        observers = near(watchers),
+                        lights = near(lamps),
+                        mask = sightRaster(observers, rect, step)
+                    return { mask, channels: lightChannels(lights, rect, step, mask), ...reduced(rect, step), sources: observers.length + lights.length, walls: wallsOf(observers) + wallsOf(lights) }
+                },
                 release() {},
             }
         },

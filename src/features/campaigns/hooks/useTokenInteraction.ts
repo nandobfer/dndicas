@@ -18,7 +18,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         engine = useMeasureEngine()
     const latest = useRef({ actions, frames }),
         active = useRef<ReturnType<typeof tokenTool> | null>(null)
-    const positions = useRef<(() => readonly View[]) | null>(null)
+    const positions = useRef<((() => readonly View[]) & { gesturing?: () => boolean }) | null>(null)
     useLayoutEffect(() => {
         latest.current = { actions, frames }
         // Um salvamento só interrompe quem usa os tokens: o traço de outra ferramenta e a câmera de Mover continuam.
@@ -65,7 +65,10 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             pool.retain(new Set([...items.flatMap((t) => t.image ?? []), ...extra]))
         }
         // A luz do mestre não acompanha a forma provisória das alças; a prévia do arraste continua.
-        positions.current = () => (tool.handles() ? compose(still, none) : items())
+        positions.current = Object.assign(() => (tool.handles() ? compose(still, none) : items()), {
+            /** Do começo do arraste até a sala confirmar ou recusar, mesmo de volta à posição de origem. */
+            gesturing: () => state.local.length > 0,
+        })
         const remove = control.addTool ? control.addTool(tool.tool) : control.registerTool(tool.tool)
         const layers = (["objects", "tokens"] as const).map((slot) =>
             control.register(slot, (ctx, f) => {
@@ -78,8 +81,8 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         if (room)
             layers.push(
                 // Primeira camada do quadro: fixa o instante usado pela luz e pelos tokens.
-                control.register("terrain", () => {
-                    if (room.beginFrame()) control.invalidate()
+                control.register("terrain", (_, f) => {
+                    if (!f?.ground && room.beginFrame()) control.invalidate()
                 }),
             )
         layers.push(

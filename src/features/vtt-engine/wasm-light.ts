@@ -1,4 +1,4 @@
-import { EngineFailure, type Lamp, type LightEngine, type LightField, type LightRect, type LightTone } from "./contracts"
+import { EngineFailure, type Lamp, type LightEngine, type LightField, type LightRect, type LightTone, type Segment } from "./contracts"
 import { wasmInput } from "./wasm-collision"
 
 export const lightExports = [
@@ -15,10 +15,39 @@ type Name = (typeof lightExports)[number]
 /** Números por parede, por fonte e por ponto da mistura, como em `engine/crates/meridiano-wasm/src/light.rs`. */
 const SEGMENT = 4
 const LAMP = 12
-const CHANNELS = 5
+export const CHANNELS = 5
 
 const rad = Math.PI / 180
-const sameLamps = (a: readonly Lamp[], b: readonly Lamp[]) => a.length === b.length && a.every((lamp, i) => lamp === b[i])
+/** Os mesmos objetos na mesma ordem: nada mudou desde a última escrita. */
+export const sameList = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item, i) => item === b[i])
+type Room = (length: number) => Float64Array
+export function writeWalls(room: Room, segments: readonly Segment[]) {
+    const view = room(segments.length * SEGMENT)
+    segments.forEach(({ a, b }, i) => {
+        view[i * SEGMENT] = a.x
+        view[i * SEGMENT + 1] = a.y
+        view[i * SEGMENT + 2] = b.x
+        view[i * SEGMENT + 3] = b.y
+    })
+}
+export function writeLamps(room: Room, lamps: readonly Lamp[]) {
+    const view = room(lamps.length * LAMP)
+    let at = 0
+    for (const { origin, radius, bright, power, color, direction, angle } of lamps) {
+        // O seno e o cosseno são os do JavaScript, na mesma conta da referência.
+        const start = direction * rad
+        for (const value of [origin.x, origin.y, radius, bright, power, color[0], color[1], color[2], Math.cos(start), Math.sin(start), Math.cos((angle * rad) / 2), Number(angle >= 360)])
+            view[at++] = value
+    }
+}
+/** Pontos de um recorte reduzido. */
+export const pointsOf = ([, , width, height]: LightRect, step: number) => ({ width: Math.ceil(width / step), height: Math.ceil(height / step) })
+/** Endereço devolvido pelo núcleo, conferido contra a memória atual, que pode ter crescido na conta. */
+export function located(memory: WebAssembly.Memory, value: number, length: number, unit: number) {
+    const address = value >>> 0
+    if (!address || address % unit || address + length > memory.buffer.byteLength) throw new EngineFailure("result")
+    return address
+}
 
 /**
  * Luz no binário. As paredes entram quando mudam e as fontes quando alguma muda; cada recorte volta inteiro, copiado para fora da memória
@@ -33,16 +62,9 @@ export function createWasmLight(call: (name: Name, ...values: number[]) => numbe
         if (call(name, ...values) !== 1) throw new EngineFailure("result")
     }
     const place = (lamps: readonly Lamp[]) => {
-        if (placed && sameLamps(placed, lamps)) return
+        if (placed && sameList(placed, lamps)) return
         placed = undefined
-        const view = room(lamps.length * LAMP)
-        let at = 0
-        for (const { origin, radius, bright, power, color, direction, angle } of lamps) {
-            // O seno e o cosseno são os do JavaScript, na mesma conta da referência.
-            const start = direction * rad
-            for (const value of [origin.x, origin.y, radius, bright, power, color[0], color[1], color[2], Math.cos(start), Math.sin(start), Math.cos((angle * rad) / 2), Number(angle >= 360)])
-                view[at++] = value
-        }
+        writeLamps(room, lamps)
         ask("meridiano_light_lamps", lamps.length)
         placed = lamps.slice()
     }
@@ -53,13 +75,11 @@ export function createWasmLight(call: (name: Name, ...values: number[]) => numbe
         ask("meridiano_light_tone", base, level, floor, color[0], color[1], color[2])
         toned = tone
     }
-    /** Calcula o recorte e devolve onde ele está. O endereço é conferido contra a memória atual, que pode ter crescido na conta. */
-    const area = (name: Name, [x, y, width, height]: LightRect, step: number, unit: number, values: number) => {
-        const size = { width: Math.ceil(width / step), height: Math.ceil(height / step) },
-            length = size.width * size.height * values * unit,
-            address = call(name, x, y, width, height, step) >>> 0
-        if (!address || address % unit || address + length > memory.buffer.byteLength) throw new EngineFailure("result")
-        return { size, address, length }
+    /** Calcula o recorte e devolve onde ele está. */
+    const area = (name: Name, rect: LightRect, step: number, unit: number, values: number) => {
+        const size = pointsOf(rect, step),
+            length = size.width * size.height * values * unit
+        return { size, address: located(memory, call(name, ...rect, step), length, unit), length }
     }
     const wipe = () => {
         resident = placed = toned = undefined
@@ -75,13 +95,7 @@ export function createWasmLight(call: (name: Name, ...values: number[]) => numbe
                 if (resident === own) return
                 resident = placed = undefined
                 try {
-                    const view = room(segments.length * SEGMENT)
-                    segments.forEach(({ a, b }, i) => {
-                        view[i * SEGMENT] = a.x
-                        view[i * SEGMENT + 1] = a.y
-                        view[i * SEGMENT + 2] = b.x
-                        view[i * SEGMENT + 3] = b.y
-                    })
+                    writeWalls(room, segments)
                     ask("meridiano_light_walls", segments.length)
                 } catch (error) {
                     // Sem dono, ninguém mais soltaria os buffers do mapa anterior.

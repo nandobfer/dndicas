@@ -1,14 +1,14 @@
 /** Contrato entre a mesa e os motores. Puro: sem React, sem navegador e sem regra de Campanhas. */
-export const capabilities = ["grid", "measurement", "collision", "map", "movement", "light"] as const
-/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. `movement`: posições de quem é arrastado, aqui ou por outra pessoa. `light`: luz e sombra das fontes sobre o mapa. */
+export const capabilities = ["grid", "measurement", "collision", "map", "movement", "light", "sight"] as const
+/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. `movement`: posições de quem é arrastado, aqui ou por outra pessoa. `light`: luz e sombra das fontes sobre o mapa do mestre. `sight`: o que os observadores de um jogador alcançam, com a luz que chega ali. */
 export type Capability = (typeof capabilities)[number]
-/** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e a luz também muda com portas, ambiente e movimentos alheios. */
+/** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e a luz e a visão também mudam com portas, ambiente e movimentos alheios. */
 export const gestureCapabilities = ["grid", "measurement", "collision", "movement"] as const satisfies readonly Capability[]
 
 /** Forma da interface com o binário. Sobe junto com `ABI` em `engine/crates/meridiano-wasm/src/lib.rs`. */
 export const ENGINE_ABI = 1
 /** Versão que a aplicação espera de cada capacidade. A posição em `capabilities` é o código dela no binário. */
-export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1, movement: 1, light: 1 }
+export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1, movement: 1, light: 1, sight: 1 }
 
 export type EngineKind = "classic" | "rust"
 export const preferences = ["auto", "classic", "rust"] as const
@@ -100,6 +100,23 @@ export interface LightEngine {
     prepare(segments: Segment[]): LightField
 }
 
+/** Quem enxerga, em pixels do mapa. Imutável como `Lamp`. `dark`: até onde vê sem luz, dentro do mesmo alcance e do mesmo cone. */
+export type Watcher = Pick<Lamp, "origin" | "radius" | "direction" | "angle"> & { dark: number }
+/** O que um ponto é para os observadores, antes de saber se há luz nele. */
+export const HIDDEN = 0,
+    SEEN = 1,
+    DARK = 2
+/** `mask`: um número por ponto. `channels`: a mistura das luzes, como em `LightField.channels`, zerada no que está oculto. `sources`: observadores e luzes que alcançam o recorte. */
+export type SightTile = { mask: Uint8Array<ArrayBuffer>; channels: Float32Array<ArrayBuffer>; width: number; height: number; sources: number; walls: number }
+/** Visão sobre um conjunto de paredes: a união dos observadores, sem saber de quem são nem quem pode ver o quê. */
+export interface SightField {
+    area(watchers: readonly Watcher[], lamps: readonly Lamp[], rect: LightRect, step: number): SightTile
+    release(): void
+}
+export interface SightEngine {
+    prepare(segments: Segment[]): SightField
+}
+
 /** Um token em cena. `key` é um número só deste aparelho; `group` zero é sem grupo; `size` em células. */
 export type Mover = { key: number; group: number; position: Point; size: { width: number; height: number } }
 /** De onde um token parte no gesto, com o tamanho que ele mostra. Pode ainda não estar confirmado, e nunca altera a cena. */
@@ -158,6 +175,7 @@ export interface EngineCore {
     readonly map: MapPlanner
     readonly movement: MovementEngine
     readonly light: LightEngine
+    readonly sight: SightEngine
     /** Por que a capacidade não pode ser usada neste núcleo, ou `null` se pode. */
     problem(capability: Capability): FailureReason | null
     /** Bytes de memória linear reservados, ou `null` se não se aplica. */

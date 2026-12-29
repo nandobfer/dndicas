@@ -1,0 +1,109 @@
+import { shapeBounds, shapeWorldPoints } from "../drawings/geometry"
+import type { Shape } from "../drawings/schema"
+import type { Point } from "../maps/geometry"
+import type { Grid } from "../maps/schema"
+import type { Visual } from "../tools/schema"
+import type { Rect } from "./light-channels"
+import { samples } from "./perception"
+
+/** O que decide se um traço aparece. A sala filtra o que envia por aqui, e o navegador esconde na hora o que saiu da visão. */
+export type Seer = { sees: (p: Point) => boolean; path: (points: Point[]) => boolean; grid: Grid }
+/** Traços que precisam estar inteiros na visão para o desenho aparecer. */
+export function shapePaths(shape: Shape, grid: Grid) {
+    const world = shapeWorldPoints(shape),
+        same = world.length === shape.points.length && world.every((p, i) => p.x === shape.points[i].x && p.y === shape.points[i].y),
+        paths = same ? [shape.points] : [shape.points, world]
+    if (shape.kind === "circle" || shape.kind === "ellipse" || shape.kind === "measure" || shape.fill) {
+        const { min, max } = shapeBounds(shape, grid)
+        paths.push([min, { x: min.x, y: max.y }, max, { x: max.x, y: min.y }, min])
+    }
+    return paths
+}
+export const visibleShape = (view: Pick<Seer, "path" | "grid">, shape: Shape) => shapePaths(shape, view.grid).every((points) => view.path(points))
+export function visibleVisual(view: Seer, value: Visual) {
+    return "at" in value ? view.sees(value.at) : "shape" in value ? visibleShape(view, value.shape) : view.path(value.points)
+}
+
+/** Pontos olhados na hora em cada traço, antes da conferência completa. */
+const GLANCE = 16
+function* glance(points: Point[]) {
+    const last = points.length - 1,
+        parts = last ? Math.max(1, Math.floor(GLANCE / last)) : 1
+    for (let i = 0; i <= last; i += Math.max(1, Math.floor(last / GLANCE)))
+        for (let j = 0; j < (i < last ? parts : 1); j++) {
+            const a = points[i],
+                b = points[i + 1] ?? a
+            yield { x: a.x + ((b.x - a.x) * j) / parts, y: a.y + ((b.y - a.y) * j) / parts }
+        }
+    yield points[last]
+}
+type Target = Shape | Exclude<Visual, { at: Point }>
+type Entry = { paths: Point[][]; rect: Rect; key?: string; visible: boolean; rest?: Iterator<Point | null> }
+/** Tempo por quadro para as conferências completas, em ms. */
+const SPAN = 1.5
+/**
+ * A regra da sala refeita a cada quadro, sem parar o desenho: um olhar esparso esconde na hora o que saiu da visão, e a conferência completa
+ * continua de onde parou, com tempo contado. Enquanto ela não termina, vale a resposta anterior ou, na primeira vez, a da sala.
+ */
+export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Point) => boolean) {
+    const known = new WeakMap<Target, Entry>()
+    let left = SPAN,
+        unsettled = false
+    function* all(paths: Point[][]) {
+        for (const points of paths) yield* samples(points)
+    }
+    const open = (target: Target): Entry => {
+        const shape = "shape" in target ? target.shape : "rotation" in target ? target : undefined,
+            paths = shape ? shapePaths(shape, grid) : [(target as { points: Point[] }).points]
+        let [x, y, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
+        for (const p of paths.flat()) {
+            x = Math.min(x, p.x)
+            y = Math.min(y, p.y)
+            right = Math.max(right, p.x)
+            bottom = Math.max(bottom, p.y)
+        }
+        return { paths, rect: [x - 1, y - 1, right - x + 2, bottom - y + 2], visible: true }
+    }
+    return {
+        /** Chame quando as posições forem relidas. */
+        begin() {
+            left = SPAN
+            unsettled = false
+        },
+        /** Alguma conferência ficou para o próximo quadro. */
+        pending: () => unsettled,
+        shows(target: Target) {
+            let own = known.get(target)
+            if (!own) known.set(target, (own = open(target)))
+            const key = reach(own.rect),
+                settle = (visible: boolean) => {
+                    own.rest = undefined
+                    return (own.visible = visible)
+                }
+            // Só é refeito quando muda algo que alcança a área do traço.
+            if (own.key !== key) {
+                own.key = key
+                own.rest = undefined
+                if (!key) return settle(false)
+                for (const points of own.paths) for (const p of glance(points)) if (!sees(p)) return settle(false)
+                own.rest = all(own.paths)
+            }
+            if (!own.rest) return own.visible
+            const began = performance.now()
+            let spent = 0
+            while (spent < left) {
+                for (let i = 0; i < 32; i++) {
+                    const { value: p, done } = own.rest.next()
+                    if (done || !p || !sees(p)) {
+                        left -= performance.now() - began
+                        return settle(!!done)
+                    }
+                }
+                spent = performance.now() - began
+            }
+            left -= spent
+            unsettled = true
+            return own.visible
+        },
+    }
+}

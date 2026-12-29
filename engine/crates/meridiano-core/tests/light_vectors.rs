@@ -54,7 +54,7 @@ fn a_luz_e_identica_a_do_typescript() {
 
         let coarse = area(&case["mix"]["step"]);
         let mut mix = vec![0.0; coarse.columns() * coarse.rows() * CHANNELS];
-        painter.channels(&fields, &coarse, &mut mix);
+        painter.channels(&fields, &coarse, None, &mut mix);
         let expected: Vec<_> = list(&case["mix"]["values"]).iter().map(|v| num(v) as f32).collect();
         assert_eq!(mix, expected, "{name}: mistura");
     }

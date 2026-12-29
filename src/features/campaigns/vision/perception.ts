@@ -1,4 +1,4 @@
-import type { Lamp as LightLamp } from "@/features/vtt-engine/contracts"
+import type { Lamp as LightLamp, Watcher } from "@/features/vtt-engine/contracts"
 import { spatialIndex } from "../barriers/collision"
 import type { Segment } from "../barriers/schema"
 import type { Grid } from "../maps/schema"
@@ -48,8 +48,13 @@ export function observerFields(items: Source[], tree: ReturnType<typeof spatialI
     return items.filter((t) => eligible(t, member, shared)).map((t) => observerField(t, tree, unit))
 }
 export function observerField(t: Placed & { sight?: Eye }, tree: ReturnType<typeof spatialIndex>, unit: number) {
+    const { origin, radius, direction, angle, dark } = watcherOf(t, unit)
+    return { ...field(origin, radius, direction, angle, tree), dark }
+}
+/** Os olhos de um token em pixels do mapa. */
+export function watcherOf(t: Placed & { sight?: Eye }, unit: number): Watcher {
     const s = t.sight ?? normal
-    return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
+    return { origin: t.position, radius: s.range * unit, direction: t.rotation + s.direction, angle: s.angle, dark: s.dark * unit }
 }
 type Fields = { observers: ReturnType<typeof observerField>[]; lights: ReturnType<typeof lightField>[]; base: number; tone: number[] }
 /** Cor de um ponto para quem enxerga por `observers`, ou `null` se ele não é visto. */
@@ -88,18 +93,37 @@ export function sampler({ observers, lights, base, tone }: Fields, owner = false
         return [red * v, green * v, blue * v, 0]
     }
 }
+/** O mesmo que `sampler` responder uma cor, sem misturar as luzes: para na primeira que basta. */
+function seer({ observers, lights, base }: Fields, owner: boolean) {
+    const lit = (p: Point) => base > 0 || lights.some((l) => l.power > 0 && l.distance(p) !== Infinity)
+    return (p: Point) => {
+        if (owner) return true
+        let seen = false
+        for (const o of observers) {
+            const r = o.distance(p)
+            if (r === Infinity) continue
+            if (o.dark && r <= o.dark) return true
+            seen = true
+        }
+        return seen && lit(p)
+    }
+}
+/** Pontos conferidos num traço, dois por pixel. `null` no fim: o traço é longo demais para ser conferido. */
+export function* samples(points: Point[]) {
+    let budget = 16384
+    for (const [i, b] of points.entries()) {
+        const a = points[i - 1] ?? b,
+            n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2))
+        if ((budget -= n) < 0) return yield null
+        for (let j = 1; j <= n; j++) yield { x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n }
+    }
+}
 /** O que `member` percebe com estes campos de visão e luz. */
 export function perceive(fields: Fields, member: string, owner = false) {
     const sample = sampler(fields, owner)
-    const sees = (p: Point) => !!sample(p)
+    const sees = seer(fields, owner)
     function path(points: Point[]) {
-        let budget = 16384
-        for (const [i, b] of points.entries()) {
-            const a = points[i - 1] ?? b,
-                n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2))
-            if ((budget -= n) < 0) return false
-            for (let j = 1; j <= n; j++) if (!sees({ x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n })) return false
-        }
+        for (const p of samples(points)) if (!p || !sees(p)) return false
         return true
     }
     /** O token aparece com o centro em `position`. O próprio personagem aparece mesmo no escuro. */

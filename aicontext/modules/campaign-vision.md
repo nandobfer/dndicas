@@ -41,12 +41,13 @@ O arquivo do mapa (imagem ou vídeo) vai inteiro ao jogador por HTTP autorizado 
 
 ### Luz na tela do jogador
 
-- **Uma regra só:** `vision/raster.ts` (`rasterVisibility`, `maskRaw`) serve ao navegador e à exploração no servidor. Nunca crie outra conta de luz.
+- **Uma regra só:** `vision/raster.ts` (`rasterVisibility`, `maskRaw`) serve ao navegador e à exploração no servidor. Nunca crie outra conta de luz. Na mesa, alcance, união dos observadores e mistura saem do [motor escolhido](vtt-engine.md) (DND-199), com resultado idêntico; `composeMask` monta os pixels nos dois casos.
 - **Cálculo:** `vision/player-light.ts` relê as posições desenhadas uma vez por quadro (`read`), refaz só as fontes que se moveram e pinta três camadas da superfície: luz, cobertura e escuro sem cor. `locate` posiciona cada fonte pelo token desenhado, pelo condutor ou pelo movimento anônimo.
 - **Orçamento:** `budget` limita os pontos por quadro e `limit` (8 ms) reduz a resolução do quadro seguinte. Com tudo parado, a resolução volta ao total.
 - **Ordem no Canvas:** `terrain` lê e desenha o mapa sob a luz; `mask` pinta a cobertura e as lembranças por cima de tokens, desenhos e seleção. As duas camadas usam o mesmo cálculo.
-- **Vídeo:** cada quadro é composto sob a mesma luz já calculada.
-- **Tokens e desenhos:** `conceals` esconde, no próprio quadro, o que saiu da visão durante um arraste. Com tudo parado, vale a lista do servidor.
+- **Vídeo:** cada quadro é composto sob a mesma luz já calculada, sem reler posições.
+- **Tokens:** `conceals` esconde, no próprio quadro, o que saiu da visão durante um arraste. O arraste vale até a confirmação, mesmo que o token volte à origem no meio. Com tudo parado, vale a lista do servidor.
+- **Desenhos e prévias de ferramentas:** `hides` aplica no quadro a regra da sala (`vision/visibility.ts`, a mesma de `visibleShape` no servidor): o traço só aparece inteiro. Um olhar esparso esconde na hora, e a conferência completa segue por até 1,5 ms por quadro. Enquanto ela não termina, vale a resposta anterior. O navegador só esconde ou volta a mostrar o que a sala já entregou.
 - **Por que não um Web Worker ou a GPU:** o worker entregaria a luz quadros depois do token, e um shader exigiria uma segunda regra de luz.
 
 `tests/backend/campaigns/light-scenes.ts` guarda valores RGBA literais do cálculo que rodava no servidor antes da DND-152. `player-light.test.ts` e `light-reference.test.ts` comparam com eles. Não recalcule esses valores para fazer o teste passar.

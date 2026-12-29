@@ -6,6 +6,7 @@ import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { checkCollision } from "./collision-vectors"
 import { checkMovement } from "./movement-vectors"
 import { checkLight } from "./light-vectors"
+import { checkSight } from "./sight-vectors"
 import { checkMapVectors, checkVectors } from "./vectors"
 
 /**
@@ -33,6 +34,21 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
     })
     it("decide a colisão exatamente como o TypeScript", () => checkCollision(core))
     it("ilumina exatamente como o TypeScript, canal por canal", () => checkLight(core))
+    it("enxerga exatamente como o TypeScript, ponto por ponto", () => checkSight(core))
+    it("a visão de uma mesa cheia cabe na memória, e a luz do mestre não a altera", async () => {
+        const own = await load(),
+            walls = Array.from({ length: 2500 }, (_, i) => ({ a: { x: i % 256, y: 40 + (i % 7) }, b: { x: (i % 256) + 3, y: 44 } })),
+            at = (i: number) => ({ origin: { x: i * 8 + 0.5, y: 20.5 }, radius: 60, direction: 0, angle: 360 }),
+            eyes = Array.from({ length: 12 }, (_, i) => ({ ...at(i), dark: 10 })),
+            lamps = Array.from({ length: 30 }, (_, i) => ({ ...at(i), bright: 30, power: 1, color: [1, 0.7, 0.4] })),
+            field = own.sight.prepare(walls)
+        const first = field.area(eyes, lamps, [0, 0, 64, 64], 1)
+        field.area(eyes, lamps, [0, 0, 256, 256], 1)
+        own.light.prepare([]).channels(lamps, [0, 0, 64, 64], 1)
+        expect(field.area(eyes, lamps, [0, 0, 64, 64], 1)).toEqual(first)
+        expect(own.memory()).toBeLessThanOrEqual(32 * 1024 * 1024)
+        field.release()
+    })
     it("a luz de uma mesa cheia cabe na memória e sobrevive ao crescimento dela", async () => {
         const own = await load(),
             walls = Array.from({ length: 2500 }, (_, i) => ({ a: { x: i % 256, y: 40 + (i % 7) }, b: { x: (i % 256) + 3, y: 44 } })),
