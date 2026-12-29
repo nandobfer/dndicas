@@ -98,7 +98,7 @@ it("mostra a amostra, as medições e a memória; Zerar volta ao começo", async
     await waitFor(() => expect(document.querySelector('[data-engine-frames="rust"]')?.textContent).toContain("1 quadros"))
     expect(document.querySelector('[data-engine-operations="grid-rust"]')).toBeTruthy()
     expect(text()).toContain("1 de 1 concluídas")
-    expect(text()).toContain("0,6 MB (0,6 MB)")
+    expect(text()).toContain("0,1 MB (0,1 MB)")
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(text()).toContain("Nenhuma medição realizada."))
     expect(text()).toContain("0 de 0 concluídas")
@@ -233,7 +233,7 @@ it("a memória acompanha o núcleo com a janela aberta, sem nenhuma medição", 
     await open()
     expect(text()).toContain("Motor não carregado")
     fireEvent.click(screen.getByRole("button", { name: "Carregar o motor Rust agora" }))
-    await waitFor(() => expect(text()).toContain("0,6 MB (0,6 MB)"))
+    await waitFor(() => expect(text()).toContain("0,1 MB (0,1 MB)"))
     expect(text()).not.toContain("Motor não carregado")
     expect(text()).toContain("Nenhuma medição realizada.")
     // Nova tentativa solta o núcleo anterior enquanto o outro não chega.
