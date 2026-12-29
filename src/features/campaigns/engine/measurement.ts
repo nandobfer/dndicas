@@ -10,6 +10,8 @@ import type { Visual } from "../tools/schema"
 import { snapPoint } from "../tools/snapping"
 import { classicCore } from "./classic"
 import { TableCollision } from "./collision"
+import { MapEngine } from "./map"
+import { mapUsage } from "./map-telemetry"
 import { CollisionUsage, EngineUsage } from "./telemetry"
 
 /** Capacidades que o gesto de medir prende. A colisão tem o próprio gesto. */
@@ -34,6 +36,8 @@ export class TableEngine {
     readonly collisionUsage = new CollisionUsage()
     readonly collision: TableCollision
     readonly runtime: EngineRuntime
+    /** Mapas da mesa e da Preparação aberta sobre ela, no mesmo núcleo. */
+    readonly maps: MapEngine
     readonly diagnostics: Diagnostics
     private ruler?: Ruler
     private measuring = false
@@ -60,11 +64,13 @@ export class TableEngine {
             onOperation: (capability, kind, ms) => capability !== "collision" && this.diagnostics.operation(capability, kind, ms),
             onCore: () => this.diagnostics.remeasure(),
             onFailure: (failure) => {
-                this.usage.failure(failure)
+                // A volta de um mapa ao TypeScript é contada na abertura dele.
+                this.usage.failure({ ...failure, capabilities: failure.capabilities.filter((c) => c !== "map") })
                 this.collisionUsage.failure(failure)
             },
         })
         this.collision = new TableCollision(this.runtime, () => this.diagnostics, this.collisionUsage)
+        this.maps = new MapEngine(this.runtime)
         this.diagnostics = new Diagnostics(
             () => {
                 const step = this.painting
@@ -76,7 +82,7 @@ export class TableEngine {
             () => this.runtime.memory(),
         )
     }
-    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, com o primeiro arraste barrado por paredes ou pelo Diagnóstico. */
+    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste barrado por paredes ou o Diagnóstico. */
     enter() {
         const leave = this.diagnostics.enter()
         return () => {
@@ -201,6 +207,7 @@ export class TableEngine {
     readonly clear = () => {
         this.usage.clear()
         this.collisionUsage.clear()
+        mapUsage.clear()
         this.diagnostics.clear()
     }
 }

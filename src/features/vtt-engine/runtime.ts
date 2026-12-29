@@ -1,4 +1,4 @@
-import { capabilities, failureReason, type Capability, type EngineCore, type EngineKind, type FailureReason, type Preference } from "./contracts"
+import { capabilities, failureReason, gestureCapabilities, type Capability, type EngineCore, type EngineKind, type FailureReason, type Preference } from "./contracts"
 
 export type CapabilityState = {
     /** `idle`: ninguém pediu o Rust ainda. `failed`: em recuperação, até alguém pedir nova tentativa. */
@@ -21,7 +21,7 @@ export type RuntimeOptions = {
     onFailure?: (failure: { capabilities: Capability[]; loading: boolean; fallback: boolean }) => void
 }
 const idle: CapabilityState = { phase: "idle", reason: null, effective: null }
-const blank: RuntimeState = { grid: idle, measurement: idle, collision: idle, version: null }
+const blank: RuntimeState = { grid: idle, measurement: idle, collision: idle, map: idle, version: null }
 
 /**
  * Escolhe o motor de cada capacidade e troca para o clássico quando o Rust falha. A escolha fica presa do começo ao fim do gesto:
@@ -56,23 +56,23 @@ export class EngineRuntime {
         this.state = { ...this.state, ...Object.fromEntries(names.map((c) => [c, { ...this.state[c], ...patch }])), version }
         this.listeners.forEach((notify) => notify())
     }
-    private pick(capability: Capability, passive?: boolean): EngineCore {
-        const { classic, preference } = this.options
-        if (preference(capability) === "classic" || this.state[capability].phase === "failed") return classic
+    private pick(capability: Capability, passive?: boolean, preference = this.options.preference(capability)): EngineCore {
+        const { classic } = this.options
+        if (preference === "classic" || this.state[capability].phase === "failed") return classic
         if (this.core) return this.core
         if (!passive) void this.request()
         return classic
     }
-    /** Começo de um gesto: fixa o motor das capacidades que ele usa. `passive`: sem pedir carregamento. */
-    begin(names: readonly Capability[] = capabilities, passive?: boolean) {
+    /** Começo de um gesto: fixa o motor das capacidades que ele usa. `passive`: sem pedir carregamento. O mapa não é de gesto. */
+    begin(names: readonly Capability[] = gestureCapabilities, passive?: boolean) {
         for (const c of names) this.pinned[c] = this.pick(c, passive)
     }
     end(names: readonly Capability[] = capabilities) {
         for (const c of names) delete this.pinned[c]
     }
-    /** Motor que responde agora por esta capacidade. */
-    kind(capability: Capability): EngineKind {
-        return (this.pinned[capability] ?? this.pick(capability, true)).kind
+    /** Motor que responde agora por esta capacidade. `preference`: a de quem a fixou antes, no lugar da atual. */
+    kind(capability: Capability, preference?: Preference): EngineKind {
+        return (this.pinned[capability] ?? this.pick(capability, true, preference)).kind
     }
     /** Carrega o núcleo. Chamadas ao mesmo tempo dividem um só carregamento. */
     request() {
@@ -106,10 +106,10 @@ export class EngineRuntime {
     }
     /**
      * Responde uma operação. Se o Rust falhar, refaz na hora no clássico com os mesmos dados. `passive` usa o que já estiver pronto,
-     * sem pedir carregamento: vale para o que só é exibido.
+     * sem pedir carregamento: vale para o que só é exibido. `preference` é como em `kind`.
      */
-    use<T>(capability: Capability, run: (core: EngineCore) => T, passive?: boolean): T {
-        const core = this.pinned[capability] ?? this.pick(capability, passive)
+    use<T>(capability: Capability, run: (core: EngineCore) => T, passive?: boolean, preference?: Preference): T {
+        const core = this.pinned[capability] ?? this.pick(capability, passive, preference)
         if (core.kind === "classic") return this.timed(capability, core, run)
         try {
             return this.timed(capability, core, run)

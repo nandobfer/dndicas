@@ -98,6 +98,7 @@ export async function readDistribution(master: Master, sessionId: string): Promi
                 id,
                 name: scene.name,
                 image: withBasePath(`/api/campaigns/${campaignId}/maps/${scene.mapId}/versions/${scene.versionId}/image`),
+                thumbnail: withBasePath(`/api/campaigns/${campaignId}/maps/${scene.mapId}/versions/${scene.versionId}/thumbnail`),
                 width: scene.width,
                 height: scene.height,
                 grid: scene.grid,

@@ -46,11 +46,12 @@ export function AtlasMap({
     onSelect,
     onOpen,
     onDrawn,
+    refresh,
     ref,
 }: {
     campaignId: string
     map: AtlasMapDto
-    image: { src: string; width: number; height: number }
+    image: { src: string; thumbnail: string; width: number; height: number }
     routes: AtlasDrawing["routes"]
     selected: AtlasMarkDto | null
     places: readonly AtlasPlaceDto[]
@@ -62,6 +63,8 @@ export function AtlasMap({
     onOpen: (place: AtlasPlaceDto) => void
     /** A imagem apareceu, ou falhou. Precisa ser estável. */
     onDrawn: (drawn: boolean) => void
+    /** Consulta o mapa de novo e diz se a imagem continua a mesma. */
+    refresh: () => Promise<boolean>
     ref?: Ref<AtlasMapHandle>
 }) {
     const reduced = useReducedMotion()
@@ -147,11 +150,11 @@ export function AtlasMap({
         return () => element.removeEventListener("wheel", wheel)
     }, [control])
 
-    const preview = useMemo(() => ({ image: image.src, width: image.width, height: image.height, grid: GRID }), [image])
+    const preview = useMemo(() => ({ image: image.src, thumbnail: image.thumbnail, width: image.width, height: image.height, grid: GRID }), [image])
     const attach = useCallback((next: Control | null) => setControl(next), [setControl])
     return (
         <motion.div ref={shell} initial={{ opacity: 0, scale: reduced ? 1 : 0.98 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: reduced ? 0 : 0.2, ease: "easeOut" }} className="relative flex h-full min-h-0 min-w-0">
-            <MapViewport map={preview} tool={draft ? "select" : "move"} grid={GRID} change={nothing} control={viewport} camera={camera} zoom={zoomLabel} coords={coords} onControl={attach} ready={onDrawn} dice={<AtlasPins ref={pins} marks={marks} selected={selected?.id ?? null} inside={insideIds} disabled={drafting} onSelect={onSelect} />} />
+            <MapViewport map={preview} tool={draft ? "select" : "move"} grid={GRID} change={nothing} control={viewport} camera={camera} zoom={zoomLabel} coords={coords} onControl={attach} ready={onDrawn} refresh={refresh} dice={<AtlasPins ref={pins} marks={marks} selected={selected?.id ?? null} inside={insideIds} disabled={drafting} onSelect={onSelect} />} />
             <div role="group" aria-label="Zoom do mapa" className="absolute left-2 top-2 z-10 flex flex-col gap-1 rounded-lg border border-white/10 bg-slate-950/80 p-1 backdrop-blur">
                 <Button size="icon" variant="ghost" aria-label="Aproximar" onClick={() => control?.zoom(1.4)}>
                     <ZoomIn aria-hidden />

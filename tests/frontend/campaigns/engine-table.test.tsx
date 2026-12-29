@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { WindowProvider } from "@/core/context/window-context"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
+import { mapUsage } from "@/features/campaigns/engine/map-telemetry"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { TableSession } from "@/features/campaigns/table/realtime/session"
 import { fragments } from "@/features/campaigns/vision/reconciliation"
@@ -181,4 +182,63 @@ it("a conclusão é do motor que calculou os pontos finais, mesmo soltando antes
     await waitFor(() => expect(dialog.textContent).toMatch(/1 de 2 concluídas/))
     expect(dialog.textContent).toMatch(/Iniciadas no Rust e concluídas no clássico1/)
     expect(dialog.textContent).toMatch(/voltas ao clássico1 · 1/)
+})
+
+it("um mapa grande abre pela miniatura, refina no Rust e não interfere na régua em curso", async () => {
+    setEnginePreference("map", "auto")
+    mapUsage.clear()
+    const decode = new Map<string, () => void>()
+    HTMLImageElement.prototype.decode = function (this: HTMLImageElement) {
+        return new Promise((resolve) => decode.set(this.getAttribute("src")!, resolve))
+    }
+    // O binário e os recortes só chegam quando o teste mandar.
+    let ready!: () => void
+    vi.mocked(loadWasmCore).mockImplementation(() => new Promise((resolve) => (ready = () => resolve(createWasmCore(fakeExports())))))
+    const blocks: (() => void)[] = []
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(4000)
+    vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(3000)
+    vi.stubGlobal("createImageBitmap", (...args: unknown[]) => {
+        const { resizeWidth: width, resizeHeight: height } = args[5] as { resizeWidth: number; resizeHeight: number }
+        return new Promise((resolve) => blocks.push(() => resolve({ width, height, close: vi.fn() })))
+    })
+    m.table = { data: { version: 1, activeScene: { ...scene, width: 4000, height: 3000, thumbnail: "/mini" } } }
+    ;({ unmount } = render(
+        <QueryClientProvider client={client}>
+            <WindowProvider>
+                <CampaignTable campaign={campaign} paused={false} presence={null} />
+            </WindowProvider>
+        </QueryClientProvider>,
+    ))
+    const map = await screen.findByLabelText("Mapa")
+    await waitFor(() => expect(decode.size).toBe(2))
+    expect(map).toHaveAttribute("aria-busy", "true")
+    await act(async () => decode.get("/mini")!())
+    expect(map).toHaveAttribute("aria-busy", "false")
+    expect(loadWasmCore).not.toHaveBeenCalled()
+
+    // O original chega com a régua no meio do gesto.
+    act(() => map.focus())
+    fireEvent.keyDown(map, { code: "KeyR", key: "r" })
+    fireEvent.pointerDown(map, at(120, 130))
+    fireEvent.pointerMove(map, at(320, 260))
+    frame()
+    expect(texts.some((text) => / m$/.test(text))).toBe(true)
+    await act(async () => decode.get("/map")!())
+    frame()
+    expect(screen.getByText("Refinando mapa…")).toBeTruthy()
+    // Com a câmera parada, o Rust fica pronto antes dos recortes e assume o plano.
+    await act(async () => ready())
+    frame()
+    for (let i = 0; i < 10 && blocks.length; i++) {
+        await act(async () => blocks.splice(0).forEach((settle) => settle()))
+        frame()
+    }
+    expect(screen.queryByText("Refinando mapa…")).toBeNull()
+    fireEvent.pointerMove(map, at(470, 390))
+    frame()
+    expect(texts.some((text) => / m$/.test(text))).toBe(true)
+    fireEvent.pointerUp(map, at(470, 390))
+    const { started, modes } = mapUsage.snapshot().table
+    expect([started, modes.typescript.opened, modes.rust.completed]).toEqual([1, 0, 1])
+    expect(screen.getByLabelText("Mapa")).toBe(map)
 })

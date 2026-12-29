@@ -86,7 +86,7 @@ export const tableRoute = withRoute<{ id: string }>(async ({ params }) => {
     const latest = await current(id)
     if (latest.actor !== actor || latest.version !== version || latest.scene?.sceneId !== scene.sceneId) throw new DomainError(409, "A mesa mudou. Atualize a cena.")
     // A cena no endereço separa os arquivos de cada andar; a mesa de uma cena mantém o endereço de sempre.
-    const file = (kind: "image" | "video") =>
+    const file = (kind: MapKind) =>
         withBasePath(`/api/campaigns/${id}/table/${kind}/${version}${multi ? `?scene=${scene.sceneId}` : ""}`)
     return ok(
         {
@@ -99,6 +99,7 @@ export const tableRoute = withRoute<{ id: string }>(async ({ params }) => {
                 height: asset.height,
                 imageRevision: scene.imageRevision,
                 image: file("image"),
+                ...(asset.thumbnailKey ? { thumbnail: file("thumbnail") } : {}),
                 ...videoOf(asset, file("video")),
                 // Só a mesa com mais de um andar leva o nome e a elevação do andar.
                 ...(multi ? { floor: { name: scene.label ?? scene.name ?? "", elevation: scene.elevation ?? 0, unit } } : {}),
@@ -118,13 +119,21 @@ const mapHeaders = (assetId: string) => ({
     Vary: "Cookie",
 })
 type MapFile = { params: { id: string; version: string }; req: Request }
-async function serveMap({ params, req }: MapFile, kind: "image" | "video") {
+type MapKind = "image" | "video" | "thumbnail"
+/** Cada arquivo do mapa tem o próprio `ETag`: a miniatura guardada nunca responde pelo original. */
+const marks: Record<MapKind, string> = { image: "", video: "-v", thumbnail: "-t" }
+function fileOf({ storageKey, mimeType, thumbnailKey, video }: Awaited<ReturnType<typeof snapshot>>["asset"], kind: MapKind) {
+    if (kind === "video") return video && { key: video.key, type: video.type }
+    if (kind === "thumbnail") return thumbnailKey ? { key: thumbnailKey, type: "image/webp" } : undefined
+    return { key: storageKey, type: mimeType }
+}
+async function serveMap({ params, req }: MapFile, kind: MapKind) {
     const { id, actor, scene, version, real, member, access } = await current(params.id, wantedScene(req))
     if (!scene || params.version !== String(version)) throw missing()
     const { asset } = await snapshot(id, scene.mapId, scene.mapVersionId)
-    const file = kind === "video" ? asset.video && { key: asset.video.key, type: asset.video.type } : { key: asset.storageKey, type: asset.mimeType }
+    const file = fileOf(asset, kind)
     if (!file) throw missing()
-    const headers = mapHeaders(`${asset._id}${kind === "video" ? "-v" : ""}`)
+    const headers = mapHeaders(`${asset._id}${marks[kind]}`)
     if (req.headers.get("if-none-match") === headers.ETag) return new Response(null, { status: 304, headers })
     const body = await readAsset(file.key)
     try {
@@ -138,4 +147,5 @@ async function serveMap({ params, req }: MapFile, kind: "image" | "video") {
     }
 }
 export const imageRoute = withRoute<{ id: string; version: string }>((context) => serveMap(context, "image"))
+export const thumbnailRoute = withRoute<{ id: string; version: string }>((context) => serveMap(context, "thumbnail"))
 export const videoRoute = withRoute<{ id: string; version: string }>((context) => serveMap(context, "video"))

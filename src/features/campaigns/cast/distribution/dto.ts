@@ -42,6 +42,7 @@ export interface DistributionSceneDto {
     id: string
     name: string
     image: string
+    thumbnail?: string
     width: number
     height: number
     grid: Grid

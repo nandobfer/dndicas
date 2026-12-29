@@ -2,7 +2,8 @@ import { api } from "@/lib/api"
 import type { Manifest } from "./schema"
 import type { Frame } from "../maps/renderer"
 import type { TableSession } from "../table/realtime/session"
-import { remember, VEIL, type MapSource } from "../vision/light-mask"
+import { isDetailed, type MapSource } from "../maps/map-source"
+import { remember, VEIL } from "../vision/light-mask"
 import type { Dimensions } from "../maps/schema"
 
 export function region({ camera: c, view }: Pick<Frame, "camera" | "view">, parts: Manifest["parts"]) {
@@ -18,6 +19,8 @@ export function region({ camera: c, view }: Pick<Frame, "camera" | "view">, part
     })
     return { scale, keys }
 }
+/** Lembranças refeitas por quadro quando o original chega: cada uma lê os pixels de volta. */
+const UPGRADES = 4
 /** `still`: imagem estática do mapa, escurecida aqui nos pontos que o servidor informa. */
 export function memoryLayer(room: TableSession, paint: () => void, map: Dimensions, still: () => MapSource | undefined) {
     let state: Manifest | undefined,
@@ -26,7 +29,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         busy = false,
         retry: ReturnType<typeof setTimeout> | undefined,
         retries = 0
-    const images = new Map<string, { img: HTMLCanvasElement; revision: number; scale: number }>()
+    const images = new Map<string, { img: HTMLCanvasElement; revision: number; scale: number; /** Máscara guardada enquanto o bloco veio da miniatura do mapa. */ mask?: HTMLImageElement }>()
     function reset() {
         abort.abort()
         abort = new AbortController()
@@ -55,7 +58,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
                     const source = still()
                     if (!source || signal.aborted || state?.parts[key] !== manifest.parts[key]) return
                     const [x, y] = key.split(":").map(Number)
-                    images.set(key, { img: remember(source, map, x, y, img), revision: manifest.parts[key], scale })
+                    images.set(key, { img: remember(source, map, x, y, img), revision: manifest.parts[key], scale, ...(isDetailed(source) ? {} : { mask: img }) })
                 }),
             )
             if (!signal.aborted) retries = 0
@@ -87,20 +90,35 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         // A lembrança anterior fica até a nova chegar: apagá-la antes piscaria o que acabou de sair da visão.
         for (const key of images.keys()) if (next?.parts[key] === undefined) images.delete(key)
     }
+    /** O original chegou: refaz, com a mesma máscara autorizada, os blocos visíveis tirados da miniatura. */
+    function upgrade(keys: string[]) {
+        const source = still()
+        if (!source || !isDetailed(source)) return
+        const old = keys.filter((key) => images.get(key)?.mask)
+        for (const key of old.slice(0, UPGRADES)) {
+            const part = images.get(key)!,
+                [x, y] = key.split(":").map(Number)
+            part.img = remember(source, map, x, y, part.mask!)
+            part.mask = undefined
+        }
+        if (old.length > UPGRADES) paint()
+    }
     // A cobertura do jogador é persistente. Já a prévia do mestre usa o Canvas limpo a cada quadro.
     function draw(ctx: CanvasRenderingContext2D, frame: Frame, painted?: Map<string, HTMLCanvasElement>) {
         const rectOf = (key: string) => {
             const [x, y] = key.split(":").map(Number)
             return [x, y, Math.min(256, frame.map.width - x), Math.min(256, frame.map.height - y)] as const
         }
+        const near = state && region(frame, state.parts)
+        if (near && room.ready && !room.switching) upgrade(near.keys)
         for (const [key, img] of painted ?? [])
             if (images.get(key)?.img !== img) {
                 ctx.fillStyle = VEIL
                 ctx.fillRect(...rectOf(key))
                 painted!.delete(key)
             }
-        if (!state || room.switching || !room.ready || !still()) return
-        const { scale, keys } = region(frame, state.parts),
+        if (!state || !near || room.switching || !room.ready || !still()) return
+        const { scale, keys } = near,
             missing: string[] = []
         for (const key of keys) {
             const part = images.get(key)

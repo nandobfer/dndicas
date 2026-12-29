@@ -73,13 +73,14 @@ export const scenePreviewRoute = withRoute<{ id: string; sceneId: string }>(asyn
             // No ponto de teste, só ele enxerga: a visão compartilhada do grupo esconderia o que se quer conferir.
             const seen = point ? { ...graph, ambient: { ...(graph.ambient ?? { level: "bright" as const, color: "#ffffff", intensity: 1 }), shared: false } } : graph
             const vision = projectScene(point ? [...list, point] : list, reach, seen, scene.grid)(member)
+            const file = (kind: "image" | "thumbnail") => withBasePath(`/api/campaigns/${campaignId}/maps/${scene.mapId}/versions/${scene.mapVersionId}/${kind}`)
             let next = 0
             const keys = new Map<string, string>()
             return {
                 sceneId: params.sceneId,
                 revision: scene.revision,
                 name: scene.name,
-                map: { width: asset.width, height: asset.height, grid: scene.grid, image: withBasePath(`/api/campaigns/${campaignId}/maps/${scene.mapId}/versions/${scene.mapVersionId}/image`) },
+                map: { width: asset.width, height: asset.height, grid: scene.grid, image: file("image"), thumbnail: file("thumbnail") },
                 members: members.map((row) => ({ id: String(row._id), name: row.userId })),
                 items: shareGroups(list.filter((token) => vision.ids.has(token.id)).sort(resolveTokenOrder).map((token) => access(token).view)),
                 vision: {

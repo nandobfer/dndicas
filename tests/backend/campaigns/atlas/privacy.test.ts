@@ -4,6 +4,7 @@ import { entryLink } from "@/features/campaigns/journal/links"
 import { Atlases, AtlasJourneys, AtlasMarks, AtlasNodes } from "@/features/campaigns/models/atlas"
 import { MapAssets } from "@/features/campaigns/models/maps"
 import { joinByInvite, rotateInvite } from "@/features/campaigns/server/invites"
+import { imageRef } from "@/features/campaigns/server/atlas/view"
 import { removeMember } from "@/features/campaigns/server/members"
 import { setExposure } from "@/features/campaigns/server/scene-prep/commands"
 import { MemberModel } from "@/features/campaigns/models"
@@ -196,35 +197,63 @@ describe("o que o jogador recebe do atlas", () => {
 })
 
 describe("imagem do lugar", () => {
-    const image = (id: string, as: string, query = "") => atlas(`nodes/${id}/image${query}`, "GET", undefined, { as })
+    const image = (id: string, as: string, versionId: string, query = "") => atlas(`nodes/${id}/image?v=${imageRef(versionId)}${query}`, "GET", undefined, { as })
 
     it("o jogador só recebe a imagem dele, e só com a marca “Pode ir aos jogadores”", async () => {
         const { places, maps } = await buildRegion()
         const covered = await addMap({ mapId: maps.city.mapId, covers: maps.city.versionId })
         await patchPlace(places.city, { playerVersionId: covered.versionId })
         // Coberta, mas ainda não conferida.
-        expect((await image(places.city, U.A)).status).toBe(404)
+        for (const query of ["", "&thumbnail=1"]) expect((await image(places.city, U.A, covered.versionId, query)).status).toBe(404)
         expect((await overview()).places.find((place) => place.id === places.city)!.master!.playerImage).toBe("unchecked")
         await MapAssets.updateOne({ _id: covered.assetId }, { $set: { exposure: "master" } })
-        expect((await image(places.city, U.A)).status).toBe(404)
+        expect((await image(places.city, U.A, covered.versionId)).status).toBe(404)
         await MapAssets.updateOne({ _id: covered.assetId }, { $set: { exposure: "players" } })
-        const response = await image(places.city, U.A)
+        const response = await image(places.city, U.A, covered.versionId)
         expect(response.status).toBe(200)
         expect(response.headers.get("Cache-Control")).toContain("no-store")
         expect(storage.getFileObject).toHaveBeenLastCalledWith(covered.key)
-        expect((await image(places.city, U.gm)).status).toBe(200)
+        // A miniatura, que abre o mapa, é a da mesma versão.
+        expect((await image(places.city, U.A, covered.versionId, "&thumbnail=1")).status).toBe(200)
+        expect(storage.getFileObject).toHaveBeenLastCalledWith(covered.key.replace("mapa/", "mini/"))
+        expect((await image(places.city, U.gm, maps.city.versionId)).status).toBe(200)
         expect(storage.getFileObject).toHaveBeenLastCalledWith(maps.city.key)
     })
 
+    it("trocada a imagem entre a miniatura e o original, a leitura antiga não recebe a nova", async () => {
+        const { places, maps } = await buildRegion()
+        const old = maps.city.versionId
+        expect((await mapOf(places.city)).image!.key).toBe(imageRef(old))
+        expect((await image(places.city, U.gm, old, "&thumbnail=1")).status).toBe(200)
+        const next = await addMap({ mapId: maps.city.mapId, covers: old })
+        await patchPlace(places.city, { map: imageOf(next) })
+        storage.getFileObject.mockClear()
+        for (const query of ["", "&thumbnail=1"]) expect((await image(places.city, U.gm, old, query)).status).toBe(404)
+        expect((await atlas(`nodes/${places.city}/image`)).status).toBe(404)
+        expect(storage.getFileObject).not.toHaveBeenCalled()
+        expect((await image(places.city, U.gm, next.versionId)).status).toBe(200)
+
+        // Trocada com o arquivo já aberto.
+        const cancel = vi.fn()
+        const last = await addMap({ mapId: maps.city.mapId, covers: next.versionId })
+        storage.getFileObject.mockImplementationOnce(async () => {
+            await patchPlace(places.city, { map: imageOf(last) })
+            return { contentType: "image/png", body: new ReadableStream({ cancel }) }
+        })
+        expect((await image(places.city, U.gm, next.versionId)).status).toBe(404)
+        expect(cancel).toHaveBeenCalledOnce()
+    })
+
     it("acesso perdido durante a leitura, outra campanha e estranho recebem 404", async () => {
-        const { places } = await buildRegion()
+        const { places, maps } = await buildRegion()
+        const { versionId } = maps.city
         storage.getFileObject.mockImplementationOnce(async () => {
             await MemberModel.updateOne({ campaignId: world.id, userId: U.A }, { $set: { status: "removed" } })
             return { contentType: "image/png", body: new Response(new Uint8Array([1])).body }
         })
-        expect((await image(places.city, U.A)).status).toBe(404)
-        expect((await atlas(`nodes/${places.city}/image`, "GET", undefined, { campaign: world.other })).status).toBe(404)
-        expect((await image(places.city, U.admin)).status).toBe(404)
+        expect((await image(places.city, U.A, versionId)).status).toBe(404)
+        expect((await atlas(`nodes/${places.city}/image?v=${imageRef(versionId)}`, "GET", undefined, { campaign: world.other })).status).toBe(404)
+        expect((await image(places.city, U.admin, versionId)).status).toBe(404)
     })
 })
 
