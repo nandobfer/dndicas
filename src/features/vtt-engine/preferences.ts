@@ -3,7 +3,7 @@ import { capabilities, preferences, type Capability, type Preference } from "./c
 
 export type Preferences = Readonly<Record<Capability, Preference>>
 const KEY = "dndicas:vtt-engine"
-const initial: Preferences = { grid: "auto", measurement: "auto" }
+const initial: Preferences = { grid: "auto", measurement: "auto", collision: "auto" }
 const listeners = new Set<() => void>()
 let chosen: Preferences | undefined
 

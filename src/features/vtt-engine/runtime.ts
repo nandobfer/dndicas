@@ -21,11 +21,12 @@ export type RuntimeOptions = {
     onFailure?: (failure: { capabilities: Capability[]; loading: boolean; fallback: boolean }) => void
 }
 const idle: CapabilityState = { phase: "idle", reason: null, effective: null }
-const blank: RuntimeState = { grid: idle, measurement: idle, version: null }
+const blank: RuntimeState = { grid: idle, measurement: idle, collision: idle, version: null }
 
 /**
  * Escolhe o motor de cada capacidade e troca para o clássico quando o Rust falha. A escolha fica presa do começo ao fim do gesto:
- * preferência nova ou carregamento que termina no meio só valem no próximo.
+ * preferência nova ou carregamento que termina no meio só valem no próximo. Cada gesto
+ * prende só as capacidades que usa: a régua não pede a colisão, nem o arraste pede a régua.
  */
 export class EngineRuntime {
     private state = blank
@@ -33,7 +34,7 @@ export class EngineRuntime {
     private loading?: Promise<void>
     /** Muda ao sair da mesa: um carregamento anterior que termina depois é descartado. */
     private session = 0
-    private pinned?: Partial<Record<Capability, EngineCore>>
+    private readonly pinned: Partial<Record<Capability, EngineCore>> = {}
     private readonly listeners = new Set<() => void>()
 
     constructor(private readonly options: RuntimeOptions) {}
@@ -62,16 +63,16 @@ export class EngineRuntime {
         if (!passive) void this.request()
         return classic
     }
-    /** Começo de um gesto: fixa o motor de cada capacidade. */
-    begin() {
-        this.pinned = Object.fromEntries(capabilities.map((c) => [c, this.pick(c)]))
+    /** Começo de um gesto: fixa o motor das capacidades que ele usa. `passive`: sem pedir carregamento. */
+    begin(names: readonly Capability[] = capabilities, passive?: boolean) {
+        for (const c of names) this.pinned[c] = this.pick(c, passive)
     }
-    end() {
-        this.pinned = undefined
+    end(names: readonly Capability[] = capabilities) {
+        for (const c of names) delete this.pinned[c]
     }
     /** Motor que responde agora por esta capacidade. */
     kind(capability: Capability): EngineKind {
-        return (this.pinned?.[capability] ?? this.pick(capability, true)).kind
+        return (this.pinned[capability] ?? this.pick(capability, true)).kind
     }
     /** Carrega o núcleo. Chamadas ao mesmo tempo dividem um só carregamento. */
     request() {
@@ -108,12 +109,12 @@ export class EngineRuntime {
      * sem pedir carregamento: vale para o que só é exibido.
      */
     use<T>(capability: Capability, run: (core: EngineCore) => T, passive?: boolean): T {
-        const core = this.pinned?.[capability] ?? this.pick(capability, passive)
+        const core = this.pinned[capability] ?? this.pick(capability, passive)
         if (core.kind === "classic") return this.timed(capability, core, run)
         try {
             return this.timed(capability, core, run)
         } catch (error) {
-            if (this.pinned) this.pinned[capability] = this.options.classic
+            if (this.pinned[capability]) this.pinned[capability] = this.options.classic
             this.set([capability], { phase: "failed", reason: failureReason(error) })
             this.options.onFailure?.({ capabilities: [capability], loading: false, fallback: true })
             return this.timed(capability, this.options.classic, run)
@@ -129,7 +130,8 @@ export class EngineRuntime {
     /** Saída da mesa: solta o núcleo e ignora o que ainda estiver carregando. */
     dispose() {
         this.session++
-        this.loading = this.pinned = undefined
+        this.loading = undefined
+        this.end()
         this.hold()
         this.state = blank
         this.listeners.forEach((notify) => notify())

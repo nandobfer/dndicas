@@ -192,9 +192,12 @@ export class TableSession {
     moves = new Map<string, { frame: MovePreview }>()
     visual?: (v?: IncomingVisual, member?: string) => void
     paint?: () => void
-    bindCanvas(paint?: TableSession["paint"], movement?: TableSession["movement"]) {
+    /** Teste de parede do motor da mesa. Sem ele, vale o clássico. */
+    private crossing?: (walls: Wall[] | undefined, voids: Wall[] | undefined, a: Point, b: Point) => boolean
+    bindCanvas(paint?: TableSession["paint"], movement?: TableSession["movement"], crossing?: TableSession["crossing"]) {
         this.paint = paint
         this.movement = movement
+        this.crossing = crossing
         // Sem Canvas não há o que reter.
         if (!paint) this.settle()
     }
@@ -345,6 +348,7 @@ export class TableSession {
     private crosses(a: Point, b: Point) {
         const { walls, voids } = this.scenery
         if (!walls?.length && !voids?.length) return false
+        if (this.crossing) return this.crossing(walls, voids, a, b)
         if (!this.barriers || this.barriers.walls !== walls || this.barriers.voids !== voids) this.barriers = { walls, voids, crosses: wallTest(solidWalls({ walls, voids })) }
         return this.barriers.crosses(a, b)
     }

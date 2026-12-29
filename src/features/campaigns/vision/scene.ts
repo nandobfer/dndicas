@@ -36,8 +36,8 @@ export const decodeWalls = (walls: Wall[]) => walls.map(([ax, ay, bx, by]): Segm
 /** Tudo o que impede a passagem do jogador. */
 export const solidWalls = ({ walls = [], voids = [] }: Pick<Vision, "walls" | "voids">) => (voids.length ? [...walls, ...voids] : walls)
 /** Informa se a linha reta entre dois pontos encosta em alguma parede. */
-export function wallTest(walls: Wall[]) {
-    const tree = spatialIndex(decodeWalls(walls))
+export const wallTest = (walls: Wall[]) => segmentTest(spatialIndex(decodeWalls(walls)))
+export function segmentTest(tree: ReturnType<typeof spatialIndex>) {
     return (a: Point, b: Point) => {
         const dx = b.x - a.x,
             dy = b.y - a.y,

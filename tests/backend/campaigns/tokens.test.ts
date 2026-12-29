@@ -4,6 +4,8 @@ import { Barriers } from "@/features/campaigns/models/barriers"
 import { corridor } from "./barrier-fixture"
 import { offTable } from "./legacy-draft"
 import { MOVE_BLOCKED } from "@/features/campaigns/barriers/blocked"
+import { collect, outcomes } from "../telemetry/signals"
+import { telemetry } from "@/features/telemetry/server/telemetry"
 import { Doc } from "yjs"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { admit } from "@/features/campaigns/server/realtime/room"
@@ -13,6 +15,7 @@ import { encodeWalls } from "@/features/campaigns/vision/scene"
 import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
 import { normal, daylight } from "@/features/campaigns/vision/schema"
 let responsible: string
+import { countedOutcomes } from "@/features/campaigns/models/counted-outcomes"
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
 import { Drawings } from "@/features/campaigns/models/drawings"
 import { newShape } from "@/features/campaigns/drawings/geometry"
@@ -840,6 +843,112 @@ it("recusa encurtar a soltura bloqueada para uma amostra fora dos limites do sch
     expect(response.status).toBe(409)
     expect((await response.json()).code).toBe(MOVE_BLOCKED)
     expect((await read()).items[0].position).toEqual(point)
+})
+it("a mesma recusa reenviada conta uma vez em table.move, e o conflito de carimbo continua à parte (DND-191)", async () => {
+    await call(add())
+    await publishEdit("barriers", { action: "replace", stamp: "", graph: corridor() })
+    m.actor = "p"
+    const b = await read(),
+        moved = { action: "move", targets: references(b.items), position: { x: 175, y: 35 }, free: true, stamp: b.barriers!.stamp }
+    collect()
+    // A conta entra depois da resposta: espera todas as escritas dela.
+    const writes = vi.spyOn(countedOutcomes(), "updateOne")
+    const counted = async () => {
+        await Promise.allSettled(writes.mock.results.map((r) => r.value))
+        await new Promise(setImmediate)
+        return Object.values(since()).reduce((a, n) => a + n, 0)
+    }
+    const start = outcomes("table.move")
+    const since = (): Record<string, number> => Object.fromEntries(Object.entries(outcomes("table.move")).map(([k, n]) => [k, n - (start[k] ?? 0)]).filter(([, n]) => n))
+    try {
+        const operation = crypto.randomUUID()
+        for (let i = 0; i < 3; i++) expect((await (await publishEdit("tokens", moved, operation)).json()).code).toBe(MOVE_BLOCKED)
+        expect(await counted()).toBe(1)
+        expect(writes).toHaveBeenCalledTimes(3)
+        expect((await publishEdit("tokens", moved)).status).toBe(409)
+        expect(await counted()).toBe(2)
+        const stale = await publishEdit("tokens", { ...moved, stamp: "antigo" })
+        expect([stale.status, (await stale.json()).code]).toEqual([409, undefined])
+        expect(await counted()).toBe(3)
+        // Encurtada até o último ponto livre, a soltura grava; repetida, não conta nem grava de novo.
+        const short = { ...moved, path: [{ x: 20, y: 0 }, { x: 140, y: 0 }] },
+            saved = crypto.randomUUID()
+        for (let i = 0; i < 2; i++) expect((await publishEdit("tokens", short, saved)).status).toBe(200)
+        expect(since().ok).toBe(1)
+        expect((await read()).items[0].position).toEqual({ x: 55, y: 35 })
+    } finally {
+        writes.mockRestore()
+        telemetry.configure({ enabled: false })
+    }
+})
+it("a recusa por parede e os quadros da sala não esperam a escrita da coleta, nem quando ela falha (DND-191)", async () => {
+    await call(add())
+    await Barriers.create({ campaignId: id, sceneId, live: corridor(), stamp: "s" })
+    snapshotAccess.mockImplementation(async (userId: string) => ({ userId, allowed: true }))
+    const targets = references((await read()).items),
+        scope = { id, sceneId, version: 1, accessVersion: 1 },
+        actor = (id: string) => ({ id, realUserId: id, viewAs: "none", sessionVersion: 1, expires: Date.now() + 60000 }),
+        send = vi.fn()
+    let receive: Parameters<typeof controller>[1], close: (() => void) | undefined
+    vi.mocked(controller).mockImplementationOnce(async (_, onEvent, end) => {
+        receive = onEvent
+        const doc = new Doc()
+        close = () => {
+            end("scene")
+            doc.destroy()
+        }
+        const grant = async (client: number) => ({ id: String(client), token: "", until: Date.now() + 30000, url: "", name: "" })
+        return { send, revoke: vi.fn(), grant, close, doc, flush: async () => {} }
+    })
+    const say = (id: string, m: object) => receive({ id, type: "message", payload: JSON.stringify(m) })
+    const write = Promise.withResolvers<never>(),
+        access = Promise.withResolvers<void>()
+    const writes = vi.spyOn(countedOutcomes(), "updateOne").mockReturnValue(write.promise)
+    collect()
+    const total = () => Object.values(outcomes("table.move")).reduce((a, n) => a + n, 0),
+        start = total()
+    try {
+        await admit(scope, actor("gm"), 1, false)
+        await admit(scope, actor("p"), 2, true)
+        for (const id of ["1", "2"]) receive!({ id, type: "join", payload: "" })
+        await vi.waitFor(() => {
+            for (const id of ["1", "2"]) expect(send).toHaveBeenCalledWith(id, expect.objectContaining({ type: "roster" }))
+        })
+        say("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved" })))
+        const { session } = send.mock.calls.find(([id, m]) => id === "1" && m.type === "reserved")![1]
+        const operation = crypto.randomUUID(),
+            held = vi.fn()
+        // O comando para na conferência do acesso: a sala já segura os quadros e a recusa ainda não foi decidida.
+        snapshotAccess.mockImplementation(async (userId: string) => {
+            if (userId === "p") {
+                held()
+                await access.promise
+            }
+            return { userId, allowed: true }
+        })
+        say("2", { type: "command", kind: "tokens", operation, cmd: { action: "move", targets, position: { x: 175, y: 35 }, free: true, stamp: "s" } })
+        await vi.waitFor(() => expect(held).toHaveBeenCalled())
+        say("1", { type: "frame", session, sequence: 1, value: { action: "move", free: true, targets, position: { x: 40, y: 35 } } })
+        await new Promise(setImmediate)
+        expect(send).not.toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame" }))
+        expect(writes).not.toHaveBeenCalled()
+        access.resolve()
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", { type: "refused", operation, code: MOVE_BLOCKED }))
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", session, sequence: 1 })))
+        expect(writes).toHaveBeenCalledOnce()
+        expect(total()).toBe(start)
+        write.reject(new Error("tempo esgotado"))
+        // Sem o banco, conta mesmo assim: melhor um desfecho a mais do que esconder a recusa.
+        await vi.waitFor(() => expect(total()).toBe(start + 1))
+        expect(send.mock.calls.filter(([, m]) => m.type === "refused")).toHaveLength(1)
+    } finally {
+        access.resolve()
+        write.reject(new Error("fim"))
+        writes.mockRestore()
+        telemetry.configure({ enabled: false })
+        close?.()
+    }
 })
 function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID()) {
     return editTable(

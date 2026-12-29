@@ -57,11 +57,47 @@ export class EngineUsage {
         this.open = undefined
         if (kind) this.count(kind, !by ? "cancelled" : by === kind ? "finished" : "recovered")
     }
-    readonly failure = ({ fallback }: { capabilities: Capability[]; fallback: boolean }) =>
+    readonly failure = ({ capabilities, fallback }: { capabilities: Capability[]; fallback: boolean }) => {
+        if (capabilities.every((c) => c === "collision")) return
         this.set({ ...this.state, failures: this.state.failures + 1, fallbacks: this.state.fallbacks + Number(fallback) })
+    }
     /** Zera a contagem. O gesto em curso sai dela. */
     readonly clear = () => {
         this.open = undefined
         this.set(empty)
     }
+}
+
+export type CollisionReport = Readonly<{
+    /** Consultas do Rust refeitas no clássico para conferir, e quantas deram outra resposta. */
+    compared: number
+    diverged: number
+    failures: number
+    fallbacks: number
+}>
+const untouched: CollisionReport = { compared: 0, diverged: 0, failures: 0, fallbacks: 0 }
+/**
+ * Contagem da colisão (DND-191), à parte da régua e também só neste aparelho. O desfecho oficial de cada soltura já é contado no servidor
+ * em `table.move`.
+ */
+export class CollisionUsage {
+    private state = untouched
+    private readonly listeners = new Set<() => void>()
+    readonly snapshot = () => this.state
+    readonly subscribe = (notify: () => void) => {
+        this.listeners.add(notify)
+        return () => void this.listeners.delete(notify)
+    }
+    private set(next: CollisionReport) {
+        this.state = next
+        this.listeners.forEach((notify) => notify())
+    }
+    compared(agreed: boolean) {
+        this.set({ ...this.state, compared: this.state.compared + 1, diverged: this.state.diverged + Number(!agreed) })
+    }
+    readonly failure = ({ capabilities, fallback }: { capabilities: Capability[]; fallback: boolean }) => {
+        if (!capabilities.includes("collision")) return
+        this.set({ ...this.state, failures: this.state.failures + 1, fallbacks: this.state.fallbacks + Number(fallback) })
+    }
+    readonly clear = () => this.set(untouched)
 }

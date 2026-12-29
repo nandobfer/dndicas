@@ -6,7 +6,8 @@ import { sceneDelta, type Glimpse, type Revealed } from "../../vision/scene"
 import { encodeDrawings } from "./vision-drawings"
 import { performance } from "node:perf_hooks"
 import { readBarrierGeometry } from "../barrier-scenes"
-import { spatialIndex, validPrefix } from "../../barriers/collision"
+import type { Segment } from "../../barriers/schema"
+import { RoomCollision } from "../engine/collision"
 import { commitTable } from "../table-commands"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { resolveAccess, requirePermissions } from "@/features/perfix/server/access"
@@ -152,8 +153,8 @@ export function allowedPositions(known: { id: string }[], items: Position[]) {
 async function open(s: Scope, first: Identity, remove: () => void) {
     const log = loggerFor({ module: "campaign-vision", campaignId: s.id })
     let scale = 0,
-        stamp = "",
-        solid = spatialIndex([])
+        stamp = ""
+    const solid = new RoomCollision()
     async function syncGeometry(board: Board) {
         const next = board.barriers?.stamp ?? ""
         if (stamp === next) return
@@ -165,10 +166,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
      * Troca as paredes da colisão e confere de novo o caminho de cada arraste de jogador. O que não passa mais deixa de
      * valer na hora, sem esperar o cancelamento. Informa se algum saiu.
      */
-    function setGeometry(next: string, segments: Parameters<typeof spatialIndex>[0]) {
-        solid = spatialIndex(segments)
+    function setGeometry(next: string, segments: Segment[]) {
+        solid.set(segments)
         stamp = next
-        return drags.prune((_, { route }) => !route || validPrefix(route.group, route.path, scale, solid) === route.path.length)
+        return drags.prune((_, { route }) => !route || solid.prefix(route.group, route.path, scale) === route.path.length)
     }
     const peers = new Map<string, Peer>(),
         gestures = new Gestures(),
@@ -482,6 +483,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         },
         (reason: CampaignRoomClose = "failure") => {
             closed = true
+            solid.close()
             if (counted) countRoomClosed(reason)
             listeners.delete(refresh)
             presentations.delete(present)
@@ -1207,7 +1209,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 const verdict = advance(
                     gesture,
                     { from: frame?.from ?? 0, sent: value.path ?? [], delta, context, cut: frame?.cut },
-                    (path, start) => validPrefix(group, path, scale, solid, start),
+                    (path, start) => solid.prefix(group, path, scale, start),
                 )
                 if (!verdict) return
                 if (verdict.blocked) {

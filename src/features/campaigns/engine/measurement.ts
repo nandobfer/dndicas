@@ -9,8 +9,11 @@ import { measurePath, type MeasureMode, type PathMeasure } from "../tools/measur
 import type { Visual } from "../tools/schema"
 import { snapPoint } from "../tools/snapping"
 import { classicCore } from "./classic"
-import { EngineUsage } from "./telemetry"
+import { TableCollision } from "./collision"
+import { CollisionUsage, EngineUsage } from "./telemetry"
 
+/** Capacidades que o gesto de medir prende. A colisão tem o próprio gesto. */
+const measuring = ["grid", "measurement"] as const
 const finite = (p: Point) => Number.isFinite(p.x) && Number.isFinite(p.y)
 const same = (a: Point, b: Point) => a.x === b.x && a.y === b.y
 const sameAll = (a: Point[], b: Point[]) => a.length === b.length && a.every((p, i) => same(p, b[i]))
@@ -23,11 +26,13 @@ export type Final = { grid: Grid; points: Point[] }
 type Step = Partial<Record<Capability, EngineKind>> & { painted?: boolean }
 
 /**
- * Grade e régua da mesa pelo motor escolhido. Uma instância por mesa aberta: atravessa troca de cena e de andar, porque grade e escala
+ * Grade, régua e colisão da mesa pelo motor escolhido. Uma instância por mesa aberta: atravessa troca de cena e de andar, porque grade e escala
  * acompanham cada conta. O que o motor não resolve (Livre, sem grade, valor inválido) segue direto pela função clássica, sem contar.
  */
 export class TableEngine {
     readonly usage = new EngineUsage()
+    readonly collisionUsage = new CollisionUsage()
+    readonly collision: TableCollision
     readonly runtime: EngineRuntime
     readonly diagnostics: Diagnostics
     private ruler?: Ruler
@@ -51,10 +56,15 @@ export class TableEngine {
             classic: classicCore,
             load,
             preference: (capability) => enginePreferences()[capability],
-            onOperation: (capability, kind, ms) => this.diagnostics.operation(capability, kind, ms),
+            // A colisão separa a montagem do índice da consulta e se registra sozinha.
+            onOperation: (capability, kind, ms) => capability !== "collision" && this.diagnostics.operation(capability, kind, ms),
             onCore: () => this.diagnostics.remeasure(),
-            onFailure: this.usage.failure,
+            onFailure: (failure) => {
+                this.usage.failure(failure)
+                this.collisionUsage.failure(failure)
+            },
         })
+        this.collision = new TableCollision(this.runtime, () => this.diagnostics, this.collisionUsage)
         this.diagnostics = new Diagnostics(
             () => {
                 const step = this.painting
@@ -66,11 +76,12 @@ export class TableEngine {
             () => this.runtime.memory(),
         )
     }
-    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição ou pelo Diagnóstico. */
+    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, com o primeiro arraste barrado por paredes ou pelo Diagnóstico. */
     enter() {
         const leave = this.diagnostics.enter()
         return () => {
             this.end()
+            this.collision.release()
             leave()
             this.runtime.dispose()
         }
@@ -78,7 +89,7 @@ export class TableEngine {
     readonly begin = (mode: MeasureMode) => {
         this.end()
         this.measuring = true
-        this.runtime.begin()
+        this.runtime.begin(measuring)
         if (mode === "ruler" || mode === "path") this.usage.begin(this.runtime.kind("measurement"))
     }
     /** Com `final`, o gesto terminou com uma medida. Sem, foi cancelado. */
@@ -86,7 +97,7 @@ export class TableEngine {
         if (this.usage.counting) this.usage.end(final && this.answered(final))
         this.measuring = false
         this.ruler = this.step = this.painting = this.answer = this.pointer = this.shown = undefined
-        this.runtime.end()
+        this.runtime.end(measuring)
         this.diagnostics.rest()
     }
     /** Motor que respondeu pelos pontos finais. Soltar antes do quadro deixa a ponta sem conta: ela é feita aqui. */
@@ -189,6 +200,7 @@ export class TableEngine {
     }
     readonly clear = () => {
         this.usage.clear()
+        this.collisionUsage.clear()
         this.diagnostics.clear()
     }
 }

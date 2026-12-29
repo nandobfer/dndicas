@@ -1,4 +1,4 @@
-//! Interface do Meridiano com o navegador: só números, sem JSON nem alocação por chamada.
+//! Interface do Meridiano com o navegador e com o servidor: só números, sem JSON nem alocação por chamada.
 //!
 //! Resultado com mais de um número sai no buffer compartilhado (`meridiano_buffer`). As funções que devolvem `i32` respondem 1 quando o
 //! buffer vale e 0 quando a entrada ou o resultado não serve. Mudou assinatura, posição no buffer ou significado? Suba [`ABI`] aqui e em
@@ -6,11 +6,14 @@
 
 use std::cell::RefCell;
 
+mod collision;
+pub use collision::*;
+
 use meridiano_core::{Diagonal, Grid, Point, Rotation, Scale, Snap, Trail, MAX_POINTS};
 
 pub const ABI: u32 = 1;
-/// Versão de cada capacidade, na ordem dos códigos: 0 é `grid`, 1 é `measurement`. Zero quer dizer ausente.
-const CAPABILITIES: [u32; 2] = [1, 1];
+/// Versão de cada capacidade, na ordem dos códigos: 0 é `grid`, 1 é `measurement`, 2 é `collision`. Zero quer dizer ausente.
+const CAPABILITIES: [u32; 3] = [1, 1, 1];
 
 /// Entrada: pares `x, y` a partir do início. Saída de `meridiano_measure_path`: total em `OUT` e um valor por trecho em seguida.
 pub const OUT: usize = MAX_POINTS * 2;

@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs"
 import { beforeAll, describe, expect, it } from "vitest"
-import { capabilityVersions, ENGINE_ABI, type EngineCore } from "@/features/vtt-engine/contracts"
+import { capabilities, capabilityVersions, ENGINE_ABI, type EngineCore } from "@/features/vtt-engine/contracts"
+import { loadServerCore } from "@/features/vtt-engine/server/wasm-loader"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
+import { checkCollision } from "./collision-vectors"
 import { checkVectors } from "./vectors"
 
 /**
@@ -11,21 +13,42 @@ import { checkVectors } from "./vectors"
 const path = "public/engine/manifest.json"
 describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano compilado", () => {
     let core: EngineCore, manifest: { abi: number; version: string; file: string; capabilities: object }, bytes: Buffer
+    const load = async () => createWasmCore((await WebAssembly.instantiate(new Uint8Array(bytes), {})).instance.exports)
     beforeAll(async () => {
         manifest = JSON.parse(readFileSync(path, "utf8"))
         bytes = readFileSync(`public/engine/${manifest.file}`)
-        core = createWasmCore((await WebAssembly.instantiate(new Uint8Array(bytes), {})).instance.exports)
+        core = await load()
     })
 
     it("o manifesto, a aplicação e o binário falam a mesma versão", () => {
         expect(manifest).toMatchObject({ name: "meridiano", abi: ENGINE_ABI, capabilities: capabilityVersions })
         expect(manifest.version).toBe(core.version)
-        expect([core.problem("grid"), core.problem("measurement")]).toEqual([null, null])
+        expect(capabilities.map((c) => core.problem(c))).toEqual([null, null, null])
     })
     it("responde exatamente o mesmo que o TypeScript", () => checkVectors(core))
-    it("é pequeno e reserva pouca memória", () => {
+    it("decide a colisão exatamente como o TypeScript", () => checkCollision(core))
+    it("o teto de paredes da mesa cabe na memória, e a grade continua respondendo", () => {
+        const walls = Array.from({ length: 2500 }, (_, i) => ({ a: { x: i * 10, y: 100 }, b: { x: i * 10 + 10, y: 100 } })),
+            index = core.collision.prepare(walls),
+            token = { position: { x: 35, y: 35 }, rotation: 0, circle: true, size: { width: 1, height: 1 } },
+            path = Array.from({ length: 902 }, (_, i) => ({ x: i, y: 0 }))
+        expect(index.prefix([token], path, 70, { x: 0, y: 0 })).toBe(902)
+        expect(index.prefix([token], [...path, { x: 901, y: 200 }], 70, { x: 0, y: 0 })).toBe(902)
+        expect(core.memory()).toBeLessThanOrEqual(1024 * 1024)
+        expect(core.grid.cell({ x: 0, y: 0, size: 70, rotation: 0 }, { x: 71, y: -1 })).toEqual({ x: 1, y: -1 })
+        index.release()
+    })
+    it("o servidor carrega o mesmo arquivo, com uma instância por chamada", async () => {
+        const [a, b] = await Promise.all([loadServerCore(), loadServerCore()]),
+            wall = a.collision.prepare([{ a: { x: 5, y: -5 }, b: { x: 5, y: 5 } }]),
+            open = b.collision.prepare([]),
+            ends = [{ x: 0, y: 0 }, { x: 10, y: 0 }] as const
+        expect([wall.crosses(...ends), open.crosses(...ends), wall.crosses(...ends)]).toEqual([true, false, true])
+    })
+    it("é pequeno e reserva pouca memória", async () => {
         expect(bytes.length).toBeLessThan(64 * 1024)
-        expect(core.memory()).toBeLessThanOrEqual(512 * 1024)
+        // Instância nova: a memória não encolhe, e a dos testes acima já cresceu com o teto de paredes.
+        expect((await load()).memory()).toBeLessThanOrEqual(512 * 1024)
     })
     it("recusa valores inválidos e continua respondendo", () => {
         const grid = { x: 0, y: 0, size: 70, rotation: 0 }

@@ -12,9 +12,11 @@ import { useRoom, interpolate } from "../table/realtime/session"
 import { visible } from "../tokens/permissions"
 import { drawVisual } from "../tools/renderer"
 import { initialOptions } from "../tools/measurements"
+import { useMeasureEngine } from "./useTableEngine"
 export function useTokenInteraction(control: Control | null, actions: Actions, frames: Preview[], vision?: RefObject<{ conceals?: (t: View, provisional: boolean) => boolean } | null>) {
     const connected = useRoom(),
-        room = actions.draft ? null : connected
+        room = actions.draft ? null : connected,
+        engine = useMeasureEngine()
     const latest = useRef({ actions, frames }),
         active = useRef<ReturnType<typeof tokenTool> | null>(null)
     const positions = useRef<(() => Actions["items"]) | null>(null)
@@ -127,7 +129,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             room.cursor(point)
         }
         if (room) {
-            room.bindCanvas(control.invalidate, tool.movement)
+            room.bindCanvas(control.invalidate, tool.movement, engine?.collision.crosses)
             control.element().addEventListener("pointermove", pointer)
             control.element().addEventListener("pointerleave", pointer)
         }
@@ -174,6 +176,8 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             window.removeEventListener("keydown", modifier)
             window.removeEventListener("keyup", modifier)
             window.removeEventListener("blur", blur)
+            // Trocar de cena no meio do arraste desmonta a ferramenta: o motor preso ao gesto é solto junto.
+            tool.release()
             active.current = null
             positions.current = null
             remove()
@@ -181,6 +185,6 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             layers.forEach((off) => off())
             pool.destroy()
         }
-    }, [control, room, vision])
+    }, [control, room, vision, engine])
     return positions
 }

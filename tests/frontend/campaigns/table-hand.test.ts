@@ -4,7 +4,7 @@ import { fireEvent, renderHook } from "@testing-library/react"
 import { attachMap } from "@/features/campaigns/maps/interaction"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { tokenTool, type Actions } from "@/features/campaigns/tokens/interaction"
-import { spatialIndex } from "@/features/campaigns/barriers/collision"
+import { classicWalls } from "@/features/campaigns/engine/collision"
 import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
 import { newToken, type Command, type View } from "@/features/campaigns/tokens/schema"
 import { newShape } from "@/features/campaigns/drawings/geometry"
@@ -157,7 +157,7 @@ describe("arraste em Mover", () => {
     })
     it("para na parede como em Selecionar", () => {
         const wall = { id: "w", a: { x: 280, y: 0 }, b: { x: 280, y: 700 } }
-        const { control, commit, tool, mouse } = table({ owner: false, stamp: "s", walls: spatialIndex([wall] as Parameters<typeof spatialIndex>[0]) })
+        const { control, commit, tool, mouse } = table({ owner: false, stamp: "s", walls: classicWalls([wall]) })
         mouse.down(175, 175)
         mouse.move(200, 175)
         mouse.move(400, 175)
