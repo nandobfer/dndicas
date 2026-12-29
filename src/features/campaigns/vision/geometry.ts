@@ -153,57 +153,79 @@ const slack = 0.01
 /**
  * O campo alcança o recorte inteiro, até `reach`, sem parede no caminho. Só afirma o que é certo: `false` pede a conferência ponto a ponto.
  * Vale porque a origem e os cantos formam um polígono convexo, e todo raio até o recorte passa dentro dele.
- * Desce pelo índice só onde uma parede pode cruzar esse polígono: o resto da cena não custa nada. Para a cada galho ou parede, para quem
- * chama poder continuar no quadro seguinte.
+ * Desce pelo índice só onde uma parede pode cruzar esse polígono: o resto da cena não custa nada. Para a cada nó, para quem chama poder
+ * continuar no quadro seguinte. Roda centenas de vezes por quadro: conta com números soltos, sem criar listas.
  */
 export function* spans(f: Pick<ReturnType<typeof field>, "origin" | "direction" | "angle" | "index">, [left, top, width, height]: readonly [number, number, number, number], reach: number): Generator<undefined, boolean> {
     yield
-    const { origin: o } = f,
-        corners = [left, left + width].flatMap((x) => [top, top + height].map((y): Point => ({ x, y }))),
-        cos = Math.cos(f.direction * rad),
-        sin = Math.sin(f.direction * rad),
-        limit = Math.cos((f.angle * rad) / 2)
     // Um cone de mais de meia volta não é convexo.
     if (f.angle > 180 && f.angle < 360) return false
-    for (const { x, y } of corners) {
-        const dx = x - o.x,
-            dy = y - o.y,
-            r = Math.hypot(dx, dy)
-        if (r > reach - slack || (f.angle < 360 && dx * cos + dy * sin < limit * r + slack)) return false
+    const { x: ox, y: oy } = f.origin,
+        // O recorte visto da origem.
+        x0 = left - ox,
+        y0 = top - oy,
+        x1 = x0 + width,
+        y1 = y0 + height,
+        cone = f.angle < 360,
+        cos = cone ? Math.cos(f.direction * rad) : 0,
+        sin = cone ? Math.sin(f.direction * rad) : 0,
+        limit = cone ? Math.cos((f.angle * rad) / 2) : 0
+    /** Os dois cantos que limitam o recorte para quem olha da origem. */
+    let ax = x0,
+        ay = y0,
+        bx = x0,
+        by = y0
+    for (let i = 0; i < 4; i++) {
+        const x = i & 1 ? x1 : x0,
+            y = i & 2 ? y1 : y0,
+            r = Math.sqrt(x * x + y * y)
+        if (r > reach - slack || (cone && x * cos + y * sin < limit * r + slack)) return false
+        if (ax * y - ay * x < 0) {
+            ax = x
+            ay = y
+        }
+        if (bx * y - by * x > 0) {
+            bx = x
+            by = y
+        }
     }
-    const hull = [o, ...corners],
-        /** Direção unitária e a faixa que o polígono ocupa nela. */
-        axisOf = (x: number, y: number) => {
-            const size = Math.hypot(x, y)
-            if (!size) return []
-            const all = hull.map((p) => (p.x * x + p.y * y) / size)
-            return [{ x: x / size, y: y / size, low: Math.min(...all) - slack, high: Math.max(...all) + slack }]
-        },
-        axes = [...axisOf(1, 0), ...axisOf(0, 1), ...corners.flatMap((c) => axisOf(o.y - c.y, c.x - o.x))],
-        apart = (a: Point, b: Point, { x, y, low, high }: (typeof axes)[number]) => {
-            const from = a.x * x + a.y * y,
-                to = b.x * x + b.y * y
-            return Math.min(from, to) > high || Math.max(from, to) < low
-        },
-        outside = (n: ReturnType<typeof f.index>) =>
-            axes.some(
-                ({ x, y, low, high }) =>
-                    x * (x > 0 ? n.left : n.right) + y * (y > 0 ? n.top : n.bottom) > high ||
-                    x * (x > 0 ? n.right : n.left) + y * (y > 0 ? n.bottom : n.top) < low,
-            )
+    const inside = x0 <= 0 && x1 >= 0 && y0 <= 0 && y1 >= 0,
+        aside = -slack * Math.sqrt(ax * ax + ay * ay),
+        bside = slack * Math.sqrt(bx * bx + by * by),
+        west = Math.min(0, x0) - slack,
+        east = Math.max(0, x1) + slack,
+        north = Math.min(0, y0) - slack,
+        south = Math.max(0, y1) + slack
+    /** O retângulo fica todo de um lado do polígono. */
+    const outside = (l: number, t: number, r: number, b: number) =>
+        l > east ||
+        r < west ||
+        t > south ||
+        b < north ||
+        (!inside &&
+            (ax * (ax > 0 ? b : t) - ay * (ay > 0 ? l : r) < aside || bx * (bx > 0 ? t : b) - by * (by > 0 ? r : l) > bside))
+    /** A parede não toca o polígono. */
+    const clear = (px: number, py: number, qx: number, qy: number) => {
+        if (Math.min(px, qx) > east || Math.max(px, qx) < west || Math.min(py, qy) > south || Math.max(py, qy) < north) return true
+        if (!inside && ((ax * py - ay * px < aside && ax * qy - ay * qx < aside) || (bx * py - by * px > bside && bx * qy - by * qx > bside))) return true
+        // O polígono inteiro de um lado da reta da parede.
+        const dx = qx - px,
+            dy = qy - py,
+            gap = slack * Math.sqrt(dx * dx + dy * dy),
+            at = dx * py - dy * px
+        if (!gap) return false
+        const near = dx * (dx > 0 ? y0 : y1) - dy * (dy > 0 ? x1 : x0),
+            wide = dx * (dx > 0 ? y1 : y0) - dy * (dy > 0 ? x0 : x1)
+        return Math.min(0, near) > at + gap || Math.max(0, wide) < at - gap
+    }
     const pending = [f.index()]
     for (let node = pending.pop(); node; node = pending.pop()) {
         yield
         // Sem paredes, os limites do índice são infinitos e não servem de conta.
-        if ("items" in node ? !node.items.length || outside(node) : outside(node)) continue
-        if ("children" in node) {
-            pending.push(...node.children)
-            continue
-        }
-        for (const { a, b } of node.items) {
-            if (!axes.some((axis) => apart(a, b, axis)) && !axisOf(a.y - b.y, b.x - a.x).some((axis) => apart(a, b, axis))) return false
-            yield
-        }
+        if ("items" in node && !node.items.length) continue
+        if (outside(node.left - ox, node.top - oy, node.right - ox, node.bottom - oy)) continue
+        if ("children" in node) for (const child of node.children) pending.push(child)
+        else for (const { a, b } of node.items) if (!clear(a.x - ox, a.y - oy, b.x - ox, b.y - oy)) return false
     }
     return true
 }

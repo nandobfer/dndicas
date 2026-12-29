@@ -4,6 +4,7 @@ import type { Shape } from "@/features/campaigns/drawings/schema"
 import { perception, perceive } from "@/features/campaigns/vision/perception"
 import { revealer, visibleShape } from "@/features/campaigns/vision/visibility"
 import { normal } from "@/features/campaigns/vision/schema"
+import type { Segment } from "@/features/vtt-engine/contracts"
 import { grid, scenes } from "./light-scenes"
 
 const line = (from: number, to: number, y = 100) => newShape("line", [{ x: from, y }, { x: to, y }])!
@@ -93,19 +94,14 @@ it("a aprovação de uma vez divide o tempo do quadro entre os traços e continu
     expect([total <= many.length * size, sees.mock.calls.length]).toEqual([true, 0])
     vi.restoreAllMocks()
 })
-it("no arraste, os traços em área livre aparecem em todo quadro, e o que passa a ficar encoberto some no primeiro", () => {
-    // O relógio anda com o trabalho feito: um passo ou um ponto custa 2 µs.
-    let clock = 0
+/** Conferência com o relógio do trabalho feito: um passo ou um ponto custa 2 µs. */
+function drag(walls: Segment[], range = 1000) {
+    let clock = 0,
+        frame = 0,
+        view: ReturnType<typeof perception>
     vi.spyOn(performance, "now").mockImplementation(() => clock)
     const { items, ambient } = scenes[0],
-        // Mil paredes ao alcance e fora do caminho, e uma quina que só tapa o traço de baixo quando o observador recua.
-        walls = Array.from({ length: 1000 }, (_, i) => ({ a: { x: (i % 100) * 6, y: 250 + Math.floor(i / 100) * 4 }, b: { x: (i % 100) * 6 + 3, y: 251 + Math.floor(i / 100) * 4 } })),
-        corner = { a: { x: 200, y: 140 }, b: { x: 200, y: 200 } },
-        at = (x: number) =>
-            perception([{ ...items[0], responsible: "j", rotation: 0, position: { x, y: 100 }, sight: { ...normal, range: 1000, dark: 1000 } }], [...walls, corner], grid, ambient, "j")
-    let view = at(100),
-        frame = 0
-    const own = revealer(
+        own = revealer(
             grid,
             () => String(frame),
             (p) => ((clock += 0.002), view.sees(p)),
@@ -117,24 +113,81 @@ it("no arraste, os traços em área livre aparecem em todo quadro, e o que passa
                     yield
                 }
             },
-        ),
+        )
+    return {
+        to(x: number, y = 100) {
+            frame++
+            view = perception([{ ...items[0], responsible: "j", rotation: 0, position: { x, y }, sight: { ...normal, range, dark: range } }], walls, grid, ambient, "j")
+            own.begin()
+            clock = 0
+        },
+        /** Tudo parado até acabar. */
+        rest(shapes: Shape[]) {
+            do {
+                own.begin()
+                shapes.forEach((shape) => own.shows(shape))
+            } while (own.pending())
+        },
+        shows: (shape: Shape) => own.shows(shape),
+        allowed: (shape: Shape) => visibleShape({ path: view.path, grid }, shape),
+        spent: () => clock,
+    }
+}
+// Mil paredes ao alcance e fora do caminho, e uma quina que só tapa o traço de baixo com o observador longe dela.
+const far = Array.from({ length: 1000 }, (_, i) => ({ a: { x: (i % 100) * 6, y: 250 + Math.floor(i / 100) * 4 }, b: { x: (i % 100) * 6 + 3, y: 251 + Math.floor(i / 100) * 4 } })),
+    corner = { a: { x: 200, y: 140 }, b: { x: 200, y: 200 } },
+    path = [190, 185, 180, 175, 170, 150, 145, 140]
+it.each([
+    ["some no primeiro quadro em que fica encoberto", path, [true, true, true, true, true, false, false, false]],
+    ["volta no primeiro quadro em que fica todo à vista", path.toReversed(), [false, false, false, true, true, true, true, true]],
+])("no arraste, os traços em área livre aparecem em todo quadro, e o que cruza a quina %s", (_, xs, expected) => {
+    const table = drag([...far, corner]),
         // Incertos e longos, no começo da lista: a área deles contém a quina, e nada os esconde.
         unsure = Array.from({ length: 4 }, () => newShape("pen", [{ x: 10, y: 60 }, { x: 390, y: 60 }, { x: 390, y: 145 }])!),
         free = Array.from({ length: 30 }, (_, i) => line(60, 390, 70 + i)),
         low = line(210, 230, 150)
-    const shown: boolean[] = []
-    for (const x of [190, 185, 180, 175, 170, 150, 145, 140]) {
-        frame++
-        view = at(x)
-        own.begin()
-        clock = 0
-        unsure.forEach((shape) => own.shows(shape))
-        expect(free.map((shape) => own.shows(shape)), String(x)).not.toContain(false)
-        shown.push(own.shows(low))
-        expect(shown.at(-1), String(x)).toBe(visibleShape({ path: view.path, grid }, low))
-        expect(clock, String(x)).toBeLessThan(1.6)
+    const shown = xs.map((x) => {
+        table.to(x)
+        unsure.forEach(table.shows)
+        expect(free.map(table.shows), String(x)).not.toContain(false)
+        const visible = table.shows(low)
+        expect(visible, String(x)).toBe(table.allowed(low))
+        expect(table.spent(), String(x)).toBeLessThan(1.6)
+        return visible
+    })
+    expect(shown).toEqual(expected)
+    vi.restoreAllMocks()
+})
+it.each([
+    ["sem paredes", [], 100],
+    // Rente à parede, qualquer passo muda o que ela tapa.
+    ["rente a uma parede", [...far, { a: { x: 0, y: 249 }, b: { x: 400, y: 249 } }], 247],
+])("com o máximo de desenhos que a sala aceita, nenhum some no arraste em área aberta: %s", (_, walls, y) => {
+    const table = drag(walls),
+        many = Array.from({ length: 500 }, (_, i) => line(10 + (i % 25) * 15, 18 + (i % 25) * 15, 20 + Math.floor(i / 25) * 10)),
+        hidden = line(100, 110, 300)
+    table.to(100, y)
+    table.rest([...many, hidden])
+    for (let x = 105; x < 300; x += 15) {
+        table.to(x, y)
+        expect(many.filter((shape) => !table.shows(shape)).length, String(x)).toBe(0)
+        if (walls.length) expect(table.shows(hidden)).toBe(false)
+        expect(table.spent(), String(x)).toBeLessThan(1.6)
     }
-    expect(shown).toEqual([true, true, true, true, true, false, false, false])
+    vi.restoreAllMocks()
+})
+it("um grupo aprovado não leva junto quem a parede encobre, e desenhos novos e apagados seguem a regra", () => {
+    const post = { a: { x: 200, y: 90 }, b: { x: 200, y: 110 } },
+        table = drag([post]),
+        short = Array.from({ length: 200 }, (_, i) => line(10 + (i % 20) * 19, 18 + (i % 20) * 19, 20 + Math.floor(i / 20) * 16)),
+        // Começam à vista e entram na sombra: a área do grupo tem de ir até o fim deles.
+        all = [...short, ...Array.from({ length: 24 }, (_, i) => line(150, 250, 60 + i * 3))]
+    for (const [x, list] of [[50, all], [90, all], [130, all.slice(60)], [260, [...all.slice(60), ...all.slice(0, 20).map((shape) => ({ ...shape }))]], [320, all]] as const) {
+        table.to(x)
+        table.rest([...list])
+        expect(list.map(table.shows), String(x)).toEqual(list.map(table.allowed))
+        expect(list.map(table.shows), String(x)).toContain(false)
+    }
     vi.restoreAllMocks()
 })
 it("esquecer solta a conferência parada no meio, que recomeça com a visão atual", () => {

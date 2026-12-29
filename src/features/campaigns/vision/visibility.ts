@@ -38,23 +38,33 @@ function* glance(points: Point[]) {
     yield points[last]
 }
 type Target = Shape | Exclude<Visual, { at: Point }>
-type Entry = { paths: Point[][]; rect: Rect; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; key?: string; visible: boolean; rest?: Iterator<undefined, boolean>; /** A aprovação de uma vez não bastou: faltam os pontos. */ slow?: boolean }
+/** Conferência de um recorte, que pode atravessar quadros. */
+type Proof = { rect: Rect; key?: string; visible: boolean; rest?: Iterator<undefined, boolean>; /** A aprovação de uma vez não bastou: faltam os pontos. */ slow?: boolean }
+/** Traços vizinhos, aprovados juntos quando a área de todos está livre. */
+type Group = Proof & { turn?: number }
+type Entry = Proof & { paths: Point[][]; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; turn?: number; /** Do maior para o menor. */ groups?: Group[] }
 /** Tempo por quadro para todas as conferências, em ms, e passos (uma parede ou um ponto) entre duas leituras do relógio. */
 const SPAN = 1.5,
     /** Parte dele que os pontos podem gastar. O resto fica para aprovar de uma vez os traços em área livre, em qualquer ordem. */
     POINTS = SPAN / 2,
-    STRIDE = 8
+    STRIDE = 8,
+    /** Traços no menor grupo, e quantos podem estar fora de lugar antes de refazer os grupos. */
+    LEAF = 4,
+    LOOSE = 16
 /**
  * A regra da sala refeita a cada quadro, sem parar o desenho, em três etapas com tempo contado: o traço todo em área livre é aprovado de uma vez, um olhar
- * esparso descarta barato o que saiu da visão, e a conferência completa decide o resto. No quadro seguinte, continua de onde parou. Enquanto ela não termina, o traço fica oculto: a aprovação anterior era de outra visão.
+ * esparso descarta barato o que saiu da visão, e a conferência completa decide o resto. A aprovação de uma vez
+ * vale para grupos de vizinhos, divididos só onde ela falha: o custo segue o relevo da cena, e não a quantidade de traços. No quadro seguinte, continua de onde parou. Enquanto ela não termina, o traço fica oculto: a aprovação anterior era de outra visão.
  */
 export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Point) => boolean, covers?: (rect: Rect) => Generator<undefined, boolean>) {
     let known = new WeakMap<Target, Entry>()
     let left = SPAN,
         points = POINTS,
-        unsettled = false
+        unsettled = false,
+        turn = 0,
+        asked: Entry[] = [],
+        grouped = 0
     function* check(own: Entry): Generator<undefined, boolean> {
-        own.slow = false
         if (covers && (yield* covers(own.rect))) return true
         own.slow = true
         for (const look of [glance, samples])
@@ -78,15 +88,85 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
         const long = paths.some((points) => points.reduce((sum, p, i) => sum + steps(points[i - 1] ?? p, p), 0) > LONGEST)
         return { paths, long, rect: [x - 1, y - 1, right - x + 2, bottom - y + 2], visible: false }
     }
+    function group(entries: Entry[], above: Group[] = []) {
+        const left = Math.min(...entries.map((e) => e.rect[0])),
+            top = Math.min(...entries.map((e) => e.rect[1])),
+            width = Math.max(...entries.map((e) => e.rect[0] + e.rect[2])) - left,
+            height = Math.max(...entries.map((e) => e.rect[1] + e.rect[3])) - top,
+            groups = [...above, { rect: [left, top, width, height] as Rect, visible: false }]
+        if (entries.length <= LEAF) {
+            for (const e of entries) e.groups = groups
+            return
+        }
+        const axis = width >= height ? 0 : 1,
+            sorted = [...entries].sort((a, b) => a.rect[axis] * 2 + a.rect[axis + 2] - b.rect[axis] * 2 - b.rect[axis + 2]),
+            mid = sorted.length >> 1
+        group(sorted.slice(0, mid), groups)
+        group(sorted.slice(mid), groups)
+    }
+    /** Refaz os grupos com os traços do quadro anterior, só quando muitos entraram ou saíram. */
+    function regroup() {
+        const placed = asked.filter((e) => e.groups).length
+        if (!covers || !asked.length || asked.length - placed + grouped - placed <= LOOSE) return
+        group(asked)
+        grouped = asked.length
+    }
+    /** Avança a conferência no tempo que resta. `undefined`: não terminou. */
+    function run(own: Proof) {
+        if (!own.rest) return own.visible
+        const began = performance.now(),
+            spend = (ms: number) => {
+                left -= ms
+                if (own.slow) points -= ms
+            }
+        let spent = 0
+        while (spent < (own.slow ? Math.min(left, points) : left)) {
+            for (let i = 0; i < STRIDE; i++) {
+                const { value, done } = own.rest.next()
+                if (done) {
+                    spend(performance.now() - began)
+                    own.rest = undefined
+                    return (own.visible = value)
+                }
+            }
+            spent = performance.now() - began
+        }
+        spend(spent)
+        unsettled = true
+    }
+    /** Os grupos valem para as posições deste quadro, como cada traço. */
+    function together(groups: Group[]) {
+        for (const g of groups) {
+            if (g.turn !== turn) {
+                g.turn = turn
+                const key = reach(g.rect)
+                if (g.key !== key) {
+                    g.key = key
+                    g.visible = false
+                    g.rest = key ? covers?.(g.rect) : undefined
+                }
+            }
+            const free = run(g)
+            if (free !== false) return free
+        }
+        return false
+    }
     return {
         /** Chame quando as posições forem relidas. */
         begin() {
             left = SPAN
             points = POINTS
             unsettled = false
+            regroup()
+            asked = []
+            turn++
         },
         /** Esquece tudo: uma conferência parada no meio guarda a geometria da visão. */
-        clear: () => void (known = new WeakMap()),
+        clear() {
+            known = new WeakMap()
+            asked = []
+            grouped = 0
+        },
         /** Alguma conferência ficou para o próximo quadro. */
         pending: () => unsettled,
         shows(target: Target) {
@@ -97,33 +177,23 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
                     own.rest = undefined
                     return (own.visible = visible)
                 }
+            if (own.turn !== turn && !own.long) {
+                own.turn = turn
+                asked.push(own)
+            }
             // Só é refeito quando muda algo que alcança a área do traço.
             if (own.key !== key) {
                 own.key = key
-                own.rest = undefined
+                own.slow = false
                 if (!key || own.long) return settle(false)
                 own.rest = check(own)
             }
-            if (!own.rest) return own.visible
-            const began = performance.now(),
-                spend = (ms: number) => {
-                    left -= ms
-                    if (own.slow) points -= ms
-                }
-            let spent = 0
-            while (spent < (own.slow ? Math.min(left, points) : left)) {
-                for (let i = 0; i < STRIDE; i++) {
-                    const { value, done } = own.rest.next()
-                    if (done) {
-                        spend(performance.now() - began)
-                        return settle(value)
-                    }
-                }
-                spent = performance.now() - began
+            if (own.rest && !own.slow && own.groups) {
+                const free = together(own.groups)
+                if (free) return settle(true)
+                if (free === undefined) return false
             }
-            spend(spent)
-            unsettled = true
-            return false
+            return run(own) ?? false
         },
     }
 }
