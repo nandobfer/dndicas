@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"

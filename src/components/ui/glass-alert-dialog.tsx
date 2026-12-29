@@ -5,7 +5,7 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { cn } from "@/core/utils";
 import { buttonVariants } from "@/core/ui/button";
 import { GlassBackdrop } from "./glass-backdrop";
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 const GlassAlertDialog = AlertDialogPrimitive.Root;
 const GlassAlertDialogTrigger = AlertDialogPrimitive.Trigger;

@@ -34,12 +34,18 @@ it("mostra versão, capacidades e medições, e diz Indisponível no que não fo
 it("mostra o consumo por quantidade de janelas, só quando o aplicativo o informa", async () => {
     const mb = (current: number, peak: number) => ({ current: current * 1024 ** 2, peak: peak * 1024 ** 2 })
     const windows = { detached: 3, restored: 1, failed: 1, open: 1, peak: 2, lastOpenMs: 300, slowestOpenMs: 1_200, memory: [mb(200, 210), mb(230, 250), null, null] }
+    vi.stubGlobal("WebSocket", class extends EventTarget {})
+    const { countConnections } = await import("@/features/desktop/windows/connections")
+    countConnections(window)
+    new WebSocket("wss://mesa")
     await open({ desktop_diagnostics: () => ({ ...report, windows }) })
     await screen.findByText("Janelas destacadas · restauradas · falhas")
     expect(value("Janelas destacadas · restauradas · falhas")).toBe("3 · 1 · 1")
     expect(value("Última abertura de janela · mais lenta")).toBe("0,3 s · 1,2 s")
     expect(value("Memória do WebView2 com 1 janela (pico)")).toBe("230 MB (250 MB)")
     expect(value("Memória do WebView2 com 2 janelas (pico)")).toBe("Ainda não medido")
+    expect(value("Conexões da mesa sem janelas · com 1 · com 2 · com 3 ou mais (pico)")).toBe("1 · — · — · —")
+    vi.unstubAllGlobals()
 })
 
 it("falha da coleta e resposta inválida não quebram a janela", async () => {

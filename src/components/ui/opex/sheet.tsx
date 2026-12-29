@@ -6,7 +6,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 const Sheet = SheetPrimitive.Root
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useReactFlow, useStore, ViewportPortal, type Connection, type Edge, type Node } from "@xyflow/react"
 import { randomId } from "@/lib/random-id"
 import { cn } from "@/lib/utils"

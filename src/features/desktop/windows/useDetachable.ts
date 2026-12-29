@@ -13,6 +13,8 @@ type Options = {
     hidden?: boolean
     close: () => void
     onZoom?: (zoom: number) => void
+    /** Recolhida com as outras em "Ver como jogador". */
+    onCollapse?: () => void
     /** Onde o conteúdo fica na página principal. Lido a cada volta. */
     home?: () => Element
     /** Elemento à parte para menus e diálogos, quando o conteúdo não fica direto no `body`. */
@@ -22,7 +24,7 @@ export type Detachable = { slot: Slot; host: HTMLElement; overlay: HTMLElement; 
 
 const body = () => document.body
 
-function createSlot(target: WindowTarget, context: string, { title, hidden = false, close, onZoom, home = body, overlay }: Options) {
+function createSlot(target: WindowTarget, context: string, { title, hidden = false, close, onZoom, onCollapse, home = body, overlay }: Options) {
     const element = () => {
         const host = document.createElement("div")
         // Sem caixa própria: o conteúdo se posiciona como se estivesse direto no `body`.
@@ -35,7 +37,7 @@ function createSlot(target: WindowTarget, context: string, { title, hidden = fal
     if (overlay) over.setAttribute("aria-live", "off")
     const homes = new Map<HTMLElement, () => Element>([[host, home]])
     if (overlay) homes.set(over, body)
-    const slot: Slot = { ...target, context, title, hidden, homes, phase: "docked", zoom: null, close, onZoom }
+    const slot: Slot = { ...target, context, title, hidden, homes, phase: "docked", turn: 0, zoom: null, close, onZoom, onCollapse }
     return { slot, host, overlay: over }
 }
 
@@ -53,17 +55,18 @@ export function useDetachable(target: WindowTarget | undefined, options: Options
         return () => created.slot.homes.forEach((_, element) => element.remove())
     }, [created])
     useLayoutEffect(() => (created ? mountSlot(created.slot) : undefined), [created])
-    const { title, hidden = false, close, onZoom } = options
+    const { title, hidden = false, close, onZoom, onCollapse } = options
     useLayoutEffect(() => {
-        if (created) updateSlot(created.slot, { title, hidden, close, onZoom })
+        if (created) updateSlot(created.slot, { title, hidden, close, onZoom, onCollapse })
     })
     const phase = useSyncExternalStore(
         onWindows,
         () => created?.slot.phase ?? "docked",
         () => "docked",
     )
+    const { collapsed } = useDesktopWindows()
     if (!created) return null
-    return { ...created, detached: phase === "detached", busy: phase === "opening", forget: () => forget(created.slot) }
+    return { ...created, detached: phase === "detached", busy: phase === "opening" || collapsed, forget: () => forget(created.slot) }
 }
 
 /** Reabre o que estava destacado, quando o módulo já sabe o que a pessoa pode ver. `false` em `open`: não existe mais. */

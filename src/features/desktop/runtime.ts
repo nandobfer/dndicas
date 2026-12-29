@@ -107,7 +107,7 @@ const auxiliary = (command: string, args: Record<string, unknown>) => call("desk
 
 /** Autoriza uma única abertura, por poucos segundos. */
 export const prepareWindow = async (args: { kind: DesktopWindowKind; context: string; key: string; restored: boolean }) => windowTicketSchema.parse(await auxiliary("prepare", args))
-export const controlWindow = (id: number, action: "ready" | "focus" | "close") => auxiliary("control", { id, action })
+export const controlWindow = (id: number, action: "ready" | "focus" | "close" | "failed") => auxiliary("control", { id, action })
 /** De trás para a frente. Entradas que esta versão do site não conhece são ignoradas. */
 export async function readSavedWindows(context: string): Promise<SavedDesktopWindow[]> {
     const saved = await auxiliary("saved", { context })

@@ -1,20 +1,27 @@
 "use client"
 
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react"
 import { AppWindow, ArrowUpRight, PanelTopClose, RotateCcw, Undo2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/opex/dropdown-menu"
 import { hasCapability, useDesktop } from "../runtime"
-import { attachAll, decideExit, focusDetached, resetWindows, restoreWindows, startWindows } from "./coordinator"
+import { attachAll, collapseWindows, decideExit, focusDetached, resetWindows, restoreWindows, startWindows } from "./coordinator"
 import { DesktopWindowsContext, useDesktopWindows } from "./useDetachable"
 
 /** Liga as janelas destacáveis à mesa aberta. A organização é de cada conta, campanha e papel. */
-export function DesktopWindows({ userId, campaignId, role, children }: { userId: string; campaignId: string; role: string; children: ReactNode }) {
+export function DesktopWindows({ userId, campaignId, role, simulating = false, children }: { userId: string; campaignId: string; role: string; /** O mestre está em "Ver como jogador", ou entrando e saindo dela. */ simulating?: boolean; children: ReactNode }) {
     const enabled = hasCapability("desktop.windows", useDesktop())
     const context = enabled ? `${userId}:${campaignId}:${role}` : null
     useEffect(() => (context ? startWindows(context) : undefined), [context])
+    const collapsed = enabled && simulating
+    // Antes de a tela ser pintada: a visão do jogador nunca divide o monitor com o que é só do mestre.
+    useLayoutEffect(() => {
+        if (!collapsed) return
+        collapseWindows(true)
+        return () => collapseWindows(false)
+    }, [collapsed])
     return (
         <DesktopWindowsContext.Provider value={context}>
             {children}
@@ -40,7 +47,7 @@ function ExitDialog() {
 
 /** Menu "Janelas" da mesa. Só existe no aplicativo. */
 export function DesktopWindowsMenu() {
-    const { context, slots } = useDesktopWindows()
+    const { context, slots, collapsed } = useDesktopWindows()
     const [resetting, askReset] = useState(false)
     if (!context) return null
     const detached = slots.filter(({ phase }) => phase === "detached")
@@ -73,7 +80,7 @@ export function DesktopWindowsMenu() {
                     <DropdownMenuItem disabled={!detached.length} onSelect={attachAll}>
                         <PanelTopClose aria-hidden /> Reintegrar todas
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => void restore()}>
+                    <DropdownMenuItem disabled={collapsed} onSelect={() => void restore()}>
                         <Undo2 aria-hidden /> Restaurar janelas
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => askReset(true)}>

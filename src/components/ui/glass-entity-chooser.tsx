@@ -21,7 +21,7 @@ const FeatFormModal = dynamic(() => import("@/features/feats/components/feat-for
 const SpellFormModal = dynamic(() => import("@/features/spells/components/spell-form-modal").then((mod) => mod.SpellFormModal))
 
 import { createPortal } from "react-dom"
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 function normalizeProviderMapResult(mapped: ReturnType<EntityProvider["map"]>) {
     return Array.isArray(mapped) ? mapped[0] : mapped

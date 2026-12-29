@@ -69,7 +69,9 @@ fn argumento_fora_do_contrato_nao_e_aceito() {
     for raw in ["\"downgrade\"", r#"{"install-now":"https://exemplo.com/a.exe"}"#] {
         assert!(serde_json::from_str::<Request>(raw).is_err(), "{raw}");
     }
-    for (raw, action) in [("\"ready\"", Control::Ready), ("\"focus\"", Control::Focus), ("\"close\"", Control::Close)] {
+    for (raw, action) in
+        [("\"ready\"", Control::Ready), ("\"focus\"", Control::Focus), ("\"close\"", Control::Close), ("\"failed\"", Control::Failed)]
+    {
         assert_eq!(serde_json::from_str::<Control>(raw).unwrap(), action);
     }
     assert!(serde_json::from_str::<Control>("\"navigate\"").is_err());

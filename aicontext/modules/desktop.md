@@ -101,13 +101,16 @@ Fichas, Diário, itens do Diário, Preparação e Escudo podem ir para outra jan
 
 ### No site
 
-- `useDetachable(alvo, opções)` dá a uma janela o elemento estável, e `DetachButton` é o botão. Já está em `PreparationWindow`, `JournalWindowShell` e nas janelas de itens do Diário (`window-context.tsx`).
+- `useDetachable(alvo, opções)` dá a uma janela o elemento estável, e `DetachButton` é o botão. Já está em `PreparationWindow` e `JournalWindowShell`. Na mesa do aplicativo, os itens do Diário abrem em `PreparationWindow` (`JournalItemWindows.tsx`); fora dela, nas janelas comuns do site. Nada disso fica em `src/core`.
 - `bridge.ts` reúne tudo o que muda de documento: estilos, atributos do `<html>`, eventos, foco, observadores e quadros de animação. Diferença nova entre documentos se resolve ali, não nos componentes.
-- **Portal novo** (menu, diálogo, dica) usa `usePortalHost()` como `container`. Aberto direto em `document.body`, ele aparece na janela errada.
+- **Portal novo** (menu, diálogo, dica) usa `usePortalHost()` (`src/components/ui/portal-host.tsx`) como `container`. Aberto direto em `document.body`, ele aparece na janela errada.
 - **Medida de tela** dentro de conteúdo destacável usa `viewOf(elemento)`, nunca `window.innerWidth`.
 - **`instanceof`** com `Node`, `Event` e os tipos derivados reconhece elementos de outra janela: é a ponte que ajusta isso.
-- Fechar pelo X ou Alt+F4 chama o `close` da própria janela, com as perguntas de sempre. Conteúdo que pode ter alteração não salva precisa também de `useUpdateHold`: é por ele que fechar o aplicativo sabe que deve esperar ou perguntar.
+- Fechar pelo X ou Alt+F4 chama o `close` da própria janela, com as perguntas de sempre. Conteúdo que pode ter alteração não salva usa `useCloseGuard` para perguntar antes, e chama o fechamento que recebeu: é ele que tira a janela da organização salva. Precisa também de `useUpdateHold`: é por ele que fechar o aplicativo sabe que deve esperar ou perguntar.
 - `hidden` em `useDetachable` tira o título e cobre a janela quando o acesso acaba.
+- **Ver como jogador** recolhe todas as janelas no mesmo desenho em que a visão muda, sem desmontar nem apagar a organização. Elas voltam quando a visão do mestre volta inteira (`useSimulatedView`).
+- As fichas são montadas em `CombatSheets`, acima da cena: publicar remonta o combate, e a ficha destacada espera por ele com o rascunho, sem mostrar o conteúdo até o acesso ser confirmado.
+- Cada abertura tem uma vez (`turn`): reintegrar, redefinir ou recolher durante a abertura a cancela, e a que terminar atrasada não vale.
 - Na mesa cabe uma ficha por vez; cada ficha destacada tem a sua janela, e pedir a mesma de novo a traz à frente, sem um segundo editor.
 - A autorização é a mesma da mesa: nenhuma chave nova no Perfix e nenhum dado lido por estar no aplicativo.
 
@@ -123,7 +126,7 @@ Fichas, Diário, itens do Diário, Preparação e Escudo podem ir para outra jan
 
 `janelas.json`, na pasta do aplicativo, guarda por conta, campanha e papel: tipo e identificador da janela, se está destacada, zoom, monitor e posição. **Nunca título nem conteúdo.** As medidas são lógicas e relativas à área útil do monitor (`layout.rs`): na volta usam a escala atual, cabem inteiras na tela e, sem o monitor, abrem no centro do da principal. Entrada inválida é descartada sozinha.
 
-Ao abrir a mesa, cada módulo reabre o que era dele (`useRestoredWindows`) depois de conferir o acesso; o que não existe mais é dispensado. **Janelas**, no cabeçalho da mesa, traz à frente, reintegra, restaura e redefine.
+Ao abrir a mesa, cada módulo reabre o que era dele (`useRestoredWindows`) depois de conferir o acesso; o que não existe mais é dispensado sem abrir janela. Os itens do Diário são lidos antes de abrir. **Janelas**, no cabeçalho da mesa, traz à frente, reintegra, restaura e redefine.
 
 ## Diagnóstico
 
@@ -134,7 +137,8 @@ A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do apli
 - São gravados no computador só o número de aberturas e o necessário para concluir uma atualização. O resto vale para o processo aberto.
 - Memória é a privada do processo principal e a soma dos processos do WebView2, que já inclui JavaScript e WASM: não some. Um processo sem leitura torna o total **Indisponível**.
 - Coleta a cada 30 s, só com alguma janela à vista.
-- `desktop.windows`: destacadas, restauradas, falhas, tempo de abertura e memória do WebView2 com 0, 1, 2 e 3 ou mais auxiliares. A diferença entre as faixas é a estimativa do custo de cada janela.
+- `desktop.windows`: destacadas, restauradas, falhas, tempo de abertura e memória do WebView2 com 0, 1, 2 e 3 ou mais auxiliares. A diferença entre as faixas é a estimativa do custo de cada janela. Cada tentativa que falha conta uma vez, seja recusada na autorização, na abertura ou na página (`failed`); desistir não conta.
+- **Conexões da mesa:** o pico de WebSockets abertos com 0, 1, 2 e 3 ou mais auxiliares, medido na página (`windows/connections.ts`). Destacar não pode aumentar o número.
 
 ## Compilar e testar
 

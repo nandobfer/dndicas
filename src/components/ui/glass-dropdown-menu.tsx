@@ -12,7 +12,7 @@ import { motion, AnimatePresence } from "framer-motion"
 import { cn } from '@/core/utils';
 import { glassConfig } from '@/lib/config/glass-config';
 import { GlassBackdrop } from "./glass-backdrop"
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 const GlassDropdownMenu = DropdownMenuPrimitive.Root
 const GlassDropdownMenuTrigger = DropdownMenuPrimitive.Trigger

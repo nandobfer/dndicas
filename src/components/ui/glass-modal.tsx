@@ -32,7 +32,7 @@ import { cn } from "@/core/utils"
 import { glassConfig } from "@/lib/config/glass-config"
 import { motionConfig } from "@/lib/config/motion-configs"
 import { GlassBackdrop } from "./glass-backdrop"
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 const GlassModal = DialogPrimitive.Root
 

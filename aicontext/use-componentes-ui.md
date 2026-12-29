@@ -704,7 +704,7 @@ de fechamento. O Diário da campanha usa essa opção e id estável por campanha
   e o minimizar sempre clicáveis) e o que abre de dentro dela continua por cima. Não suba a camada das janelas
   para `z-50` ou mais: os overlays abertos de dentro da janela passariam a ficar atrás dela. Também não suba os
   FABs acima de `z-[48]`.
-- **Portais:** todo `container` de portal vem de `usePortalHost()` (`src/core/context/portal-host.tsx`), porque a janela pode estar
+- **Portais:** todo `container` de portal vem de `usePortalHost()` (`src/components/ui/portal-host.tsx`), porque a janela pode estar
   [destacada](modules/desktop.md#janelas-destacadas) em outra janela do Windows (DND-198). Para medir a tela, use `viewOf(elemento)`.
 - **Painel de categorias do header:** é um popover nativo (`popover="manual"` + `showPopover()`), que o navegador desenha
   acima das janelas sem tirá-lo do lugar no DOM: clique fora, Esc e ordem do Tab continuam iguais. Fica em `fixed`, com

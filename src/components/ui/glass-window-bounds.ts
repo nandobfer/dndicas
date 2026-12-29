@@ -1,4 +1,4 @@
-import { viewOf } from "@/core/context/portal-host"
+import { viewOf } from "@/components/ui/portal-host"
 
 /**
  * Limites das janelas glass (`GlassWindow`) no desktop (DND-150, DND-163).

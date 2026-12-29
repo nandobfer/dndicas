@@ -100,3 +100,26 @@ fn janela_que_nao_recebe_conteudo_e_abandonada() {
     let late: Vec<u32> = registry.abandoned(100 + READY_MS).iter().map(|entry| entry.id).collect();
     assert_eq!(late, [ids[1]]);
 }
+
+#[test]
+fn cada_abertura_falha_uma_vez_e_a_que_deu_certo_nao_vira_falha() {
+    let mut registry = Registry::default();
+    let refused = registry.prepare(Kind::Sheet, "c", "a", false, 0).unwrap();
+    assert!(registry.fail(refused.id));
+    assert!(!registry.fail(refused.id), "a página e o aplicativo percebem a mesma falha");
+    assert_eq!(registry.claim(&scope(), &surface(&refused.ticket), 1), None);
+    let opened = registry.prepare(Kind::Sheet, "c", "a", false, 2).unwrap();
+    registry.claim(&scope(), &surface(&opened.ticket), 3).unwrap();
+    assert_eq!(registry.ready(opened.id, 4), Some(2));
+    assert!(!registry.fail(opened.id));
+    assert!(!registry.fail(opened.id + 1), "nunca foi pedida");
+}
+
+#[test]
+fn desistir_antes_de_abrir_libera_o_mesmo_conteudo() {
+    let mut registry = Registry::default();
+    let first = registry.prepare(Kind::Sheet, "c", "a", false, 0).unwrap();
+    registry.discard(first.id);
+    assert_eq!(registry.claim(&scope(), &surface(&first.ticket), 1), None);
+    assert!(registry.prepare(Kind::Sheet, "c", "a", false, 1).is_ok());
+}

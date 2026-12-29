@@ -46,13 +46,13 @@ async function setup({ saved, old = false }: { saved?: Parameters<typeof install
             </PreparationWindow>
         ) : null
     }
-    const mesa = (children: ReactNode, role = "owner") => (
-        <DesktopWindows userId="u1" campaignId="c1" role={role}>
+    const mesa = (children: ReactNode, role = "owner", simulating = false) => (
+        <DesktopWindows userId="u1" campaignId="c1" role={role} simulating={simulating}>
             <DesktopWindowsMenu />
             {children}
         </DesktopWindows>
     )
-    return { Table, mesa, calls, opening, mounts, unmounts, guard }
+    return { Table, mesa, calls, opening, open: desktop.open, mounts, unmounts, guard }
 }
 const notice = (detail: object) => act(async () => void window.dispatchEvent(new CustomEvent("dndicas-desktop-window", { detail })))
 const field = (view: Window) => view.document.querySelector<HTMLInputElement>("input")
@@ -110,7 +110,8 @@ it("se a janela não abrir, o conteúdo continua na mesa e dá para tentar de no
     fireEvent.click(screen.getByRole("button", { name: "Destacar janela: Arannis" }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
     expect(screen.getByLabelText("Nome")).toBeTruthy()
-    expect(calls("control")).toEqual([{ id: 1, action: "close" }])
+    // Uma falha, contada pelo aplicativo. Fechar por vontade da pessoa é outra ação.
+    expect(calls("control")).toEqual([{ id: 1, action: "failed" }])
     await detach()
     expect(unmounts).not.toHaveBeenCalled()
 })
@@ -228,4 +229,101 @@ it("com a principal minimizada, os quadros de animação saem de uma janela à v
     expect(document.hidden).toBe(true)
     Reflect.deleteProperty(page, "hidden")
     Reflect.deleteProperty(window, "__DNDICAS_FRAMES__")
+})
+
+it("redefinir durante a abertura vence: a janela atrasada não abre nem volta a ser salva", async () => {
+    const { Table, mesa, calls, opening, open, unmounts } = await setup()
+    const { resetWindows } = await import("@/features/desktop/windows/coordinator")
+    // A página da janela demora a carregar.
+    opening.mockImplementationOnce(() => {
+        const view = open()
+        view.document.body.innerHTML = ""
+        return view
+    })
+    render(mesa(<Table start />))
+    const button = await screen.findByRole("button", { name: "Destacar janela: Arannis" })
+    unmounts.mockClear()
+    fireEvent.click(button)
+    await waitFor(() => expect(views).toHaveLength(1))
+    await act(async () => {
+        const reset = resetWindows()
+        views[0].document.body.innerHTML = "<p data-desktop-surface></p>"
+        await reset
+    })
+    expect(calls("control")).toEqual([{ id: 1, action: "close" }])
+    expect(calls("save").every((save) => save?.detached === false)).toBe(true)
+    expect(calls("reset")).toHaveLength(1)
+    expect(field(views[0])).toBeNull()
+    expect(screen.getByLabelText("Nome")).toBeTruthy()
+    expect(unmounts).not.toHaveBeenCalled()
+})
+
+it("ver como jogador recolhe a janela sem perder o que foi digitado, e ela volta ao sair", async () => {
+    const saved = [{ ...SHEET, detached: true, zoom: null }]
+    const { Table, mesa, calls, unmounts } = await setup({ saved })
+    const view = render(mesa(<Table />))
+    await waitFor(() => expect(views[0] && field(views[0])).toBeTruthy())
+    fireEvent.change(field(views[0])!, { target: { value: "Rascunho" } })
+    unmounts.mockClear()
+
+    view.rerender(mesa(<Table />, "owner", true))
+    // No mesmo desenho em que a visão muda, sem esperar o aplicativo.
+    expect(field(views[0])).toBeNull()
+    expect(document.querySelector("input")!.closest("[data-window-id]")!.hasAttribute("hidden")).toBe(true)
+    await waitFor(() => expect(calls("control")).toContainEqual({ id: 1, action: "close" }))
+    expect(calls("save")).toEqual([])
+
+    view.rerender(mesa(<Table />))
+    await waitFor(() => expect(views[1] && field(views[1])?.value).toBe("Rascunho"))
+    expect(unmounts).not.toHaveBeenCalled()
+})
+
+it("a dica de cálculo aparece na janela em que a ficha está e cabe nela", async () => {
+    const { mesa } = await setup()
+    const { PreparationWindow } = await import("@/features/campaigns/components/table/PreparationWindow")
+    const { CalcTooltip } = await import("@/features/character-sheets/components/calc-tooltip")
+    const { PointerTooltip } = await import("@/features/character-sheets/components/pointer-tooltip")
+    render(
+        mesa(
+            <PreparationWindow title="Arannis" detach={SHEET} close={vi.fn()}>
+                <input />
+                <CalcTooltip formula="10 + Des" parts={[]} result={12}>
+                    <b>CA</b>
+                </CalcTooltip>
+                <PointerTooltip content="Pontos de vida">
+                    <b>PV</b>
+                </PointerTooltip>
+            </PreparationWindow>,
+        ),
+    )
+    await detach()
+    const { document: other } = views[0]
+    Object.defineProperty(views[0], "innerWidth", { configurable: true, value: 300 })
+    const target = (text: string) => [...other.querySelectorAll("b")].find((b) => b.textContent === text)!.parentElement!
+    fireEvent.mouseOver(target("CA"))
+    fireEvent.mouseMove(target("CA"), { clientX: 280, clientY: 20 })
+    fireEvent.mouseOver(target("PV"))
+    const tip = [...other.querySelectorAll<HTMLElement>("[style*='fixed']")]
+    expect(tip.map((element) => element.textContent)).toEqual([expect.stringContaining("10 + Des"), "Pontos de vida"])
+    expect(document.body.textContent).not.toContain("10 + Des")
+    // Sem espaço à direita nos 300 px desta janela, ela abre para a esquerda do ponteiro.
+    expect(parseFloat(tip[0].style.left)).toBeLessThan(280)
+})
+
+it("conta as conexões da mesa por quantidade de janelas", async () => {
+    class Socket extends EventTarget {}
+    vi.stubGlobal("WebSocket", Socket)
+    const { Table, mesa } = await setup()
+    const { countConnections, connectionUses } = await import("@/features/desktop/windows/connections")
+    countConnections(window)
+    countConnections(window)
+    const first = new WebSocket("wss://mesa")
+    expect(first).toBeInstanceOf(Socket)
+    render(mesa(<Table start />))
+    await detach()
+    await waitFor(() => expect(connectionUses()[1]).toEqual({ current: 1, peak: 1 }))
+    new WebSocket("wss://extra")
+    first.dispatchEvent(new Event("close"))
+    expect(connectionUses()).toEqual([{ current: 1, peak: 1 }, { current: 1, peak: 2 }, null, null])
+    vi.unstubAllGlobals()
 })

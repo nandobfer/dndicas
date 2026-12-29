@@ -3,7 +3,7 @@
 ## O que já foi verificado (29/12/2026, servidor Linux)
 
 - Políticas em Rust: autorização de abertura, monitores e escala, organização salva, saída com auxiliares, diagnóstico e contrato.
-- Vitest, com o aplicativo simulado: destacar e voltar sem remontar, falha na abertura, fechamento com pergunta, restauração, saída, repasse de quadros, fichas simultâneas, Diário e item sem acesso.
+- Vitest, com o aplicativo simulado: destacar e voltar sem remontar, falha na abertura, fechamento com pergunta, restauração, saída, repasse de quadros, fichas simultâneas, Diário e item sem acesso. Desde a revisão: pergunta ao fechar o Diário e a ficha com rascunho, ficha que espera a cena nova, redefinir durante a abertura, **Ver como jogador**, dicas na janela certa e contagem de conexões.
 
 **`platform/auxiliary.rs` e as mudanças em `platform/windows.rs` ainda não foram compiladas.** Elas dependem do Windows, e a primeira compilação ocorre no workflow **Dndicas Desktop (Windows)**. Nenhum resultado acima é evidência de aparelho real.
 
@@ -30,10 +30,11 @@ Dois monitores, de preferência com escalas diferentes (100% e 150%). O site abe
 | 11 | Monitor à esquerda ou acima do principal, e barra de tarefas em outra borda | Posição mantida, sem ficar sob a barra | Pendente |
 | 12 | Trocar a escala com janelas abertas | O tamanho se ajusta e nada sai da tela | Pendente |
 | 13 | Tirar do jogador o acesso a uma ficha destacada | Conteúdo e título somem na hora, sem reaparecer | Pendente |
-| 14 | **Ver como jogador** com Escudo e Preparação destacados | Nenhum conteúdo do mestre fica à vista | Pendente |
+| 14 | **Ver como jogador** com Escudo e Preparação destacados, e sair | Nenhum conteúdo do mestre fica à vista; ao sair, as janelas voltam | Pendente |
 | 15 | Entrar com outra conta no mesmo computador | A organização da outra conta não é usada | Pendente |
 | 16 | Queda e volta da rede com janelas destacadas | A mesa reconecta uma vez; as janelas continuam ou esperam | Pendente |
 | 17 | Recarregar a página principal | As auxiliares fecham e voltam com a mesa | Pendente |
 | 18 | **Atualizar agora** com uma alteração numa auxiliar | A atualização é adiada | Pendente |
-| 19 | Anotar no Diagnóstico a memória com 0, 1, 2 e 3 janelas | Números registrados aqui | Pendente |
-| 20 | A mesma mesa no navegador | Nenhum botão novo nem mudança | Pendente |
+| 19 | Anotar no Diagnóstico a memória e as conexões com 0, 1, 2 e 3 janelas | Números registrados aqui | Pendente |
+| 20 | Publicar outra cena com uma ficha destacada e rascunho por salvar | A janela espera e volta com o rascunho | Pendente |
+| 21 | A mesma mesa no navegador | Nenhum botão novo nem mudança | Pendente |

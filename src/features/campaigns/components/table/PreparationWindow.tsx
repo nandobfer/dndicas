@@ -1,11 +1,12 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react"
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { WINDOW_OPEN_TOP, type WindowLayout } from "@/components/ui/glass-window-bounds"
 import { Button } from "@/components/ui/opex/button"
 import { useMinimizedWindow } from "@/core/context/minimized-windows"
-import { PortalHostContext } from "@/core/context/portal-host"
+import { PortalHostContext } from "@/components/ui/portal-host"
+import { CloseGuardContext, type CloseGuard } from "@/features/desktop/windows/close-guard"
 import { focusDetached, type WindowTarget } from "@/features/desktop/windows/coordinator"
 import { DetachButton } from "@/features/desktop/windows/DetachButton"
 import { useDetachable } from "@/features/desktop/windows/useDetachable"
@@ -27,8 +28,7 @@ const sizes = {
     sound: { width: "min(460px,92vw)", min: 320 },
     shield: { width: "min(480px,92vw)", min: 320 },
 }
-type CloseGuard = (close: () => void) => void
-export const PreparationCloseGuard = createContext<RefObject<CloseGuard | null> | null>(null)
+export const PreparationCloseGuard = CloseGuardContext
 export const PreparationVisible = createContext(true)
 
 export function PreparationWindow({
@@ -41,6 +41,7 @@ export function PreparationWindow({
     size = wide ? "wide" : compact ? "sound" : editor ? "editor" : "preparation",
     hidden = false,
     attention = 0,
+    aside = 0,
     layout,
     onLayoutChange,
     actions,
@@ -58,6 +59,8 @@ export function PreparationWindow({
     hidden?: boolean
     /** Muda quando alguém pede a janela de novo: ela volta à frente de todas e, minimizada, sai da barra com tudo o que estava aberto. */
     attention?: number
+    /** Muda quando outra tarefa precisa da mesa: a janela que está nela vai para a barra. */
+    aside?: number
     /** Onde a janela estava da última vez, lido só ao abrir. */
     layout?: WindowLayout
     onLayoutChange?: (layout: WindowLayout) => void
@@ -89,8 +92,13 @@ export function PreparationWindow({
     const leave = () => (guard.current ? guard.current(finish) : finish())
     // Uma janela aberta de dentro de outra acompanha a primeira.
     const parent = useContext(PortalHostContext)
-    const detachable = useDetachable(detach, { title, hidden: hidden || leaving, close: leave, onZoom })
+    const detachable = useDetachable(detach, { title, hidden: hidden || leaving, close: leave, onZoom, onCollapse: () => minimize(true) })
     const detached = detachable?.detached ?? false
+    const [stepped, step] = useState(aside)
+    if (stepped !== aside) {
+        step(aside)
+        if (!detached) minimize(true)
+    }
     if (detached && mini) minimize(false)
     const detachedKey = detached ? detach?.key : undefined
     useEffect(() => {

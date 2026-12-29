@@ -2,7 +2,7 @@
 
 import { useRef } from "react"
 import { createPortal } from "react-dom"
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, FolderInput, ClipboardList, FlaskConical, GitBranch, GitMerge, MapPin, MapPinOff, PanelRight, Scissors, Sparkles, Trash2 } from "lucide-react"
 import { DropdownMenuSeparator } from "@radix-ui/react-dropdown-menu"
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"

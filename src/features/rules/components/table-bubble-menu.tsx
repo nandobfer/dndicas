@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { createPortal } from "react-dom"
-import { usePortalHost, viewOf } from "@/core/context/portal-host"
+import { usePortalHost, viewOf } from "@/components/ui/portal-host"
 import type { Editor } from "@tiptap/react"
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns2, Rows2, Trash2 } from "lucide-react"
 import { GlassTooltipProvider, SimpleGlassTooltip } from "@/components/ui/glass-tooltip"

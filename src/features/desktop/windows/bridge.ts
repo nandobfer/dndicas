@@ -1,3 +1,5 @@
+import { countConnections } from "./connections"
+
 /**
  * Liga o documento de uma janela auxiliar ao da página principal. O conteúdo muda de documento, mas o código que o atende
  * continua na página principal, com o `document` e o `window` dela. Os ajustes ficam todos aqui, e só no aplicativo:
@@ -262,6 +264,7 @@ export function connectView(view: Window) {
     restoreGlobals ??= answerForAll()
     relayFrames()
     views.add(realm)
+    countConnections(realm)
     const abort = new AbortController(),
         { signal } = abort
     const listen = (type: string, listener: (event: Event) => void, capture = false) => realm.addEventListener(type, listener, { signal, capture })

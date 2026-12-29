@@ -5,7 +5,7 @@ pub mod layout;
 pub mod persistence;
 
 use std::{
-    collections::hash_map::RandomState,
+    collections::{hash_map::RandomState, HashSet},
     hash::{BuildHasher, Hasher},
 };
 
@@ -38,6 +38,8 @@ pub enum Control {
     Ready,
     Focus,
     Close,
+    /// A abertura não terminou com o conteúdo na janela.
+    Failed,
 }
 
 /// Identificadores montados pelo site: só o alfabeto deles, para nunca virarem caminho, rótulo ou texto.
@@ -87,6 +89,8 @@ pub struct Registry {
     last: u32,
     pending: Vec<Pending>,
     open: Vec<Open>,
+    /// Aberturas que já tiveram desfecho: a página e o aplicativo podem perceber a mesma falha.
+    settled: HashSet<u32>,
 }
 
 impl Registry {
@@ -136,7 +140,19 @@ impl Registry {
     pub fn ready(&mut self, id: u32, now: u64) -> Option<u64> {
         let open = self.open.iter_mut().find(|open| open.entry.id == id && !open.ready)?;
         open.ready = true;
+        self.settled.insert(id);
         Some(now.saturating_sub(open.at))
+    }
+
+    /// `true` só na primeira vez em que esta abertura falha. A autorização que sobrou deixa de valer.
+    pub fn fail(&mut self, id: u32) -> bool {
+        self.discard(id);
+        (1..=self.last).contains(&id) && self.settled.insert(id)
+    }
+
+    /// A pessoa desistiu antes de a janela abrir: o mesmo conteúdo pode ser pedido de novo na hora.
+    pub fn discard(&mut self, id: u32) {
+        self.pending.retain(|pending| pending.entry.id != id);
     }
 
     /// Janelas abertas que nunca receberam conteúdo.

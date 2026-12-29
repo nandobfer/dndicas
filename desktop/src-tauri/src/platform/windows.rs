@@ -668,10 +668,15 @@ fn desktop_window_prepare(
     restored: bool,
 ) -> Result<Ticket, Refusal> {
     check(&window, &shell, Caller::Site)?;
-    if shell.updater.frozen() {
-        return Err(Refusal::Stale);
+    let ticket = if shell.updater.frozen() {
+        Err(Refusal::Stale)
+    } else {
+        lock(&shell.registry).prepare(kind, &context, &key, restored, shell.now())
+    };
+    if ticket.is_err() {
+        lock(&shell.diagnostics).window_failed();
     }
-    lock(&shell.registry).prepare(kind, &context, &key, restored, shell.now())
+    ticket
 }
 
 #[tauri::command(async)]

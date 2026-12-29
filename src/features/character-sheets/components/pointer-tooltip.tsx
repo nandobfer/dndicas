@@ -4,6 +4,7 @@ import { useCallback, useState } from "react"
 import { createPortal } from "react-dom"
 import { cn } from "@/core/utils"
 import { GlassBackdrop } from "@/components/ui/glass-backdrop"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 interface PointerTooltipProps {
     content: React.ReactNode
@@ -14,6 +15,7 @@ interface PointerTooltipProps {
 export function PointerTooltip({ content, children, className }: PointerTooltipProps) {
     const [visible, setVisible] = useState(false)
     const [pos, setPos] = useState({ x: 0, y: 0 })
+    const host = usePortalHost()
 
     const handleMouseMove = useCallback((e: React.MouseEvent) => {
         setPos({ x: e.clientX, y: e.clientY })
@@ -35,7 +37,7 @@ export function PointerTooltip({ content, children, className }: PointerTooltipP
                     <GlassBackdrop />
                     <div className="relative z-10 whitespace-nowrap">{content}</div>
                 </div>,
-                document.body
+                host ?? document.body
             )}
         </span>
     )

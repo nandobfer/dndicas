@@ -12,7 +12,7 @@ import { X } from 'lucide-react';
 import { cn } from '@/core/utils';
 import { glassConfig } from '@/lib/config/glass-config';
 import { GlassBackdrop } from "./glass-backdrop"
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 const GlassSheet = SheetPrimitive.Root
 const GlassSheetTrigger = SheetPrimitive.Trigger

@@ -6,7 +6,6 @@ import { Check, ChevronRight, Circle } from "lucide-react"
 
 import { cn } from "@/core/utils/index"
 import { GlassBackdrop } from "@/components/ui/glass-backdrop"
-import { usePortalHost } from "@/core/context/portal-host"
 
 const DropdownMenu = DropdownMenuPrimitive.Root
 
@@ -65,7 +64,7 @@ const DropdownMenuContent = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>
 >(({ className, sideOffset = 4, children, ...props }, ref) => (
-  <DropdownMenuPrimitive.Portal container={usePortalHost()}>
+  <DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.Content
       ref={ref}
       sideOffset={sideOffset}

@@ -9,7 +9,7 @@ import * as React from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from "@/core/utils"
 import { GlassBackdrop } from "./glass-backdrop"
-import { usePortalHost } from "@/core/context/portal-host"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 /**
  * TooltipProvider wrapper - must wrap components using tooltips.

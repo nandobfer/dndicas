@@ -15,6 +15,8 @@ import { onTokenPlacing } from "../../tokens/place-token"
 import { onOpenPreparation } from "../../world/open-preparation"
 import { CampaignPreparation } from "../preparation/CampaignPreparation"
 import { useSessionPreparationNavigation } from "../preparation/preparation-navigation"
+import { useSimulatedView } from "../../hooks/useSimulatedView"
+import { CombatSheets } from "../combat/CombatSheets"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
@@ -106,12 +108,13 @@ export default function CampaignTable({
         following.current = { sceneId: at.id, member }
         floors.visit(at.id, { onError: () => (following.current = undefined) })
     }
+    const simulating = useSimulatedView(room)
     const { compact, side } = useTableShell()
     const toolMemory = useRef<ToolMemory>(null)
     const reconnecting = disconnected || (!!room && !room.ready)
     return (
         // O mapa vai de borda a borda. Só os controles sobre ele recuam, pelas variáveis `--table-*` do `globals.css`.
-        <DesktopWindows userId={campaign.me.userId} campaignId={campaign.id} role={campaign.me.role}>
+        <DesktopWindows userId={campaign.me.userId} campaignId={campaign.id} role={campaign.me.role} simulating={simulating}>
         <MapEngineContext.Provider value={engine.maps}>
             <section data-campaign-table className="fixed inset-0 flex flex-col overflow-hidden">
                 <TableHeader
@@ -180,6 +183,7 @@ export default function CampaignTable({
                         </p>
                     </div>
                 )}
+                <CombatSheets lost={!!table.lost}>
                 {scene ? (
                     <TableContext.Provider value={room}>
                         <MeasureEngineContext.Provider value={engine}>
@@ -217,6 +221,7 @@ export default function CampaignTable({
                         ) : null}
                     </div>
                 )}
+                </CombatSheets>
                 {owner && !table.lost && <RestoredPreparation open={() => prepare("central")} />}
                 {/* Perder o acesso desmonta tudo de uma vez: a saída animada fica do lado de dentro da condição. */}
                 {owner && !table.lost && (

@@ -4,11 +4,6 @@ import * as React from "react"
 import { AnimatePresence, motion, useIsPresent } from "framer-motion"
 import type { EntityRenderOptions } from "@/features/rules/components/entity-renderers"
 import { WINDOW_OPEN_TOP, type WindowLayout } from "@/components/ui/glass-window-bounds"
-import { createPortal } from "react-dom"
-import type { WindowTarget } from "@/features/desktop/windows/coordinator"
-import { DetachButton } from "@/features/desktop/windows/DetachButton"
-import { useDetachable } from "@/features/desktop/windows/useDetachable"
-import { PortalHostContext } from "./portal-host"
 import { MINIMIZED_WINDOWS_HEIGHT_VAR, nextMinimizedOrder, useMinimizedWindows } from "./minimized-windows"
 
 export type WindowInstance = {
@@ -30,8 +25,6 @@ export type WindowInstance = {
     minimizedOrder?: number
     initialSize?: { width: number | string, height: number | string }
     minSize?: { width: number, height: number }
-    /** No aplicativo, a janela pode ir para outro monitor. */
-    detach?: WindowTarget
 }
 
 interface WindowContextType {
@@ -215,28 +208,17 @@ function BarWindow({ privateContent, ...props }: React.ComponentProps<typeof Gla
 }
 
 function WindowRenderer({ window }: { window: WindowInstance }) {
+    const { removeWindow, bringToFront, toggleMinimize, updateLayout } = useWindows()
+    
     const present = useIsPresent()
     if (window.isMinimized || (window.privateContent && !present)) return null
-    return <OpenWindow window={window} />
-}
 
-const windowsLayer = () => document.querySelector("[data-testid=glass-windows-layer] > div") ?? document.body
-
-function OpenWindow({ window }: { window: WindowInstance }) {
-    const { removeWindow, bringToFront, toggleMinimize, updateLayout } = useWindows()
-    const close = () => {
-        detachable?.forget()
-        removeWindow(window.id)
-    }
-    const detachable = useDetachable(window.detach, { title: window.title, close, home: windowsLayer })
-    const content = (
+    return (
         <GlassWindow
-            framed={detachable?.detached}
-            actions={detachable && <DetachButton window={detachable} title={window.title} />}
             id={window.id}
             title={window.title}
             zIndex={window.zIndex}
-            onClose={close}
+            onClose={() => removeWindow(window.id)}
             onFocus={() => bringToFront(window.id)}
             onMinimize={() => toggleMinimize(window.id)}
             layout={window.layout}
@@ -252,7 +234,4 @@ function OpenWindow({ window }: { window: WindowInstance }) {
             {window.content}
         </GlassWindow>
     )
-    if (!detachable) return content
-    // Na mesa, os menus continuam no `body`: a camada das janelas fica abaixo deles.
-    return createPortal(<PortalHostContext.Provider value={detachable.detached ? detachable.host : null}>{content}</PortalHostContext.Provider>, detachable.host)
 }

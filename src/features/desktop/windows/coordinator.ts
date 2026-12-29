@@ -5,6 +5,7 @@ import { answerExit, controlWindow, prepareWindow, readSavedWindows, resetSavedW
 import { currentHolds } from "../update-activity"
 import type { UpdateHold } from "../update-contract"
 import { connectView, moveTo } from "./bridge"
+import { countWindows } from "./connections"
 
 /**
  * Janelas destacadas da mesa. O conteúdo é sempre da página principal: destacar só muda de documento o elemento em que o
@@ -23,18 +24,22 @@ export type Slot = WindowTarget & {
     /** Cada elemento e onde ele fica na página principal. */
     homes: Map<HTMLElement, () => Element>
     phase: Phase
+    /** Muda a cada abertura e a cada desistência: a abertura que terminar atrasada não vale mais. */
+    turn: number
     native?: Native
     zoom: number | null
     /** Pedido de fechar, com as perguntas da própria janela. */
     close: () => void
     onZoom?: (zoom: number) => void
+    /** Recolhida por "Ver como jogador": o conteúdo sai da frente sem ser desmontado. */
+    onCollapse?: () => void
 }
 type Parked = { native: Native; zoom: number | null; timer: ReturnType<typeof setTimeout> }
 
 const SURFACE = "/desktop/janela"
 const SURFACE_MS = 10_000
 const STYLE_MS = 5_000
-/** A mesa remonta as fichas ao publicar uma cena: a janela espera por elas em vez de fechar e abrir. */
+/** Conteúdo remontado, por exemplo ao reler o acesso: a janela espera por ele em vez de fechar e abrir. */
 const PARK_MS = 5_000
 const SETTLE_MS = 3_000
 /** O que o fechamento do aplicativo não perde. */
@@ -47,8 +52,10 @@ export type WindowsState = {
     pending: readonly WindowTarget[]
     /** A pessoa precisa decidir se sai com alterações por salvar. */
     exiting: boolean
+    /** O mestre está vendo como jogador: nenhuma janela fica destacada. */
+    collapsed: boolean
 }
-const EMPTY: WindowsState = { context: null, slots: [], pending: [], exiting: false }
+const EMPTY: WindowsState = { context: null, slots: [], pending: [], exiting: false, collapsed: false }
 
 let state = EMPTY
 const slots = new Set<Slot>()
@@ -59,6 +66,7 @@ let queue: Promise<unknown> = Promise.resolve()
 
 function publish(change: Partial<WindowsState> = {}) {
     state = { ...state, ...change, slots: [...slots].map(({ key, kind, title, hidden, phase }) => ({ key, kind, title: hidden ? "Conteúdo indisponível" : title, phase })) }
+    countWindows([...slots].filter(({ native }) => native).length + parked.size)
     listeners.forEach((listener) => listener())
 }
 export const windowsState = () => state
@@ -74,6 +82,8 @@ const find = (key: string) => [...slots].find((slot) => slot.key === key)
 const drop = (key: string) => state.pending.filter((target) => target.key !== key)
 
 export const isDetached = (key: string) => find(key)?.phase === "detached"
+/** Destacada ou a caminho: o conteúdo não pode ser desmontado junto com a mesa que o abriu. */
+export const isAway = (key: string) => (find(key)?.phase ?? "docked") !== "docked"
 /** `false` quando ela não está destacada. */
 export function focusDetached(key: string) {
     const native = find(key)?.native
@@ -90,9 +100,12 @@ function label(slot: Slot) {
     document.querySelector("[data-desktop-surface]")?.toggleAttribute("hidden", !slot.hidden)
 }
 
-async function surfaceOf(view: Window) {
+class Cancelled extends Error {}
+
+async function surfaceOf(view: Window, check: () => void) {
     const end = Date.now() + SURFACE_MS
     while (Date.now() < end && !view.closed) {
+        check()
         const { document } = view
         if (document.readyState === "complete" && document.querySelector("[data-desktop-surface]")) return
         await pause(25)
@@ -117,14 +130,25 @@ function bringHome(slot: Slot) {
     return native
 }
 
-async function open(slot: Slot, restored: boolean) {
+/** A pessoa desistiu ou a organização foi redefinida enquanto a janela abria. */
+function cancel(slot: Slot) {
+    slot.turn++
+    slot.phase = "docked"
+}
+
+async function open(slot: Slot, turn: number, restored: boolean) {
     let id: number | undefined, stop: (() => void) | undefined
+    const check = () => {
+        if (slot.turn !== turn || !slots.has(slot)) throw new Cancelled()
+    }
     try {
+        check()
         const ticket = await prepareWindow({ kind: slot.kind, context: slot.context, key: slot.key, restored })
         id = ticket.id
+        check()
         const view = openNativeWindow(`${withBasePath(SURFACE)}?pedido=${encodeURIComponent(ticket.ticket)}`)
         if (!view) throw new Error("A janela foi recusada")
-        await surfaceOf(view)
+        await surfaceOf(view, check)
         const link = connectView(view),
             unfollow = followLinks(view)
         stop = () => {
@@ -132,18 +156,22 @@ async function open(slot: Slot, restored: boolean) {
             link.stop()
         }
         await Promise.race([link.styled, pause(STYLE_MS)])
-        // Enquanto a janela abria, o conteúdo pode ter sido fechado.
-        if (!slots.has(slot)) throw new Error("O conteúdo foi fechado")
+        check()
         fill(slot, { id, view, stop })
+        stop = undefined
         await controlWindow(id, "ready")
         publish()
-    } catch {
-        if (slot.native) bringHome(slot)
-        else stop?.()
-        slot.phase = "docked"
-        if (id !== undefined) quiet(controlWindow(id, "close"))
+    } catch (error) {
+        const cancelled = error instanceof Cancelled || slot.turn !== turn
+        if (slot.turn === turn) {
+            if (slot.native) bringHome(slot)
+            slot.phase = "docked"
+        }
+        stop?.()
+        // O aplicativo conta cada tentativa uma vez, e separa a desistência da falha.
+        if (id !== undefined) quiet(controlWindow(id, cancelled ? "close" : "failed"))
         publish()
-        return false
+        return cancelled
     }
     const saved = (await readSavedWindows(slot.context).catch(() => [])).find(({ key }) => key === slot.key)
     if (saved?.zoom && slot.zoom === null) slot.onZoom?.(saved.zoom)
@@ -152,10 +180,11 @@ async function open(slot: Slot, restored: boolean) {
 
 /** Uma abertura por vez. `false`: a janela não abriu e o conteúdo continua na mesa. */
 export function detach(slot: Slot, restored = false): Promise<boolean> {
-    if (slot.phase !== "docked") return Promise.resolve(true)
+    if (slot.phase !== "docked" || state.collapsed) return Promise.resolve(true)
     slot.phase = "opening"
+    const turn = ++slot.turn
     publish()
-    const opening = queue.then(() => open(slot, restored))
+    const opening = queue.then(() => open(slot, turn, restored))
     queue = opening
     return opening.then((opened) => {
         // A última em uso volta por cima das outras.
@@ -164,8 +193,16 @@ export function detach(slot: Slot, restored = false): Promise<boolean> {
     })
 }
 
+/** Depois da abertura desfeita: criar a janela já a grava como destacada. */
+const saveDocked = (slot: Slot) => void queue.then(() => save(slot, false))
+
 export function attach(slot: Slot) {
-    if (slot.phase !== "detached") return
+    if (slot.phase === "docked") return
+    if (slot.phase === "opening") {
+        cancel(slot)
+        saveDocked(slot)
+        return publish()
+    }
     const native = bringHome(slot)
     save(slot, false)
     if (native) quiet(controlWindow(native.id, "close"))
@@ -179,16 +216,39 @@ export const attachAll = () => [...slots].forEach(attach)
 
 /** A pessoa fechou: na próxima vez, ela não reabre. */
 export function forget(slot: Slot) {
-    if (slot.phase !== "detached" || !slot.native) return
-    save(slot, false)
-    const native = bringHome(slot)
-    if (native) quiet(controlWindow(native.id, "close"))
-    publish()
+    if (slot.phase !== "docked") attach(slot)
+    // Recolhida, ela voltaria a se destacar no fim da visão de jogador.
+    else if (state.collapsed) save(slot, false)
+}
+
+/** "Ver como jogador" recolhe tudo; ao voltar, a organização salva se refaz. */
+export function collapseWindows(collapsed: boolean) {
+    if (state.collapsed === collapsed) return
+    for (const slot of collapsed ? slots : []) {
+        if (slot.phase === "docked") continue
+        if (slot.phase === "opening") cancel(slot)
+        else {
+            const native = bringHome(slot)
+            if (native) quiet(controlWindow(native.id, "close"))
+        }
+        slot.onCollapse?.()
+    }
+    if (collapsed) closeParked()
+    publish({ collapsed, ...(collapsed && { pending: [] }) })
+    if (!collapsed && state.context) void loadSaved(state.context)
 }
 
 function closeNative(native: Native) {
     native.stop()
     quiet(controlWindow(native.id, "close"))
+}
+
+function closeParked() {
+    for (const { native, timer } of parked.values()) {
+        clearTimeout(timer)
+        closeNative(native)
+    }
+    parked.clear()
 }
 
 function park(slot: Slot, native: Native) {
@@ -218,7 +278,7 @@ export function mountSlot(slot: Slot) {
         slots.delete(slot)
         const { native } = slot
         slot.native = undefined
-        slot.phase = "docked"
+        cancel(slot)
         const waits = native && state.context === slot.context
         if (waits) park(slot, native)
         else if (native) closeNative(native)
@@ -226,7 +286,7 @@ export function mountSlot(slot: Slot) {
     }
 }
 
-export function updateSlot(slot: Slot, change: Pick<Slot, "title" | "hidden" | "close" | "onZoom">) {
+export function updateSlot(slot: Slot, change: Pick<Slot, "title" | "hidden" | "close" | "onZoom" | "onCollapse">) {
     const shown = slot.title !== change.title || slot.hidden !== change.hidden
     Object.assign(slot, change)
     if (!shown) return
@@ -246,7 +306,7 @@ export const dismissPending = (key: string) => publish({ pending: drop(key) })
 
 async function loadSaved(context: string) {
     const saved = await readSavedWindows(context).catch((): SavedDesktopWindow[] => [])
-    if (state.context !== context) return 0
+    if (state.context !== context || state.collapsed) return 0
     const wanted = saved.filter(({ key, detached }) => detached && !isDetached(key))
     lastUsed = wanted.at(-1)?.key
     publish({ pending: wanted.map(({ kind, key }) => ({ kind, key })) })
@@ -264,6 +324,8 @@ export async function resetWindows() {
     const { context } = state
     if (!context) return
     attachAll()
+    // As que ainda abriam terminam de se desfazer antes: nenhuma grava depois da redefinição.
+    await queue
     await resetSavedWindows(context)
     publish({ pending: [] })
 }
@@ -318,12 +380,9 @@ export function startWindows(context: string) {
     void loadSaved(context)
     return () => {
         window.removeEventListener("dndicas-desktop-window", noticed)
-        for (const { native, timer } of parked.values()) {
-            clearTimeout(timer)
-            closeNative(native)
-        }
-        parked.clear()
+        closeParked()
         for (const slot of slots) {
+            if (slot.phase === "opening") cancel(slot)
             const native = slot.native && bringHome(slot)
             if (native) quiet(controlWindow(native.id, "close"))
         }

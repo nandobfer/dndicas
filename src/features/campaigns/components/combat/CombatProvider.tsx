@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { createPortal } from "react-dom"
-import { AnimatePresence, useIsPresent } from "framer-motion"
+import { AnimatePresence } from "framer-motion"
 import { ChevronDown, ChevronsDown, ChevronsUp, ClipboardCheck, Dices, Files, Minus, Swords } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ArmorClassBadge, HpSummary } from "@/features/campaign-shared/components/initiative"
@@ -31,6 +31,7 @@ import { CampaignNpcs } from "../preparation/CampaignNpcs"
 import { CampaignPreparation } from "../preparation/CampaignPreparation"
 import { CharacterSheetWindow } from "./CharacterSheetWindow"
 import { CombatPanel } from "./CombatPanel"
+import { CombatSheets, SheetKeysContext, SheetsHostContext, type OpenedSheet } from "./CombatSheets"
 import { CombatantStateEditor, Summary } from "./CombatantStateEditor"
 
 const modes: IconOption<Linked["mode"]>[] = [
@@ -47,16 +48,6 @@ const RollChip = ({ name, children }: { name: string; children: ReactNode }) => 
     </span>
 )
 const sheetKey = (a: ActorView) => `sheet:${a.id}`
-/** Só a ficha fechada pela pessoa sai com animação; a que deixou de ser visível sai na hora. */
-function OpenSheet({ close, children }: { close: () => void; children: (close: () => void) => ReactNode }) {
-    const present = useIsPresent(),
-        [asked, ask] = useState(false)
-    if (!present && !asked) return null
-    return children(() => {
-        ask(true)
-        close()
-    })
-}
 /** Ações de um token. `front` é o token sob o ponteiro, quando não é o próprio: rolagem, pedidos e PV valem para ele e dizem o nome. */
 const Menu = createContext<(id: string, front?: { id: string; name: string }) => Action[]>(() => [])
 export const useCombatMenu = () => useContext(Menu)
@@ -69,7 +60,20 @@ export type HpAdjusting = {
     close: () => void
 }
 export const HpAdjust = createContext<HpAdjusting | null>(null)
-export function CombatProvider({ campaign, children }: { campaign: Campaign; children: ReactNode }) {
+type Props = { campaign: Campaign; children: ReactNode }
+/** As fichas ficam no hospedeiro da mesa. Sem ele, o combate traz o próprio. */
+export function CombatProvider(props: Props) {
+    if (useContext(SheetsHostContext)) return <Combat {...props} />
+    return (
+        <CombatSheets>
+            <Combat {...props} />
+        </CombatSheets>
+    )
+}
+function Combat({ campaign, children }: Props) {
+    const host = useContext(SheetsHostContext)!,
+        keys = useContext(SheetKeysContext),
+        { setKeys } = host
     const { snapshot: view, suspended, send, busy } = useCampaignCombat(),
         dice = useContext(DiceContext),
         checks = useContext(ChecksContext),
@@ -77,7 +81,6 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     const { compact } = useTableLayout(),
         docked = useDock().panel
     const [local, setLocal] = useState<"prepare" | "checks">(),
-        [keys, setKeys] = useState<readonly string[]>([]),
         [mode, setMode] = useState<Linked["mode"]>("normal"),
         [attention, call] = useState(0)
     const [queue, batch] = useState<{ encounter: string; keys: string[] }>(),
@@ -154,14 +157,14 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         if (actor) launch(actor, { roll: "initiative" }, "normal")
     }, [queue, dice?.enabled, view, suspended, busy])
     useEffect(() => {
-        if (opened.length === keys.length || suspended) return
+        if (!view || opened.length === keys.length || suspended) return
         setKeys(opened.map((a) => a.key!))
         expand(undefined)
         const npcs = { queryKey: ["campaigns", campaign.me.userId, campaign.id, "npcs"] }
         // Outra ficha de NPC aberta ainda usa a lista: ela é lida de novo em vez de sumir.
         if (opened.some((a) => a.kind === "npc")) void client.invalidateQueries(npcs)
         else client.removeQueries(npcs)
-    }, [keys, opened, suspended, client, campaign.me.userId, campaign.id])
+    }, [view, keys, opened, suspended, setKeys, client, campaign.me.userId, campaign.id])
     useRestoredWindows("sheet", available, (wanted) => {
         const actor = view?.actors.find((a) => a.key && sheetKey(a) === wanted)
         if (actor) addSheet(actor)
@@ -316,6 +319,40 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
             </WindowSection>
         </div>
     )
+    const sheetOf = (current: ActorView): OpenedSheet => ({
+        id: current.id,
+        window: sheetKey(current),
+        close: () => leave(current),
+        render: (close, waiting) => (
+            <SheetRollContext.Provider value={rollable(current) && dice?.enabled && !queue && !suspended && !waiting ? (choice) => launch(current, choice) : null}>
+                <SheetRollSuffix.Provider value={(choice) => suffix(current, choice)}>
+                    {current.kind === "character" ? (
+                        <CharacterSheetWindow
+                            detach={{ kind: "sheet", key: sheetKey(current) }}
+                            hidden={suspended || waiting}
+                            campaign={campaign}
+                            card={{ _id: current.id.split(":")[1], name: current.name, revision: current.revision! }}
+                            apply={changeOf(current)}
+                            toolbar={toolbarOf(current)}
+                            hpBusy={busy}
+                            close={close}
+                        />
+                    ) : (
+                        <PreparationWindow editor detach={{ kind: "sheet", key: sheetKey(current) }} hidden={suspended || waiting} title={current.name} close={close}>
+                            {toolbarOf(current)}
+                            <CampaignNpcs campaign={campaign} only={current.id.split(":")[1]} paused={busy} apply={changeOf(current)} />
+                        </PreparationWindow>
+                    )}
+                </SheetRollSuffix.Provider>
+            </SheetRollContext.Provider>
+        ),
+    })
+    // As fichas seguem cada mudança do combate. O hospedeiro não desenha o combate de novo.
+    useLayoutEffect(() => {
+        if (view && dice) host.publish(new Map(opened.map((actor) => [actor.key!, sheetOf(actor)])))
+        else host.hold()
+    })
+    useLayoutEffect(() => () => host.leave(), [host])
     return (
         <Menu.Provider value={menu}>
             <HpAdjust.Provider value={hpAdjust}>{children}</HpAdjust.Provider>
@@ -375,35 +412,6 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                             )}
                         </PreparationWindow>
                     )}
-                    </AnimatePresence>
-                    <AnimatePresence>
-                        {opened.map((current) => (
-                            <OpenSheet key={current.id} close={() => leave(current)}>
-                                {(close) => (
-                                    <SheetRollContext.Provider value={rollable(current) && dice.enabled && !queue && !suspended ? (choice) => launch(current, choice) : null}>
-                                        <SheetRollSuffix.Provider value={(choice) => suffix(current, choice)}>
-                                            {current.kind === "character" ? (
-                                                <CharacterSheetWindow
-                                                    detach={{ kind: "sheet", key: sheetKey(current) }}
-                                                    hidden={suspended}
-                                                    campaign={campaign}
-                                                    card={{ _id: current.id.split(":")[1], name: current.name, revision: current.revision! }}
-                                                    apply={changeOf(current)}
-                                                    toolbar={toolbarOf(current)}
-                                                    hpBusy={busy}
-                                                    close={close}
-                                                />
-                                            ) : (
-                                                <PreparationWindow editor detach={{ kind: "sheet", key: sheetKey(current) }} hidden={suspended} title={current.name} close={close}>
-                                                    {toolbarOf(current)}
-                                                    <CampaignNpcs campaign={campaign} only={current.id.split(":")[1]} paused={busy} apply={changeOf(current)} />
-                                                </PreparationWindow>
-                                            )}
-                                        </SheetRollSuffix.Provider>
-                                    </SheetRollContext.Provider>
-                                )}
-                            </OpenSheet>
-                        ))}
                     </AnimatePresence>
                 </>
             )}

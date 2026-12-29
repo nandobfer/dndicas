@@ -26,12 +26,14 @@ export const JOURNAL_DESCRIPTION = "Capítulos, cronologia, galeria, personagens
 export function CampaignJournalButton({ campaignId, "data-testid": testId = "campaign-journal-button", size = "sm" }: { campaignId: string; "data-testid"?: string; size?: "sm" | "default" }) {
     const [open, setOpen] = useState(false)
     const [target, setTarget] = useState<CampaignJournalTarget | null>(null)
+    const [attention, call] = useState(0)
     useEffect(
         () =>
             onOpenCampaignJournal((request, handled) => {
                 if (handled || request.campaignId !== campaignId) return false
                 setTarget(request.target)
                 setOpen(true)
+                call((count) => count + 1)
                 focusDetached(DETACH.key)
                 return true
             }),
@@ -54,21 +56,22 @@ export function CampaignJournalButton({ campaignId, "data-testid": testId = "cam
         if (focusDetached(DETACH.key)) return
         setTarget(null)
         setOpen(true)
+        call((count) => count + 1)
     }
     return (
         <>
             <Button size={size} variant="outline" onClick={openAtStart} aria-haspopup="dialog" data-testid={testId}>
                 <BookOpen aria-hidden /> Diário
             </Button>
-            <CampaignJournalWindow campaignId={campaignId} open={open} onOpenChange={setOpen} target={target} />
+            <CampaignJournalWindow campaignId={campaignId} open={open} onOpenChange={setOpen} target={target} attention={attention} />
         </>
     )
 }
 
 /** Janela do diário: só carrega aberta; ao fechar, a próxima abertura volta à aba padrão e sem busca. */
-export function CampaignJournalWindow({ campaignId, open, onOpenChange, start = null, target = null }: { campaignId: string; open: boolean; onOpenChange: (open: boolean) => void; start?: JournalEntryEditorStart | null; target?: CampaignJournalTarget | null }) {
+export function CampaignJournalWindow({ campaignId, open, onOpenChange, start = null, target = null, attention }: { campaignId: string; open: boolean; onOpenChange: (open: boolean) => void; start?: JournalEntryEditorStart | null; target?: CampaignJournalTarget | null; attention?: number }) {
     return (
-        <JournalWindowShell open={open} onOpenChange={onOpenChange} detach={DETACH}>
+        <JournalWindowShell open={open} onOpenChange={onOpenChange} detach={DETACH} attention={attention}>
             <JournalWindowBody campaignId={campaignId} start={start} target={target} />
         </JournalWindowShell>
     )

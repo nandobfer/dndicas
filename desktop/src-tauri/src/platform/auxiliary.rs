@@ -70,7 +70,7 @@ pub fn open(app: &AppHandle, url: &Url, features: NewWindowFeatures) -> NewWindo
         }
         Err(_) => {
             lock(&shell.registry).closed(entry.id);
-            lock(&shell.diagnostics).window_failed();
+            failed(app, entry.id);
             NewWindowResponse::Deny
         }
     }
@@ -117,6 +117,15 @@ fn build(app: &AppHandle, entry: &Entry, features: NewWindowFeatures) -> tauri::
         _ => {}
     });
     Ok(window)
+}
+
+/// Uma abertura que falha conta uma vez, seja quem for que a percebeu.
+fn failed(app: &AppHandle, id: u32) {
+    let shell = app.state::<Shell>();
+    let first = lock(&shell.registry).fail(id);
+    if first {
+        lock(&shell.diagnostics).window_failed();
+    }
 }
 
 fn count(app: &AppHandle) {
@@ -229,18 +238,26 @@ pub fn save(app: &AppHandle) {
 
 pub fn control(app: &AppHandle, id: u32, action: Control) -> Result<(), Refusal> {
     let shell = app.state::<Shell>();
+    match action {
+        Control::Failed => failed(app, id),
+        Control::Close => lock(&shell.registry).discard(id),
+        _ => {}
+    }
     let entry = lock(&shell.registry).get(id).cloned().ok_or(Refusal::Stale)?;
     let window = window_of(app, &entry).ok_or(Refusal::Stale)?;
     let done = match action {
         Control::Ready => {
-            let elapsed = lock(&shell.registry).ready(id, shell.now());
-            if let Some(elapsed) = elapsed {
-                lock(&shell.diagnostics).window_opened(entry.restored, elapsed);
+            let shown = window.show();
+            if shown.is_ok() {
+                let elapsed = lock(&shell.registry).ready(id, shell.now());
+                if let Some(elapsed) = elapsed {
+                    lock(&shell.diagnostics).window_opened(entry.restored, elapsed);
+                }
             }
-            window.show()
+            shown
         }
         Control::Focus => window.unminimize().and_then(|()| window.set_focus()),
-        Control::Close => window.destroy(),
+        Control::Close | Control::Failed => window.destroy(),
     };
     done.map_err(|_| Refusal::Failed)
 }
@@ -261,7 +278,7 @@ pub fn tick(app: &AppHandle) {
     let shell = app.state::<Shell>();
     let abandoned = lock(&shell.registry).abandoned(shell.now());
     for entry in abandoned {
-        lock(&shell.diagnostics).window_failed();
+        failed(app, entry.id);
         match window_of(app, &entry) {
             Some(window) => {
                 let _ = window.destroy();
