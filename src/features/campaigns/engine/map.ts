@@ -11,7 +11,7 @@ export const LARGE_MAP = 2_000_000
 
 const ignore = () => {}
 /** O que cobre o mapa em vídeo é o próprio vídeo: a imagem de reserva não diz nada sobre a abertura. */
-const unmeasured: MapOpening = { usable: ignore, refined: ignore, failed: ignore, interrupted: ignore, recovered: ignore, buffers: ignore, end: ignore }
+const unmeasured: MapOpening = { usable: ignore, refined: ignore, failed: ignore, interrupted: ignore, resumed: ignore, recovered: ignore, buffers: ignore, end: ignore }
 
 type Report = Parameters<typeof openMap>[1]["report"]
 

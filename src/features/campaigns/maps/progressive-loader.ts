@@ -166,7 +166,9 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
                 if (at[2] > 0 && at[3] > 0) ctx.drawImage(bitmap, ...at)
             }
             // No tamanho original não há região a preparar: as pedidas em outro zoom deixam de valer.
-            if (!next.level) cache?.want(0, [], 0)
+            // Uma falha na região que esta câmera pede liga `native` aqui dentro, e este mesmo quadro já sai do original.
+            if (next.level) cache?.want(next.level, next.regions, next.visible)
+            else cache?.want(0, [], 0)
             if (native || !cache || !next.level) {
                 if (seen.length) {
                     const left = Math.min(...seen.map((r) => r.x)),
@@ -176,7 +178,6 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
                 return settle()
             }
             const tiles = cache
-            tiles.want(next.level, next.regions, next.visible)
             const missing = seen.filter((r) => !tiles.get(next.level, r)),
                 full = missing.filter((r) => tiles.full(next.level, r)),
                 late = missing.length > full.length
@@ -251,6 +252,7 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
         retry() {
             if (state !== "degraded") return
             broken = false
+            opening.resumed()
             say("preview")
             loadOriginal()
         },

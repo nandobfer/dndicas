@@ -20,7 +20,7 @@ export type MapReport = {
     /** Maior total de regiões guardadas e reservadas, em bytes. */
     peak: number
 }
-export type MapUsageReport = Record<MapOrigin, { started: number; modes: Record<MapMode, MapReport> }>
+export type MapUsageReport = Record<MapOrigin, { started: number; /** Em uso pela miniatura, sem nenhuma leitura em curso. */ waiting: number; modes: Record<MapMode, MapReport> }>
 
 class Bucket {
     opened = 0
@@ -36,7 +36,7 @@ class Bucket {
         return { opened, completed, cancelled, failed, recovered, peak, usable: this.usable.stats(), refined: this.refined.stats() }
     }
 }
-const blank = () => ({ started: 0, modes: { direct: new Bucket(), typescript: new Bucket(), rust: new Bucket() } })
+const blank = () => ({ started: 0, waiting: 0, modes: { direct: new Bucket(), typescript: new Bucket(), rust: new Bucket() } })
 
 /** Uma abertura de mapa. Cada marco vale uma vez; zoom e regiões novas depois do refinamento não contam. */
 export type MapOpening = {
@@ -48,6 +48,8 @@ export type MapOpening = {
     failed: () => void
     /** O original falhou, mas a miniatura mantém o mapa em uso: a abertura continua, à espera de nova tentativa. */
     interrupted: () => void
+    /** Nova tentativa de ler o original, na mesma abertura. */
+    resumed: () => void
     recovered: () => void
     buffers: (bytes: number) => void
     /** Encerramento. Antes do refinamento e sem nenhuma falha, é cancelamento. */
@@ -66,8 +68,8 @@ export class MapUsage {
     readonly snapshot = () =>
         (this.report ??= Object.fromEntries(
             mapOrigins.map((origin) => {
-                const { started, modes } = this.data[origin]
-                return [origin, { started, modes: Object.fromEntries(mapModes.map((mode) => [mode, modes[mode].report()])) }]
+                const { started, waiting, modes } = this.data[origin]
+                return [origin, { started, waiting, modes: Object.fromEntries(mapModes.map((mode) => [mode, modes[mode].report()])) }]
             }),
         ) as MapUsageReport)
     readonly subscribe = (notify: () => void) => {
@@ -93,6 +95,7 @@ export class MapUsage {
             recovered = 0,
             peak = 0,
             failures = 0,
+            waiting = false,
             /** Onde as falhas aparecem enquanto a abertura não termina. */
             noted: Bucket | undefined,
             bucket: Bucket | undefined
@@ -118,9 +121,15 @@ export class MapUsage {
                     // Medir não pode interromper a mesa.
                 }
             }
+        const wait = (next: boolean) => {
+            if (waiting === next) return
+            waiting = next
+            own.waiting += next ? 1 : -1
+        }
         const close = (outcome: "refined" | "failed" | "cancelled") => {
             if (bucket) return
             document.removeEventListener("visibilitychange", visibility)
+            wait(false)
             bucket = own.modes[mode()]
             bucket.opened++
             bucket.recovered += recovered
@@ -148,6 +157,11 @@ export class MapUsage {
                 noted ??= own.modes[mode()]
                 noted.failed++
                 failures++
+                wait(true)
+                this.changed()
+            }),
+            resumed: safe(() => {
+                wait(false)
                 this.changed()
             }),
             end: safe(() => close("cancelled")),

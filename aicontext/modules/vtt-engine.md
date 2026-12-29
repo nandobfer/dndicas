@@ -69,7 +69,7 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 
 ### Mapas
 
-Uma linha por lugar (mesa ou Preparação) e por caminho (direto, TypeScript, Rust). Cada abertura conta uma vez, no motor que planejou por último; zoom e regiões novas não abrem outra. O tempo com a página oculta não entra. Falha do original com a miniatura na tela aparece em Falhas na hora, mas não encerra a abertura: se a nova tentativa der certo, ela conclui e guarda os tempos desde o início. O pico soma as regiões guardadas e reservadas pela mesa: a imagem decodificada pelo navegador e a placa de vídeo ficam fora. `mapUsage` é uma contagem por página e zera junto com **Zerar amostra**.
+Uma linha por lugar (mesa ou Preparação) e por caminho (direto, TypeScript, Rust). Cada abertura conta uma vez, no motor que planejou por último; zoom e regiões novas não abrem outra. O tempo com a página oculta não entra. Falha do original com a miniatura na tela aparece em Falhas na hora, mas não encerra a abertura: se a nova tentativa der certo, ela conclui e guarda os tempos desde o início. Até lá, o painel mostra **Aguardando nova tentativa** no lugar de **Abrindo…**. O pico soma as regiões guardadas e reservadas pela mesa: a imagem decodificada pelo navegador e a placa de vídeo ficam fora. `mapUsage` é uma contagem por página e zera junto com **Zerar amostra**.
 
 ## Telemetria
 

@@ -7,7 +7,7 @@ type Options<T> = Budget & {
     load: (level: number, region: MapRegion) => Promise<T>
     /** Um trabalho terminou, aproveitado ou não: há vaga para o próximo. */
     done: () => void
-    /** O navegador não prepara regiões deste mapa. Chamado uma vez; a fila já está encerrada. */
+    /** O navegador não prepara regiões deste mapa. Chamado uma vez, de dentro de `want`; a fila já está encerrada. */
     failed: () => void
     /** Bytes guardados mais os reservados, a cada nova reserva. */
     held?: (bytes: number) => void
@@ -34,6 +34,8 @@ export class RegionCache<T extends Block> {
     private readonly pending = new Map<string, number>()
     private wanted = new Map<string, number>()
     private readonly over = new Set<string>()
+    /** Falharam desde o último `want`. Só ele, já com a câmera atual, sabe se ainda fazem falta. */
+    private readonly refused = new Set<string>()
     private visible = 0
     private clock = 0
     private bytes = 0
@@ -61,6 +63,12 @@ export class RegionCache<T extends Block> {
         if (this.closed) return
         const { concurrency, held } = this.options
         this.wanted = new Map(regions.map((region, i) => [keyOf(level, region), i]))
+        const broken = [...this.refused].some((key) => this.wanted.has(key))
+        this.refused.clear()
+        if (broken) {
+            this.close()
+            return this.options.failed()
+        }
         this.visible = visible
         this.over.clear()
         this.clock++
@@ -111,7 +119,7 @@ export class RegionCache<T extends Block> {
         entry.image.close()
     }
     private async start(key: string, level: number, region: MapRegion, bytes: number) {
-        const { load, done, failed } = this.options
+        const { load, done } = this.options
         let image: T | undefined
         try {
             image = await load(level, region)
@@ -130,8 +138,8 @@ export class RegionCache<T extends Block> {
         }
         if (!image || !fits) {
             image?.close()
-            this.close()
-            return failed()
+            this.refused.add(key)
+            return done()
         }
         this.entries.set(key, { level, region, image, bytes, used: this.clock })
         this.bytes += bytes

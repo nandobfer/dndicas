@@ -126,9 +126,10 @@ function Performance({ mix, frames }: { mix: Mix; frames: FrameReport }) {
 /** Aberturas de mapas, por onde aconteceram e pelo caminho que as atendeu. */
 function Maps({ usage }: { usage: MapUsageReport }) {
     const rows = mapOrigins.flatMap((origin) => mapModes.map((mode) => ({ origin, mode, data: usage[origin].modes[mode] })).filter(({ data }) => data.opened || data.failed))
-    const running = mapOrigins.reduce((sum, origin) => sum + usage[origin].started - mapModes.reduce((n, mode) => n + usage[origin].modes[mode].opened, 0), 0)
+    const waiting = mapOrigins.reduce((sum, origin) => sum + usage[origin].waiting, 0)
+    const running = mapOrigins.reduce((sum, origin) => sum + usage[origin].started - usage[origin].waiting - mapModes.reduce((n, mode) => n + usage[origin].modes[mode].opened, 0), 0)
     return (
-        <WindowSection title="Mapas" Icon={MapIcon} aside={running > 0 && <span className="text-xs text-muted-foreground">Abrindo…</span>}>
+        <WindowSection title="Mapas" Icon={MapIcon} aside={running + waiting > 0 && <span className="text-xs text-muted-foreground">{running > 0 ? "Abrindo…" : "Aguardando nova tentativa"}</span>}>
             {!rows.length && <p className="text-xs text-muted-foreground">Nenhum mapa aberto desde o início da amostra.</p>}
             {rows.map(({ origin, mode, data }) => (
                 <div key={`${origin}-${mode}`} className="space-y-1" data-engine-maps={`${origin}-${mode}`}>

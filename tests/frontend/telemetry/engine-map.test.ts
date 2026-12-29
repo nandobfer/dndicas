@@ -255,8 +255,10 @@ it("a abertura que se recupera guarda a falha e conclui uma vez só", async () =
     const { map, paint, states, reads } = await interrupted()
     expect(states.at(-1)).toBe("degraded")
     expect(report("typescript")).toMatchObject({ opened: 0, failed: 1 })
+    expect(mapUsage.snapshot().table.waiting).toBe(1)
     now += 300
     map.retry()
+    expect(mapUsage.snapshot().table.waiting).toBe(0)
     reads["/a"].resolve()
     await flush()
     paint()
@@ -270,5 +272,6 @@ it("a abertura que se recupera guarda a falha e conclui uma vez só", async () =
 it("fechar com a qualidade reduzida é falha, e não cancelamento, com o tempo até o mapa utilizável", async () => {
     const { map } = await interrupted()
     map.destroy()
+    expect(mapUsage.snapshot().table.waiting).toBe(0)
     expect(report("typescript")).toMatchObject({ opened: 1, completed: 1, failed: 1, cancelled: 0, usable: { worst: 200 }, refined: null })
 })

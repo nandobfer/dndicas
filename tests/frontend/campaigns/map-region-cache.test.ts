@@ -104,6 +104,9 @@ describe("regiões guardadas", () => {
         const cache = make(8, 2, kind.startsWith("tamanho"))
         cache.want(1, row(4), 4)
         await (kind.startsWith("tamanho") ? jobs[0].resolve() : jobs[0].reject())
+        // Quem decide é o próximo pedido, que já traz a câmera atual.
+        expect(failed).not.toHaveBeenCalled()
+        cache.want(1, row(4), 4)
         await jobs[1].resolve()
         cache.want(1, row(4), 4)
         expect(failed).toHaveBeenCalledOnce()

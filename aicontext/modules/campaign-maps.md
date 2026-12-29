@@ -35,7 +35,7 @@ Toda mutação usa `X-Operation` (UUID de `randomId` mantido na repetição) e, 
 
 - **Quem desenha o terreno usa `drawMap`** (`maps/map-source.ts`), nunca `ctx.drawImage` direto: a fonte pode ser imagem, vídeo ou progressiva.
 - **`ready` e `whole` são diferentes.** `ready` diz que há imagem utilizável; `whole`, que o original foi lido. O editor só salva e adota revisão com `whole`: a miniatura não confirma calibração.
-- **Regiões** (`maps/region-cache.ts`): blocos de 512 px por nível, feitos com `createImageBitmap`. O espaço é reservado antes de decodificar, com teto de 64 blocos (24 em tela de toque ou aparelho com até 4 GB). Região visível que não cabe é desenhada do original, e isso não é falha. Erro de região que já saiu da tela ou do zoom é descartado, como o resultado dela. No nível nativo não há cópia: o original é recortado direto.
+- **Regiões** (`maps/region-cache.ts`): blocos de 512 px por nível, feitos com `createImageBitmap`. O espaço é reservado antes de decodificar, com teto de 64 blocos (24 em tela de toque ou aparelho com até 4 GB). Região visível que não cabe é desenhada do original, e isso não é falha. Erro de região só leva ao desenho direto se o quadro seguinte, já com a câmera atual, ainda pedir aquela região; senão é descartado, como o resultado dela. No nível nativo não há cópia: o original é recortado direto.
 - **Sem worker:** `createImageBitmap` já é assíncrono, e levar o original a um worker duplicaria a imagem.
 - **Volta ao original inteiro** se o navegador não tem `createImageBitmap`, ignora o tamanho pedido, falha num recorte, ou se o arquivo não tem as dimensões registradas.
 - **Troca de mapa:** `destroy` cancela as leituras, fecha os bitmaps e descarta o que chegar depois, mesmo que o endereço volte a ser o mesmo.
