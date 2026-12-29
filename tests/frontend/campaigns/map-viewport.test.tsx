@@ -19,10 +19,10 @@ const surface = { resize: vi.fn(), shown: vi.fn(), release: vi.fn() },
     resources = { strain: vi.fn(), sample: vi.fn() }
 const maps = {
     resources,
-    open(file: Opened["file"], origin: string, report: (state: MapState, source: ProgressiveSource) => void) {
+    open(file: Opened["file"], origin: string, report: (state: MapState, source: ProgressiveSource) => void, _: () => void, __: () => boolean, empty: () => boolean) {
         const source = {} as ProgressiveSource,
             entry: Opened = { file, origin, go: (state) => act(() => report(state, source)), retry: vi.fn(), destroy: vi.fn() }
-        Object.assign(entry, { track: () => surface })
+        Object.assign(entry, { track: () => surface, empty })
         opened.push(entry)
         report("loading", source)
         return entry
@@ -135,4 +135,22 @@ it("o Canvas perdido denuncia falta de memória, e cada quadro atualiza o que el
     drawn()
     expect(surface.resize).toHaveBeenCalledWith(expect.any(Number))
     expect(resources.sample).toHaveBeenCalledOnce()
+})
+it("sob falta de memória, só o mapa fora da tela esvazia o Canvas, sem refazer o controle", () => {
+    render(view())
+    const { empty } = opened[0] as unknown as { empty: () => boolean }
+    expect(empty()).toBe(false)
+    opened[0].go("ready")
+    const rest = vi.fn(() => false)
+    Object.assign(controls[0], { rest })
+    expect(empty()).toBe(false)
+    expect(surface.resize).not.toHaveBeenCalled()
+    rest.mockReturnValue(true)
+    expect(empty()).toBe(true)
+    expect(surface.resize).toHaveBeenCalledExactlyOnceWith(0)
+    // Na volta, a imagem é lida de novo no mesmo mapa.
+    opened[0].go("loading")
+    opened[0].go("ready")
+    expect(m.attach).toHaveBeenCalledOnce()
+    expect(controls[0].destroy).not.toHaveBeenCalled()
 })

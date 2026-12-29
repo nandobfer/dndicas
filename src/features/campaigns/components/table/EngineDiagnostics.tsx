@@ -320,7 +320,7 @@ const reasons: Record<DropReason, string> = { space: "por espaço", pressure: "p
 const areas: Record<SceneSize, string> = { small: "Cena pequena", medium: "Cena média", large: "Cena grande" }
 /** O que a mesa e a Preparação sobre ela guardam, e o que já soltaram. */
 function Held({ report }: { report: MemoryReport }) {
-    const { level, budget, active, reserved, kept, estimated, peak, afterExit, drops, reused, cancelled, started, completed, reductions, recoveries, lost, scenes } = report
+    const { level, budget, active, reserved, kept, estimated, peak, afterExit, drops, reused, cancelled, started, completed, reductions, recoveries, lost, scenes, relief } = report
     return (
         <div className="space-y-1" data-engine-memory>
             <p className="font-medium">Recursos da mesa</p>
@@ -338,9 +338,17 @@ function Held({ report }: { report: MemoryReport }) {
                     ...sceneSizes.flatMap((size) =>
                         mapModes.flatMap((mode): [string, string][] => {
                             const { completed, peak } = scenes[size][mode]
-                            return completed ? [[`${areas[size]} · ${modes[mode]} (${count(completed)})`, `pico de ${mib(peak)}`]] : []
+                            return completed || peak ? [[`${areas[size]} · ${modes[mode]} (${count(completed)})`, `pico de ${mib(peak)}`]] : []
                         }),
                     ),
+                    ...sceneSizes.flatMap((size): [string, string][] => {
+                        const { drops, reductions, recoveries } = relief[size],
+                            all = Object.values(drops)
+                        return [
+                            ...(all.some(({ count }) => count) ? [[`${areas[size]} · liberações (${(Object.keys(reasons) as DropReason[]).map((reason) => reasons[reason]).join(" · ")})`, (Object.keys(reasons) as DropReason[]).map((reason) => `${count(drops[reason].count)} (${mib(drops[reason].bytes)})`).join(" · ")] as [string, string]] : []),
+                            ...(reductions || recoveries ? [[`${areas[size]} · reduções · recuperações`, `${count(reductions)} · ${count(recoveries)}`] as [string, string]] : []),
+                        ]
+                    }),
                     ["Restante na última saída da mesa", afterExit === null ? "—" : mib(afterExit)],
                     ...(lost ? [["Registros perdidos", count(lost)] as [string, string]] : []),
                 ]}

@@ -197,6 +197,36 @@ it("trocar as paredes ou sair da mesa solta o índice anterior no Rust", async (
     expect(clear).toHaveBeenCalledTimes(2)
 })
 
+it("cada nova tentativa solta o índice do núcleo anterior, sem mexer no gesto em andamento", async () => {
+    const clears: ReturnType<typeof vi.fn>[] = [],
+        own = new TableEngine(async () => {
+            const clear = vi.fn(),
+                core = createWasmCore({ ...(fakeExports() as object), meridiano_collision_clear: clear } as unknown as WebAssembly.Exports)
+            clear.mockClear()
+            clears.push(clear)
+            return core
+        }),
+        exit = own.enter(),
+        field = own.collision.walls([wall]),
+        ask = () => field.prefix([{ position: { x: 0, y: 0 }, size: 1 }] as never, [{ x: 10, y: 0 }], 70, { x: 0, y: 0 }),
+        calls = () => clears.map((clear) => clear.mock.calls.length)
+    await own.runtime.request()
+    field.begin()
+    ask()
+    field.end()
+    await own.runtime.retry()
+    expect(calls()).toEqual([1, 0])
+    field.begin()
+    ask()
+    // Tentar de novo no meio do arraste: o motor preso a ele segue inteiro até soltar.
+    await own.runtime.retry()
+    ask()
+    expect(calls()).toEqual([1, 0, 0])
+    field.end()
+    expect(calls()).toEqual([1, 1, 0])
+    exit()
+})
+
 it("a animação entre dois quadros não atravessa a parede e aparece no Diagnóstico, sem arraste local", async () => {
     const client = new QueryClient(),
         room = new TableSession({ id: "c", me: { userId: "u" }, members: [] } as unknown as Campaign, "s", 1, client, vi.fn()),

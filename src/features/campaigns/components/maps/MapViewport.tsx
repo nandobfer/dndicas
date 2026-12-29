@@ -5,6 +5,7 @@ import type { Preview } from "../../scenes/schema"
 import type { Camera } from "../../maps/geometry"
 import type { Tool } from "../../maps/renderer"
 import { attachMap } from "../../maps/interaction"
+import type { Handle } from "../../engine/resources"
 import type { MapSource } from "../../maps/map-source"
 import { isWhole, type MapState, type OpenedMap } from "../../maps/progressive-loader"
 import { useMapEngine } from "../../hooks/useTableEngine"
@@ -92,7 +93,8 @@ export function MapViewport({
     }, [state, reopen])
     useEffect(() => {
         const el = canvas.current!
-        let latest: MapState = "loading"
+        let latest: MapState = "loading",
+            surface: Handle | undefined
         function attach(source: MapSource) {
             const next = attachMap(
                 el,
@@ -114,10 +116,10 @@ export function MapViewport({
                 },
                 { back: back.current, veiled, cover, track: current.track },
             )
-            const surface = current.track("canvas", 0)
+            surface = current.track("canvas", 0)
             next.onDraw(() => {
                 const { current: ground } = back
-                surface.resize(4 * (el.width * el.height + (ground ? ground.width * ground.height : 0)))
+                surface?.resize(4 * (el.width * el.height + (ground ? ground.width * ground.height : 0)))
                 maps.resources.sample()
             })
             control.current = next
@@ -146,6 +148,11 @@ export function MapViewport({
             report,
             () => control.current?.invalidate(),
             () => !document.hidden && el.clientWidth > 0,
+            () => {
+                if (!control.current?.rest()) return false
+                surface?.resize(0)
+                return true
+            },
         )
         opened.current = current
         return () => {

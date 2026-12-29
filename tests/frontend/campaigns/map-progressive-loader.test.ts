@@ -42,11 +42,12 @@ afterEach(() => {
 })
 
 function open(patch: Partial<MapFile> = {}, options: { progressive?: boolean } = {}) {
-    const states: MapState[] = []
+    const states: MapState[] = [],
+        table = new TableResources(() => ({ bytes: 64 * 1024 * 1024, concurrency: 4 }))
     let source!: ProgressiveSource
     const map: OpenedMap = openMap(
         { ...file, ...patch },
-        { progressive: true, plan: planRegions, engine: () => "classic", opening, invalidate, scope: new TableResources(() => ({ bytes: 64 * 1024 * 1024, concurrency: 4 })).scope(Rank.seen), report: (state, from) => (states.push(state), (source = from)), ...options },
+        { progressive: true, plan: planRegions, engine: () => "classic", opening, invalidate, scope: table.scope(Rank.seen), report: (state, from) => (states.push(state), (source = from)), ...options },
     )
     /** Desenha com a câmera dada e devolve o que foi pintado: `[origem, x, y, largura, altura]` em pixels do mapa. */
     const paint = (zoom = 0.2, x = 0, y = 0) => {
@@ -59,7 +60,7 @@ function open(patch: Partial<MapFile> = {}, options: { progressive?: boolean } =
         source.paint(ctx, frame)
         return drawn
     }
-    return { map, states, paint, source: () => source }
+    return { map, states, paint, table, source: () => source }
 }
 /** Conclui toda região pedida, redesenhando como o Canvas faria. */
 async function refine(paint: () => unknown) {
@@ -267,4 +268,64 @@ it("no clássico, espera o original inteiro, sem miniatura nem regiões", async 
     expect(paint()).toEqual([{ from: read("/a").img, to: [0, 0, 4096, 3000] }])
     expect(blocks).toHaveLength(0)
     expect(opening.refined).toHaveBeenCalledOnce()
+})
+it("quando a memória volta, prepara regiões de novo e mantém o desenho direto até elas ficarem prontas", async () => {
+    const { paint, table, states } = open()
+    await read("/a-mini").resolve()
+    await read("/a").resolve()
+    paint()
+    // Sem nada dispensável a soltar, a recusa reduz o orçamento na hora.
+    for (const block of blocks.splice(0)) await block.settle(false)
+    expect(table.budget.level()).toBe(1)
+    paint()
+    paint()
+    expect(blocks).toHaveLength(0)
+    invalidate.mockClear()
+    table.budget.reset()
+    expect(invalidate).toHaveBeenCalled()
+    const waiting = paint()
+    expect(blocks.length).toBeGreaterThan(0)
+    expect(waiting.length).toBeGreaterThan(0)
+    expect(waiting.every(({ from }) => from === read("/a").img)).toBe(true)
+    await refine(paint)
+    expect(paint().some(({ from }) => from === read("/a").img)).toBe(false)
+    expect(states.at(-1)).toBe("ready")
+})
+it("três recusas seguidas encerram as tentativas neste mapa", async () => {
+    const { paint, table } = open()
+    await read("/a-mini").resolve()
+    await read("/a").resolve()
+    for (let i = 0; i < 3; i++) {
+        vi.spyOn(performance, "now").mockReturnValue(1e6 * (i + 1))
+        paint()
+        expect(blocks.length).toBeGreaterThan(0)
+        for (const block of blocks.splice(0)) await block.settle(false)
+        paint()
+        table.budget.reset()
+    }
+    paint()
+    expect(blocks).toHaveLength(0)
+})
+it.each([["por etapas", true], ["no clássico", false]])("fora da tela, o original sai da memória e é lido de novo ao voltar: %s", async (_, progressive) => {
+    const { map, paint, table, states } = open({}, { progressive })
+    if (progressive) await read("/a-mini").resolve()
+    await read("/a").resolve()
+    await refine(paint)
+    const before = table.usage.snapshot().estimated,
+        old = read("/a").img
+    map.rest(false)
+    expect(old.getAttribute("src")).toBe("/a")
+    map.rest(true)
+    map.rest(true)
+    expect(old.hasAttribute("src")).toBe(false)
+    expect(table.usage.snapshot().estimated).toBe(before - file.width * file.height * 4)
+    expect(reads["/a"]).toHaveLength(1)
+    paint()
+    paint()
+    expect(reads["/a"]).toHaveLength(2)
+    expect(states.at(-1)).toBe(progressive ? "preview" : "loading")
+    await read("/a").resolve()
+    await refine(paint)
+    expect(states.at(-1)).toBe("ready")
+    expect(table.usage.snapshot().estimated).toBe(before)
 })

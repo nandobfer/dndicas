@@ -5,6 +5,7 @@ import { loadWasmCore } from "@/features/vtt-engine/wasm-loader"
 import { openMap, type MapFile, type OpenedMap } from "../maps/progressive-loader"
 import { classicCore } from "./classic"
 import { mapUsage, type MapMode, type MapOpening, type MapOrigin } from "./map-telemetry"
+import { sizeOf } from "./memory-telemetry"
 import { RegionStore } from "../maps/region-store"
 import { Rank, TableResources, type Track } from "./resources"
 
@@ -37,7 +38,8 @@ export class MapEngine {
     }
     /**
      * `retain` identifica a cena para a volta rápida; sem ele, nada fica guardado ao fechar. `shown` diz se o mapa está na tela: escondido,
-     * ele cede memória primeiro.
+     * ele cede memória primeiro. `empty` solta os Canvas de um mapa sem área na tela, como o de uma janela minimizada, e diz se conseguiu:
+     * só aí a imagem decodificada também sai, porque o próximo desenho a lê de novo.
      */
     open(
         file: MapFile & { video: boolean; retain?: string },
@@ -45,6 +47,7 @@ export class MapEngine {
         report: Report,
         invalidate: () => void,
         shown: () => boolean = () => true,
+        empty: () => boolean = () => false,
     ): OpenedMap & { track: Track } {
         const preference = enginePreferences().map,
             progressive = this.progressive(file, preference),
@@ -53,9 +56,12 @@ export class MapEngine {
         let last: EngineKind | undefined
         const mode = () => (!progressive ? "direct" : (last ?? engine()) === "rust" ? "rust" : "typescript")
         const opening = file.video ? unmeasured : mapUsage.open(origin, mode)
-        if (origin === "table") this.mode = mode
+        if (origin === "table") {
+            this.mode = mode
+            this.resources.usage.opened()
+        }
         const { resources } = this,
-            scope = resources.scope(origin === "table" ? Rank.seen : Rank.preparation),
+            scope = resources.scope(origin === "table" ? Rank.seen : Rank.preparation, sizeOf(file.width * file.height)),
             retain = file.retain ? { store: this.store, key: file.retain } : undefined
         const plan = (view: MapView, previous: number | null): MapPlan => {
             const tried: EngineKind[] = []
@@ -72,7 +78,7 @@ export class MapEngine {
         // Com mais ou menos memória, o que se prepara em volta da tela muda.
         const unwatch = resources.budget.subscribe(invalidate)
         const { retry, rest, destroy } = openMap(file, { progressive, plan, engine, opening, report, invalidate, scope, retain })
-        scope.relief.add(() => shown() || rest())
+        scope.relief.add(() => shown() || rest(empty()))
         let closed = false
         return {
             retry,

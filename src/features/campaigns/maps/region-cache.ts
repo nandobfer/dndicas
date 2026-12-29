@@ -10,8 +10,11 @@ type Options<T> = {
     load: (level: number, region: MapRegion) => Promise<T>
     /** Um trabalho terminou, aproveitado ou não: há vaga para o próximo. */
     done: () => void
-    /** O navegador não prepara regiões deste mapa. Chamado uma vez, de dentro de `want`; a fila já está encerrada. */
-    failed: () => void
+    /**
+     * Uma região pedida não pôde ser preparada. Chamado uma vez, de dentro de `want`; a fila já está encerrada. `lasting`: o navegador
+     * ignora o tamanho pedido, e tentar de novo daria no mesmo. Sem ele, pode ter sido falta de memória.
+     */
+    failed: (lasting: boolean) => void
     /** Bytes guardados mais os reservados, a cada nova reserva. */
     held?: (bytes: number) => void
 }
@@ -30,7 +33,7 @@ export class RegionCache<T extends Block> {
     private wanted = new Map<string, number>()
     private readonly over = new Set<string>()
     /** Falharam desde o último `want`. Só ele, já com a câmera atual, sabe se ainda fazem falta. */
-    private readonly refused = new Set<string>()
+    private readonly refused = new Map<string, boolean>()
     private bytes = 0
     private closed = false
 
@@ -58,11 +61,11 @@ export class RegionCache<T extends Block> {
             { resources } = scope
         const asked = resources.budget.ahead ? regions : regions.slice(0, visible)
         this.wanted = new Map(asked.map((region, i) => [keyOf(level, region), i]))
-        const broken = [...this.refused].some((key) => this.wanted.has(key))
+        const broken = [...this.refused].filter(([key]) => this.wanted.has(key))
         this.refused.clear()
-        if (broken) {
+        if (broken.length) {
             this.close()
-            return this.options.failed()
+            return this.options.failed(broken.some(([, lasting]) => lasting))
         }
         this.over.clear()
         const rankOf = (i: number) => (i < visible ? scope.rank : Rank.ahead)
@@ -123,7 +126,7 @@ export class RegionCache<T extends Block> {
         // Ninguém pede mais esta região: nem o resultado nem o erro dela dizem algo sobre as que estão na tela.
         if (!wanted) resources.usage.cancelled()
         else if (!fits) {
-            this.refused.add(key)
+            this.refused.set(key, !!image)
             // Um tamanho ignorado é limite do navegador; a recusa em preparar pode ser falta de memória.
             if (!image) resources.strain("decode")
         }
@@ -144,6 +147,8 @@ export class RegionCache<T extends Block> {
     }
     /** Fora da tela: tudo daqui pode ceder o lugar. O próximo desenho pede de novo. */
     rest() {
+        // O que ainda está sendo preparado também: o resultado é fechado ao chegar.
+        this.wanted.clear()
         for (const { item } of this.entries.values()) this.options.scope.resources.mark(item, Rank.idle)
     }
     /** Encerra e entrega as regiões prontas, sem fechá-las. */

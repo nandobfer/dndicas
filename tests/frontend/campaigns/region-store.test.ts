@@ -178,3 +178,20 @@ it("vinte trocas não acumulam memória, e a saída da mesa solta tudo", async (
     expect(closed()).toBe(bitmaps.length)
     expect(maps.resources.usage.snapshot().afterExit).toBe(0)
 })
+it("um mapa sem área na tela entrega os Canvas e o original quando falta memória; o visível não", async () => {
+    let shown = true
+    const empty = vi.fn(() => !shown),
+        reads = vi.mocked(HTMLImageElement.prototype.decode),
+        map = maps.open({ ...size, image: "/a", video: false }, "preparation", vi.fn(), vi.fn(), () => shown, empty)
+    await flush()
+    const original = size.width * size.height * 4,
+        held = () => maps.resources.usage.snapshot().estimated
+    expect([reads.mock.calls.length, held()]).toEqual([1, original])
+    maps.resources.strain("context")
+    expect([empty.mock.calls.length, held()]).toEqual([0, original])
+    shown = false
+    maps.resources.strain("context")
+    expect([empty.mock.calls.length, held()]).toEqual([1, 0])
+    map.destroy()
+    maps.resources.budget.reset()
+})

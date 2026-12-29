@@ -120,6 +120,22 @@ it("os recursos da mesa aparecem à parte do heap, e Zerar mantém o que está e
     await waitFor(() => expect(held()).toContain("Trabalhos cancelados0"))
     expect(held()).toContain("1,0 MB · 0,0 MB · 0,0 MB")
 })
+it("mostra o pico do motor que trabalhou, mesmo que a cena tenha aberto por outro, e o alívio da faixa", async () => {
+    await open()
+    act(() => {
+        const { resources } = engine,
+            scope = resources.scope(Rank.seen, "large")
+        resources.usage.enter("a", 9_000_000)
+        resources.usage.opened()
+        const item = resources.reserve(scope, 1024 * 1024, Rank.seen, 0, vi.fn())
+        if (typeof item === "string") throw Error(item)
+        resources.settle(item, vi.fn())
+        scope.close()
+    })
+    const held = () => document.querySelector("[data-engine-memory]")?.textContent
+    await waitFor(() => expect(held()).toContain("Cena grande · Clássico (imagem inteira) (0)pico de 1,0 MB"))
+    expect(held()).toContain("Cena grande · liberações (por espaço · por falta de memória · no fim do uso)0 (0,0 MB) · 0 (0,0 MB) · 1 (1,0 MB)")
+})
 it("a colisão tem preferência, custo por faixa, preparação do índice e divergências próprias", async () => {
     const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>
     let wrong = false

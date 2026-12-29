@@ -1,5 +1,5 @@
 import type { MapMode } from "./map-telemetry"
-import { MemoryUsage, type DropReason, type Holdings } from "./memory-telemetry"
+import { MemoryUsage, type DropReason, type Holdings, type SceneSize } from "./memory-telemetry"
 import { ResourceBudget, type Budget, type Strain } from "./resource-budget"
 
 /** `regions` e `exploration` disputam o orçamento. Os demais são estimativas, pelos pixels: a mesa não funciona sem eles. */
@@ -18,17 +18,24 @@ export type Item = {
     /** Distância da tela, para o que foi pedido antes da hora. */
     order: number
     used: number
+    /** Faixa da cena de onde ele veio, para a contagem. Segue com ele ao mudar de dono. */
+    readonly size?: SceneSize
     /** Solta o recurso. Sem ela, ele não pode ser tirado de quem o usa. */
     drop?: () => void
 }
 /** Um recurso acompanhado. Depois de solto, por quem for, nada aqui tem efeito. */
 export type Handle = {
-    resize: (bytes: number) => void
+    /** `false`: já foi solto, ou o aumento não cabe no orçamento e tudo ficou como estava. */
+    resize: (bytes: number) => boolean
     /** Fora da tela, cede o lugar antes. */
     shown: (visible: boolean) => void
     release: () => void
 }
-export type Track = (kind: Kind, bytes: number, drop?: () => void) => Handle
+/** Sem retorno, o recurso não coube no orçamento e não pode ser guardado. Só acontece com os que disputam por ele. */
+export type Track = ((kind: Kind, bytes: number, drop?: () => void) => Handle | undefined) & {
+    /** Orçamento da mesa agora, em bytes. */
+    limit?: () => number
+}
 
 const governed = (kind: Kind) => kind === "regions" || kind === "exploration"
 
@@ -46,6 +53,7 @@ export class Scope {
         /** Quanto vale o que este dono tem na tela. */
         readonly rank: Rank,
         epoch: number,
+        readonly size?: SceneSize,
     ) {
         this.epoch = epoch
     }
@@ -56,7 +64,9 @@ export class Scope {
     get current() {
         return this.epoch === this.resources.epoch
     }
-    readonly track: Track = (kind, bytes, drop) => this.resources.track(this, kind, bytes, drop)
+    readonly track: Track = Object.assign((kind: Kind, bytes: number, drop?: () => void) => this.resources.track(this, kind, bytes, drop), {
+        limit: () => this.resources.budget.bytes,
+    })
     close() {
         if (!this.live) return
         this.live = false
@@ -90,7 +100,8 @@ export class TableResources {
 
     constructor(measure?: () => Budget, mode?: () => MapMode) {
         this.budget = new ResourceBudget(measure, (from, to) => {
-            this.usage.moved(from, to)
+            // Sair da mesa volta ao normal, mas não é recuperação.
+            if (!this.leaving) this.usage.moved(from, to)
             if (to > from) this.trim()
             this.wake()
         })
@@ -100,8 +111,8 @@ export class TableResources {
     get used() {
         return this.totals.active + this.totals.reserved + this.totals.kept
     }
-    scope(rank: Rank) {
-        const scope = new Scope(this, rank, this.epoch)
+    scope(rank: Rank, size?: SceneSize) {
+        const scope = new Scope(this, rank, this.epoch, size)
         this.scopes.add(scope)
         return scope
     }
@@ -130,24 +141,30 @@ export class TableResources {
     }
     private evict(item: Item, reason: DropReason) {
         if (!this.take(item)) return
-        this.usage.dropped(reason, item.bytes)
+        this.usage.dropped(reason, item.bytes, item.size)
         try {
             item.drop?.()
         } catch {
             // Um recurso que não se deixa fechar não impede soltar os outros.
         }
     }
+    private *below(rank: number) {
+        for (const item of this.items) if (item.drop && item.rank > rank && governed(item.kind)) yield item
+    }
     /** O que menos faz falta entre os que valem menos que `rank`: o parado há mais tempo ou o mais longe da tela. */
-    private victim(rank: Rank) {
+    private victim(rank: number) {
         let worst: Item | undefined
-        for (const item of this.items) {
-            if (!item.drop || item.rank <= rank || !governed(item.kind)) continue
+        for (const item of this.below(rank)) {
             const apart = worst ? item.rank - worst.rank || (item.rank === Rank.ahead ? item.order - worst.order : worst.used - item.used) : 1
             if (apart > 0) worst = item
         }
         return worst
     }
     private room(bytes: number, rank: Rank) {
+        // Se nem tirando todos couber, ninguém sai: o expulso voltaria, e o pedido recusado o tiraria de novo.
+        let over = this.used + bytes - this.budget.bytes
+        if (over > 0) for (const item of this.below(rank)) over -= item.bytes
+        if (over > 0) return false
         while (this.used + bytes > this.budget.bytes) {
             const item = this.victim(rank)
             if (!item) return false
@@ -167,11 +184,11 @@ export class TableResources {
             return refusal
         }
         this.working++
-        return this.put({ scope, kind: "regions", bytes, state: "reserved", rank, order, used: ++this.clock })
+        return this.put({ scope, kind: "regions", bytes, state: "reserved", rank, order, used: ++this.clock, size: scope.size })
     }
     /** O trabalho terminou. `false`: o resultado não tem mais lugar, e quem o trouxe deve soltá-lo. */
     settle(item: Item, drop?: () => void) {
-        const fits = drop && item.scope.open && (item.rank < Rank.ahead || this.used <= this.budget.bytes)
+        const fits = drop && item.scope.open && this.room(0, item.rank)
         if (!this.take(item)) return false
         if (fits) this.put(Object.assign(item, { state: "active", drop } as const))
         this.wake(item.scope)
@@ -192,25 +209,27 @@ export class TableResources {
     /** Solta sem chamar `drop`: quem libera já cuidou do recurso. */
     release(item: Item, reason: DropReason = "ended") {
         if (!this.take(item)) return
-        this.usage.dropped(reason, item.bytes)
+        this.usage.dropped(reason, item.bytes, item.size)
         this.wake(item.scope)
         this.drained()
     }
-    track(scope: Scope, kind: Kind, bytes: number, drop?: () => void): Handle {
-        // O que a tela precisa entra mesmo sem lugar: as regiões cedem, e o mapa sai do original.
-        const item: Item = { scope, kind, bytes, state: "active", rank: scope.rank, order: 0, used: ++this.clock, drop }
-        if (scope.open) {
-            if (governed(kind)) this.room(bytes, scope.rank)
-            this.put(item)
-        }
+    track(scope: Scope, kind: Kind, bytes: number, drop?: () => void): Handle | undefined {
+        // Lembrança na tela vale mais que região: sem a região, o mapa ainda sai do original.
+        const rank = kind === "exploration" && scope.rank === Rank.seen ? Rank.scene : scope.rank
+        if (governed(kind) && !(scope.open && this.room(bytes, rank))) return
+        const item: Item = { scope, kind, bytes, state: "active", rank, order: 0, used: ++this.clock, drop, size: scope.size }
+        if (scope.open) this.put(item)
         return {
             resize: (next) => {
-                if (!this.items.has(item) || item.bytes === next) return
+                if (!this.items.has(item)) return false
+                if (item.bytes === next) return true
+                if (governed(kind) && next > item.bytes && !this.room(next - item.bytes, item.rank)) return false
                 this.tally(item, next - item.bytes)
                 item.bytes = next
                 this.usage.held()
+                return true
             },
-            shown: (visible) => void (this.items.has(item) && this.mark(item, visible ? scope.rank : Rank.idle)),
+            shown: (visible) => void (this.items.has(item) && this.mark(item, visible ? rank : Rank.idle)),
             release: () => this.release(item),
         }
     }
@@ -221,10 +240,10 @@ export class TableResources {
             if (scope.open) run()
         }
     }
-    /** Depois de encolher: só sai o que não está na cena da mesa. */
+    /** Depois de encolher, volta a caber. O que está na tela sai por último: a região é desenhada do original, e a lembrança volta menor. */
     private trim() {
         while (this.used > this.budget.bytes) {
-            const item = this.victim(Rank.seen)
+            const item = this.victim(-1)
             if (!item) return
             this.evict(item, "pressure")
         }

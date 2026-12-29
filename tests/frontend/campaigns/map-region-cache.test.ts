@@ -109,7 +109,7 @@ describe("regiões guardadas", () => {
         cache.want(1, row(4), 4)
         await jobs[1].resolve()
         cache.want(1, row(4), 4)
-        expect(failed).toHaveBeenCalledOnce()
+        expect(failed).toHaveBeenCalledExactlyOnceWith(kind.startsWith("tamanho"))
         expect(jobs).toHaveLength(2)
         expect(jobs[1].image.close).toHaveBeenCalledOnce()
         expect(cache.used).toBe(0)

@@ -125,12 +125,14 @@ function masterLight(control: Control, first: Graph, grid: Grid, width: number, 
         light.watch?.lit({ ms: performance.now() - began, reduced, refined, pending })
         if (pending) control.invalidate()
     })
+    const unrested = control.onRest?.(surface.release)
     const undrawn = light.watch && control.onDraw?.(light.watch.drawn)
     return {
         update: (_?: Vision, next?: Graph) => void (next && update(next)),
         destroy() {
             off()
             undrawn?.()
+            unrested?.()
             surface.release()
             light.release()
         },
@@ -177,6 +179,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         }
         ctx.drawImage(canvas, ...area.from, ...area.rect)
     })
+    const unrested = control.onRest?.(light.release)
     return {
         update(next?: Vision) {
             vision = next
@@ -192,6 +195,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         destroy() {
             off()
             end()
+            unrested?.()
             memory?.reset()
             light.release()
         },

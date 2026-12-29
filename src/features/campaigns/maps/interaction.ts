@@ -86,7 +86,8 @@ export function attachMap(
         pen: number | undefined,
         modifiers: Modifiers = { free: false, multiple: false },
         hold: ((client: Point) => boolean) | undefined
-    const drawn = new Set<(ms: number) => void>()
+    const drawn = new Set<(ms: number) => void>(),
+        rested = new Set<() => void>()
     const pointers = new Map<number, Point>(),
         abort = new AbortController(),
         signal = abort.signal
@@ -611,6 +612,21 @@ export function attachMap(
         onDraw(callback: (ms: number) => void) {
             drawn.add(callback)
             return () => void drawn.delete(callback)
+        },
+        /**
+         * Falta memória e o mapa está fora da tela: esvazia os Canvas. Câmera, grade e camadas ficam, e o `ResizeObserver` redesenha na
+         * volta. `false`: ainda está visível, e nada muda.
+         */
+        rest() {
+            if (visible()) return false
+            renderer.rest()
+            for (const release of rested) release()
+            return true
+        },
+        /** O que a camada guarda e consegue refazer no próximo desenho. */
+        onRest(release: () => void) {
+            rested.add(release)
+            return () => void rested.delete(release)
         },
         /** Limite de pixels por pixel de CSS do desenho. Câmera, acerto e encaixe não mudam. */
         density(limit?: number) {

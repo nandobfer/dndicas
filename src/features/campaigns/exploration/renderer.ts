@@ -22,6 +22,10 @@ export function region({ camera: c, view }: Pick<Frame, "camera" | "view">, part
 }
 /** Lembranças refeitas por quadro quando o original chega: cada uma lê os pixels de volta. */
 const UPGRADES = 4
+/** Divisor da menor resolução que o servidor entrega. */
+const COARSEST = 4
+/** Parte do orçamento que as lembranças da tela procuram ocupar: o resto fica para as regiões do mapa. */
+const SHARE = 0.5
 /** `still`: imagem estática do mapa, escurecida aqui nos pontos que o servidor informa. */
 export function memoryLayer(room: TableSession, paint: () => void, map: Dimensions, still: () => MapSource | undefined, track?: Track) {
     let state: Manifest | undefined,
@@ -30,11 +34,40 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         busy = false,
         retry: ReturnType<typeof setTimeout> | undefined,
         retries = 0
-    const images = new Map<string, { held?: Handle; img: HTMLCanvasElement; revision: number; scale: number; /** Máscara guardada enquanto o bloco veio da miniatura do mapa. */ mask?: HTMLImageElement }>()
+    const images = new Map<string, { img: HTMLCanvasElement; revision: number; scale: number; /** Máscara guardada enquanto o bloco veio da miniatura do mapa. */ mask?: HTMLImageElement }>()
+    /** Lugar de cada bloco no orçamento, desde antes do pedido. Sem ele, o bloco não é pedido nem guardado: fica coberto. */
+    const places = new Map<string, Handle>()
+    const weigh = (img: HTMLCanvasElement) => img.width * img.height * 4
+    function sizeAt(key: string, scale: number) {
+        const [x, y] = key.split(":").map(Number)
+        return Math.ceil(Math.min(256, map.width - x) / scale) * Math.ceil(Math.min(256, map.height - y) / scale) * 4
+    }
+    function admit(key: string, scale: number) {
+        if (!track) return true
+        const part = images.get(key),
+            // A lembrança anterior ocupa o lugar dela até a nova chegar.
+            bytes = Math.max(sizeAt(key, scale), part ? weigh(part.img) : 0),
+            own = places.get(key)
+        if (own) return own.resize(bytes)
+        const held = track("exploration", bytes, () => {
+            places.delete(key)
+            images.delete(key)
+        })
+        if (held) places.set(key, held)
+        return !!held
+    }
     function drop(key: string) {
-        const part = images.get(key)
         images.delete(key)
-        part?.held?.release()
+        places.get(key)?.release()
+        places.delete(key)
+    }
+    /** O pedido terminou: devolve o lugar de quem não chegou e acerta o dos outros. */
+    function settle(keys: string[]) {
+        for (const key of keys) {
+            const part = images.get(key)
+            if (part) places.get(key)?.resize(weigh(part.img))
+            else drop(key)
+        }
     }
     function reset() {
         abort.abort()
@@ -43,7 +76,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         clearTimeout(retry)
         retry = undefined
         retries = 0
-        for (const key of [...images.keys()]) drop(key)
+        for (const key of [...images.keys(), ...places.keys()]) drop(key)
         state = undefined
     }
     async function load(manifest: Manifest, keys: string[], scale: number) {
@@ -63,12 +96,12 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
                     await img.decode()
                     const source = still()
                     if (!source || signal.aborted || state?.parts[key] !== manifest.parts[key]) return
+                    // Cedeu o lugar enquanto era pedido.
+                    if (track && !places.has(key)) return
                     const [x, y] = key.split(":").map(Number)
                     const tile = remember(source, map, x, y, img)
-                    drop(key)
-                    // Fora da tela, o bloco pode sair para dar lugar a outra coisa. Ele volta a ser pedido quando aparecer.
-                    const held = track?.("exploration", tile.width * tile.height * 4, () => images.delete(key))
-                    images.set(key, { held, img: tile, revision: manifest.parts[key], scale, ...(isDetailed(source) ? {} : { mask: img }) })
+                    if (places.get(key)?.resize(weigh(tile)) === false) return
+                    images.set(key, { img: tile, revision: manifest.parts[key], scale, ...(isDetailed(source) ? {} : { mask: img }) })
                 }),
             )
             if (!signal.aborted) retries = 0
@@ -83,6 +116,7 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
             }
         } finally {
             if (!signal.aborted) {
+                settle(keys)
                 busy = false
                 paint()
             }
@@ -109,7 +143,6 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
             const part = images.get(key)!,
                 [x, y] = key.split(":").map(Number)
             part.img = remember(source, map, x, y, part.mask!)
-            part.held?.resize(part.img.width * part.img.height * 4)
             part.mask = undefined
         }
         if (old.length > UPGRADES) paint()
@@ -129,19 +162,39 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
                 painted!.delete(key)
             }
         if (!state || !near || room.switching || !room.ready || !still()) return
-        const { scale, keys } = near,
-            missing: string[] = [],
+        const { keys } = near,
             onScreen = new Set(keys)
-        for (const [key, { held }] of images) held?.shown(onScreen.has(key))
+        // Fora da tela, o bloco pode sair para dar lugar a outra coisa. Ele volta a ser pedido quando aparecer.
+        for (const [key, held] of places) held.shown(onScreen.has(key))
         for (const key of keys) {
             const part = images.get(key)
-            if (!part || part.revision !== state.parts[key] || part.scale > scale) missing.push(key)
             if (part && painted?.get(key) !== part.img) {
                 ctx.drawImage(part.img, ...rectOf(key))
                 painted?.set(key, part.img)
             }
         }
-        if (!busy && retry === undefined && missing.length) void load(state, missing.slice(0, 16), scale)
+        if (!busy && retry === undefined) request(state, near)
+    }
+    /** Pede o que falta na maior resolução que cabe. O que não couber em nenhuma fica coberto e é tentado de novo no próximo desenho. */
+    function request(manifest: Manifest, { keys, scale }: ReturnType<typeof region>) {
+        const target = track?.limit ? track.limit() * SHARE : Infinity
+        let step = scale
+        while (step < COARSEST && keys.reduce((sum, key) => sum + sizeAt(key, step), 0) > target) step *= 2
+        for (let at = step; at <= COARSEST; at *= 2) {
+            const batch: string[] = []
+            let full = false
+            for (const key of keys) {
+                if (batch.length === 16) break
+                const part = images.get(key),
+                    current = part?.revision === manifest.parts[key]
+                // Nítida demais para o orçamento, ela também é trocada pela menor.
+                if (part && current && part.scale <= at && !(step > scale && part.scale < step)) continue
+                if (full && !(part && part.scale <= at)) continue
+                if (admit(key, at)) batch.push(key)
+                else full = true
+            }
+            if (batch.length) return void load(manifest, batch, at)
+        }
     }
     return { reset, update, draw }
 }

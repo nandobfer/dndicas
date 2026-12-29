@@ -79,7 +79,7 @@ describe("orçamento da mesa inteira", () => {
 describe("donos", () => {
     it("o fechamento repetido ou atrasado de A não alcança a nova A", () => {
         const before = table.scope(Rank.seen),
-            old = before.track("token", 10)
+            old = before.track("token", 10)!
         before.close()
         const now = table.scope(Rank.seen),
             { close } = hold(now, 30)
@@ -123,7 +123,81 @@ describe("falta de memória", () => {
         table.budget.reset()
     })
 })
+describe("lembranças da exploração", () => {
+    it("na tela, tiram a região, que ainda tem o original, e nunca passam do limite", () => {
+        const map = table.scope(Rank.seen),
+            region = hold(map, 60),
+            dropped = vi.fn()
+        const first = map.track("exploration", 40, dropped)
+        expect(region.close).not.toHaveBeenCalled()
+        expect(map.track("exploration", 30, dropped)).toBeDefined()
+        expect(region.close).toHaveBeenCalledOnce()
+        // Entre lembranças visíveis, quem chegou fica.
+        expect(map.track("exploration", 40, dropped)).toBeUndefined()
+        expect(first!.resize(80)).toBe(false)
+        expect([dropped.mock.calls.length, table.used]).toEqual([0, 70])
+    })
+    it("um pedido que não caberia de jeito nenhum não tira ninguém", () => {
+        const map = table.scope(Rank.seen)
+        map.track("exploration", 80)
+        const ahead = hold(map, 20, Rank.ahead)
+        expect(map.track("exploration", 30)).toBeUndefined()
+        expect(ahead.close).not.toHaveBeenCalled()
+    })
+    it("ao encolher, o que está na tela também volta a caber", () => {
+        const map = table.scope(Rank.seen),
+            region = hold(map, 30),
+            dropped = vi.fn()
+        map.track("exploration", 40, dropped)
+        table.strain("context")
+        expect(region.close).toHaveBeenCalledOnce()
+        expect(dropped).not.toHaveBeenCalled()
+        expect(table.used).toBeLessThanOrEqual(table.budget.bytes)
+        table.budget.reset()
+    })
+})
 describe("contagem", () => {
+    it("uma falha na coleta não impede reservar, usar nem soltar, e aparece como perda", () => {
+        const broken = new TableResources(
+            () => ({ bytes: 100, concurrency: 2 }),
+            () => {
+                throw Error("coleta")
+            },
+        )
+        broken.usage.enter("a", 1)
+        broken.usage.opened()
+        expect(broken.usage.snapshot().lost).toBe(0)
+        const map = broken.scope(Rank.seen),
+            { close } = hold(map, 40)
+        expect(broken.used).toBe(40)
+        // Uma perda na reserva e outra na conclusão.
+        expect(broken.usage.snapshot()).toMatchObject({ lost: 2, active: 40 })
+        map.close()
+        expect(close).toHaveBeenCalledOnce()
+        expect(broken.used).toBe(0)
+    })
+    it("a abertura que muda de motor mostra o pico em quem trabalhou, e os descartes na faixa dela", () => {
+        let mode: "typescript" | "rust" = "typescript"
+        const own = new TableResources(() => ({ bytes: 100, concurrency: 2 }), () => mode)
+        own.usage.enter("a", 9_000_000)
+        own.usage.opened()
+        own.usage.usable()
+        mode = "rust"
+        const map = own.scope(Rank.seen, "large")
+        hold(map, 60)
+        own.strain("context")
+        own.budget.reset()
+        const { scenes, relief } = own.usage.snapshot()
+        expect(scenes.large).toMatchObject({ typescript: { completed: 1, peak: 0 }, rust: { completed: 0, peak: 60 } })
+        expect(relief.large).toMatchObject({ drops: { pressure: { count: 1, bytes: 60 } }, reductions: 1, recoveries: 1 })
+        expect(relief.small).toMatchObject({ reductions: 0, recoveries: 0 })
+        // O mapa anterior fecha já com a cena nova na mesa: o descarte continua sendo dele.
+        const old = hold(map, 10)
+        own.usage.enter("b", 1)
+        map.close()
+        expect(old.close).toHaveBeenCalledOnce()
+        expect(own.usage.snapshot().relief).toMatchObject({ large: { drops: { ended: { count: 1 } } }, small: { drops: { ended: { count: 0 } } } })
+    })
     it("a troca conta uma vez, só ao ficar utilizável", () => {
         const { usage } = table
         usage.enter("a", 1000)
@@ -157,6 +231,12 @@ describe("contagem", () => {
         expect(table.usage.snapshot().afterExit).toBeNull()
         table.settle(item)
         expect(table.usage.snapshot().afterExit).toBe(0)
+    })
+    it("sair da mesa com a qualidade reduzida não conta como recuperação", () => {
+        table.enter()
+        table.strain("context")
+        table.leave()
+        expect(table.usage.snapshot()).toMatchObject({ reductions: 1, recoveries: 0 })
     })
     it("zerar mantém o que está em uso", () => {
         hold(table.scope(Rank.seen), 30)

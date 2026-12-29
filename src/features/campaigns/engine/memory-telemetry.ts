@@ -12,7 +12,10 @@ export const sizeOf = (pixels: number): SceneSize => (pixels < 2_000_000 ? "smal
 /** Bytes administrados agora. `estimated`: pixels de imagens, Canvas e vídeo, calculados pelas dimensões e fora do orçamento. */
 export type Holdings = { active: number; reserved: number; kept: number; estimated: number }
 type Drops = { count: number; bytes: number }
+/** `completed`: ficou utilizável por este caminho. `peak`: maior ocupação enquanto ele atendia, mesmo que a cena tenha aberto por outro. */
 export type SceneCost = { completed: number; peak: number }
+/** `drops`: do que era de um mapa desta faixa. As mudanças de qualidade são da cena que estava na mesa. */
+export type SceneRelief = { drops: Record<DropReason, Drops>; reductions: number; recoveries: number }
 export type MemoryReport = Holdings & {
     level: Level
     budget: number
@@ -29,11 +32,13 @@ export type MemoryReport = Holdings & {
     /** Registros perdidos por falha da própria contagem. */
     lost: number
     scenes: Record<SceneSize, Record<MapMode, SceneCost>>
+    relief: Record<SceneSize, SceneRelief>
 }
+const noDrops = () => Object.fromEntries(dropReasons.map((reason) => [reason, { count: 0, bytes: 0 }])) as Record<DropReason, Drops>
 
 const blank = () => ({
     peak: 0,
-    drops: Object.fromEntries(dropReasons.map((reason) => [reason, { count: 0, bytes: 0 }])) as Record<DropReason, Drops>,
+    drops: noDrops(),
     reused: { count: 0, bytes: 0 },
     cancelled: 0,
     started: 0,
@@ -42,6 +47,7 @@ const blank = () => ({
     recoveries: 0,
     lost: 0,
     scenes: Object.fromEntries(sceneSizes.map((size) => [size, Object.fromEntries(mapModes.map((mode) => [mode, { completed: 0, peak: 0 }]))])) as MemoryReport["scenes"],
+    relief: Object.fromEntries(sceneSizes.map((size) => [size, { drops: noDrops(), reductions: 0, recoveries: 0 }])) as MemoryReport["relief"],
 })
 /** Resumo da última mesa encerrada: um número, sem dizer qual era. */
 let afterExit: number | null = null
@@ -52,7 +58,7 @@ let afterExit: number | null = null
  */
 export class MemoryUsage {
     private data = blank()
-    private scene?: { key: string; size: SceneSize; usable: boolean }
+    private scene?: { key: string; size: SceneSize; /** O mapa desta cena começou a abrir: antes disso, a ocupação é da anterior. */ opened: boolean; usable: boolean }
     private readonly feed: Feed<MemoryReport>
     readonly snapshot: () => MemoryReport
     readonly subscribe: (notify: () => void) => () => void
@@ -63,8 +69,8 @@ export class MemoryUsage {
         private readonly mode: () => MapMode = () => "direct",
     ) {
         this.feed = new Feed(() => {
-            const { scenes, drops, reused, ...rest } = this.data
-            return { ...this.now(), ...rest, scenes: structuredClone(scenes), drops: structuredClone(drops), reused: { ...reused }, afterExit }
+            const { scenes, relief, drops, reused, ...rest } = this.data
+            return { ...this.now(), ...rest, scenes: structuredClone(scenes), relief: structuredClone(relief), drops: structuredClone(drops), reused: { ...reused }, afterExit }
         })
         this.snapshot = this.feed.snapshot
         this.subscribe = this.feed.subscribe
@@ -72,10 +78,10 @@ export class MemoryUsage {
     private count(run: () => void) {
         try {
             run()
-            this.feed.changed()
         } catch {
             this.data.lost++
         }
+        this.feed.changed()
     }
     /** A ocupação mudou. */
     held() {
@@ -83,15 +89,17 @@ export class MemoryUsage {
             const { active, reserved, kept } = this.now(),
                 total = active + reserved + kept
             this.data.peak = Math.max(this.data.peak, total)
-            if (!this.scene?.usable) return
+            if (!this.scene?.opened) return
             const cost = this.data.scenes[this.scene.size][this.mode()]
             cost.peak = Math.max(cost.peak, total)
         })
     }
-    dropped(reason: DropReason, bytes: number) {
+    dropped(reason: DropReason, bytes: number, size?: SceneSize) {
         this.count(() => {
-            this.data.drops[reason].count++
-            this.data.drops[reason].bytes += bytes
+            for (const drops of [this.data.drops, ...(size ? [this.data.relief[size].drops] : [])]) {
+                drops[reason].count++
+                drops[reason].bytes += bytes
+            }
         })
     }
     reused(bytes: number) {
@@ -104,21 +112,29 @@ export class MemoryUsage {
         this.count(() => this.data.cancelled++)
     }
     moved(from: Level, to: Level) {
-        this.count(() => this.data[to > from ? "reductions" : "recoveries"]++)
+        const change = to > from ? "reductions" : "recoveries"
+        this.count(() => {
+            this.data[change]++
+            if (this.scene) this.data.relief[this.scene.size][change]++
+        })
     }
     /** A mesa passou a mostrar esta cena ou andar. A primeira é a abertura, e republicar a mesma não é troca. */
     enter(key: string, pixels: number) {
         this.count(() => {
             if (this.scene?.key === key) return
             if (this.scene) this.data.started++
-            this.scene = { key, size: sizeOf(pixels), usable: false }
+            this.scene = { key, size: sizeOf(pixels), opened: false, usable: false }
         })
+    }
+    /** O mapa da cena começou a abrir. */
+    opened() {
+        if (this.scene) this.scene.opened = true
     }
     /** A cena aceita a primeira ação. Reconexão, zoom e refinamento avisam de novo e não contam. */
     usable() {
         this.count(() => {
             if (!this.scene || this.scene.usable) return
-            this.scene.usable = true
+            this.scene.usable = this.scene.opened = true
             this.data.scenes[this.scene.size][this.mode()].completed++
             if (this.data.started > this.data.completed) this.data.completed++
         })
@@ -133,8 +149,7 @@ export class MemoryUsage {
     /** Zera a contagem. O que está em uso continua, e uma troca em curso sai dela. */
     readonly clear = () => {
         this.data = blank()
-        const { active, reserved, kept } = this.now()
-        this.data.peak = active + reserved + kept
+        this.held()
         this.feed.changed(true)
     }
 }

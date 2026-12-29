@@ -11,6 +11,10 @@ Testes executados por arquivo, com rede, Canvas, heap e binário simulados.
 | A → B → A, acesso retirado, arquivo trocado, resultado atrasado, vinte trocas e saída | `region-store.test.ts` |
 | Preferência preservada; papel e acesso novos invalidam o guardado | `table-resources-hook.test.tsx` |
 | Regiões e carregamento sobre o orçamento comum | `map-region-cache.test.ts`, `map-progressive-loader.test.ts` |
+| Lembranças e regiões numa cota pequena | `table-resources.test.ts`, `exploration-reconnect.test.tsx` |
+| Janela minimizada entrega Canvas e original; volta sem perder a câmera | `region-store.test.ts`, `map-interaction.test.ts`, `map-progressive-loader.test.ts` |
+| Regiões voltam a ser preparadas após a recuperação | `map-progressive-loader.test.ts` |
+| Falha na coleta e troca de motor no meio da abertura | `table-resources.test.ts` |
 | Canvas perdido denuncia falta de memória | `map-viewport.test.tsx` |
 | Índice de colisão, vídeo, retratos e dados parados soltos | `engine-collision.test.ts`, `map-video.test.ts`, `token-animation.test.ts`, `dice-box-loader.test.tsx` |
 | Janela Diagnóstico | `engine-diagnostics.test.tsx` |

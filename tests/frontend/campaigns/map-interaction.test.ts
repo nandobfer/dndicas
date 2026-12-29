@@ -8,6 +8,7 @@ import type { Frame } from "@/features/campaigns/maps/renderer"
 const renderer = vi.hoisted(() => ({
     load: vi.fn(),
     draw: vi.fn<(frame: Frame) => void>(),
+    rest: vi.fn(),
     destroy: vi.fn(),
 }))
 vi.mock("@/features/campaigns/maps/renderer", () => ({
@@ -264,4 +265,23 @@ describe("clique sem arraste", () => {
         drag([100])
         expect(tool.click).not.toHaveBeenCalled()
     })
+})
+
+it("fora da tela, entrega os Canvas e as camadas guardadas, e volta com a mesma câmera", () => {
+    const { control, frame, resize } = mount(),
+        layer = vi.fn(),
+        off = control.onRest(layer),
+        camera = control.camera()
+    expect(control.rest()).toBe(false)
+    expect(layer).not.toHaveBeenCalled()
+    resize(0)
+    expect(control.rest()).toBe(true)
+    expect(layer).toHaveBeenCalledOnce()
+    expect(renderer.rest).toHaveBeenCalledOnce()
+    off()
+    control.rest()
+    expect(layer).toHaveBeenCalledOnce()
+    resize(800)
+    expect(frame().camera).toEqual(camera)
+    control.destroy()
 })
