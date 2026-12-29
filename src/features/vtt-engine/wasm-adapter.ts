@@ -15,6 +15,7 @@ import {
     type ScaleParams,
     type Trail,
 } from "./contracts"
+import { crossed, measured, received, sent } from "./bridge"
 import { collisionExports, createWasmCollision } from "./wasm-collision"
 import { composeExports, createWasmCompose, verifyCompose } from "./wasm-compose"
 import { createWasmMovement, movementExports } from "./wasm-movement"
@@ -72,7 +73,7 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
     if (!common.every(has) || !(memory instanceof WebAssembly.Memory)) throw new EngineFailure("artifact")
     const call = (name: Name, ...values: number[]) => {
         try {
-            return (exports[name] as Call)(...values)
+            return crossed(() => (exports[name] as Call)(...values))
         } catch (error) {
             throw new EngineFailure("execution", { cause: error })
         }
@@ -93,8 +94,18 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
         if (!Number.isFinite(value)) throw new EngineFailure("result")
         return value
     }
-    const point = (): Point => ({ x: finite(buffer()[0]), y: finite(buffer()[1]) })
-    const reach = () => ({ segment: finite(buffer()[0]), total: finite(buffer()[1]) })
+    const pair = () => {
+        received(16)
+        return [finite(buffer()[0]), finite(buffer()[1])]
+    }
+    const point = (): Point => {
+        const [x, y] = pair()
+        return { x, y }
+    }
+    const reach = () => {
+        const [segment, total] = pair()
+        return { segment, total }
+    }
 
     let grid: GridParams | undefined, scale: ScaleParams | undefined, active: Trail | undefined
     const applyGrid = (next: GridParams) => {
@@ -146,7 +157,9 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
                     view[i * 2] = p.x
                     view[i * 2 + 1] = p.y
                 })
+                sent(points.length * 16)
                 ask("meridiano_measure_path", points.length)
+                received(points.length * 8)
                 return { total: finite(buffer()[out]), segments: Array.from(buffer().subarray(out + 1, out + points.length), finite) }
             },
             trail(s) {
@@ -190,7 +203,9 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
             plan(view, previous) {
                 const { width, height, x, y, zoom, viewWidth, viewHeight, density } = view
                 ask("meridiano_map_plan", width, height, x, y, zoom, viewWidth, viewHeight, density, previous ?? -1)
-                return readPlan(buffer(), view)
+                const answer = readPlan(buffer(), view)
+                received((MAP_HEAD + answer.regions.length * MAP_FIELDS) * 8)
+                return answer
             },
         },
         movement: createWasmMovement(call, memory),
@@ -201,8 +216,12 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
             !owned[capability].every(has) || call("meridiano_capability", code) !== capabilityVersions[capability] ? "capability" : verify(core, capability),
         ]),
     ) as Record<Capability, FailureReason | null>
-    return core
+    // Só depois da conferência: a conta de teste não é trabalho da mesa.
+    return { ...core, ...Object.fromEntries(capabilities.map((capability) => [capability, measured(core[capability], opens[capability])])) }
 }
+
+/** Operações que devolvem um objeto com operações próprias. */
+const opens: Partial<Record<Capability, readonly string[]>> = { measurement: ["trail"], collision: ["prepare"], light: ["prepare"], sight: ["prepare"], movement: ["open"] }
 
 /** Conta curta de resultado conhecido: um binário que carrega e responde errado não chega à mesa. */
 function verify(core: EngineCore, capability: Capability): FailureReason | null {

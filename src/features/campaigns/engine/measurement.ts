@@ -1,3 +1,4 @@
+import { hasCapability, recentDesktopReport } from "@/features/desktop/runtime"
 import type { Capability, EngineCore, EngineKind, Point, Trail } from "@/features/vtt-engine/contracts"
 import { Diagnostics } from "@/features/vtt-engine/diagnostics"
 import { enginePreferences } from "@/features/vtt-engine/preferences"
@@ -14,9 +15,13 @@ import { TableCompose } from "./compose"
 import { ComposeUsage } from "./compose-telemetry"
 import { DiceEffects } from "./dice-effects"
 import { DiceUsage } from "./dice-telemetry"
+import { DiagnosticCollection } from "./diagnostic-transport"
 import { TableFog } from "./fog"
 import { FogUsage } from "./fog-telemetry"
 import { TableLight } from "./light"
+import { FrameMemory, MEMORY_EVERY, type DesktopReading } from "./frame-memory"
+import { FrameProfiler, mark } from "./frame-profiler"
+import { FrameSamples } from "./frame-samples"
 import { LightUsage } from "./light-telemetry"
 import { MapEngine } from "./map"
 import { mapUsage } from "./map-telemetry"
@@ -26,6 +31,9 @@ import { SightUsage } from "./sight-telemetry"
 import type { TableResources } from "./resources"
 import { CheckedUsage, EngineUsage, MovementUsage } from "./telemetry"
 
+/** A consulta é a mesma do Diagnóstico do aplicativo: o pico vem do processo inteiro, e aqui vale o do uso da mesa. */
+const desktopMemory: DesktopReading = (since) =>
+    hasCapability("desktop.diagnostics") ? recentDesktopReport(MEMORY_EVERY, since).then((report) => report && { app: report.mainMemory?.current, webview: report.webviewMemory?.current }) : null
 /** Capacidades que o gesto de medir prende. A colisão e a movimentação têm o próprio gesto. */
 const measuring = ["grid", "measurement"] as const
 const finite = (p: Point) => Number.isFinite(p.x) && Number.isFinite(p.y)
@@ -44,28 +52,61 @@ type Step = Partial<Record<Capability, EngineKind>> & { painted?: boolean }
  * acompanham cada conta. O que o motor não resolve (Livre, sem grade, valor inválido) segue direto pela função clássica, sem contar.
  */
 export class TableEngine {
+    /** Envio dos agregados ao Opex, só no ambiente de teste do épico. Parado até a mesa ligá-lo. */
+    readonly collection = new DiagnosticCollection()
+    private readonly checked = (capability: Capability, agreed: boolean) => {
+        this.collection.window.checked(capability, "compared")
+        if (!agreed) this.collection.window.checked(capability, "diverged")
+    }
     readonly usage = new EngineUsage()
-    readonly collisionUsage = new CheckedUsage("collision")
-    readonly lightChecks = new CheckedUsage("light")
+    readonly collisionUsage = new CheckedUsage("collision", this.checked)
+    readonly lightChecks = new CheckedUsage("light", this.checked)
     readonly lightUsage = new LightUsage()
     /** Luz do mestre, na mesa e na Preparação aberta sobre ela. */
     readonly light: TableLight
-    readonly sightChecks = new CheckedUsage("sight")
+    readonly sightChecks = new CheckedUsage("sight", this.checked)
     readonly sightUsage = new SightUsage()
     /** Visão do jogador e de "Ver como". */
     readonly sight: TableSight
-    readonly fogChecks = new CheckedUsage("fog")
+    readonly fogChecks = new CheckedUsage("fog", this.checked)
     readonly fogUsage = new FogUsage()
     /** Lembranças do jogador, de "Ver como" e da prévia do mestre. */
     readonly fog: TableFog
-    readonly composeChecks = new CheckedUsage("compose")
+    readonly composeChecks = new CheckedUsage("compose", this.checked)
     readonly composeUsage = new ComposeUsage()
+    /** Custo de cada etapa dos quadros da mesa, com ou sem o Diagnóstico aberto. */
+    readonly samples = new FrameSamples()
+    readonly profiler = new FrameProfiler({
+        frame: (record) => {
+            this.samples.frame(record)
+            this.collection.window.frame(record)
+            this.memory.sample()
+        },
+        outside: (...args) => {
+            this.samples.outside(...args)
+            this.collection.window.outside(...args)
+        },
+        ground: (record) => {
+            this.samples.ground(record)
+            this.collection.window.ground(record)
+            this.memory.sample()
+        },
+        dropped: () => {
+            this.samples.dropped()
+            this.collection.window.dropped()
+        },
+        overhead: (ms) => {
+            this.samples.overhead(ms)
+            this.collection.window.overhead(ms)
+        },
+    })
+    readonly memory: FrameMemory
     /** Composição da mesa publicada. A Preparação desenha sempre inteiro. */
     readonly compose: TableCompose
     readonly diceUsage = new DiceUsage()
     /** Efeito dos dados, pela fluidez da composição. */
     readonly dice = new DiceEffects(this.diceUsage)
-    readonly movementUsage = new MovementUsage()
+    readonly movementUsage = new MovementUsage(this.checked)
     readonly collision: TableCollision
     readonly movement: TableMovement
     readonly runtime: EngineRuntime
@@ -96,9 +137,18 @@ export class TableEngine {
             load,
             preference: (capability) => enginePreferences()[capability],
             // A colisão e a movimentação se registram sozinhas: a conferência com o clássico não entra no custo. A luz, a visão, a névoa e a composição também.
-            onOperation: (capability, kind, ms) => !["collision", "movement", "light", "sight", "fog", "compose"].includes(capability) && this.diagnostics.operation(capability, kind, ms),
+            onOperation: (capability, kind, ms) => {
+                // A composição diz sozinha quando planeja: começar um quadro só escolhe o motor.
+                if (capability !== "compose") this.profiler.operated(capability, kind, ms)
+                if (!["collision", "movement", "light", "sight", "fog", "compose"].includes(capability)) this.diagnostics.operation(capability, kind, ms)
+            },
             onCore: () => this.diagnostics.remeasure(),
             onFailure: (failure) => {
+                if (failure.fallback) for (const capability of failure.capabilities) this.profiler.ran(capability, "rust")
+                for (const capability of failure.capabilities) {
+                    this.collection.window.checked(capability, "failures")
+                    if (failure.fallback) this.collection.window.checked(capability, "fallbacks")
+                }
                 this.usage.failure(failure)
                 this.collisionUsage.failure(failure)
                 this.movementUsage.failure(failure)
@@ -112,9 +162,16 @@ export class TableEngine {
         this.light = new TableLight(this.runtime, this.lightUsage, this.lightChecks)
         this.sight = new TableSight(this.runtime, this.sightUsage, this.sightChecks)
         this.fog = new TableFog(this.runtime, this.fogUsage, this.fogChecks)
-        this.compose = new TableCompose(this.runtime, this.composeUsage, this.composeChecks, this.dice)
-        this.maps = new MapEngine(this.runtime)
+        this.compose = new TableCompose(this.runtime, this.composeUsage, this.composeChecks, this.dice, this.profiler)
+        this.maps = new MapEngine(this.runtime, undefined, () => {
+            const local = this.samples.planning()
+            return (cost) => {
+                local(cost)
+                this.collection.window.native(cost)
+            }
+        })
         this.resources = this.maps.resources
+        this.memory = new FrameMemory(() => this.runtime.memory(), this.resources.usage.snapshot, desktopMemory, (source, bytes) => this.collection.window.held(source, bytes))
         this.movement = new TableMovement(this.runtime, () => this.diagnostics, this.movementUsage)
         this.diagnostics = new Diagnostics(
             () => {
@@ -129,7 +186,8 @@ export class TableEngine {
     }
     /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste de token, a primeira luz acesa do mestre, a primeira visão de jogador, a primeira lembrança, o primeiro movimento da câmera ou o Diagnóstico. */
     enter() {
-        const leave = this.diagnostics.enter()
+        const leave = this.diagnostics.enter(),
+            unprofile = this.profiler.enter()
         this.resources.enter()
         return () => {
             this.end()
@@ -138,6 +196,7 @@ export class TableEngine {
             this.dice.reset()
             this.resources.leave()
             leave()
+            unprofile()
             this.runtime.dispose()
         }
     }
@@ -173,7 +232,10 @@ export class TableEngine {
         const { pointer, shown } = this,
             still = shown && shown.pointer === pointer && sameAll(shown.points, visual.points)
         this.step = still ? shown.step : this.step && !this.step.painted ? this.step : {}
-        if (!still) this.diagnostics.moved()
+        if (!still) {
+            this.diagnostics.moved()
+            mark("drawing")
+        }
         this.shown = { points: visual.points.slice(), pointer, step: this.step }
         this.steps.set(visual, this.step)
     }
@@ -264,6 +326,9 @@ export class TableEngine {
         this.fogUsage.clear()
         this.composeChecks.clear()
         this.composeUsage.clear()
+        this.samples.clear()
+        this.profiler.restart()
+        this.memory.clear()
         this.diceUsage.clear()
         mapUsage.clear()
         this.movementUsage.clear()

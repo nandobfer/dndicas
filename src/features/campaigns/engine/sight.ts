@@ -2,6 +2,7 @@ import { EngineFailure, type Lamp, type LightRect, type Segment, type SightField
 import type { EngineRuntime } from "@/features/vtt-engine/runtime"
 import { classicCore } from "./classic"
 import { coreFields } from "./fields"
+import { checking } from "./frame-profiler"
 import { COMPARE_MS, sampleOf } from "./light"
 import type { SightUsage, SightWatch } from "./sight-telemetry"
 import type { CheckedUsage } from "./telemetry"
@@ -87,7 +88,7 @@ export class TableSight {
                     if (core.kind === "rust" && done - this.comparedAt >= COMPARE_MS) {
                         this.comparedAt = done
                         const part = sampleOf(rect, step, this.turn++),
-                            classic = (area: LightRect) => matches(tile, rect, step, area, on(classicCore).area(watchers, lamps, area, step)),
+                            classic = (area: LightRect) => checking(() => matches(tile, rect, step, area, on(classicCore).area(watchers, lamps, area, step))),
                             // Como na luz do mestre: só o recorte inteiro prova a divergência.
                             agreed = classic(part) || classic(rect)
                         this.checks.compared(agreed)

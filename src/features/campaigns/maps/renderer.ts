@@ -1,6 +1,8 @@
 import type { Dimensions, Grid } from "./schema"
 import { drawMap, type MapSource } from "./map-source"
 import { createSurface, type ComposeScene, type Composed } from "./composition"
+import { stage } from "../engine/frame-profiler"
+import type { Stage } from "../engine/frame-context"
 import { everything, traceBook, type Damages, type Description } from "./invalidation"
 import {
     add,
@@ -31,6 +33,8 @@ export type Frame = {
 }
 // A luz do mestre (`vision`) altera só o mapa: grade, tokens e marcações ficam por cima dela.
 const order = ["terrain", "vision", "objects", "tokens", "tools", "selection", "mask", "self"] as const
+/** Etapa do trabalho de cada posição. Uma camada que faz outra coisa diz qual, com `stage`. */
+const work: Record<(typeof order)[number], Stage> = { terrain: "map", vision: "light", objects: "tokens", tokens: "tokens", tools: "drawings", selection: "tokens", mask: "fog", self: "tokens" }
 type Layer = (ctx: CanvasRenderingContext2D, frame: Frame) => void
 /**
  * Parte lógica da camada: roda uma vez por quadro inteiro, na ordem das camadas e antes de qualquer pintura. Diz o que mudou. Sem ela, a
@@ -181,16 +185,17 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled, compos
     }
     function paint(ctx: CanvasRenderingContext2D, frame: Frame, slots: readonly (typeof order)[number][]) {
         for (const slot of slots) {
-            if (slot === "objects") drawGrid(ctx, frame)
+            if (slot === "objects") stage("grid", () => drawGrid(ctx, frame))
             for (const layer of layers.get(slot)?.keys() ?? []) {
                 ctx.save()
-                layer(ctx, frame)
+                stage(work[slot], () => layer(ctx, frame))
                 ctx.restore()
             }
         }
     }
     function map(ctx: CanvasRenderingContext2D, frame: Frame) {
-        if (image && !veiled) drawMap(ctx, image, frame)
+        const shown = image
+        if (shown && !veiled) stage("map", () => drawMap(ctx, shown, frame))
         paint(ctx, frame, ground)
     }
     function marks(ctx: CanvasRenderingContext2D, frame: Frame) {
@@ -210,7 +215,7 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled, compos
                     damage.full ||= damages.content
                     continue
                 }
-                const { full, boxes, traces } = describe(frame)
+                const { full, boxes, traces } = stage(work[slot], () => describe(frame))
                 if (!comparing) continue
                 if (full) damage.full = true
                 if (boxes) damage.boxes.push(...boxes)
@@ -248,42 +253,54 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled, compos
         },
         drawBack(frame) {
             if (!behind || !below) return this.draw(frame)
-            below.paint(frame, () => world(behind, frame, () => map(behind, { ...frame, ground: true })))
+            const measured = scene?.ground?.()
+            let done = false
+            try {
+                stage("compose", () => below.paint(frame, () => world(behind, frame, () => map(behind, { ...frame, ground: true }))))
+                done = true
+            } finally {
+                measured?.(done)
+            }
         },
         draw(frame, damages = everything(), asked) {
-            const began = performance.now()
+            const measured = scene?.frame?.(frame.camera, asked),
+                began = performance.now()
             try {
-                const now = scene?.begin(above.moved(frame))
+                const now = stage("plan", () => scene?.begin(above.moved(frame)))
                 if (now !== planner) reset()
                 planner = now
-                describe(frame, damages, !!now)
-                const planOf = (surface: typeof above, { full, boxes }: Damages["back"]) => (scene && now && !full ? surface.plan(frame, boxes, scene.plan) : null)
+                stage("plan", () => describe(frame, damages, !!now))
+                const planOf = (surface: typeof above, { full, boxes }: Damages["back"]) => (scene && now && !full ? stage("plan", () => surface.plan(frame, boxes, scene.plan)) : null)
                 let backPlan = below ? planOf(below, damages.back) : null,
                     frontPlan = planOf(above, damages.front)
                 // Falhou no meio da conta: nada do que ele planejou fica, nem o que já estava nos Canvas.
                 if (now && !scene?.holds(now)) backPlan = frontPlan = null
                 const composed: Composed[] = []
-                if (behind && below) composed.push(below.paint(frame, () => world(behind, frame, () => map(behind, frame)), backPlan, damages.back.asked))
+                if (behind && below) composed.push(stage("compose", () => below.paint(frame, () => world(behind, frame, () => map(behind, frame)), backPlan, damages.back.asked)))
                 composed.push(
-                    above.paint(
-                        frame,
-                        () => {
-                            world(front, frame, () => {
-                                if (!behind) map(front, frame)
-                                marks(front, frame)
-                            })
-                            front.save()
-                            guides(front, frame)
-                            front.restore()
-                        },
-                        frontPlan,
-                        damages.front.asked,
+                    stage("compose", () =>
+                        above.paint(
+                            frame,
+                            () => {
+                                world(front, frame, () => {
+                                    if (!behind) map(front, frame)
+                                    marks(front, frame)
+                                })
+                                front.save()
+                                guides(front, frame)
+                                front.restore()
+                            },
+                            frontPlan,
+                            damages.front.asked,
+                        ),
                     ),
                 )
                 const ended = performance.now(),
                     askedAt = asked ?? began
+                measured?.(composed)
                 scene?.done(ended - began, ended - askedAt, composed, askedAt)
             } catch (error) {
+                measured?.()
                 reset()
                 throw error
             }

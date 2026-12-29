@@ -2,6 +2,7 @@ import { EngineFailure, type Lamp, type LightField, type LightRect, type LightTi
 import type { EngineRuntime } from "@/features/vtt-engine/runtime"
 import { classicCore } from "./classic"
 import { coreFields } from "./fields"
+import { checking } from "./frame-profiler"
 import type { LightWatch, LightUsage } from "./light-telemetry"
 import type { CheckedUsage } from "./telemetry"
 
@@ -83,7 +84,7 @@ export class TableLight {
                     if (core.kind === "rust" && done - this.comparedAt >= COMPARE_MS) {
                         this.comparedAt = done
                         const part = sampleOf(rect, step, this.turn++),
-                            classic = (area: LightRect) => matches(tile, rect, step, area, on(classicCore).master(lamps, tone, area, step)),
+                            classic = (area: LightRect) => checking(() => matches(tile, rect, step, area, on(classicCore).master(lamps, tone, area, step))),
                             // A outra origem do trecho pode mudar o último arredondamento: só o recorte inteiro prova a divergência.
                             agreed = classic(part) || classic(rect)
                         this.checks.compared(agreed)

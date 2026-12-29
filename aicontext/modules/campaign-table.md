@@ -82,7 +82,7 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 - **Faixa de modo** (`TableModeBar`): ferramenta ativa, **Livre**, **Múltipla** e só as ações do momento. Aparece no compacto e no toque.
 - **Teclado virtual:** `useKeyboardInset` publica `--keyboard`. O editor de texto e as janelas sobem; o mapa não muda de tamanho, para a câmera não saltar.
 - **Qualidade** (`table/quality.ts`): Automática, Alta, Média ou Baixa, salva só no aparelho. Muda a densidade do canvas, os desfoques e a animação dos dados ([três níveis](campaign-dice.md#efeito-conforme-a-capacidade-dnd-205)). Nunca use o nível para câmera, acerto, encaixe, visão ou comandos. Com pouca memória, `limitQuality` reduz o efeito por um tempo, avisa no menu e não altera a escolha salva ([memória](vtt-engine.md)).
-- **Diagnóstico** (`EngineDiagnostics`): motor da grade, da régua, da colisão, dos mapas e da luz, aberturas, quadros e memória deste aparelho ([motor da mesa](vtt-engine.md)).
+- **Diagnóstico** (`EngineDiagnostics`): motor da grade, da régua, da colisão, dos mapas e da luz, aberturas, quadros, custo de cada etapa do desenho e memória deste aparelho ([motor da mesa](vtt-engine.md)).
 - **Dndicas Desktop:** a mesa é a mesma. `useTableTelemetry` também avisa o aplicativo da primeira ação possível e das quedas ([desktop.md](desktop.md)).
 
 [Validação e roteiro em aparelhos](../../docs/campaigns/validacao-dnd-106.md)

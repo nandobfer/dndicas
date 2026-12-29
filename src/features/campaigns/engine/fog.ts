@@ -1,6 +1,7 @@
 import { EngineFailure, type EngineCore } from "@/features/vtt-engine/contracts"
 import type { EngineRuntime } from "@/features/vtt-engine/runtime"
 import { classicCore } from "./classic"
+import { checking, mark } from "./frame-profiler"
 import type { FogUsage } from "./fog-telemetry"
 import { COMPARE_MS } from "./light"
 import type { CheckedUsage } from "./telemetry"
@@ -55,6 +56,7 @@ export class TableFog {
             holds: (origin) => origin === CLASSIC || origin === this.failures,
             darken: (pixels, mask, refining) =>
                 this.runtime.use("fog", (core) => {
+                    mark("exploration")
                     const began = performance.now()
                     if (core.kind === "classic") {
                         const out = core.fog.darken(pixels, mask)
@@ -68,8 +70,10 @@ export class TableFog {
                             done = performance.now()
                         if (done - this.comparedAt >= COMPARE_MS) {
                             this.comparedAt = done
-                            const reference = classicCore.fog.darken(pixels, mask),
-                                agreed = out.length === reference.length && out.every((value, i) => value === reference[i])
+                            const agreed = checking(() => {
+                                const reference = classicCore.fog.darken(pixels, mask)
+                                return out.length === reference.length && out.every((value, i) => value === reference[i])
+                            })
                             this.checks.compared(agreed)
                             if (!agreed) throw new EngineFailure("divergence")
                         }

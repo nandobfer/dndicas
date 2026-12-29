@@ -75,6 +75,8 @@ export type CheckedReport = Readonly<{
     failures: number
     fallbacks: number
 }>
+/** Avisado de cada conferência com o clássico. */
+type Checked = (capability: Capability, agreed: boolean) => void
 const untouched: CheckedReport = { compared: 0, diverged: 0, failures: 0, fallbacks: 0 }
 /**
  * Conferências e falhas de um recurso que é comparado com o clássico (colisão, DND-191, luz, DND-195, e visão, DND-199), à parte da régua e também só
@@ -83,7 +85,10 @@ const untouched: CheckedReport = { compared: 0, diverged: 0, failures: 0, fallba
 export class CheckedUsage {
     private state = untouched
     private readonly listeners = new Set<() => void>()
-    constructor(private readonly capability: Capability) {}
+    constructor(
+        private readonly capability: Capability,
+        private readonly checked?: Checked,
+    ) {}
     readonly snapshot = () => this.state
     readonly subscribe = (notify: () => void) => {
         this.listeners.add(notify)
@@ -95,6 +100,7 @@ export class CheckedUsage {
     }
     compared(agreed: boolean) {
         this.set({ ...this.state, compared: this.state.compared + 1, diverged: this.state.diverged + Number(!agreed) })
+        this.checked?.(this.capability, agreed)
     }
     readonly failure = ({ capabilities, fallback }: { capabilities: Capability[]; fallback: boolean }) => {
         if (!capabilities.includes(this.capability)) return
@@ -124,6 +130,7 @@ const quiet: MovementReport = { classic: still, rust: still, recovered: 0, adjus
  * comando enviado é a chave, então reenvio e resposta repetida não contam de novo. O resultado oficial continua em `table.move`.
  */
 export class MovementUsage {
+    constructor(private readonly checked?: Checked) {}
     private state = quiet
     private open?: EngineKind
     private waiting = new WeakMap<object, { kind: EngineKind; by: EngineKind }>()
@@ -167,6 +174,7 @@ export class MovementUsage {
     }
     compared(agreed: boolean) {
         this.set({ compared: this.state.compared + 1, diverged: this.state.diverged + Number(!agreed) })
+        this.checked?.("movement", agreed)
     }
     readonly failure = ({ capabilities, fallback }: { capabilities: Capability[]; fallback: boolean }) => {
         if (!capabilities.includes("movement")) return

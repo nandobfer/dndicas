@@ -17,11 +17,14 @@ export type Effects = {
     /** Mapa em vídeo. Sem ele, vale a imagem estática. */
     video: boolean
 }
-const levels: Record<Exclude<Quality, "auto">, Effects> = {
+export type QualityLevel = Exclude<Quality, "auto">
+const levels: Record<QualityLevel, Effects> = {
     high: { blur: true, dice: true, video: true },
     medium: { density: 1.5, blur: false, dice: true, video: true },
     low: { density: 1, blur: false, dice: false, video: false },
 }
+/** Nível a que os efeitos correspondem, já com a falta de memória. */
+export const levelOf = ({ density }: Effects): QualityLevel => (density === undefined ? "high" : density > levels.low.density! ? "medium" : "low")
 type Device = { coarse: boolean; memory?: number; cores?: number }
 /** Automática: aparelho de toque modesto fica na Média; os demais, na Alta. A Baixa só vale quando escolhida. */
 export const effectsOf = (quality: Quality, { coarse, memory = 8, cores = 8 }: Device): Effects =>

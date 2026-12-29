@@ -6,6 +6,7 @@ import { useRoom } from "../../table/realtime/session"
 import { mountVision, type MountedVision } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
 import { classicWalls, segmentsOf } from "../../engine/collision"
+import { stage } from "../../engine/frame-profiler"
 import { useMeasureEngine } from "../../hooks/useTableEngine"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
@@ -48,7 +49,7 @@ import { TokenToolbar, type Panel } from "./TokenToolbar"
 import { useTableLayout } from "../../hooks/useTableLayout"
 import { useLocalPlayback, useMapPlayback } from "../../hooks/useMapPlayback"
 import { MapVideoControls, TableMapVideo } from "../maps/MapVideoControls"
-import { useQuality } from "../../table/quality"
+import { levelOf, useQuality } from "../../table/quality"
 import { closeDock, isWindow, useDock } from "../../table/dock"
 import { TableModeBar } from "../table/TableModeBar"
 import { TableToolbar } from "../tools/TableToolbar"
@@ -465,6 +466,11 @@ function Session({
         master = !!graph,
         view = data?.vision,
         hasVision = !!view
+    // Só quantidades, do que esta pessoa vê, e a qualidade em vigor: o que separa as amostras.
+    const crowd = items.length,
+        obstacles = graph ? graph.walls.length + graph.doors.length : (segments?.length ?? 0),
+        quality = levelOf(useQuality().effects)
+    useEffect(() => engine?.profiler.holds({ tokens: crowd, walls: obstacles, quality }), [engine, crowd, obstacles, quality])
     const admission = room?.admission
     const switching = room?.switching || room?.ready === false
     useLayoutEffect(() => {
@@ -495,7 +501,7 @@ function Session({
     const encounterAreas = owner && !draft && shownAreas?.campaignId === campaign.id && shownAreas.sceneId === map.id ? shownAreas.areas : null
     useLayoutEffect(() => {
         if (!control || !encounterAreas) return
-        const off = control.register("objects", (ctx, frame) => drawAreas(ctx, frame.camera.zoom, encounterAreas), fixed)
+        const off = control.register("objects", (ctx, frame) => stage("drawings", () => drawAreas(ctx, frame.camera.zoom, encounterAreas)), fixed)
         control.invalidate()
         return () => {
             off()
@@ -506,9 +512,10 @@ function Session({
         if (!control || !passages?.length || switching) return
         const reached = (id: string) => !!passages.find((p) => p.id === id)?.reach.length
         // Abaixo das criaturas: quem está sobre a passagem continua visível.
-        const off = control.register("objects", (ctx, f) => {
-            for (const p of passages) drawPassage(ctx, p, f, !owner && reached(p.id))
-        }, fixed)
+        const off = control.register("objects", (ctx, f) =>
+            stage("drawings", () => {
+                for (const p of passages) drawPassage(ctx, p, f, !owner && reached(p.id))
+            }), fixed)
         control.invalidate()
         return () => {
             off()

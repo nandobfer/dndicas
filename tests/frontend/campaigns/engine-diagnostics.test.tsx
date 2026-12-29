@@ -1,11 +1,14 @@
 /** @vitest-environment happy-dom */
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { renderWithQueryClient } from "../test-utils"
 import { WindowProvider } from "@/core/context/window-context"
+import { DiagnosticsCollection } from "@/features/campaigns/components/table/DiagnosticsCollection"
 import { EngineDiagnosticsButton } from "@/features/campaigns/components/table/EngineDiagnostics"
 import { TableEngine } from "@/features/campaigns/engine/measurement"
 import { Rank } from "@/features/campaigns/engine/resources"
+import type { FrameRecord } from "@/features/campaigns/engine/frame-profiler"
+import { ENOUGH } from "@/features/campaigns/engine/frame-samples"
 import { mapUsage } from "@/features/campaigns/engine/map-telemetry"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
@@ -418,4 +421,135 @@ it("Dados e efeitos: vazio no começo, conclusões e custo depois, e Zerar limpa
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(facts()).toContain("Resultados recebidos0"))
     expect(costs()).toBeUndefined()
+})
+const framed = (light: number, kind: "classic" | "rust", over: Partial<FrameRecord> = {}): FrameRecord => ({
+    activity: "tokens",
+    complexity: "medium",
+    quality: "high",
+    scene: 1,
+    waited: 2,
+    draw: light + 1,
+    spent: new Map([["light", light], ["grid", 1]]),
+    bridge: kind === "rust" ? new Map([["light", { calls: 2, input: 1, call: 3, output: 1, sent: 2048, received: 4096 }]]) : new Map(),
+    kinds: { light: kind },
+    interval: 20,
+    surfaces: [{ full: false, regions: 1, area: 100, reused: 25 }] as unknown as FrameRecord["surfaces"],
+    ...over,
+})
+const frames = (times: number, ...args: Parameters<typeof framed>) => act(() => void Array.from({ length: times }, () => engine.samples.frame(framed(...args))))
+const frameRow = (id: string) => document.querySelector(`[data-frame-row="${id}"]`)?.textContent
+
+it("quadros da mesa: o que foi coletado com o Diagnóstico fechado aparece ao abrir, com a etapa mais cara", async () => {
+    frames(ENOUGH, 9, "rust")
+    await open()
+    expect(frameRow("light-rust")).toContain("Iluminação e sombras · Rust30")
+    expect(frameRow("light-rust")).toContain("90,0%")
+    expect(frameRow("map-none")).toBeUndefined()
+    expect(text()).toContain("Etapa mais caraIluminação e sombras · 90,0% do desenho")
+    expect(text()).toContain("Quadros por segundo em movimento50,0")
+    expect(text()).toContain("Sem referência comparável.")
+    expect(text()).not.toContain("Amostra insuficiente nesta atividade.")
+    fireEvent.click(screen.getByRole("button", { name: "Ver chamadas ao WASM" }))
+    expect(frameRow("wasm-light-rust")).toContain("2,0 KB · 4,0 KB")
+})
+it("quadros da mesa: compara os motores só no mesmo contexto e avisa da amostra pequena", async () => {
+    frames(ENOUGH, 9, "classic", { scene: 2 })
+    frames(ENOUGH, 9, "classic")
+    frames(3, 4, "rust")
+    await open()
+    expect(frameRow("compare-light")).toContain("30 · 3 (insuficiente)")
+    expect(frameRow("compare-light")).toContain("9,0 ms · 9,0 ms")
+    fireEvent.click(screen.getByRole("combobox", { name: "Atividade e cena" }))
+    fireEvent.click(await screen.findByRole("option", { name: /cena 2/ }))
+    await waitFor(() => expect(frameRow("compare-light")).toBeUndefined())
+    expect(text()).toContain("Sem referência comparável.")
+})
+it("quadros da mesa: sem atividade, perdas, envio desligado e Zerar", async () => {
+    await open()
+    const state = () => document.querySelector("[data-frame-collection]")?.textContent
+    expect(state()).toContain("Sem atividade no período.")
+    expect(state()).toContain("Envio ao Opex desativado aqui. Os dados ficam só neste aparelho.")
+    frames(1, 9, "classic")
+    act(() => engine.samples.dropped())
+    await waitFor(() => expect(state()).toContain("Coleta parcial: 1 quadros fora da amostra."))
+    expect(state()).toContain("Amostra insuficiente nesta atividade.")
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(state()).toContain("Sem atividade no período."))
+    expect(state()).not.toContain("Coleta parcial")
+})
+it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Zerar não o apaga", async () => {
+    const reply = { enabled: true, publication: "pub", available: true, now: Date.now(), batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
+        send = vi.fn(async () => Response.json({ success: true, data: reply }))
+    vi.stubGlobal("fetch", send)
+    let stop = () => {}
+    try {
+        const state = () => document.querySelector("[data-frame-collection]")?.textContent
+        await open()
+        vi.useFakeTimers()
+        const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+        act(() => void (stop = engine.collection.start("c1", { enabled: true, sampleRate: 1, publication: "pub" })))
+        await pass(0)
+        expect(state()).toContain("Envio ao Opex ativo")
+        act(() => engine.collection.window.dropped())
+        reply.batch = "e1"
+        reply.accepted = 1
+        await pass(60_000)
+        expect(state()).toContain("Aguardando a confirmação do Opex.")
+        expect(state()).not.toContain("Recebimento confirmado")
+        reply.batch = null
+        reply.confirmed = ["e1"]
+        await pass(60_000)
+        expect(state()).toContain("Recebimento confirmado pelo Opex")
+        act(() => engine.clear())
+        expect(state()).toContain("Recebimento confirmado pelo Opex")
+        act(() => engine.collection.window.dropped())
+        reply.available = false
+        await pass(60_000)
+        expect(state()).toContain("Envio ao Opex temporariamente indisponível.")
+    } finally {
+        act(() => stop())
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+    }
+})
+it("quadros da mesa: desligado depois de enviar, não diz que tudo ficou só no aparelho", () => {
+    const report = engine.samples.snapshot(),
+        off = { phase: "off", waiting: false, confirmedAt: null, lost: 0, unknown: 0, failing: false } as const
+    const shown = (change: object) => {
+        const status = { ...off, ...change },
+            view = render(<DiagnosticsCollection report={report} collection={{ snapshot: () => status, subscribe: () => () => {} }} />),
+            text = view.container.textContent
+        view.unmount()
+        return text
+    }
+    for (const [change, outcome] of [
+        [{ unknown: 5 }, "Desfecho indisponível: 5 medições enviadas ficaram sem resposta."],
+        [{ confirmedAt: Date.now() }, "Recebimento confirmado pelo Opex"],
+        [{ lost: 5 }, "Envio parcial: 5 medições não chegaram."],
+    ] as const) {
+        const text = shown(change)
+        expect(text).toContain("Envio ao Opex desativado. As novas medições ficam só neste aparelho.")
+        expect(text).toContain(outcome)
+        expect(text).not.toContain("Os dados ficam só neste aparelho.")
+    }
+    expect(shown({})).toContain("Os dados ficam só neste aparelho.")
+})
+it("quadros da mesa: só com o vídeo andando, mostra o custo do fundo em vez de dizer que não houve atividade", async () => {
+    act(() => engine.samples.ground({ draw: 12, spent: new Map([["map", 12]]), bridge: new Map(), kinds: {} }))
+    await open()
+    expect(document.querySelector("[data-frame-collection]")?.textContent).toContain("Só o vídeo do mapa foi redesenhado no período.")
+    expect(document.querySelector("[data-frame-ground]")?.textContent).toContain("Quadros só do fundo1")
+    expect(frameRow("ground-map-none")).toContain("12,0 ms")
+})
+it("quadros da mesa: a comparação do quadro inteiro separa o que o Rust não planejou e a volta ao Clássico", async () => {
+    frames(ENOUGH, 9, "classic", { kinds: { light: "classic", compose: "classic" } })
+    frames(ENOUGH, 4, "rust", { kinds: { light: "rust", compose: "rust" } })
+    frames(2, 4, "rust")
+    frames(1, 4, "rust", { kinds: { light: "mixed", compose: "mixed" } })
+    await open()
+    const compared = () => document.querySelector("[data-frame-comparison]")?.textContent
+    expect(compared()).toContain("Quadro inteiro planejado em Rust, sem a conferência")
+    expect(compared()).toContain("Rust escolhido, refeito sem planejar (2)")
+    expect(compared()).toContain("Voltou ao Clássico no meio do quadro (1)")
+    expect(frameRow("light-mixed")).toContain("Iluminação e sombras · Misto")
 })

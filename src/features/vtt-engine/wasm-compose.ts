@@ -1,3 +1,4 @@
+import { received, sent } from "./bridge"
 import { EngineFailure, MAX_COMPOSE_DIRTY, MAX_COMPOSE_RECTS, type ComposeEngine, type ComposePlan, type ComposeRect, type ComposeView } from "./contracts"
 
 export const composeExports = ["meridiano_compose_plan"] as const
@@ -64,8 +65,11 @@ export function createWasmCompose(plan: (count: number) => number, buffer: () =>
             if (before) write(VIEW, before)
             else view[VIEW] = 0
             dirty.forEach((rect, i) => view.set(rect, VIEW * 2 + i * 4))
+            sent((VIEW + (before ? VIEW : 1) + dirty.length * 4) * 8)
             if (plan(dirty.length) !== 1) throw new EngineFailure("result")
-            return readPlan(buffer(), before, now, dirty)
+            const answer = readPlan(buffer(), before, now, dirty)
+            received((HEAD + answer.rects.length * 4) * 8)
+            return answer
         },
     }
 }

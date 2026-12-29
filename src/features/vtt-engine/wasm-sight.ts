@@ -1,3 +1,4 @@
+import { received } from "./bridge"
 import { DARK, EngineFailure, type Lamp, type SightEngine, type SightField, type Watcher } from "./contracts"
 import { wasmInput } from "./wasm-collision"
 import { CHANNELS, located, pointsOf, sameList, writeLamps, writeWalls } from "./wasm-light"
@@ -76,6 +77,7 @@ export function createWasmSight(call: (name: Name, ...values: number[]) => numbe
                         seen = located(memory, call("meridiano_sight_mask"), points, 1),
                         channels = new Float32Array(memory.buffer, light, points * CHANNELS).slice(),
                         mask = new Uint8Array(memory.buffer, seen, points).slice()
+                    received(points * (CHANNELS * 4 + 1))
                     // Um valor desconhecido abriria um ponto que ninguém autorizou.
                     if (mask.some((value) => value > DARK)) throw new EngineFailure("result")
                     return { mask, channels, ...size, sources: call("meridiano_sight_reached", 0), walls: call("meridiano_sight_reached", 1) }

@@ -6,6 +6,7 @@ import { boxOf, fixed, prepared, type Description, type Trace } from "../maps/in
 import type { Frame } from "../maps/renderer"
 import { imagePool } from "../tokens/animation"
 import { drawAffected, drawGestureHint, drawGroupMember, drawSelection, drawToken, inView, selectionBox, tokenBox } from "../tokens/renderer"
+import { mark, stage } from "../engine/frame-profiler"
 import { DrawnTokens } from "../tokens/reconciliation"
 import type { View } from "../tokens/schema"
 import type { Preview } from "../server/token-realtime"
@@ -69,7 +70,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             pool.retain(new Set([...items.flatMap((t) => t.image ?? []), ...extra]))
         }
         // A luz do mestre não acompanha a forma provisória das alças; a prévia do arraste continua.
-        positions.current = Object.assign(() => (tool.handles() ? compose(still, none) : items()), {
+        positions.current = Object.assign(() => stage("tokens", () => (tool.handles() ? compose(still, none) : items())), {
             /** Do começo do arraste até a sala confirmar ou recusar, mesmo de volta à posição de origem. */
             gesturing: () => state.local.length > 0,
         })
@@ -85,6 +86,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                 },
                 (f) => {
                     if (slot === "objects") retain()
+                    if (state.local.length && !latest.current.actions.placing) mark("tokens")
                     return { traces: seen(f).map((t) => ({ id: t.id, parts: [t, pool.version(t), room?.indicators?.get(t.id)], box: () => tokenBox(t, f) })) }
                 },
             )
@@ -94,10 +96,13 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         if (room) {
             // Primeira camada do quadro: fixa o instante usado pela luz e pelos tokens, mesmo quando o fundo é aproveitado.
             const instant = prepared((): Description => {
-                if (room.beginFrame()) refresh()
+                if (room.beginFrame()) {
+                    mark("tokens")
+                    refresh()
+                }
                 return fixed()
             })
-            layers.push(control.register("terrain", (_, f) => void (f?.ground || instant.paint(f)), instant.describe))
+            layers.push(control.register("terrain", (_, f) => void (f?.ground || stage("tokens", () => instant.paint(f))), (f) => stage("tokens", () => instant.describe(f))))
         }
         layers.push(pieces("self", (t) => !!t.self))
         /** Quem recebe contorno agora. */

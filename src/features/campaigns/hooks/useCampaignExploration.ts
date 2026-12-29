@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { api } from "@/lib/api"
 import { memoryLayer } from "../exploration/renderer"
 import type { FogScene } from "../engine/fog"
+import { mark, stage } from "../engine/frame-profiler"
 import { gesture } from "../exploration/interaction"
 import type { Draft } from "../table/touch"
 import type { FogShape, Manifest } from "../exploration/schema"
@@ -95,7 +96,10 @@ export function useCampaignExploration(
             kind,
             radius,
             { width, height },
-            () => control.invalidate("described"),
+            () => {
+                mark("exploration")
+                control.invalidate("described")
+            },
             () => {
                 const sendAtStart = latestSend.current
                 return (shape) => void sendAtStart(target, shape)
@@ -105,14 +109,16 @@ export function useCampaignExploration(
         complete.current = edit.complete
         const off = control.addTool(edit.tool),
             remove = control.register("self", (ctx, frame) => {
-                if (as && as !== "players") {
-                    ctx.fillStyle = "#03061566"
-                    ctx.fillRect(0, 0, map.width, map.height)
-                    ctx.globalCompositeOperation = "screen"
-                    layer.current?.draw(ctx, frame)
-                    ctx.globalCompositeOperation = "source-over"
-                }
-                edit.draw(ctx, hide)
+                stage("fog", () => {
+                    if (as && as !== "players") {
+                        ctx.fillStyle = "#03061566"
+                        ctx.fillRect(0, 0, map.width, map.height)
+                        ctx.globalCompositeOperation = "screen"
+                        layer.current?.draw(ctx, frame)
+                        ctx.globalCompositeOperation = "source-over"
+                    }
+                    edit.draw(ctx, hide)
+                })
             })
         return () => {
             edit.tool.cancel()
