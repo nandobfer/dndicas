@@ -1,0 +1,71 @@
+use dndicas_desktop::contracts::{authorize, Caller, DesktopInfo, Refusal, Signal, CAPABILITIES, MAIN_WINDOW};
+use dndicas_desktop::scope::AppScope;
+use url::Url;
+
+const COMMANDS: [&str; 7] = [
+    "desktop_retry",
+    "desktop_info",
+    "desktop_external_auth",
+    "desktop_external_auth_end",
+    "desktop_external_link",
+    "desktop_diagnostics",
+    "desktop_diagnostics_mark",
+];
+
+#[test]
+fn informa_contrato_e_capacidades_sem_dados_do_aparelho() {
+    let info = serde_json::to_value(DesktopInfo::current()).unwrap();
+    let mut keys: Vec<_> = info.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["arch", "capabilities", "channel", "contract", "platform", "version"]);
+    assert_eq!(info["contract"], 1);
+    assert_eq!(info["channel"], "teste");
+    assert_eq!(info["capabilities"], serde_json::json!(CAPABILITIES));
+}
+
+#[test]
+fn cada_comando_exige_a_janela_e_a_pagina_dele() {
+    let scope = AppScope::parse("https://dndicas.com.br").unwrap();
+    let site = Url::parse("https://dndicas.com.br/campanhas").unwrap();
+    let local = Url::parse("http://tauri.localhost/index.html").unwrap();
+    let other = Url::parse("https://dndicas.com.br.exemplo.com/").unwrap();
+    assert_eq!(authorize(&scope, MAIN_WINDOW, &site, Caller::Site), Ok(()));
+    assert_eq!(authorize(&scope, MAIN_WINDOW, &local, Caller::Bootstrap), Ok(()));
+    for (window, page, caller) in [
+        (MAIN_WINDOW, &local, Caller::Site),
+        (MAIN_WINDOW, &site, Caller::Bootstrap),
+        (MAIN_WINDOW, &other, Caller::Site),
+        (MAIN_WINDOW, &other, Caller::Bootstrap),
+        ("outra", &site, Caller::Site),
+    ] {
+        assert_eq!(authorize(&scope, window, page, caller), Err(Refusal::Forbidden));
+    }
+}
+
+#[test]
+fn argumento_fora_do_contrato_nao_e_aceito() {
+    assert_eq!(serde_json::from_str::<Signal>("\"table-usable\"").unwrap(), Signal::TableUsable);
+    for raw in ["\"TableUsable\"", "\"apagar-tudo\"", "1", "null"] {
+        assert!(serde_json::from_str::<Signal>(raw).is_err(), "{raw}");
+    }
+    assert_eq!(serde_json::to_string(&Refusal::TooMany).unwrap(), r#"{"code":"too-many"}"#);
+}
+
+/// Compilação, registro e permissões precisam falar dos mesmos comandos; só a tela local tenta de novo.
+#[test]
+fn permissoes_cobrem_exatamente_os_comandos_registrados() {
+    let build = include_str!("../build.rs");
+    let platform = include_str!("../src/platform/windows.rs");
+    let permissions = include_str!("../permissions/desktop.toml");
+    let (site, bootstrap) = permissions.split_once("identifier = \"bootstrap\"").unwrap();
+    for command in COMMANDS {
+        assert!(build.contains(&format!("\"{command}\"")), "{command}");
+        assert!(platform.contains(&format!("fn {command}(")), "{command}");
+        let permission = format!("\"allow-{}\"", command.replace('_', "-"));
+        assert_eq!(site.contains(&permission), command != "desktop_retry", "{command}");
+        assert_eq!(bootstrap.contains(&permission), command == "desktop_retry", "{command}");
+    }
+    assert_eq!(platform.matches("#[tauri::command").count(), COMMANDS.len());
+    assert_eq!(platform.matches("check(&window, &shell, Caller::").count(), COMMANDS.len());
+    assert_eq!(permissions.matches("\"allow-").count(), COMMANDS.len());
+}

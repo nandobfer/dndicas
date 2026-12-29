@@ -10,7 +10,10 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ChevronDown, LogOut, MessageSquare, User } from "lucide-react"
 import { cn } from "@/core/utils"
+import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
+import { isDesktop, useDesktop } from "@/features/desktop/runtime"
+import { signOutDesktop } from "@/features/desktop/session"
 import { APP_VERSION } from "@/lib/config/version"
 import { withBasePath } from '@/lib/base-path'
 import {
@@ -37,6 +40,7 @@ export function UserAvatar({ imageUrl, name, className }: { imageUrl: string | n
 export function HeaderUserMenu() {
     const router = useRouter()
     const { isLoaded, isSignedIn, fullName, email, imageUrl, signOut } = useAuth()
+    const desktop = useDesktop()
     const [isSigningOut, setIsSigningOut] = React.useState(false)
     const displayName = fullName || email || "Usuário"
 
@@ -44,6 +48,10 @@ export function HeaderUserMenu() {
         if (isSigningOut) return
         setIsSigningOut(true)
         try {
+            if (isDesktop()) {
+                if (!(await signOutDesktop(() => signOut(withBasePath('/sign-in'))))) toast.error("Você continua conectado", { description: "Não foi possível sair agora. Confira a sua internet e tente de novo." })
+                return
+            }
             await signOut(withBasePath('/sign-in'))
             router.replace("/sign-in")
             router.refresh()
@@ -111,6 +119,12 @@ export function HeaderUserMenu() {
                     <LogOut aria-hidden />
                     {isSigningOut ? "Saindo..." : "Sair"}
                 </GlassDropdownMenuItem>
+                {(desktop.status === "ready" || desktop.status === "incompatible") && (
+                    <p className="px-2 pb-1 pt-2 text-xs text-white/40">
+                        Dndicas Desktop {desktop.info ? `${desktop.info.version} (${desktop.info.channel})` : ""}
+                        {desktop.status === "incompatible" && " · versão incompatível"}
+                    </p>
+                )}
             </GlassDropdownMenuContent>
         </GlassDropdownMenu>
     )

@@ -26,5 +26,7 @@ declare module "next-auth/jwt" {
         sessionVersion?: number
         /** Última renovação da sessão (segundos): o prazo e o intervalo de renovação contam a partir dela (DND-79). */
         sessionRenewedAt?: number
+        /** Só na sessão isolada do Dndicas Desktop: identifica o login com o Google que a abriu (DND-193). */
+        desktopLogin?: string
     }
 }

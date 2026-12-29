@@ -50,6 +50,10 @@ como fonte autoritativa de usuários. Desde a DND-79, a configuração da autent
 - Auditoria: `SOLICITAR_REDEFINICAO_SENHA`, `REDEFINIR_SENHA`, `ENVIAR_CONVITE`, `ACEITAR_CONVITE`,
   `ENVIAR_CONFIRMACAO_CADASTRO` (entidade `Usuario`).
 
+## Login do Dndicas Desktop (DND-193)
+
+O Google do aplicativo é feito no navegador padrão. `withDesktopFlow` (`src/features/desktop/server/oauth.ts`) ajusta as opções do Auth.js só nessas requisições: cookies `dndicas-desktop.*` para o Google e o provider interno `desktop`, disponível com o Google ligado, para trocar a autorização de uso único pela sessão comum. Mudança em callbacks, cookies ou providers precisa preservar esse fluxo. Regras em [modules/desktop.md](modules/desktop.md).
+
 ## Arquivos Principais
 
 - `src/features/auth/auth-options.ts`: configuração Auth.js e provider credentials.

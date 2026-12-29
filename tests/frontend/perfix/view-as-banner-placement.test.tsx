@@ -24,7 +24,7 @@ describe("faixa da simulação 'Visualizar como' fora do layout do app", () => {
             })
         // Pastas só com route handlers (api, sw.js, offline.html...) não renderizam tela e não precisam da faixa.
         const routeGroups = readdirSync(app).filter((name) => statSync(join(app, name)).isDirectory() && name !== "api" && hasPage(join(app, name)))
-        expect(routeGroups.sort()).toEqual(["(dashboard)", "conectar", "dados", "owlbear"])
+        expect(routeGroups.sort()).toEqual(["(dashboard)", "conectar", "dados", "desktop", "owlbear"])
         const { readFileSync } = await import("node:fs")
         for (const group of routeGroups.filter((name) => name !== "(dashboard)")) {
             const layout = readFileSync(join(app, group, "layout.tsx"), "utf8")
