@@ -149,6 +149,23 @@ it("quando o original chega, refaz a lembrança tirada da miniatura com a mesma 
     }
 })
 
+/** A camada pede um redesenho quando o pedido termina, já com a reserva acertada. `start` é o que faz o pedido terminar. */
+async function finished(paint: ReturnType<typeof vi.fn>, start: () => void) {
+    const before = paint.mock.calls.length
+    start()
+    await vi.waitFor(() => expect(paint.mock.calls.length).toBeGreaterThan(before))
+}
+/** Desenha até um quadro não pedir mais nada, esperando cada pedido terminar. */
+async function settled(paint: ReturnType<typeof vi.fn>, draw: () => void) {
+    for (let i = 0; i < 12; i++) {
+        const asked = get.mock.calls.length,
+            before = paint.mock.calls.length
+        draw()
+        if (get.mock.calls.length === asked) return
+        await vi.waitFor(() => expect(paint.mock.calls.length).toBeGreaterThan(before))
+    }
+    throw Error("Os pedidos não param")
+}
 it("sob um orçamento pequeno, regiões e lembranças dividem a cota: menor resolução, sem passar do limite nem repetir pedidos", async () => {
     const { remember } = await import("@/features/campaigns/vision/light-mask"),
         full = 256 * 256 * 4
@@ -166,16 +183,15 @@ it("sob um orçamento pequeno, regiões e lembranças dividem a cota: menor reso
     table.settle(region, vi.fn())
     const size = { width: 1024, height: 1024 },
         parts = Object.fromEntries([0, 256, 512, 768].flatMap((x) => [0, 256, 512, 768].map((y) => [`${x}:${y}`, 1]))),
-        layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, vi.fn(), size, () => still, map.track),
+        paint = vi.fn(),
+        layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, paint, size, () => still, map.track),
         drawImage = vi.fn(),
         draw = () => layer.draw({ drawImage } as unknown as CanvasRenderingContext2D, { map: size, view: size, camera: { x: 0, y: 0, zoom: 1 } } as Frame),
-        steady = async () => {
-            for (let i = 0; i < 12; i++) {
+        steady = () =>
+            settled(paint, () => {
                 draw()
                 expect(table.used).toBeLessThanOrEqual(table.budget.bytes)
-                await new Promise((next) => setTimeout(next))
-            }
-        }
+            })
     try {
         layer.update({ scope: "a", revision: 1, parts })
         await steady()
@@ -223,14 +239,13 @@ it("enquanto só há a miniatura, a máscara guardada também ocupa a cota, e sa
     const table = new TableResources(() => ({ bytes: 6 * block, concurrency: 4 })),
         source = { detailed: false, image: undefined, paint: vi.fn() },
         size = { width: 512, height: 512 },
-        layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, vi.fn(), size, () => source, table.scope(Rank.seen).track),
-        steady = async () => {
-            for (let i = 0; i < 8; i++) {
+        paint = vi.fn(),
+        layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, paint, size, () => source, table.scope(Rank.seen).track),
+        steady = () =>
+            settled(paint, () => {
                 layer.draw({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D, { map: size, view: size, camera: { x: 0, y: 0, zoom: 1 } } as Frame)
                 expect(table.used).toBeLessThanOrEqual(table.budget.bytes)
-                await new Promise((next) => setTimeout(next))
-            }
-        }
+            })
     try {
         layer.update({ scope: "a", revision: 1, parts: { "0:0": 1, "0:256": 1, "256:0": 1, "256:256": 1 } })
         // Original pendente ou recusado: o custo dobrado continua contado.
@@ -266,16 +281,14 @@ it("refazer o bloco com o original não solta o lugar da versão maior que ainda
         map = table.scope(Rank.seen),
         source = { detailed: false, image: undefined, paint: vi.fn() },
         size = { width: 256, height: 256 },
-        layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, vi.fn(), size, () => source, map.track),
+        paint = vi.fn(),
+        layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, paint, size, () => source, map.track),
         draw = (zoom: number) => {
             const drawImage = vi.fn()
             layer.draw({ drawImage } as unknown as CanvasRenderingContext2D, { map: size, view: size, camera: { x: 0, y: 0, zoom } } as Frame)
             return drawImage.mock.calls.map(([img]) => (img as HTMLCanvasElement).width)
         },
-        answer = async () => {
-            answers.shift()!()
-            await new Promise((next) => setTimeout(next))
-        }
+        answer = () => finished(paint, answers.shift()!)
     try {
         layer.update({ scope: "a", revision: 1, parts: { "0:0": 1 } })
         draw(0.5)
