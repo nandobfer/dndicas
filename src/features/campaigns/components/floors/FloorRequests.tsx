@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { Check, DoorOpen, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
@@ -54,16 +55,30 @@ export function FloorRequests({ campaign, floors: { state, busy, send } }: { cam
     )
 }
 
+const focusActions = () => document.querySelector<HTMLElement>("[data-table-header-toggle]")?.focus({ preventScroll: true })
+
 /** Os mesmos pedidos no cabeçalho, para quando a lista cobriria a barra do painel de vídeos. O ícone do cabeçalho avisa que eles existem. */
-export function FloorRequestsMenu({ campaign, floors: { state, busy, send } }: { campaign: Campaign; floors: CampaignFloors }) {
-    const requests = campaign.me.role === "owner" ? (state?.requests ?? []) : []
-    useHeaderAlert("floor-requests", requests.length > 0 && `Pedidos de travessia: ${requests.length}`)
-    if (!state || !requests.length) return null
-    const name = (id?: string) => state.floors.find((f) => f.id === id)?.name ?? "outro andar"
+export function FloorRequestsMenu({ campaign, floors }: { campaign: Campaign; floors: CampaignFloors }) {
+    const count = campaign.me.role === "owner" ? (floors.state?.requests.length ?? 0) : 0
+    useHeaderAlert("floor-requests", count > 0 && `Pedidos de travessia: ${count}`)
+    return count > 0 && <RequestsMenu campaign={campaign} floors={floors} />
+}
+/** Só existe com pedidos. Quando some ou se esconde com o foco nele, o foco vai para "Ações da mesa", que nunca sai do cabeçalho. */
+function RequestsMenu({ campaign, floors: { state, busy, send } }: { campaign: Campaign; floors: CampaignFloors }) {
+    const trigger = useRef<HTMLButtonElement>(null)
+    // Esta limpeza roda antes de o botão sair do DOM, ainda com o foco.
+    useLayoutEffect(() => {
+        const button = trigger.current
+        return () => {
+            if (button && button === document.activeElement) focusActions()
+        }
+    }, [])
+    const requests = state?.requests ?? []
+    const name = (id?: string) => state?.floors.find((f) => f.id === id)?.name ?? "outro andar"
     return (
         <GlassDropdownMenu>
             <GlassDropdownMenuTrigger asChild>
-                <Button size="sm" variant="outline">
+                <Button ref={trigger} size="sm" variant="outline">
                     <DoorOpen className="text-primary" />
                     Pedidos de travessia: {requests.length}
                 </Button>
@@ -71,6 +86,13 @@ export function FloorRequestsMenu({ campaign, floors: { state, busy, send } }: {
             <GlassDropdownMenuContent
                 align="start"
                 collisionPadding={8}
+                onCloseAutoFocus={(e) => {
+                    // Em tela pequena, responder fecha as ações e esconde o botão; e o pedido pode sumir com o menu aberto. Nos dois casos o botão não recebe o foco.
+                    if (document.activeElement !== document.body) return
+                    e.preventDefault()
+                    trigger.current?.focus()
+                    if (document.activeElement === document.body) focusActions()
+                }}
                 className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-72 overflow-auto overscroll-contain bg-slate-950/90"
             >
                 {requests.map((r) => {
