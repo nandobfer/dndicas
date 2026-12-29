@@ -62,13 +62,13 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
     const reach = () => ({ segment: finite(buffer()[0]), total: finite(buffer()[1]) })
 
     let grid: GridParams | undefined, scale: ScaleParams | undefined, active: Trail | undefined
-    const useGrid = (next: GridParams) => {
+    const applyGrid = (next: GridParams) => {
         if (grid && sameGrid(grid, next)) return
         grid = undefined
         ask("meridiano_grid_set", next.x, next.y, next.size, Math.cos(turn(next.rotation)), Math.sin(turn(next.rotation)))
         grid = { x: next.x, y: next.y, size: next.size, rotation: next.rotation }
     }
-    const useScale = (next: ScaleParams) => {
+    const applyScale = (next: ScaleParams) => {
         if (scale && sameScale(scale, next)) return
         scale = active = undefined
         const { x, y, size, rotation, enabled, distance, diagonal } = next
@@ -82,22 +82,22 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
         problem: (capability) => problems[capability],
         grid: {
             toWorld(g, p) {
-                useGrid(g)
+                applyGrid(g)
                 ask("meridiano_grid_to_world", p.x, p.y)
                 return point()
             },
             toGrid(g, p) {
-                useGrid(g)
+                applyGrid(g)
                 ask("meridiano_grid_from_world", p.x, p.y)
                 return point()
             },
             cell(g, p) {
-                useGrid(g)
+                applyGrid(g)
                 ask("meridiano_grid_cell", p.x, p.y)
                 return point()
             },
             snap(g, p, mode, zoom) {
-                useGrid(g)
+                applyGrid(g)
                 ask("meridiano_grid_snap", p.x, p.y, snaps[mode], zoom)
                 return point()
             },
@@ -105,7 +105,7 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
         measurement: {
             path(s, points) {
                 if (points.length < 2 || points.length > maximum) throw new EngineFailure("result")
-                useScale(s)
+                applyScale(s)
                 const view = buffer()
                 points.forEach((p, i) => {
                     view[i * 2] = p.x
@@ -118,7 +118,7 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
                 const fixed: Point[] = []
                 /** O núcleo guarda uma trajetória por vez. Se outra tomou o lugar, esta volta a partir dos vértices. */
                 const resume = () => {
-                    useScale(s)
+                    applyScale(s)
                     if (active === trail) return
                     call("meridiano_trail_clear")
                     for (const p of fixed) ask("meridiano_trail_push", p.x, p.y)
