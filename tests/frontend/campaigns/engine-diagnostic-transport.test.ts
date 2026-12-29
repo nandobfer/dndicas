@@ -259,3 +259,43 @@ it("coleta desligada com envio no ar: para de medir e espera o desfecho antes de
     expect(send).toHaveBeenCalledTimes(calls)
     expect(posts()).toHaveLength(1)
 })
+
+it("coleta desligada com um POST que nunca responde: encerra no prazo e diz que o desfecho é desconhecido", async () => {
+    await start()
+    collection.window.frame(record)
+    let late: (response: Response) => void = () => {}
+    send.mockImplementation(async (url, init) => (init?.method === "POST" ? new Promise<Response>((resolve) => (late = resolve)) : answer({ enabled: false })(url, init)))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "on", unknown: 0 })
+    collection.halt()
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: true, unknown: 0 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    const sent = amount(posts()[0]),
+        calls = send.mock.calls.length
+    expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: false, confirmedAt: null, lost: 0, unknown: expect.any(Number) })
+    expect(collection.snapshot().unknown).toBeGreaterThanOrEqual(sent)
+    const end = collection.snapshot()
+    late(Response.json({ success: true, data: reply({ batch: "e1", accepted: 5 }) }))
+    await vi.advanceTimersByTimeAsync(25 * 60_000)
+    expect(send).toHaveBeenCalledTimes(calls)
+    expect(collection.snapshot()).toEqual(end)
+})
+
+it("o POST pendurado não impede de saber o desfecho dos outros envios, e a confirmação que não vem também tem prazo", async () => {
+    await start()
+    collection.window.frame(record)
+    send.mockImplementation(answer({ batch: "e1", accepted: 5 }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    collection.window.frame(record)
+    send.mockImplementation(async (url, init) => (init?.method === "POST" ? new Promise<Response>(() => {}) : answer({ enabled: false })(url, init)))
+    await vi.advanceTimersByTimeAsync(3 * 60_000)
+    const { unknown } = collection.snapshot()
+    expect(unknown).toBeGreaterThan(0)
+    expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: true })
+    await vi.advanceTimersByTimeAsync(20 * 60_000)
+    expect(collection.snapshot()).toMatchObject({ waiting: false, lost: 0, unknown: unknown + 5 })
+    const calls = send.mock.calls.length
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(send).toHaveBeenCalledTimes(calls)
+})

@@ -245,3 +245,33 @@ it("desligada com um envio no ar, espera o desfecho dele e não tenta de novo", 
         expect(send).toHaveBeenCalledTimes(1)
     }
 })
+
+it("religar a coleta antes da resposta não reenvia o que estava no ar, e os envios novos seguem", async () => {
+    for (const [outcome, list] of [
+        [refuse(503, "STORAGE_UNAVAILABLE"), "lost"],
+        [accept, "confirmed"],
+    ] as const) {
+        telemetry.configure({ enabled: true })
+        send.mockClear()
+        const emitter = create(),
+            { batch } = add(emitter, [light(3)]),
+            posted = () => send.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).batch as string)
+        let release = () => {}
+        send.mockImplementationOnce(async (url, init) => {
+            await new Promise<void>((resolve) => (release = resolve))
+            return outcome(url, init)
+        })
+        await pass(emitter, 60_000)
+        telemetry.configure({ enabled: false })
+        await pass(emitter, 5_000)
+        telemetry.configure({ enabled: true })
+        await pass(emitter, 5_000)
+        release()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(emitter.status()[list]).toEqual([batch])
+        const next = add(emitter, [light(4)])
+        await pass(emitter, 5 * 60_000)
+        expect(posted().filter((id) => id === batch)).toHaveLength(1)
+        expect(emitter.status().confirmed).toContain(next.batch)
+    }
+})

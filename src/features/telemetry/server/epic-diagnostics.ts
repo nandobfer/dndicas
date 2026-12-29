@@ -42,7 +42,8 @@ export function epicTarget(env: Record<string, string | undefined> = process.env
     }
 }
 
-type Batch = { id: string; from: number; body: string; bytes: number; amount: number }
+/** `last`: a coleta foi desligada com ele no ar. Religar não dá outra tentativa. */
+type Batch = { id: string; from: number; body: string; bytes: number; amount: number; last?: boolean }
 /** Séries que sairão juntas em um envio. */
 type Pile = { id: string; from: number; series: SeriesSet; received: number; discarded: { invalid: number; limit: number; expired: number; transport: number } }
 const pile = (from: number): Pile => ({ id: randomUUID(), from, series: new SeriesSet(), received: 0, discarded: { invalid: 0, limit: 0, expired: 0, transport: 0 } })
@@ -128,6 +129,7 @@ export class EpicDiagnostics {
         const { flying } = this
         for (const batch of this.queue) if (batch !== flying) this.remember(this.lost, batch.id)
         for (const each of [this.late, this.open]) if (each?.series.size) this.remember(this.lost, each.id)
+        if (flying) flying.last = true
         this.queue = flying ? [flying] : []
         this.late = undefined
         this.open = pile(Date.now())
@@ -227,6 +229,7 @@ export class EpicDiagnostics {
             this.flying = undefined
             if (typeof outcome === "object" && !this.enabled) return this.rest()
             if (typeof outcome === "object") {
+                if (batch.last) this.lose(batch)
                 const wait = WAITS[Math.min(this.failures++, WAITS.length - 1)]
                 this.retryAt = Date.now() + Math.max(wait * (0.8 + Math.random() * 0.4), outcome.retryAfter)
                 return

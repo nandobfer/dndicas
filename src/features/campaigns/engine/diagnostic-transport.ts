@@ -14,6 +14,8 @@ const ATTEMPTS = 3
 const RETRY_MS = 5_000
 /** Confirmação que não veio neste tempo não é mais esperada. */
 const CONFIRM_MS = 20 * 60_000
+/** Com a coleta desligada, um envio sem resposta do servidor segura o encerramento só por este tempo. */
+const CLOSE_MS = 60_000
 
 export const platformOf = (): Platform => (isDesktop() ? "desktop" : window.matchMedia?.("(display-mode: standalone)")?.matches ? "pwa" : "browser")
 
@@ -26,10 +28,12 @@ export type CollectionStatus = {
     confirmedAt: number | null
     /** Medições que não chegaram. */
     lost: number
+    /** Medições enviadas que ficaram sem resposta: podem ter chegado ou não. */
+    unknown: number
     /** A última tentativa falhou, aqui ou entre o servidor e o Opex. */
     failing: boolean
 }
-const idle: CollectionStatus = { phase: "off", waiting: false, confirmedAt: null, lost: 0, failing: false }
+const idle: CollectionStatus = { phase: "off", waiting: false, confirmedAt: null, lost: 0, unknown: 0, failing: false }
 type Waiting = { lot: Lot; at: number; attempts: number; busy: boolean; amount: number }
 
 /** Separa as séries em lotes que cabem no limite. */
@@ -87,6 +91,7 @@ export class DiagnosticCollection {
             /** A coleta foi desligada: só falta saber o que houve com o que já saiu. */
             closing = false,
             over = false
+        const cut = new AbortController()
         this.set({ phase: "checking" })
         this.window.open(platformOf())
 
@@ -105,7 +110,18 @@ export class DiagnosticCollection {
             this.window.close()
             queue = queue.filter(({ busy }) => busy)
             settle({ phase: "off" })
-            if (!queue.length && !pending.size) end("off")
+            if (!queue.length && !pending.size) return end("off")
+            if (!queue.length) return
+            const limit = setTimeout(() => {
+                retries.delete(limit)
+                if (!queue.length) return
+                const unknown = this.state.unknown + queue.reduce((sum, { amount }) => sum + amount, 0)
+                queue = []
+                cut.abort()
+                settle({ unknown })
+                if (!pending.size) end("off")
+            }, CLOSE_MS)
+            retries.add(limit)
         }
         this.halting = halt
         /** Perdas antes do servidor: ele só sabe delas por aqui. */
@@ -124,7 +140,7 @@ export class DiagnosticCollection {
             this.window.sync(reply.now, asked, received)
             answered = true
             if (reply.batch && reply.accepted) pending.set(reply.batch, { at: Date.now(), amount: (pending.get(reply.batch)?.amount ?? 0) + reply.accepted })
-            let { confirmedAt, lost } = this.state,
+            let { confirmedAt, lost, unknown } = this.state,
                 missed = false
             // O que o servidor não aceitou, ou o Opex recusou depois, ele mesmo já contou.
             lost += reply.discarded
@@ -133,11 +149,13 @@ export class DiagnosticCollection {
                 else if (reply.lost.includes(batch)) {
                     lost += amount
                     missed = true
-                } else if (Date.now() - at > CONFIRM_MS) missed = true
-                else continue
+                } else if (Date.now() - at > CONFIRM_MS) {
+                    unknown += amount
+                    missed = true
+                } else continue
                 pending.delete(batch)
             }
-            settle({ phase: closing ? "off" : "on", confirmedAt, lost, failing: !reply.available || missed })
+            settle({ phase: closing ? "off" : "on", confirmedAt, lost, unknown, failing: !reply.available || missed })
             if (!reply.enabled) halt()
             if (closing && !queue.length && !pending.size) end("off")
         }
@@ -147,14 +165,14 @@ export class DiagnosticCollection {
             try {
                 const response = await fetch(url, { cache: "no-store", ...init }),
                     received = Date.now()
-                if (over) return "done"
+                if (over || init?.signal?.aborted) return "done"
                 if ([401, 403, 404, 409].includes(response.status)) {
                     end(response.status === 409 ? "stale" : "off")
                     return "done"
                 }
                 if (response.ok) {
                     const { data } = (await response.json()) as { data: CollectionReply }
-                    if (!over) learn(data, asked, received)
+                    if (!over && !init?.signal?.aborted) learn(data, asked, received)
                     return "done"
                 }
                 return response.status === 429 || response.status >= 500 ? null : "refused"
@@ -164,7 +182,7 @@ export class DiagnosticCollection {
         }
         const send = async (entry: Waiting, keepalive: boolean) => {
             entry.busy = true
-            const result = await ask({ method: "POST", keepalive, headers: { "Content-Type": "application/json" }, body: JSON.stringify(entry.lot) })
+            const result = await ask({ method: "POST", keepalive, signal: cut.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(entry.lot) })
             entry.busy = false
             if (over || !queue.includes(entry)) return
             if (result === "done") {
@@ -198,7 +216,10 @@ export class DiagnosticCollection {
             if ((await ask()) !== "done" && !over) settle({ failing: true })
         }
         const timer = setInterval(() => {
-            if (closing && !queue.length && [...pending.values()].every(({ at }) => Date.now() - at > CONFIRM_MS)) return end("off")
+            if (closing && !queue.length && [...pending.values()].every(({ at }) => Date.now() - at > CONFIRM_MS)) {
+                settle({ unknown: [...pending.values()].reduce((sum, { amount }) => sum + amount, this.state.unknown) })
+                return end("off")
+            }
             // Sem saber se há coleta, ou só à espera da confirmação, basta perguntar.
             if ((!flush() && pending.size) || !answered || closing) void hello()
         }, EVERY_MS)

@@ -33,7 +33,7 @@ Precisa de tudo isto:
 - O que foi observado na hora anterior e chega depois da virada vai em um envio próprio, com a janela daquela hora. Dentro da mesma hora, entra na janela aberta, porque o Opex soma por hora. Com mais de 10 minutos, conta em `discarded.expired`.
 - Até 200 séries por envio e 500 por hora. O que passa conta em `discarded.limit`.
 - Falha de rede, 429, 5xx e publicação pendente reenviam o mesmo lote em 5, 15, 60 e 300 s. Até 60 lotes ou 5 MB em memória.
-- Desligar a coleta descarta o que ainda não saiu. O envio no ar termina, sem nova tentativa, e a página só para de perguntar depois de saber o desfecho.
+- Desligar a coleta descarta o que ainda não saiu. O envio no ar termina, sem nova tentativa, mesmo que a coleta volte antes da resposta. A página para de perguntar ao saber o desfecho. Um envio dela sem resposta do servidor segura isso por 1 minuto, e a confirmação do Opex, por 20; depois, o painel mostra **Desfecho indisponível**.
 - 401, 403 e 410 encerram o envio. As demais recusas contam como perda.
 - Ao encerrar o processo, tenta entregar o que falta, no tempo que o Next leva para sair.
 

@@ -22,6 +22,7 @@ export function DiagnosticsCollection({ report: { dropped, overhead, ground }, g
         sending(status),
         status.confirmedAt !== null && `Recebimento confirmado pelo Opex às ${new Date(status.confirmedAt).toLocaleTimeString("pt-BR")}.`,
         status.lost > 0 && `Envio parcial: ${status.lost.toLocaleString("pt-BR")} medições não chegaram.`,
+        status.unknown > 0 && `Desfecho indisponível: ${status.unknown.toLocaleString("pt-BR")} medições enviadas ficaram sem resposta.`,
     ].filter((state) => typeof state === "string")
     return (
         <div role="status" className="space-y-1 text-xs text-muted-foreground" data-frame-collection>
