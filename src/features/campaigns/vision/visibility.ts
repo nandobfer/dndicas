@@ -39,14 +39,17 @@ function* glance(points: Point[]) {
 }
 type Target = Shape | Exclude<Visual, { at: Point }>
 /** Conferência de um recorte, que pode atravessar quadros. */
-type Proof = { rect: Rect; key?: string; visible: boolean; rest?: Iterator<undefined, boolean>; /** A aprovação de uma vez não bastou: faltam os pontos. */ slow?: boolean }
+type Proof = { rect: Rect; key?: string; visible: boolean; rest?: Iterator<undefined, boolean>; /** A aprovação de uma vez não bastou ou ficou cara: gasta só a parte dos pontos. */ slow?: boolean }
 /** Traços vizinhos, aprovados juntos quando a área de todos está livre. */
 type Group = Proof & { turn?: number }
-type Entry = Proof & { paths: Point[][]; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; turn?: number; /** Do maior para o menor. */ groups?: Group[] }
+type Entry = Proof & { paths: Point[][]; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; /** Do maior para o menor. */ groups?: Group[] }
 /** Tempo por quadro para todas as conferências, em ms, e passos (uma parede ou um ponto) entre duas leituras do relógio. */
 const SPAN = 1.5,
     /** Parte dele que os pontos podem gastar. O resto fica para aprovar de uma vez os traços em área livre, em qualquer ordem. */
     POINTS = SPAN / 2,
+    /** Parte que as provas de grupo podem gastar, e passos de uma prova barata: sem resposta até aí, a vez é do grupo menor ou do traço. */
+    CROWD = SPAN / 6,
+    PROBE = 32,
     STRIDE = 8,
     /** Traços no menor grupo, e quantos podem estar fora de lugar antes de refazer os grupos. */
     LEAF = 4,
@@ -60,12 +63,20 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
     let known = new WeakMap<Target, Entry>()
     let left = SPAN,
         points = POINTS,
+        crowd = CROWD,
         unsettled = false,
         turn = 0,
-        asked: Entry[] = [],
         grouped = 0
     function* check(own: Entry): Generator<undefined, boolean> {
-        if (covers && (yield* covers(own.rect))) return true
+        if (covers) {
+            const proof = covers(own.rect)
+            let step = proof.next()
+            for (let i = 1; !step.done; step = proof.next(), i++) {
+                if (i === PROBE) own.slow = true
+                yield
+            }
+            if (step.value) return true
+        }
         own.slow = true
         for (const look of [glance, samples])
             for (const path of own.paths)
@@ -99,17 +110,18 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             return
         }
         const axis = width >= height ? 0 : 1,
-            sorted = [...entries].sort((a, b) => a.rect[axis] * 2 + a.rect[axis + 2] - b.rect[axis] * 2 - b.rect[axis + 2]),
-            mid = sorted.length >> 1
+            center = (e: Entry) => e.rect[axis] + e.rect[axis + 2] / 2,
+            sorted = [...entries].sort((a, b) => center(a) - center(b)),
+            // Na metade do espaço, para conjuntos afastados se separarem logo.
+            half = sorted.findIndex((e) => center(e) > (center(sorted[0]) + center(sorted.at(-1)!)) / 2),
+            mid = half > 0 ? half : sorted.length >> 1
         group(sorted.slice(0, mid), groups)
         group(sorted.slice(mid), groups)
     }
-    /** Refaz os grupos com os traços do quadro anterior, só quando muitos entraram ou saíram. */
-    function regroup() {
-        const placed = asked.filter((e) => e.groups).length
-        if (!covers || !asked.length || asked.length - placed + grouped - placed <= LOOSE) return
-        group(asked)
-        grouped = asked.length
+    const entryOf = (target: Target) => {
+        let own = known.get(target)
+        if (!own) known.set(target, (own = open(target)))
+        return own
     }
     /** Avança a conferência no tempo que resta. `undefined`: não terminou. */
     function run(own: Proof) {
@@ -146,8 +158,17 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
                     g.rest = key ? covers?.(g.rect) : undefined
                 }
             }
-            const free = run(g)
-            if (free !== false) return free
+            if (g.rest && Math.min(left, crowd) > 0) {
+                const began = performance.now()
+                let step = g.rest.next()
+                for (let i = 1; !step.done && i < PROBE; i++) step = g.rest.next()
+                g.visible = !!step.done && step.value
+                g.rest = undefined
+                const spent = performance.now() - began
+                left -= spent
+                crowd -= spent
+            }
+            if (g.visible) return true
         }
         return false
     }
@@ -156,31 +177,33 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
         begin() {
             left = SPAN
             points = POINTS
+            crowd = CROWD
             unsettled = false
-            regroup()
-            asked = []
             turn++
+        },
+        /** Os desenhos que este quadro vai consultar: junta os vizinhos. Só refaz os grupos quando muitos entraram ou saíram. */
+        gather(targets: readonly Target[]) {
+            if (!covers) return
+            const entries = targets.map(entryOf).filter((e) => !e.long),
+                placed = entries.filter((e) => e.groups).length
+            if (!entries.length || entries.length - placed + grouped - placed <= LOOSE) return
+            group(entries)
+            grouped = entries.length
         },
         /** Esquece tudo: uma conferência parada no meio guarda a geometria da visão. */
         clear() {
             known = new WeakMap()
-            asked = []
             grouped = 0
         },
         /** Alguma conferência ficou para o próximo quadro. */
         pending: () => unsettled,
         shows(target: Target) {
-            let own = known.get(target)
-            if (!own) known.set(target, (own = open(target)))
-            const key = reach(own.rect),
+            const own = entryOf(target),
+                key = reach(own.rect),
                 settle = (visible: boolean) => {
                     own.rest = undefined
                     return (own.visible = visible)
                 }
-            if (own.turn !== turn && !own.long) {
-                own.turn = turn
-                asked.push(own)
-            }
             // Só é refeito quando muda algo que alcança a área do traço.
             if (own.key !== key) {
                 own.key = key
@@ -188,11 +211,7 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
                 if (!key || own.long) return settle(false)
                 own.rest = check(own)
             }
-            if (own.rest && !own.slow && own.groups) {
-                const free = together(own.groups)
-                if (free) return settle(true)
-                if (free === undefined) return false
-            }
+            if (own.rest && !own.slow && own.groups && together(own.groups)) return settle(true)
             return run(own) ?? false
         },
     }

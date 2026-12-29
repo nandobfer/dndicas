@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import type { Shape } from "@/features/campaigns/drawings/schema"
+import type { Rect } from "@/features/campaigns/vision/light-channels"
 import { perception, perceive } from "@/features/campaigns/vision/perception"
 import { revealer, visibleShape } from "@/features/campaigns/vision/visibility"
 import { normal } from "@/features/campaigns/vision/schema"
@@ -94,8 +95,8 @@ it("a aprovação de uma vez divide o tempo do quadro entre os traços e continu
     expect([total <= many.length * size, sees.mock.calls.length]).toEqual([true, 0])
     vi.restoreAllMocks()
 })
-/** Conferência com o relógio do trabalho feito: um passo ou um ponto custa 2 µs. */
-function drag(walls: Segment[], range = 1000) {
+/** Conferência com o relógio do trabalho feito: um passo ou um ponto custa `cost` ms. */
+function drag(walls: Segment[], cost = 0.002) {
     let clock = 0,
         frame = 0,
         view: ReturnType<typeof perception>
@@ -104,11 +105,11 @@ function drag(walls: Segment[], range = 1000) {
         own = revealer(
             grid,
             () => String(frame),
-            (p) => ((clock += 0.002), view.sees(p)),
+            (p) => ((clock += cost), view.sees(p)),
             function* (rect) {
                 const steps = view.covers(rect)
                 for (let step = steps.next(); ; step = steps.next()) {
-                    clock += 0.002
+                    clock += cost
                     if (step.done) return step.value
                     yield
                 }
@@ -117,7 +118,7 @@ function drag(walls: Segment[], range = 1000) {
     return {
         to(x: number, y = 100) {
             frame++
-            view = perception([{ ...items[0], responsible: "j", rotation: 0, position: { x, y }, sight: { ...normal, range, dark: range } }], walls, grid, ambient, "j")
+            view = perception([{ ...items[0], responsible: "j", rotation: 0, position: { x, y }, sight: { ...normal, range: 1000, dark: 1000 } }], walls, grid, ambient, "j")
             own.begin()
             clock = 0
         },
@@ -125,9 +126,12 @@ function drag(walls: Segment[], range = 1000) {
         rest(shapes: Shape[]) {
             do {
                 own.begin()
+                own.gather(shapes)
                 shapes.forEach((shape) => own.shows(shape))
             } while (own.pending())
         },
+        /** Como a mesa: a lista do quadro vem antes das consultas. */
+        paint: (shapes: Shape[]) => (own.gather(shapes), shapes.map((shape) => own.shows(shape))),
         shows: (shape: Shape) => own.shows(shape),
         allowed: (shape: Shape) => visibleShape({ path: view.path, grid }, shape),
         spent: () => clock,
@@ -166,13 +170,60 @@ it.each([
     const table = drag(walls),
         many = Array.from({ length: 500 }, (_, i) => line(10 + (i % 25) * 15, 18 + (i % 25) * 15, 20 + Math.floor(i / 25) * 10)),
         hidden = line(100, 110, 300)
-    table.to(100, y)
-    table.rest([...many, hidden])
+    // Parada, a mesa não consulta nada: o primeiro quadro do arraste é o primeiro de todos.
     for (let x = 105; x < 300; x += 15) {
         table.to(x, y)
-        expect(many.filter((shape) => !table.shows(shape)).length, String(x)).toBe(0)
-        if (walls.length) expect(table.shows(hidden)).toBe(false)
+        const shown = table.paint([...many, hidden])
+        expect(shown.slice(0, -1).filter((visible) => !visible).length, String(x)).toBe(0)
+        if (walls.length) expect(shown.at(-1)).toBe(false)
         expect(table.spent(), String(x)).toBeLessThan(1.6)
+    }
+    vi.restoreAllMocks()
+})
+it.each([
+    ["conjuntos iguais", 30, 30],
+    ["conjuntos desiguais", 10, 90],
+])("paredes que só a área do grupo alcança não escondem os traços de caminho livre: %s", (_, first, second) => {
+    // Diagonais que passam rente ao canto vazio entre os dois conjuntos, sem entrar nele: só examinando uma a uma se sabe.
+    const bottom = 298 + second * 0.3,
+        strip = Array.from({ length: 1000 }, (_, i) => ({ a: { x: 80, y: bottom - 10 + i * 0.001 }, b: { x: 120, y: bottom + 30 + i * 0.001 } })),
+        table = drag(strip, 0.006),
+        cluster = (count: number, at: number) => Array.from({ length: count }, (_, i) => line(at + (i % 10) * 3, at + 2 + (i % 10) * 3, at + Math.floor(i / 10) * 3)),
+        all = [...cluster(first, 100), ...cluster(second, 300)]
+    for (let x = 190; x < 215; x += 5) {
+        table.to(x, 200)
+        expect(table.paint(all), String(x)).not.toContain(false)
+        expect(table.spent(), String(x)).toBeLessThan(1.8)
+    }
+    vi.restoreAllMocks()
+})
+it.each([
+    ["muitos grupos sem resposta", 0, ([, , width]: Rect) => width > 5],
+    ["traços sem resposta no começo da lista", 6, ([, , , height]: Rect) => height > 200],
+])("provas caras não tiram a vez dos traços de caminho livre, nem liberam o encoberto: %s", (_, first, endless) => {
+    let clock = 0,
+        frame = 0
+    vi.spyOn(performance, "now").mockImplementation(() => clock)
+    const own = revealer(
+            grid,
+            () => String(frame),
+            (p) => ((clock += 0.002), p.y < 380),
+            function* (rect) {
+                do {
+                    clock += 0.002
+                    yield
+                } while (endless(rect))
+                return rect[1] < 380
+            },
+        ),
+        costly = Array.from({ length: first }, (_, i) => newShape("line", [{ x: 390 + i, y: 10 }, { x: 390 + i, y: 390 }])!),
+        free = Array.from({ length: 80 }, (_, i) => line(10 + (i % 10) * 30, 12 + (i % 10) * 30, 20 + Math.floor(i / 10) * 20)),
+        all = [...costly, ...free, line(200, 202, 385)]
+    for (frame = 1; frame < 5; frame++) {
+        clock = 0
+        own.begin()
+        own.gather(all)
+        expect(all.map(own.shows).slice(first)).toEqual([...free.map(() => true), false])
     }
     vi.restoreAllMocks()
 })

@@ -537,3 +537,21 @@ it("pinta o desenho revelado sem acrescentá-lo à lista de desenhos", () => {
     receive(nothing)
     expect(painted()).toEqual(["a"])
 })
+
+it("no primeiro quadro do primeiro arraste, nenhum dos 500 desenhos em área aberta some", () => {
+    const mesa = table([hero()], [{ ...eye, sight: { ...eye.sight!, range: 1000, dark: 1000 } }]),
+        many = Array.from({ length: 500 }, (_, i) => {
+            const [x, y] = [10 + (i % 25) * 12, 20 + Math.floor(i / 25) * 8]
+            return { ...drawing(`d${i}`), shape: newShape("line", [{ x, y }, { x: x + 8, y }])! }
+        }),
+        painted = tools(mesa, many)
+    mesa.paint()
+    expect(painted()).toHaveLength(500)
+    // Cada leitura do relógio custa 10 µs: uma conferência por desenho não caberia no quadro.
+    let clock = 0
+    vi.mocked(performance.now).mockImplementation(() => (clock += 0.01))
+    mesa.tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    mesa.tool.move({ x: 130, y: 100 }, event("pointermove"))
+    mesa.paint()
+    expect(painted()).toHaveLength(500)
+})

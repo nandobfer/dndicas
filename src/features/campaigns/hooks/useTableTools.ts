@@ -161,7 +161,7 @@ export function useTableToolCanvas({
     onClear: () => void
     onFocusFail?: () => void
     /** Visão montada no Canvas: esconde na hora o que saiu dela. */
-    vision?: RefObject<Pick<MountedVision, "hides"> | null>
+    vision?: RefObject<Pick<MountedVision, "hides" | "expects"> | null>
 }) {
     const room = useRoom(),
         engine = useMeasureEngine()
@@ -301,9 +301,11 @@ export function useTableToolCanvas({
         const full = control.register("tools", (ctx, frame) => {
                 const l = latest.current,
                     override = editOverrideRef.current,
-                    known = new Set(l.drawings.items.map((d) => d.id))
-                // Os revelados por um arraste em curso só são pintados: não entram na lista nem na seleção.
-                for (const item of [...l.drawings.items, ...(l.room?.glimpse?.drawings.filter((d) => !known.has(d.id)) ?? [])]) {
+                    known = new Set(l.drawings.items.map((d) => d.id)),
+                    // Os revelados por um arraste em curso só são pintados: não entram na lista nem na seleção.
+                    painted = [...l.drawings.items, ...(l.room?.glimpse?.drawings.filter((d) => !known.has(d.id)) ?? [])]
+                vision?.current?.expects?.(painted.map((d) => d.shape))
+                for (const item of painted) {
                     const shape = override?.id === item.id ? override.shape : item.shape
                     if (override?.id !== item.id && vision?.current?.hides?.(shape, !known.has(item.id))) continue
                     if (shape.kind === "measure" && shape.options) {

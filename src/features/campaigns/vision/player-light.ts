@@ -212,6 +212,8 @@ export function playerLight({ grid, width, height, items, moved, track, sight: e
         sees: (p: Point) => percept().sees(p),
         /** Mesma regra com que a sala entrega desenhos e prévias de ferramentas. */
         shows: (what: Shape | Visual) => ("at" in what ? percept().sees(what.at) : revealed.shows(what)),
+        /** Os desenhos que `shows` vai receber neste quadro. */
+        gather: revealed.gather,
         /** Alguma resposta de `shows` ainda pode mudar com tudo parado. */
         unsettled: revealed.pending,
         /** Algum observador alcança pontos sem luz. */

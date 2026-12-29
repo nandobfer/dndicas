@@ -223,6 +223,9 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
          * O personagem do próprio jogador aparece mesmo no escuro, como na regra do servidor.
          */
         conceals: (t: View, provisional: boolean) => !!vision?.scene && (provisional || moving()) && !(t.kind === "character" && t.self) && !light.sees(t.position),
+        expects(shapes: readonly Shape[]) {
+            if (vision?.scene && moving()) light.gather(shapes)
+        },
         hides(what: Shape | Visual, provisional: boolean) {
             if (!vision?.scene || !(provisional || moving())) return false
             const hidden = !light.shows(what)
@@ -250,6 +253,8 @@ export type MountedVision = {
     /** `graph` atualiza a luz do mestre sem remontar. */
     update: (vision?: Vision, graph?: Graph) => void
     conceals?: (t: View, provisional: boolean) => boolean
+    /** Os desenhos deste quadro, antes de `hides`: vizinhos são conferidos juntos. */
+    expects?: (shapes: readonly Shape[]) => void
     /** Como `conceals`, para um desenho ou para a prévia de uma ferramenta alheia. */
     hides?: (what: Shape | Visual, provisional: boolean) => boolean
 }
