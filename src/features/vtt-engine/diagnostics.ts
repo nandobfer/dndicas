@@ -125,7 +125,7 @@ export class Diagnostics {
             this.rest()
         }
     }
-    /** A régua andou. */
+    /** A régua mudou: a ponta andou, ou um vértice entrou ou saiu. */
     readonly moved = () => {
         if (document.hidden) return
         this.movedAt = performance.now()

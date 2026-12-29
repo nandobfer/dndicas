@@ -284,6 +284,56 @@ it("só o quadro que mostra o movimento conta, com redesenhos de outra origem no
     }
 })
 
+it("vértice posto ou tirado sem mover a ponta vale um quadro próprio, sem o encaixe do movimento anterior", async () => {
+    setEnginePreference("grid", "classic")
+    await engine.runtime.request()
+    vi.useFakeTimers()
+    try {
+        const { tool, points, paint } = measure("path"),
+            draws = () => {
+                const { mixed, rust } = engine.diagnostics.snapshot().frames
+                return [mixed.draws?.count ?? 0, rust.draws?.count ?? 0]
+            },
+            redraw = () => {
+                vi.advanceTimersByTime(10)
+                paint()
+                engine.diagnostics.frame(2)
+            }
+        tool.start(route[0], pointer())
+        tool.move(route[1], pointer())
+        engine.diagnostics.frame(2)
+        expect(draws()).toEqual([1, 0])
+        tool.key?.(key({ code: "KeyF" }))
+        engine.diagnostics.frame(2)
+        expect(draws()).toEqual([1, 1])
+        redraw()
+        expect(draws()).toEqual([1, 1])
+        tool.move(route[2], pointer())
+        engine.diagnostics.frame(2)
+        expect(draws()).toEqual([2, 1])
+
+        tool.key?.(key({ key: "Backspace" }))
+        expect(points()).toHaveLength(2)
+        engine.diagnostics.frame(2)
+        expect(draws()).toEqual([2, 2])
+        redraw()
+        expect(draws()).toEqual([2, 2])
+
+        // Com a amostra já em repouso, a tecla abre outra, e o tempo parado não vira intervalo.
+        tool.key?.(key({ code: "KeyF" }))
+        engine.diagnostics.frame(2)
+        vi.advanceTimersByTime(5000)
+        expect(engine.diagnostics.snapshot().moving).toBe(false)
+        tool.key?.(key({ key: "Backspace" }))
+        engine.diagnostics.frame(2)
+        expect(draws()).toEqual([2, 4])
+        expect(engine.diagnostics.snapshot().frames.rust.pauses).toBe(0)
+    } finally {
+        engine.end()
+        vi.useRealTimers()
+    }
+})
+
 it("o marcador sob o ponteiro não carrega o Rust, mas o usa quando está pronto", async () => {
     engine.hover(grid, route[0], "center", 1)
     expect(load).not.toHaveBeenCalled()

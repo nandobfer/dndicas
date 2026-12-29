@@ -47,9 +47,9 @@ Sem o binário (desenvolvimento local comum), a mesa funciona no clássico e o D
 Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogador. Não exige permissão nova: mostra só dados técnicos do próprio aparelho.
 
 - Os quadros vêm do `onDraw` do Canvas, que aceita vários ouvintes. O vídeo de fundo não conta.
-- A amostra só corre enquanto a régua se move. Repouso e aba oculta a encerram, sem temporizador pendente.
+- A amostra só corre enquanto a régua muda. Repouso e aba oculta a encerram, sem temporizador pendente.
 - FPS vem do intervalo entre quadros desenhados; o tempo de desenho é outro valor. Pausa é intervalo acima de 100 ms com quadro pedido.
-- Cada movimento vale **um** quadro: o primeiro que pinta a prévia dele (`preview` liga a prévia ao movimento, `paint` consome). Ping, cursor ou qualquer outro redesenho fica fora da amostra e do intervalo.
+- Cada mudança da régua vale **um** quadro: o primeiro que pinta a prévia dela (`preview` liga a prévia à mudança, `paint` consome). Mudança é a ponta andar ou um vértice entrar ou sair (F, Backspace, Desfazer); sem mover a ponta, ela não herda o motor do encaixe anterior. Ping, cursor ou qualquer outro redesenho fica fora da amostra e do intervalo.
 - O quadro entra no grupo do motor que **trabalhou** naquele movimento, e não do escolhido. Com Livre, Shift ou mapa sem grade, o encaixe não conta. Sem nenhuma conta de motor (área com encaixe Livre), vai para "Sem operação de motor".
 - Percentis usam uma janela limitada de observações; o pior valor e as contagens cobrem a amostra toda.
 - Os dois motores nunca rodam juntos. Para comparar, meça, troque o motor e repita.

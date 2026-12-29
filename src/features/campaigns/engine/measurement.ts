@@ -18,7 +18,7 @@ const MAX_POINTS = 1024
 type Ruler = { core: EngineCore; grid: Grid; trail: Trail; fixed: Point[]; lengths: number[] }
 /** Medida final de um gesto: a escala e os pontos em que ele parou. */
 export type Final = { grid: Grid; points: Point[] }
-/** Um movimento da régua, com o motor que respondeu por cada capacidade. Vale um quadro só. */
+/** Uma mudança da régua, pelo ponteiro ou por um vértice posto ou tirado, com o motor que respondeu por cada capacidade. Vale um quadro só. */
 type Step = Partial<Record<Capability, EngineKind>> & { painted?: boolean }
 
 /**
@@ -32,9 +32,9 @@ export class TableEngine {
     private ruler?: Ruler
     private measuring = false
     private step?: Step
-    /** Movimento que cada prévia mostra. */
+    /** Mudança que cada prévia mostra. */
     private readonly steps = new WeakMap<Visual, Step>()
-    /** Movimento que o quadro em curso pinta pela primeira vez. */
+    /** Mudança que o quadro em curso pinta pela primeira vez. */
     private painting?: Step
     /** Última medida deste gesto calculada por um motor. */
     private answer?: Final & { kind: EngineKind }
@@ -92,11 +92,19 @@ export class TableEngine {
         this.measure(grid, points.slice(), false)
         return (this.answer as typeof last)?.kind
     }
-    /** A ferramenta entregou uma prévia: ela mostra o último movimento. */
-    readonly preview = (visual: Visual) => {
-        if (this.step) this.steps.set(visual, this.step)
+    private change(): Step {
+        this.diagnostics.moved()
+        return (this.step = {})
     }
-    /** O Canvas vai pintar esta prévia. Repintar a mesma, ou sem movimento novo, não vale outro quadro. */
+    /**
+     * A ferramenta entregou uma prévia: ela mostra a última mudança. Se essa já foi pintada, a prévia veio de um vértice posto ou tirado
+     * sem mover a ponta, e vale uma mudança própria, sem o encaixe da anterior.
+     */
+    readonly preview = (visual: Visual) => {
+        if (!this.measuring || visual.kind !== "measure") return
+        this.steps.set(visual, this.step && !this.step.painted ? this.step : this.change())
+    }
+    /** O Canvas vai pintar esta prévia. Repintar a mesma, ou outra da mesma mudança, não vale outro quadro. */
     readonly paint = (visual?: Visual) => {
         const step = visual && this.steps.get(visual)
         this.painting = step?.painted ? undefined : step
@@ -119,8 +127,7 @@ export class TableEngine {
     /** Encaixe pedido pelo próprio gesto: a régua andou. */
     readonly aim: typeof snapPoint = (...args) => {
         if (!this.measuring) return this.snap(...args)
-        this.diagnostics.moved()
-        const step: Step = (this.step = {})
+        const step = this.change()
         return this.fit(args, false, (kind) => (step.grid = kind))
     }
     /** Medição de quem está neste aparelho, refeita a cada movimento. */
