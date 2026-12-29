@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { info, installDesktop, removeDesktop } from "./fake-desktop"
+import { info, installDesktop, removeDesktop, report } from "./fake-desktop"
 
 beforeEach(() => vi.resetModules())
 afterEach(removeDesktop)
@@ -29,6 +29,17 @@ it("mostra versão, capacidades e medições, e diz Indisponível no que não fo
     expect(value("Memória privada do WebView2 (pico)")).toBe("Indisponível")
     expect(value("Quedas · retomadas · sem retomada")).toBe("1 · 1 · 0")
     expect(value("Atualizações")).toBe("Disponível")
+})
+
+it("mostra o consumo por quantidade de janelas, só quando o aplicativo o informa", async () => {
+    const mb = (current: number, peak: number) => ({ current: current * 1024 ** 2, peak: peak * 1024 ** 2 })
+    const windows = { detached: 3, restored: 1, failed: 1, open: 1, peak: 2, lastOpenMs: 300, slowestOpenMs: 1_200, memory: [mb(200, 210), mb(230, 250), null, null] }
+    await open({ desktop_diagnostics: () => ({ ...report, windows }) })
+    await screen.findByText("Janelas destacadas · restauradas · falhas")
+    expect(value("Janelas destacadas · restauradas · falhas")).toBe("3 · 1 · 1")
+    expect(value("Última abertura de janela · mais lenta")).toBe("0,3 s · 1,2 s")
+    expect(value("Memória do WebView2 com 1 janela (pico)")).toBe("230 MB (250 MB)")
+    expect(value("Memória do WebView2 com 2 janelas (pico)")).toBe("Ainda não medido")
 })
 
 it("falha da coleta e resposta inválida não quebram a janela", async () => {

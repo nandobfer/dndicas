@@ -1,3 +1,4 @@
+import { Window as OtherWindow } from "happy-dom"
 import { vi } from "vitest"
 
 export const info = { contract: 1, version: "0.1.0", platform: "windows", arch: "x86_64", channel: "teste", capabilities: ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates"] }
@@ -24,6 +25,26 @@ export function installDesktop(answers: Record<string, (args: Record<string, unk
     Object.assign(window, { __DNDICAS_DESKTOP__: { contract: 1 }, __TAURI_INTERNALS__: { invoke } })
     const signals = () => invoke.mock.calls.filter(([command]) => command === "desktop_diagnostics_mark").map(([, args]) => args?.signal)
     return { invoke, signals }
+}
+/** Janelas auxiliares abertas pelo aplicativo simulado, cada uma com o próprio documento. */
+export function installWindows(saved: { key: string; kind: string; detached: boolean; zoom: number | null }[] = [], answers: Parameters<typeof installDesktop>[0] = {}) {
+    const views: Window[] = []
+    const open = () => {
+        const view = new OtherWindow({ url: window.location.origin }) as unknown as Window
+        view.document.body.innerHTML = "<p data-desktop-surface>Aguardando a mesa…</p>"
+        views.push(view)
+        return view
+    }
+    let id = 0
+    const { invoke } = installDesktop({
+        desktop_info: () => ({ ...info, capabilities: [...info.capabilities, "desktop.windows"] }),
+        desktop_window_prepare: () => ({ id: ++id, ticket: `t${id}` }),
+        desktop_window_saved: () => saved,
+        ...answers,
+    })
+    const opening = vi.spyOn(window, "open").mockImplementation(open)
+    const calls = (command: string) => invoke.mock.calls.filter(([name]) => name === `desktop_window_${command}`).map(([, args]) => args)
+    return { views, open, opening, calls }
 }
 export function removeDesktop() {
     Reflect.deleteProperty(window, "__DNDICAS_DESKTOP__")

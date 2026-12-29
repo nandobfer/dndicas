@@ -312,6 +312,8 @@ function noticed(event: Event) {
 /** Vale enquanto a mesa está aberta. Ao sair dela, o conteúdo desmonta e as janelas fecham. */
 export function startWindows(context: string) {
     window.addEventListener("dndicas-desktop-window", noticed)
+    // Quem trocou de papel sem sair da mesa guarda a organização no lugar novo.
+    for (const slot of slots) slot.context = context
     publish({ context, pending: [], exiting: false })
     void loadSaved(context)
     return () => {
@@ -321,6 +323,10 @@ export function startWindows(context: string) {
             closeNative(native)
         }
         parked.clear()
+        for (const slot of slots) {
+            const native = slot.native && bringHome(slot)
+            if (native) quiet(controlWindow(native.id, "close"))
+        }
         lastUsed = undefined
         publish({ context: null, pending: [], exiting: false })
     }

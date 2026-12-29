@@ -1,35 +1,20 @@
 /** @vitest-environment happy-dom */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { Window as OtherWindow } from "happy-dom"
 import { useContext, useEffect, useState, type ReactNode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { info, installDesktop, removeDesktop } from "./fake-desktop"
+import { info, installWindows, removeDesktop } from "./fake-desktop"
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }))
 
 const SHEET = { kind: "sheet", key: "sheet:character:1" } as const
-const capable = { ...info, capabilities: [...info.capabilities, "desktop.windows"] }
 let views: Window[] = []
 /** Montagens do conteúdo, contadas a partir de quando ele é destacado. */
 let fresh: ReturnType<typeof vi.fn>[] = []
 
-/** Superfície vazia, como a que o aplicativo abre. */
-function surface() {
-    const view = new OtherWindow({ url: window.location.origin }) as unknown as Window
-    view.document.body.innerHTML = "<p data-desktop-surface>Aguardando a mesa…</p>"
-    views.push(view)
-    return view
-}
-
-type Saved = { key: string; kind: string; detached: boolean; zoom: number | null }
-async function setup({ saved = [], capabilities = capable, opens = surface }: { saved?: Saved[]; capabilities?: typeof info; opens?: () => Window | null } = {}) {
-    let id = 0
-    const { invoke } = installDesktop({
-        desktop_info: () => capabilities,
-        desktop_window_prepare: () => ({ id: ++id, ticket: `t${id}` }),
-        desktop_window_saved: () => saved,
-    })
-    vi.spyOn(window, "open").mockImplementation(opens)
+async function setup({ saved, old = false }: { saved?: Parameters<typeof installWindows>[0]; old?: boolean } = {}) {
+    const desktop = installWindows(saved, old ? { desktop_info: () => info } : {})
+    const { calls, opening } = desktop
+    views = desktop.views
     await (await import("@/features/desktop/runtime")).connectDesktop()
     const { DesktopWindows, DesktopWindowsMenu } = await import("@/features/desktop/windows/DesktopWindows")
     const { PreparationWindow, PreparationCloseGuard } = await import("@/features/campaigns/components/table/PreparationWindow")
@@ -67,8 +52,7 @@ async function setup({ saved = [], capabilities = capable, opens = surface }: { 
             {children}
         </DesktopWindows>
     )
-    const calls = (command: string) => invoke.mock.calls.filter(([name]) => name === `desktop_window_${command}`).map(([, args]) => args)
-    return { Table, mesa, calls, mounts, unmounts, guard }
+    return { Table, mesa, calls, opening, mounts, unmounts, guard }
 }
 const notice = (detail: object) => act(async () => void window.dispatchEvent(new CustomEvent("dndicas-desktop-window", { detail })))
 const field = (view: Window) => view.document.querySelector<HTMLInputElement>("input")
@@ -89,7 +73,7 @@ afterEach(() => {
 })
 
 it("na web e nas instalações anteriores, a janela não muda", async () => {
-    const { Table, mesa, calls } = await setup({ capabilities: info })
+    const { Table, mesa, calls } = await setup({ old: true })
     render(mesa(<Table start />))
     expect(screen.getByLabelText("Nome")).toBeTruthy()
     expect(screen.queryByRole("button", { name: /Destacar janela/ })).toBeNull()
@@ -119,15 +103,14 @@ it("destacar e reintegrar levam o mesmo conteúdo, com o que foi digitado", asyn
 })
 
 it("se a janela não abrir, o conteúdo continua na mesa e dá para tentar de novo", async () => {
-    let refuse = true
-    const { Table, mesa, calls, unmounts } = await setup({ opens: () => (refuse ? null : surface()) })
+    const { Table, mesa, calls, unmounts, opening } = await setup()
+    opening.mockReturnValueOnce(null)
     const { toast } = await import("sonner")
     render(mesa(<Table start />))
     fireEvent.click(screen.getByRole("button", { name: "Destacar janela: Arannis" }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
     expect(screen.getByLabelText("Nome")).toBeTruthy()
     expect(calls("control")).toEqual([{ id: 1, action: "close" }])
-    refuse = false
     await detach()
     expect(unmounts).not.toHaveBeenCalled()
 })
@@ -191,6 +174,16 @@ it("trocar de papel ou sair da mesa fecha as janelas sem apagar a organização"
     expect(field(views[0])).toBeNull()
 })
 
+it("quem troca de papel sem sair da mesa volta com o conteúdo para ela", async () => {
+    const { Table, mesa, calls } = await setup()
+    const view = render(mesa(<Table start />))
+    await detach()
+    view.rerender(mesa(<Table start />, "player"))
+    await waitFor(() => expect(calls("control")).toContainEqual({ id: 1, action: "close" }))
+    expect(screen.getByLabelText("Nome")).toBeTruthy()
+    expect(calls("saved").at(-1)).toEqual({ context: "u1:c1:player" })
+})
+
 it("sair com alterações por salvar pergunta; sem elas, sai direto", async () => {
     const { mesa, calls } = await setup()
     const { holdUpdates } = await import("@/features/desktop/update-activity")
@@ -212,7 +205,7 @@ it("com a principal minimizada, os quadros de animação saem de uma janela à v
     const frames: NonNullable<Window["__DNDICAS_FRAMES__"]> = { ...own }
     window.__DNDICAS_FRAMES__ = frames
     const { connectView } = await import("@/features/desktop/windows/bridge")
-    const view = surface()
+    const view = installWindows().open()
     const shown = vi.fn(() => 3)
     view.requestAnimationFrame = shown
     const link = connectView(view)
