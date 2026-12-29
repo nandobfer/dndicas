@@ -8,7 +8,7 @@ import { bands, mixes, type Band, type FrameReport, type Mix, type PassageCosts,
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
-import { lampBands, type LampBand, type LightReport } from "../../engine/light-telemetry"
+import { lampBands, type LampBand, type LightReport, type Slow } from "../../engine/light-telemetry"
 import { mapModes, mapOrigins, mapUsage, type MapMode, type MapOrigin, type MapUsageReport } from "../../engine/map-telemetry"
 import type { CheckedReport } from "../../engine/telemetry"
 import { TableWindow, WindowError, WindowSection } from "../window"
@@ -214,6 +214,10 @@ function Passages({ passages, crossings, operations, usage }: { passages: Passag
     )
 }
 
+/** Quadros lentos de cada faixa que teve algum. */
+const slowRows = <K extends string>(names: readonly K[], labels: Record<K, string>, slow: Record<K, Slow>) =>
+    names.flatMap((band): [string, string][] => (slow[band].over60 ? [[`Lentos com ${labels[band].toLowerCase()}`, `${count(slow[band].over60)} · ${count(slow[band].over30)}`]] : []))
+
 /** Luz do mestre: custo por região e por quadro que a calculou. */
 function Lighting({ report, checks }: { report: LightReport; checks: CheckedReport }) {
     const used = (["classic", "rust"] as const).filter((kind) => report.engines[kind].regions)
@@ -221,7 +225,7 @@ function Lighting({ report, checks }: { report: LightReport; checks: CheckedRepo
         <WindowSection title="Iluminação" Icon={Lightbulb}>
             {!used.length && <p className="text-xs text-muted-foreground">Mova uma luz ou abra uma porta no mapa do mestre para iniciar a amostra.</p>}
             {used.map((kind) => {
-                const { regions, lamps, walls, lighting, draws, intervals, over60, over30, reduced, refined } = report.engines[kind]
+                const { regions, lamps, walls, lighting, draws, intervals, over60, over30, slowLamps, slowWalls, reduced, refined } = report.engines[kind]
                 return (
                     <div key={kind} className="space-y-1" data-engine-light={kind}>
                         <p className="font-medium">{engines[kind]}</p>
@@ -235,6 +239,8 @@ function Lighting({ report, checks }: { report: LightReport; checks: CheckedRepo
                                 ["Quadro inteiro (mediana · p95 · pior)", draws ? three(draws) : "—"],
                                 ["Entre quadros (mediana · p95 · pior)", intervals ? three(intervals) : "—"],
                                 ["Acima de 16,67 ms · 33,33 ms", `${count(over60)} · ${count(over30)}`],
+                                ...slowRows(lampBands, crowds, slowLamps),
+                                ...slowRows(bands, sizes, slowWalls),
                                 ["Regiões em resolução menor · refinadas", `${count(reduced)} · ${count(refined)}`],
                             ]}
                         />

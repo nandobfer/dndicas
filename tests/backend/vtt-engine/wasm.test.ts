@@ -48,6 +48,18 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
         expect(own.memory()).toBeLessThanOrEqual(32 * 1024 * 1024)
         field.release()
     })
+    it("recusa o recorte cuja área dá a volta em 32 bits, na luz do mestre e na mistura", async () => {
+        const { exports } = (await WebAssembly.instantiate(new Uint8Array(bytes), {})).instance,
+            own = createWasmCore(exports),
+            raw = exports as unknown as Record<string, (...n: number[]) => number>
+        // Deixa paredes, fonte e ambiente configurados: a recusa só pode vir da área.
+        own.light.prepare([]).master([{ origin: { x: 1, y: 1 }, radius: 5, bright: 5, power: 1, color: [1, 1, 1], direction: 0, angle: 360 }], { base: 0, level: 0.42, floor: 0.42, color: [1, 1, 1] }, [0, 0, 8, 8], 1)
+        for (const name of ["meridiano_light_master", "meridiano_light_channels"]) {
+            expect(raw[name](0, 0, 8, 8, 1), name).not.toBe(0)
+            expect(raw[name](0, 0, 65536, 65536, 1), name).toBe(0)
+            expect(raw[name](0, 0, 8, 8, 1), name).not.toBe(0)
+        }
+    })
     it("o teto de paredes da mesa cabe na memória, e a grade continua respondendo", () => {
         const walls = Array.from({ length: 2500 }, (_, i) => ({ a: { x: i * 10, y: 100 }, b: { x: i * 10 + 10, y: 100 } })),
             index = core.collision.prepare(walls),

@@ -70,8 +70,8 @@ O motor calcula a luz por recorte do mapa: alcance, cone e sombra de cada fonte,
 - **Mesma hora do token**: `mountVision` lê as posições desenhadas no quadro e calcula ali mesmo, sem worker. Um worker entregaria a luz atrasada.
 - **Só o que muda**: o adaptador reescreve as paredes quando a geometria muda e as fontes quando alguma muda. Trate `Lamp` como imutável: a preparação é guardada pelo objeto, no clássico, e pelos valores, no Rust. Mover uma fonte não refaz as outras.
 - **Porta, parede e ambiente** entram por `vision.update(view, graph)`, na mesma superfície. Só refazem blocos as fontes que alcançam um trecho que saiu ou entrou. Cena, andar ou perspectiva nova remonta tudo.
-- **Falha** no meio do quadro refaz o mesmo recorte no clássico, antes de pintar. O recorte do Rust é copiado para fora da memória do núcleo e recusado se não for opaco.
-- **Conferência**: no máximo uma vez por segundo, um trecho de até 64 × 64 pontos é calculado nos dois motores; a posição dele muda a cada vez. Na divergência vale o clássico, e tudo o que o Rust pintou é refeito (`era`).
+- **Falha** no meio do quadro refaz o mesmo recorte no clássico, antes de pintar. O recorte do Rust é copiado para fora da memória do núcleo e recusado se algum ponto não for opaco. Trocar as paredes solta na hora o que o núcleo guardava, mesmo sem luz acesa.
+- **Conferência**: no máximo uma vez por segundo, um trecho de até 64 × 64 pontos **do próprio recorte que vai à tela** é comparado com o clássico; a posição dele muda a cada vez. Se diferir, o clássico calcula o recorte inteiro para confirmar, porque a outra origem do trecho pode mudar um arredondamento. Na divergência vale o clássico, e tudo o que o Rust pintou é refeito (`era`).
 - `classicLight` serve a Preparação aberta fora da mesa, sem motor a escolher.
 
 ## Equivalência
@@ -102,7 +102,7 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 - Percentis usam uma janela limitada de observações; o pior valor e as contagens cobrem a amostra toda.
 - Em grade e régua, os dois motores nunca rodam juntos. Para comparar, meça, troque o motor e repita.
 - Colisão: custo por consulta separado por motor e por faixa de obstáculos (0, até 50, até 250, até 1.000 e acima), preparação do índice à parte, conferências, divergências e falhas. O tempo da conferência não entra na amostra. **Zerar amostra** limpa tudo.
-- Iluminação: custo por região, por motor e por faixa de fontes e de paredes; luz e desenho por quadro; intervalos acima de 16,67 e 33,33 ms; resolução menor, refinamentos, conferências e falhas. Um quadro conta uma vez, pelo motor que calculou a última região, e só se calculou alguma: repouso, aba oculta e vídeo ficam fora.
+- Iluminação: custo por região, por motor e por faixa de fontes e de paredes; luz e desenho por quadro; intervalos acima de 16,67 e 33,33 ms, no total e por faixa (a da região mais complexa do quadro, uma vez por fontes e uma por paredes); resolução menor, refinamentos, conferências e falhas. Um quadro conta uma vez, pelo motor que calculou a última região, e só se calculou alguma: repouso, aba oculta e vídeo ficam fora.
 - Memória: heap do JavaScript (só onde o navegador informa) e memória linear reservada pelo WASM. Nenhuma é a RAM do aparelho. A leitura é refeita quando o núcleo entra ou sai.
 
 ### Mapas

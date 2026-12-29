@@ -15,9 +15,9 @@ afterEach(() => {
 })
 const engines = () => usage.snapshot().engines
 /** Um quadro com `regions` recortes calculados, `gap` ms depois do anterior. */
-function frame({ kind = "rust" as "rust" | "classic", regions = 1, gap = 10, pending = false, reduced = 0, refined = 0 } = {}) {
+function frame({ kind = "rust" as "rust" | "classic", regions = 1, gap = 10, pending = false, reduced = 0, refined = 0, sizes = Array.from({ length: regions }, () => [3, 60]) } = {}) {
     clock += gap
-    for (let i = 0; i < regions; i++) watch.region(kind, 2, 3, 60)
+    for (const [lamps, walls] of sizes) watch.region(kind, 2, lamps, walls)
     watch.lit({ ms: 4, reduced, refined, pending })
     watch.drawn(5)
 }
@@ -47,6 +47,19 @@ it("quadros lentos contam nas duas faixas, inclusive quando o anterior deixou re
     frame({ gap: 40, pending: true })
     frame({ gap: 400 })
     expect([engines().rust.over60, engines().rust.over30, usage.snapshot().windows]).toEqual([3, 2, 1])
+})
+it("cada quadro lento conta uma vez, na faixa da região mais complexa dele", () => {
+    frame({ sizes: [[1, 0]] })
+    frame({ gap: 20, sizes: [[1, 10]] })
+    // Várias regiões, e a mais pesada não é a última.
+    frame({ gap: 40, sizes: [[2, 40], [12, 300], [1, 0]] })
+    // O pico do quadro anterior não passa para o seguinte.
+    frame({ gap: 20, sizes: [[1, 0]] })
+    const { over60, over30, slowLamps, slowWalls } = engines().rust,
+        none = { over60: 0, over30: 0 }
+    expect([over60, over30]).toEqual([3, 1])
+    expect(slowLamps).toEqual({ one: { over60: 2, over30: 0 }, few: none, many: none, crowd: { over60: 1, over30: 1 } })
+    expect(slowWalls).toEqual({ none: { over60: 1, over30: 0 }, small: { over60: 1, over30: 0 }, medium: none, large: { over60: 1, over30: 1 }, huge: none })
 })
 it("separa os motores e nunca os soma", () => {
     frame()
@@ -95,4 +108,14 @@ it("a janela aberta é avisada no máximo duas vezes por segundo", () => {
     expect(notify).toHaveBeenCalledOnce()
     off()
     vi.useRealTimers()
+})
+it("fechar a janela com atualização pendente não deixa a leitura velha para a próxima abertura", () => {
+    const close = usage.subscribe(vi.fn())
+    expect(usage.snapshot().engines.rust.draws).toBeNull()
+    frame()
+    close()
+    // Reabre com a cena parada, sem outra observação.
+    const again = usage.subscribe(vi.fn())
+    expect(usage.snapshot().engines.rust.draws?.count).toBe(1)
+    again()
 })

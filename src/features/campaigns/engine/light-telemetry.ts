@@ -6,6 +6,10 @@ export const lampBands = ["one", "few", "many", "crowd"] as const
 export type LampBand = (typeof lampBands)[number]
 export const lampBandOf = (lamps: number): LampBand => (lamps <= 1 ? "one" : lamps <= 4 ? "few" : lamps <= 10 ? "many" : "crowd")
 
+/** Quadros acima de cada limite. */
+export type Slow = { over60: number; over30: number }
+const slow = <K extends string>(names: readonly K[]) => Object.fromEntries(names.map((name) => [name, { over60: 0, over30: 0 }])) as Record<K, Slow>
+
 class Bucket {
     readonly regions = new Sample()
     readonly lamps = Object.fromEntries(lampBands.map((band) => [band, new Sample()])) as Record<LampBand, Sample>
@@ -15,6 +19,8 @@ class Bucket {
     readonly intervals = new Sample()
     over60 = 0
     over30 = 0
+    readonly slowLamps = slow(lampBands)
+    readonly slowWalls = slow(bands)
     reduced = 0
     refined = 0
     report() {
@@ -31,6 +37,9 @@ class Bucket {
             intervals: this.intervals.stats(),
             over60,
             over30,
+            /** Os mesmos quadros lentos, pela região mais complexa de cada um: uma vez por fontes e uma por paredes. */
+            slowLamps: structuredClone(this.slowLamps),
+            slowWalls: structuredClone(this.slowWalls),
             /** Regiões que saíram em resolução menor, e as refinadas com a luz parada. */
             reduced,
             refined,
@@ -80,7 +89,9 @@ export class LightUsage {
     }
     watch(): LightWatch {
         let kind: EngineKind | undefined,
-            open: (LightFrame & { kind: EngineKind; round: number }) | undefined,
+            /** Maiores contagens entre as regiões do quadro. */
+            peak = { lamps: 0, walls: 0 },
+            open: (LightFrame & { kind: EngineKind; round: number; peak: { lamps: number; walls: number } }) | undefined,
             /** Fim do último quadro contado, e se ele deixou trabalho para o seguinte. */
             last: { at: number; pending: boolean; round: number } | undefined
         const drop = () => {
@@ -103,6 +114,7 @@ export class LightUsage {
         return {
             region: safe((by, ms, lamps, walls) => {
                 kind = by
+                peak = { lamps: Math.max(peak.lamps, lamps), walls: Math.max(peak.walls, walls) }
                 if (document.hidden) return
                 const own = this.data[by]
                 own.regions.add(ms)
@@ -111,10 +123,12 @@ export class LightUsage {
                 this.feed.changed()
             }),
             lit: safe((frame) => {
-                const by = kind
+                const by = kind,
+                    most = peak
                 kind = undefined
+                peak = { lamps: 0, walls: 0 }
                 if (open) drop()
-                if (by && !document.hidden) open = { ...frame, kind: by, round: this.round }
+                if (by && !document.hidden) open = { ...frame, kind: by, round: this.round, peak: most }
             }),
             drawn: safe((ms) => {
                 const frame = open
@@ -130,8 +144,10 @@ export class LightUsage {
                 if (last && last.round === this.round && (last.pending || now - ms - last.at <= IDLE_MS)) {
                     const interval = now - last.at
                     own.intervals.add(interval)
-                    if (interval > FRAME_60) own.over60++
-                    if (interval > FRAME_30) own.over30++
+                    for (const tally of [own, own.slowLamps[lampBandOf(frame.peak.lamps)], own.slowWalls[bandOf(frame.peak.walls)]]) {
+                        if (interval > FRAME_60) tally.over60++
+                        if (interval > FRAME_30) tally.over30++
+                    }
                 } else this.windows++
                 last = { at: now, pending: frame.pending, round: this.round }
                 this.feed.changed()

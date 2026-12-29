@@ -17,6 +17,13 @@ function sampleOf([x, y, width, height]: LightRect, step: number, turn: number):
         top = Math.floor(cell / columns) * side
     return [x + left, y + top, Math.min(side, width - left), Math.min(side, height - top)]
 }
+/** Os pontos de `part` dentro do recorte entregue são os da referência. */
+function matches(tile: LightTile, [x, y]: LightRect, step: number, part: LightRect, reference: LightTile) {
+    const left = (part[0] - x) / step,
+        top = (part[1] - y) / step,
+        line = reference.width * 4
+    return reference.data.every((value, i) => value === tile.data[((top + Math.floor(i / line)) * tile.width + left) * 4 + (i % line)])
+}
 
 /** Luz de um mapa aberto pelo mestre. */
 export interface LightScene {
@@ -56,8 +63,8 @@ export class TableLight {
 
     open(): LightScene {
         let segments: Segment[] = [],
-            fields = new Map<EngineCore, LightField>(),
             era = 0
+        const fields = new Map<EngineCore, LightField>()
         const on = (core: EngineCore) => {
             let field = fields.get(core)
             if (!field) {
@@ -67,6 +74,15 @@ export class TableLight {
             }
             return field
         }
+        /** Solta paredes e recortes guardados no núcleo. */
+        const drop = () => {
+            try {
+                fields.forEach((field) => field.release())
+            } catch {
+                // Um núcleo que falhou não impede a troca de paredes nem de mapa.
+            }
+            fields.clear()
+        }
         const watch = this.usage.watch()
         return {
             get era() {
@@ -75,7 +91,8 @@ export class TableLight {
             watch,
             walls(next) {
                 segments = next
-                fields = new Map()
+                // Sem luz acesa, nenhum recorte novo tomaria o lugar do anterior.
+                drop()
             },
             tile: (lamps, tone, rect, step) =>
                 this.runtime.use("light", (core) => {
@@ -85,8 +102,9 @@ export class TableLight {
                     if (core.kind === "rust" && done - this.comparedAt >= COMPARE_MS) {
                         this.comparedAt = done
                         const part = sampleOf(rect, step, this.turn++),
-                            [mine, reference] = [core, classicCore].map((engine) => on(engine).master(lamps, tone, part, step).data),
-                            agreed = mine.length === reference.length && mine.every((value, i) => value === reference[i])
+                            classic = (area: LightRect) => matches(tile, rect, step, area, on(classicCore).master(lamps, tone, area, step)),
+                            // A outra origem do trecho pode mudar o último arredondamento: só o recorte inteiro prova a divergência.
+                            agreed = classic(part) || classic(rect)
                         this.checks.compared(agreed)
                         if (!agreed) {
                             // Os recortes anteriores vieram do mesmo motor: todos são refeitos no clássico.
@@ -99,12 +117,7 @@ export class TableLight {
                 }),
             release() {
                 watch.stop()
-                try {
-                    fields.forEach((field) => field.release())
-                } catch {
-                    // Um núcleo que falhou não impede a troca de mapa.
-                }
-                fields.clear()
+                drop()
             },
         }
     }

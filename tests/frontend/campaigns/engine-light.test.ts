@@ -53,7 +53,7 @@ function build() {
                     master: (lamps, tone, rect, step) => {
                         if (fail === "trap") throw new Error("trap")
                         const tile = field.master(lamps, tone, rect, step)
-                        if (fail === "wrong") tile.data[0] ^= 1
+                        if (fail === "wrong") tile.data.forEach((value, i) => i % 4 || (tile.data[i] = value ^ 1))
                         else asked.push(rect)
                         return tile
                     },

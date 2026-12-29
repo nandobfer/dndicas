@@ -9,16 +9,17 @@
 | Interface do binário, em Rust nativo | `meridiano-wasm`: `light` e `abi` | Verde |
 | Contrato clássico, adaptador, memória, recuperação e divergência | `light.test.ts`, com binário de mentira | Verde |
 | Mesmo quadro do token, porta, ambiente, troca de motor e falha no desenho | `engine-light.test.ts` (Campanhas) | Verde |
+| Mesa montada: motor do contexto, posição do token e porta recebida da sala, sem remontar | `engine-table.test.tsx` | Verde |
 | Composição e valores RGBA históricos do mestre e do jogador | `master-lighting.test.ts` e `light-reference.test.ts`, valores intactos | Verde |
 | Contagem local | `engine-light.test.ts` (telemetria) e `engine-diagnostics.test.tsx` | Verde |
 
-Defeitos provocados de propósito, um por vez, deixaram os testes vermelhos: porta que não refaz a luz, blocos do Rust mantidos depois da divergência, conferência ignorada, geometria de outro mapa, sombra que não apaga a fonte e arredondamento trocado.
+Defeitos provocados de propósito, um por vez, deixaram os testes vermelhos: porta que não refaz a luz, blocos do Rust mantidos depois da divergência, conferência ignorada, geometria de outro mapa, paredes antigas presas no núcleo, faixa apagada no meio do recorte, mesa sem repassar o motor ou a porta, sombra que não apaga a fonte e arredondamento trocado.
 
 `master-lighting.test.ts` passou a fixar o relógio: a luz do mestre agora reduz a resolução quando um quadro passa de 8 ms, e o tempo real da máquina mudaria o que esses testes contam. O limite é conferido em `light-surface.test.ts`.
 
 ## Ainda não conferido
 
-- **Binário WASM real**, com tamanho, memória e a mesma equivalência: job **Motor da mesa (Rust)** no GitHub Actions (`wasm.test.ts`). Até lá, a equivalência está provada só no Rust nativo.
+- **Binário WASM real**, com tamanho, memória, a mesma equivalência e a recusa de recortes cuja área dá a volta em 32 bits: job **Motor da mesa (Rust)** no GitHub Actions (`wasm.test.ts`). Até lá, a equivalência está provada só no Rust nativo.
 - **TypeScript do projeto**, suíte completa e orçamento da telemetria: GitHub Actions.
 - **Aparência em navegador e PWA.** Nenhuma tela foi aberta. O risco é visual: orla, emenda entre blocos e troca de resolução.
 - **Desempenho.** Não há medição, e nada aqui afirma que o Rust é mais rápido. Use o roteiro.

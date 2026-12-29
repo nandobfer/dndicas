@@ -88,7 +88,7 @@ fn a_mistura_comum_sai_sem_ambiente_nem_piso() {
 #[test]
 fn recusa_entrada_invalida_e_volta_a_funcionar() {
     assert_eq!((walls(&WALL), lamps(&TORCH), dark()), (1, 1, 1));
-    for (width, height, step) in [(0, 1, 1), (1, 0, 1), (1, 1, 0), (1 << 17, 1, 1), (2048, 2048, 1), (u32::MAX, u32::MAX, 1)] {
+    for (width, height, step) in [(0, 1, 1), (1, 0, 1), (1, 1, 0), (1 << 17, 1, 1), (2048, 2048, 1), (1 << 16, 1 << 16, 1), (u32::MAX, u32::MAX, 1)] {
         assert!(meridiano_light_master(0.0, 0.0, width, height, step).is_null(), "{width} × {height} a cada {step}");
         assert!(meridiano_light_channels(0.0, 0.0, width, height, step).is_null());
     }

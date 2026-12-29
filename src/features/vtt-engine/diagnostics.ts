@@ -95,9 +95,11 @@ export class Feed<T> {
         this.listeners.add(notify)
         return () => {
             this.listeners.delete(notify)
-            if (this.listeners.size) return
+            if (this.listeners.size || this.refresh === undefined) return
             clearTimeout(this.refresh)
             this.refresh = undefined
+            // Sem a atualização cancelada, a leitura guardada ficaria velha ao reabrir.
+            this.report = undefined
         }
     }
     changed(now = false) {

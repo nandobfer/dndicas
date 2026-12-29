@@ -46,6 +46,15 @@ describe("adaptador da luz", () => {
         expect(large.data[(10 * 256 + 10) * 4]).toBe(255)
         expect(field.master([lamp(10.5)], tone, rect, 1).data).toEqual(small)
     })
+    it("recusa um recorte com pontos do interior não escritos", () => {
+        const base = fakeExports() as unknown as Fake & { memory: WebAssembly.Memory },
+            core = createWasmCore({ ...base, meridiano_light_master: (...n: number[]) => {
+                const at = base.meridiano_light_master(...n)
+                new Uint8Array(base.memory.buffer, at + 400, 40).fill(0)
+                return at
+            } } as unknown as WebAssembly.Exports)
+        expect(() => core.light.prepare([]).master([lamp(10.5)], tone, rect, 1)).toThrow(expect.objectContaining({ reason: "result" }))
+    })
     it("só reescreve paredes, fontes e ambiente quando mudam", () => {
         const base = fakeExports() as unknown as Fake,
             spies = Object.fromEntries(["walls", "lamps", "tone"].map((name) => [`meridiano_light_${name}`, vi.fn(base[`meridiano_light_${name}`])])),
@@ -178,15 +187,14 @@ describe("luz da mesa", () => {
     })
     it("a conferência percorre todos os trechos de um recorte grande", async () => {
         const area: LightRect = [0, 0, 256, 256],
-            core = createWasmCore(fakeExports()),
-            asked = new Set<string>(),
-            prepare = core.light.prepare
-        leave()
-        mount({ ...core, light: { prepare: (walls) => {
+            asked = new Set<string>()
+        await engine.runtime.request()
+        const prepare = classicCore.light.prepare
+        // O binário de mentira usa o próprio clássico, mas só no recorte inteiro.
+        vi.spyOn(classicCore.light, "prepare").mockImplementation((walls) => {
             const field = prepare(walls)
             return { ...field, master: (lamps, tone, part, step) => (part[2] === 64 && asked.add(part.join()), field.master(lamps, tone, part, step)) }
-        } } })
-        await engine.runtime.request()
+        })
         const scene = open()
         for (let i = 0; i < 16; i++) {
             ask(scene, area)
@@ -194,6 +202,56 @@ describe("luz da mesa", () => {
         }
         expect(asked.size).toBe(16)
         expect(engine.lightChecks.snapshot().diverged).toBe(0)
+    })
+    it("confere o próprio recorte desenhado: erro só no recorte grande, com alfa intacto, não passa", async () => {
+        const area: LightRect = [0, 0, 256, 256],
+            real = createWasmCore(fakeExports()),
+            prepare = real.light.prepare
+        let wrong = false
+        leave()
+        mount({ ...real, light: { prepare: (walls) => {
+            const field = prepare(walls)
+            return { ...field, master: (lamps, tone, part, step) => {
+                const tile = field.master(lamps, tone, part, step)
+                // Uma faixa do interior sai preta; uma chamada menor responderia certo.
+                if (wrong && part[2] === 256) for (let i = (4 * 256 + 4) * 4; i < (4 * 256 + 250) * 4; i++) if (i % 4 !== 3) tile.data[i] = 0
+                return tile
+            } }
+        } } })
+        await engine.runtime.request()
+        const scene = open()
+        wrong = true
+        expect(ask(scene, area)).toEqual(expected(area))
+        expect(engine.lightChecks.snapshot()).toMatchObject({ compared: 1, diverged: 1 })
+        expect([state().reason, scene.era]).toEqual(["divergence", 1])
+    })
+    it("um arredondamento diferente só no trecho conferido não derruba o Rust: decide o recorte inteiro", async () => {
+        await engine.runtime.request()
+        const prepare = classicCore.light.prepare
+        vi.spyOn(classicCore.light, "prepare").mockImplementation((walls) => {
+            const field = prepare(walls)
+            return { ...field, master: (lamps, tone, part, step) => {
+                const tile = field.master(lamps, tone, part, step)
+                if (part[2] === 64) tile.data[0] ^= 1
+                return tile
+            } }
+        })
+        ask(open(), [0, 0, 256, 256])
+        expect(engine.lightChecks.snapshot()).toMatchObject({ compared: 1, diverged: 0 })
+        expect(state().effective).toBe("rust")
+    })
+    it("trocar as paredes sem outro recorte já solta o que o núcleo guardava", async () => {
+        leave()
+        const clear = vi.fn()
+        mount(patched("meridiano_light_clear", (real) => () => (clear(), real())))
+        await engine.runtime.request()
+        const scene = open()
+        ask(scene)
+        clear.mockClear()
+        // A última tocha apagou: a porta abre e a cena fecha sem nenhum bloco novo.
+        scene.walls([])
+        scene.release()
+        expect(clear).toHaveBeenCalledOnce()
     })
     it("fechar um mapa solta a luz dele mesmo com o núcleo em falha", async () => {
         leave()

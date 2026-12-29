@@ -84,7 +84,7 @@ export function createWasmLight(call: (name: Name, ...values: number[]) => numbe
                     const { size, address, length } = area("meridiano_light_master", rect, step, 1, 4),
                         data = new Uint8ClampedArray(memory.buffer, address, length).slice()
                     // O recorte é sempre opaco: um ponto que não foi escrito apagaria o mapa.
-                    if (data[3] !== 255 || data[length - 1] !== 255) throw new EngineFailure("result")
+                    for (let i = 3; i < length; i += 4) if (data[i] !== 255) throw new EngineFailure("result")
                     return { data, ...size, lamps: call("meridiano_light_reached", 0), walls: call("meridiano_light_reached", 1) }
                 },
                 channels(lamps, rect, step) {

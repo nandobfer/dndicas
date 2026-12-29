@@ -12,7 +12,7 @@ pub const LAMP: usize = 12;
 /// Teto da entrada, com folga sobre os 2.500 trechos de parede e os tokens de uma mesa.
 const MAX_LEN: usize = 1 << 16;
 /// Pontos por recorte. O maior bloco da mesa tem 65.536.
-const MAX_AREA: usize = 1 << 20;
+const MAX_AREA: u64 = 1 << 20;
 const MAX_SIDE: u32 = 1 << 16;
 const FAR: f64 = 1e12;
 
@@ -65,7 +65,8 @@ fn lamp(n: &[f64; LAMP]) -> Lamp {
 fn area(x: f64, y: f64, width: u32, height: u32, step: u32) -> Option<Area> {
     let area = Area { x, y, width, height, step };
     let sides = [width, height, step].iter().all(|n| (1..=MAX_SIDE).contains(n));
-    (near(&[x, y]) && sides && area.columns() * area.rows() <= MAX_AREA).then_some(area)
+    // Em `u64`: no WASM, `usize` tem 32 bits e 65.536 × 65.536 daria zero.
+    (near(&[x, y]) && sides && area.columns() as u64 * area.rows() as u64 <= MAX_AREA).then_some(area)
 }
 /// Só cresce: o mesmo espaço serve a todos os recortes.
 fn room<T: Copy>(buffer: &mut Vec<T>, len: usize, blank: T) -> &mut [T] {
