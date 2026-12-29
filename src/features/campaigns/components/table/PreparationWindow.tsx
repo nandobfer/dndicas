@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
@@ -100,6 +100,10 @@ export function PreparationWindow({
         if (!detached) minimize(true)
     }
     if (detached && mini) minimize(false)
+    // Recolhida, ela e os diálogos dela esperam fora da mesa até sair da barra.
+    useLayoutEffect(() => {
+        if (!mini) detachable?.reveal()
+    }, [mini]) // eslint-disable-line react-hooks/exhaustive-deps
     const detachedKey = detached ? detach?.key : undefined
     useEffect(() => {
         if (attention && detachedKey) focusDetached(detachedKey)

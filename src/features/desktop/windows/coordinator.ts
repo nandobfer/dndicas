@@ -1,10 +1,10 @@
 import { withBasePath } from "@/lib/base-path"
 import { windowNoticeSchema, type DesktopWindowKind, type SavedDesktopWindow } from "../contracts"
 import { followLinks, openNativeWindow } from "../links"
-import { answerExit, controlWindow, prepareWindow, readSavedWindows, resetSavedWindows, saveWindow } from "../runtime"
+import { answerExit, controlWindow, markDesktop, prepareWindow, readSavedWindows, resetSavedWindows, saveWindow } from "../runtime"
 import { currentHolds } from "../update-activity"
 import type { UpdateHold } from "../update-contract"
-import { connectView, moveTo } from "./bridge"
+import { connectView, moveTo, refreshLayers, shelfBody } from "./bridge"
 import { countWindows } from "./connections"
 
 /**
@@ -27,6 +27,8 @@ export type Slot = WindowTarget & {
     /** Muda a cada abertura e a cada desistência: a abertura que terminar atrasada não vale mais. */
     turn: number
     native?: Native
+    /** Recolhida: o conteúdo e os diálogos dele esperam fora da vista. */
+    shelved?: boolean
     zoom: number | null
     /** Pedido de fechar, com as perguntas da própria janela. */
     close: () => void
@@ -62,6 +64,8 @@ const slots = new Set<Slot>()
 const parked = new Map<string, Parked>()
 const listeners = new Set<() => void>()
 let lastUsed: string | undefined
+/** Muda a cada redefinição: a leitura da organização que começou antes não vale mais. */
+let resets = 0
 let queue: Promise<unknown> = Promise.resolve()
 
 function publish(change: Partial<WindowsState> = {}) {
@@ -114,18 +118,36 @@ async function surfaceOf(view: Window, check: () => void) {
 }
 
 function fill(slot: Slot, native: Native) {
+    const { shelved } = slot
     slot.native = native
     slot.phase = "detached"
+    slot.shelved = false
     moveTo(new Map([...slot.homes.keys()].map((element) => [element, native.view.document.body])))
+    if (shelved) refreshLayers()
     label(slot)
 }
 
-/** Traz o conteúdo de volta. A janela pode já não existir. */
-function bringHome(slot: Slot) {
+const goHome = (slot: Slot) => moveTo(new Map([...slot.homes].map(([element, home]) => [element, home()])))
+
+function shelve(slot: Slot) {
+    slot.shelved = true
+    moveTo(new Map([...slot.homes.keys()].map((element) => [element, shelfBody()])))
+    refreshLayers()
+}
+/** A pessoa pediu a janela recolhida: ela volta à mesa como estava. */
+export function reveal(slot: Slot) {
+    if (!slot.shelved) return
+    slot.shelved = false
+    goHome(slot)
+    refreshLayers()
+}
+
+/** Traz o conteúdo de volta, ou o tira da vista. A janela pode já não existir. */
+function bringHome(slot: Slot, place = goHome) {
     const { native } = slot
     slot.native = undefined
     slot.phase = "docked"
-    moveTo(new Map([...slot.homes].map(([element, home]) => [element, home()])))
+    place(slot)
     native?.stop()
     return native
 }
@@ -216,6 +238,7 @@ export const attachAll = () => [...slots].forEach(attach)
 
 /** A pessoa fechou: na próxima vez, ela não reabre. */
 export function forget(slot: Slot) {
+    if (state.pending.some(({ key }) => key === slot.key)) publish({ pending: drop(slot.key) })
     if (slot.phase !== "docked") attach(slot)
     // Recolhida, ela voltaria a se destacar no fim da visão de jogador.
     else if (state.collapsed) save(slot, false)
@@ -226,9 +249,11 @@ export function collapseWindows(collapsed: boolean) {
     if (state.collapsed === collapsed) return
     for (const slot of collapsed ? slots : []) {
         if (slot.phase === "docked") continue
-        if (slot.phase === "opening") cancel(slot)
-        else {
-            const native = bringHome(slot)
+        if (slot.phase === "opening") {
+            cancel(slot)
+            shelve(slot)
+        } else {
+            const native = bringHome(slot, shelve)
             if (native) quiet(controlWindow(native.id, "close"))
         }
         slot.onCollapse?.()
@@ -301,19 +326,34 @@ export function setZoom(key: string, zoom: number | null) {
     if (slot.phase === "detached") save(slot, true)
 }
 
-/** O módulo não encontrou o que a organização salva pedia. */
-export const dismissPending = (key: string) => publish({ pending: drop(key) })
+/** O módulo não encontrou o que a organização salva pedia, ou a pessoa perdeu o acesso. */
+export function dismissPending(key: string) {
+    if (!state.pending.some((target) => target.key === key)) return
+    // Nenhuma janela chegou a ser pedida, então o aplicativo não tem como contar. A que já estava aberta não é uma tentativa.
+    if (!parked.has(key)) markDesktop("window-refused")
+    publish({ pending: drop(key) })
+}
+/** O acesso foi conferido e o conteúdo já está montado: só falta destacar. `false` quando ele não está. */
+export function resumePending(key: string) {
+    const slot = find(key)
+    if (!slot) return false
+    publish({ pending: drop(key) })
+    void detach(slot, true)
+    return true
+}
 
 async function loadSaved(context: string) {
+    const reset = resets
     const saved = await readSavedWindows(context).catch((): SavedDesktopWindow[] => [])
-    if (state.context !== context || state.collapsed) return 0
+    if (state.context !== context || state.collapsed || resets !== reset) return 0
     const wanted = saved.filter(({ key, detached }) => detached && !isDetached(key))
     lastUsed = wanted.at(-1)?.key
     publish({ pending: wanted.map(({ kind, key }) => ({ kind, key })) })
     // O que já está aberto na mesa não monta de novo: destaca aqui.
-    for (const { key } of wanted) {
+    for (const { key, kind } of wanted) {
         const slot = find(key)
-        if (!slot) continue
+        // O item do Diário continua montado mesmo sem acesso, com o aviso: quem o restaura confere antes.
+        if (!slot || kind === "journal-item") continue
         publish({ pending: drop(key) })
         void detach(slot, true)
     }
@@ -323,10 +363,16 @@ export const restoreWindows = () => (state.context ? loadSaved(state.context) : 
 export async function resetWindows() {
     const { context } = state
     if (!context) return
+    // O que ainda seria restaurado perde a vez já: um módulo pode montar enquanto o aplicativo responde.
+    resets++
+    closeParked()
+    publish({ pending: [] })
     attachAll()
     // As que ainda abriam terminam de se desfazer antes: nenhuma grava depois da redefinição.
     await queue
     await resetSavedWindows(context)
+    // Uma leitura pedida no meio do caminho pode ter visto a organização antiga.
+    resets++
     publish({ pending: [] })
 }
 

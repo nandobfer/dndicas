@@ -253,13 +253,23 @@ function repeat(event: Event) {
     if (!document.dispatchEvent(copy)) event.preventDefault()
 }
 
+const OPEN_HERE = '[data-state="open"]:is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])'
+/** Um diálogo trava a rolagem do `document` da principal mesmo aberto em outra janela. Aqui, só vale o que está aberto nela. */
+function freeScroll(event: Event) {
+    if (!document.body.querySelector(OPEN_HERE)) event.stopImmediatePropagation()
+}
+
 let restoreGlobals: (() => void) | undefined
 let recognizing = false
 
 /** `styled` termina quando a aparência carregou. */
 export function connectView(view: Window) {
     const realm = view as Realm
-    if (!recognizing) recognizeOtherWindows()
+    if (!recognizing) {
+        recognizeOtherWindows()
+        // Depois do React, que já atende o `document`, e antes de qualquer diálogo aberto numa auxiliar.
+        for (const type of ["wheel", "touchmove"]) document.addEventListener(type, freeScroll)
+    }
     recognizing = true
     restoreGlobals ??= answerForAll()
     relayFrames()
@@ -299,6 +309,23 @@ export function connectView(view: Window) {
 // --- Mudança de documento ---
 
 type Editor = { view?: { updateRoot(): void; domObserver?: { start(): void; stop(): void } } }
+
+let shelf: HTMLIFrameElement | undefined
+/**
+ * Fora da vista, com tudo montado. É um documento à parte: um diálogo aberto no conteúdo não aparece, não bloqueia a mesa e não
+ * se fecha com o clique ou o Esc dados nela.
+ */
+export function shelfBody() {
+    if (!shelf?.isConnected) {
+        shelf = document.createElement("iframe")
+        shelf.hidden = true
+        shelf.setAttribute("aria-hidden", "true")
+        document.body.append(shelf)
+    }
+    return shelf.contentDocument!.body
+}
+/** Os menus e diálogos do Radix escutam o documento em que foram desenhados. Este aviso, dele mesmo, os faz conferir de novo. */
+export const refreshLayers = () => void document.dispatchEvent(new CustomEvent("dismissableLayer.update"))
 
 /** Leva os elementos para outro documento sem recriá-los: campos, seleção, rolagem e foco continuam onde estavam. */
 export function moveTo(parents: Map<HTMLElement, Element>) {

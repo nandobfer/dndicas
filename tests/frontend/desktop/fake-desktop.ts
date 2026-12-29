@@ -35,6 +35,15 @@ export function installWindows(saved: { key: string; kind: string; detached: boo
         views.push(view)
         return view
     }
+    // O happy-dom não abre `<iframe>`: o documento de onde as janelas recolhidas esperam é outro, como no navegador.
+    const inner = new WeakMap<HTMLIFrameElement, Document>()
+    Object.defineProperty(HTMLIFrameElement.prototype, "contentDocument", {
+        configurable: true,
+        get(this: HTMLIFrameElement) {
+            if (!inner.has(this)) inner.set(this, new OtherWindow().document as unknown as Document)
+            return inner.get(this)
+        },
+    })
     let id = 0
     const { invoke } = installDesktop({
         desktop_info: () => ({ ...info, capabilities: [...info.capabilities, "desktop.windows"] }),
@@ -44,7 +53,7 @@ export function installWindows(saved: { key: string; kind: string; detached: boo
     })
     const opening = vi.spyOn(window, "open").mockImplementation(open)
     const calls = (command: string) => invoke.mock.calls.filter(([name]) => name === `desktop_window_${command}`).map(([, args]) => args)
-    return { views, open, opening, calls }
+    return { views, open, opening, calls, invoke }
 }
 export function removeDesktop() {
     Reflect.deleteProperty(window, "__DNDICAS_DESKTOP__")

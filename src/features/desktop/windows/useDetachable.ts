@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { DesktopWindowKind } from "../contracts"
-import { dismissPending, emptyWindows, forget, mountSlot, onWindows, updateSlot, windowsState, type Slot, type WindowTarget } from "./coordinator"
+import { dismissPending, emptyWindows, forget, mountSlot, onWindows, reveal, updateSlot, windowsState, type Slot, type WindowTarget } from "./coordinator"
 
 /** Mesa em que as janelas podem ser destacadas. Sem valor, na web ou fora dela, nada muda. */
 export const DesktopWindowsContext = createContext<string | null>(null)
@@ -20,7 +20,7 @@ type Options = {
     /** Elemento à parte para menus e diálogos, quando o conteúdo não fica direto no `body`. */
     overlay?: boolean
 }
-export type Detachable = { slot: Slot; host: HTMLElement; overlay: HTMLElement; detached: boolean; busy: boolean; forget: () => void }
+export type Detachable = { slot: Slot; host: HTMLElement; overlay: HTMLElement; detached: boolean; busy: boolean; forget: () => void; /** Mostra de novo o que foi recolhido. */ reveal: () => void }
 
 const body = () => document.body
 
@@ -66,7 +66,7 @@ export function useDetachable(target: WindowTarget | undefined, options: Options
     )
     const { collapsed } = useDesktopWindows()
     if (!created) return null
-    return { ...created, detached: phase === "detached", busy: phase === "opening" || collapsed, forget: () => forget(created.slot) }
+    return { ...created, detached: phase === "detached", busy: phase === "opening" || collapsed, forget: () => forget(created.slot), reveal: () => reveal(created.slot) }
 }
 
 /** Reabre o que estava destacado, quando o módulo já sabe o que a pessoa pode ver. `false` em `open`: não existe mais. */

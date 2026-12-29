@@ -44,6 +44,9 @@ function DetachableJournal({ detach, attention, close, children }: { detach: Win
     const [tucked, tuck] = useState<number | null>(null)
     if (tucked !== null && (!collapsed || tucked !== attention)) tuck(null)
     const journal = useDetachable(detach, { title: JOURNAL_TITLE, close: leave, onCollapse: () => tuck(attention), home: () => place.current ?? document.body, overlay: true })
+    useLayoutEffect(() => {
+        if (tucked === null) journal?.reveal()
+    }, [tucked]) // eslint-disable-line react-hooks/exhaustive-deps
     if (!journal) return null
     const { host, overlay, detached } = journal
     return (

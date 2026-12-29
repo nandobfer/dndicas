@@ -86,4 +86,6 @@ pub enum Signal {
     ConnectionLost,
     ConnectionRestored,
     ConnectionFailed,
+    /// A organização salva pedia uma janela que a página não chegou a abrir.
+    WindowRefused,
 }

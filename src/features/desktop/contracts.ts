@@ -66,3 +66,4 @@ export type DesktopSignal =
     | "connection-lost"
     | "connection-restored"
     | "connection-failed"
+    | "window-refused"

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react"
-import { dismissPending, type WindowTarget } from "@/features/desktop/windows/coordinator"
+import { dismissPending, resumePending, type WindowTarget } from "@/features/desktop/windows/coordinator"
 import { useCampaignJournalNote, useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
 import { useCampaignJournalEntry } from "../../hooks/useJournalMentions"
 import { journalTargetOf, JournalWindowContent, useJournalWindows } from "../../hooks/useJournalWindows"
@@ -50,7 +50,7 @@ function Allowed({ campaignId, saved, target }: { campaignId: string; saved: str
     const refused = summary.isError || item.isError,
         allowed = !refused && !!summary.data && !!item.data
     useEffect(() => {
-        if (refused || (allowed && !open(target))) dismissPending(saved)
+        if (refused || (allowed && !resumePending(saved) && !open(target))) dismissPending(saved)
         // Uma decisão por leitura: abrir muda as funções, não a resposta.
     }, [refused, allowed]) // eslint-disable-line react-hooks/exhaustive-deps
     return null

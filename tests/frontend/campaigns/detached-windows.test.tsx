@@ -57,12 +57,12 @@ afterEach(() => {
     vi.restoreAllMocks()
 })
 
-async function mesa(children: ReactNode) {
+async function mesa(children: ReactNode, simulating = false, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
     const { DesktopWindows } = await import("@/features/desktop/windows/DesktopWindows")
     await (await import("@/features/desktop/runtime")).connectDesktop()
     return (
-        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-            <DesktopWindows userId="u" campaignId="c" role="owner">
+        <QueryClientProvider client={client}>
+            <DesktopWindows userId="u" campaignId="c" role="owner" simulating={simulating}>
                 {children}
             </DesktopWindows>
         </QueryClientProvider>
@@ -238,7 +238,7 @@ it("um item do Diário volta destacado, e o que perdeu a publicação nem abre j
         { kind: "journal-item", key: "journal-item:note:9", detached: true, zoom: null },
         { kind: "journal-item", key: "journal-item:entry:1:invalido", detached: true, zoom: null },
     ]
-    const { views, calls } = installWindows(saved)
+    const { views, calls, invoke } = installWindows(saved)
     const { WindowProvider } = await import("@/core/context/window-context")
     const { JournalWindowsGuard } = await import("@/features/campaigns/components/search/JournalWindowsGuard")
     render(
@@ -255,6 +255,9 @@ it("um item do Diário volta destacado, e o que perdeu a publicação nem abre j
     await waitFor(async () => expect((await import("@/features/desktop/windows/coordinator")).windowsState().pending).toEqual([]))
     expect(views).toHaveLength(1)
     expect(calls("prepare").map((asked) => asked?.key)).toEqual(["journal-item:note:2"])
+    // As duas recusadas contam uma vez cada, sem dizer quais eram, e a que abriu não conta aqui.
+    const marks = invoke.mock.calls.filter(([command]) => command === "desktop_diagnostics_mark").map(([, args]) => args)
+    expect(marks).toEqual([{ signal: "window-refused" }, { signal: "window-refused" }])
 })
 
 it("a visão de jogador só termina quando a do mestre volta inteira, e trocar de cena não é simulação", async () => {
@@ -267,4 +270,108 @@ it("a visão de jogador só termina quando a do mestre volta inteira, e trocar d
     expect(result.current).toBe(true)
     rerender({ switching: false })
     expect(result.current).toBe(false)
+})
+
+it("ver como jogador tira da vista também o diálogo aberto no Escudo, e ele volta com o que foi escrito", async () => {
+    const saved = [{ kind: "shield", key: "shield", detached: true, zoom: null }]
+    const { views } = installWindows(saved)
+    const { PreparationWindow } = await import("@/features/campaigns/components/table/PreparationWindow")
+    const { ShieldProvider } = await import("@/features/campaigns/components/shield/shield-context")
+    const { SceneActions } = await import("@/features/campaigns/components/shield/SceneActions")
+    const scene = { id: "s", title: "Cripta", sceneId: null, imageId: "i", link: "none" }
+    const shield = { campaign, paused: false, script: { session: { id: null }, scenes: [scene], blocks: [] }, openScript: vi.fn(), openScenes: vi.fn() }
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ success: true, data: { id: "i", name: "Retrato secreto", revision: 1 } }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const table = { scene, situation: { at: "none" }, activation: { failure: null }, sending: false }
+    const room = (
+        <PreparationWindow title="Escudo do Mestre" size="shield" detach={{ kind: "shield", key: "shield" }} close={vi.fn()}>
+            <ShieldProvider value={shield as never}>
+                <SceneActions scene={scene as never} table={table as never} />
+            </ShieldProvider>
+        </PreparationWindow>
+    )
+    const view = render(await mesa(room, false, client))
+    const title = (index: number) => views[index]?.document.querySelector<HTMLInputElement>('[role="dialog"] input')
+    await waitFor(() => expect(views[0]?.document.querySelector("[data-window-id]")).toBeTruthy())
+    const show = [...views[0].document.querySelectorAll("button")].find((button) => button.textContent?.includes("Apresentar imagem"))!
+    await act(async () => fireEvent.click(show))
+    await waitFor(() => expect(title(0)).toBeTruthy())
+    const draft = title(0)!
+    fireEvent.change(draft, { target: { value: "Rascunho do título" } })
+
+    view.rerender(await mesa(room, true, client))
+    // Nem a janela nem o diálogo ficam em alguma tela.
+    expect(title(0)).toBeFalsy()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.body.textContent).not.toContain("Apresentar imagem")
+    // A mesa segue livre, e usá-la não fecha o que está guardado.
+    await act(async () => {})
+    expect(document.body.style.pointerEvents).not.toBe("none")
+    const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 10 })
+    document.body.dispatchEvent(wheel)
+    expect(wheel.defaultPrevented).toBe(false)
+    await act(async () => {
+        fireEvent.keyDown(document.body, { key: "Escape" })
+        fireEvent.pointerDown(document.body)
+        fireEvent.click(document.body)
+    })
+
+    view.rerender(await mesa(room, false, client))
+    await waitFor(() => expect(title(1)).toBe(draft))
+    expect(draft.value).toBe("Rascunho do título")
+})
+
+it("a janela recolhida volta à mesa com o diálogo quando o mestre a pede pela barra", async () => {
+    const { views } = installWindows([{ kind: "shield", key: "shield", detached: true, zoom: null }])
+    const { PreparationWindow } = await import("@/features/campaigns/components/table/PreparationWindow")
+    const client = new QueryClient()
+    const room = (attention: number) => (
+        <PreparationWindow title="Escudo do Mestre" detach={{ kind: "shield", key: "shield" }} attention={attention} close={vi.fn()}>
+            <input aria-label="Anotação" defaultValue="" />
+        </PreparationWindow>
+    )
+    const view = render(await mesa(room(0), false, client))
+    const note = await waitFor(() => {
+        const found = views[0]?.document.querySelector<HTMLInputElement>("input")
+        expect(found).toBeTruthy()
+        return found!
+    })
+    note.value = "pista"
+    view.rerender(await mesa(room(0), true, client))
+    expect(document.contains(note)).toBe(false)
+    view.rerender(await mesa(room(1), true, client))
+    expect(screen.getByLabelText("Anotação")).toBe(note)
+    expect(note.closest("[hidden]")).toBeNull()
+    expect(note.value).toBe("pista")
+    expect(views).toHaveLength(1)
+})
+
+it("um item do Diário só volta a se destacar se ainda puder ser lido ao sair da visão de jogador", async () => {
+    const saved = ["2", "3"].map((id) => ({ kind: "journal-item", key: `journal-item:note:${id}`, detached: true, zoom: null }))
+    const { views, calls, invoke } = installWindows(saved)
+    const read = http.get.getMockImplementation()!
+    let revoked = false
+    http.get.mockImplementation(async (path: string) => (path.endsWith("/notes/3") && !revoked ? ok({ id: "3", title: "Segredo", body: "Confidência", mentions: [] }) : read(path)))
+    const { WindowProvider } = await import("@/core/context/window-context")
+    const { JournalWindowsGuard } = await import("@/features/campaigns/components/search/JournalWindowsGuard")
+    const { windowsState } = await import("@/features/desktop/windows/coordinator")
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const room = (
+        <WindowProvider>
+            <JournalWindowsGuard campaignId="c" />
+        </WindowProvider>
+    )
+    const view = render(await mesa(room, false, client))
+    await waitFor(() => expect(views.map(({ document }) => document.title).sort()).toEqual(["Pista", "Segredo"]))
+    await waitFor(() => expect(calls("control").filter((asked) => asked?.action === "ready")).toHaveLength(2))
+    view.rerender(await mesa(room, true, client))
+    revoked = true
+    await act(async () => client.invalidateQueries())
+    view.rerender(await mesa(room, false, client))
+    await waitFor(() => expect(views).toHaveLength(3))
+    await waitFor(() => expect(windowsState().pending).toEqual([]))
+    await waitFor(() => expect(views[2].document.body.textContent).toContain("Relato"))
+    expect(calls("prepare").map((asked) => asked?.key).slice(2)).toEqual(["journal-item:note:2"])
+    expect(views).toHaveLength(3)
+    expect(invoke.mock.calls.filter(([command]) => command === "desktop_diagnostics_mark")).toHaveLength(1)
 })

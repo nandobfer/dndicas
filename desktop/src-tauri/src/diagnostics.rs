@@ -127,7 +127,7 @@ impl Diagnostics {
     }
 
     pub fn mark(&mut self, signal: Signal, now: u64) {
-        let Report { auth, recovery, table_ms, .. } = &mut self.report;
+        let Report { auth, recovery, table_ms, windows, .. } = &mut self.report;
         let count = match signal {
             Signal::AuthStarted => &mut auth.started,
             Signal::AuthCompleted => &mut auth.completed,
@@ -138,6 +138,7 @@ impl Diagnostics {
             Signal::ConnectionLost => &mut recovery.lost,
             Signal::ConnectionRestored => &mut recovery.restored,
             Signal::ConnectionFailed => &mut recovery.failed,
+            Signal::WindowRefused => &mut windows.failed,
             Signal::TableUsable => {
                 table_ms.get_or_insert(now);
                 return;

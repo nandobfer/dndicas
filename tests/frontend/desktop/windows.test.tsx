@@ -52,8 +52,9 @@ async function setup({ saved, old = false }: { saved?: Parameters<typeof install
             {children}
         </DesktopWindows>
     )
-    return { Table, mesa, calls, opening, open: desktop.open, mounts, unmounts, guard }
+    return { Table, mesa, calls, invoke: desktop.invoke, opening, open: desktop.open, mounts, unmounts, guard }
 }
+const signals = (invoke: Awaited<ReturnType<typeof setup>>["invoke"]) => invoke.mock.calls.filter(([command]) => command === "desktop_diagnostics_mark").map(([, args]) => args?.signal)
 const notice = (detail: object) => act(async () => void window.dispatchEvent(new CustomEvent("dndicas-desktop-window", { detail })))
 const field = (view: Window) => view.document.querySelector<HTMLInputElement>("input")
 const detach = async () => {
@@ -269,7 +270,7 @@ it("ver como jogador recolhe a janela sem perder o que foi digitado, e ela volta
     view.rerender(mesa(<Table />, "owner", true))
     // No mesmo desenho em que a visão muda, sem esperar o aplicativo.
     expect(field(views[0])).toBeNull()
-    expect(document.querySelector("input")!.closest("[data-window-id]")!.hasAttribute("hidden")).toBe(true)
+    expect(document.querySelector("input")).toBeNull()
     await waitFor(() => expect(calls("control")).toContainEqual({ id: 1, action: "close" }))
     expect(calls("save")).toEqual([])
 
@@ -326,4 +327,48 @@ it("conta as conexões da mesa por quantidade de janelas", async () => {
     first.dispatchEvent(new Event("close"))
     expect(connectionUses()).toEqual([{ current: 1, peak: 1 }, { current: 1, peak: 2 }, null, null])
     vi.unstubAllGlobals()
+})
+
+it("redefinir vale já para o que ainda ia ser restaurado, mesmo antes de o aplicativo responder", async () => {
+    const saved = [{ ...SHEET, detached: true, zoom: null }]
+    const { mesa, calls, invoke } = await setup({ saved })
+    const { PreparationWindow } = await import("@/features/campaigns/components/table/PreparationWindow")
+    const { resetWindows, windowsState } = await import("@/features/desktop/windows/coordinator")
+    const view = render(mesa(null))
+    await waitFor(() => expect(windowsState().pending).toHaveLength(1))
+    const answer = invoke.getMockImplementation()!
+    let finish = () => {}
+    invoke.mockImplementation((command, args) => (command === "desktop_window_reset" ? new Promise((done) => (finish = () => done(null))) : answer(command, args)))
+    let reset: Promise<void>
+    await act(async () => void (reset = resetWindows()))
+    await waitFor(() => expect(calls("reset")).toHaveLength(1))
+    // O módulo termina de carregar com a redefinição ainda sem resposta.
+    view.rerender(mesa(<PreparationWindow title="Arannis" detach={SHEET} close={vi.fn()}><input /></PreparationWindow>))
+    await act(async () => {
+        finish()
+        await reset
+    })
+    expect(calls("prepare")).toEqual([])
+    expect(views).toHaveLength(0)
+    // Desistir não é uma tentativa recusada.
+    expect(signals(invoke)).toEqual([])
+})
+
+it("a leitura da organização que começou antes da redefinição não vale mais", async () => {
+    const { Table, mesa, calls, invoke } = await setup()
+    const { resetWindows, restoreWindows, windowsState } = await import("@/features/desktop/windows/coordinator")
+    render(mesa(<Table start />))
+    await waitFor(() => expect(calls("saved")).toHaveLength(1))
+    const answer = invoke.getMockImplementation()!
+    let read = () => {}
+    invoke.mockImplementation((command, args) => (command === "desktop_window_saved" ? new Promise((done) => (read = () => done([{ ...SHEET, detached: true, zoom: null }]))) : answer(command, args)))
+    await act(async () => {
+        const restoring = restoreWindows()
+        await waitFor(() => expect(calls("saved")).toHaveLength(2))
+        await resetWindows()
+        read()
+        expect(await restoring).toBe(0)
+    })
+    expect(windowsState().pending).toEqual([])
+    expect(calls("prepare")).toEqual([])
 })
