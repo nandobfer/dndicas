@@ -36,6 +36,7 @@ import { CheckProvider } from "../checks/CheckPrompt"
 import { CheckRequestDialog } from "../checks/CheckRequestDialog"
 import { CheckResults } from "../checks/CheckResults"
 import type { Control } from "../maps/MapViewport"
+import type { PublishedMap } from "@/features/desktop/map-cache"
 import type { Preview } from "../../scenes/schema"
 import type { Campaign } from "../../types"
 import { useCampaignTokens } from "../../hooks/useCampaignTokens"
@@ -118,6 +119,7 @@ function Session({
     observe,
     usable,
     toolMemory,
+    published,
 }: {
     campaign: Campaign
     camera: RefObject<Camera | null>
@@ -125,6 +127,8 @@ function Session({
     map: Preview & { id: string }
     publication?: number
     draft?: boolean
+    /** Ver `MapViewport`. */
+    published?: PublishedMap
     /** No editor de Cenas, a versão da mesa quando a cena está nela: o que for salvo vale na hora (DND-159). */
     live?: number
     paused: boolean
@@ -706,6 +710,7 @@ function Session({
                 veiled={!owner && !draft}
                 cover={!draft}
                 retain={draft ? undefined : `${campaign.id}:${map.id}`}
+                published={draft ? undefined : published}
                 onControl={attach}
                 retained={camera}
                 extra={draft && map.video && <MapVideoControls playback={playback} commands />}

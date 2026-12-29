@@ -51,6 +51,13 @@ fn main() {
         "desktop_update_cancel_schedule",
         "desktop_update_cancel_exit",
         "desktop_update_acknowledge",
+        "desktop_cache_find",
+        "desktop_cache_read",
+        "desktop_cache_write",
+        "desktop_cache_forget",
+        "desktop_cache_clear",
+        "desktop_cache_status",
+        "desktop_engine_plan",
     ])))
     .expect("configuração do Tauri inválida");
 }

@@ -4,7 +4,7 @@ use dndicas_desktop::update::{channel::Channel, Request};
 use dndicas_desktop::windows::{Control, Kind};
 use url::Url;
 
-const COMMANDS: [&str; 20] = [
+const COMMANDS: [&str; 27] = [
     "desktop_retry",
     "desktop_info",
     "desktop_external_auth",
@@ -25,6 +25,13 @@ const COMMANDS: [&str; 20] = [
     "desktop_update_cancel_schedule",
     "desktop_update_cancel_exit",
     "desktop_update_acknowledge",
+    "desktop_cache_find",
+    "desktop_cache_read",
+    "desktop_cache_write",
+    "desktop_cache_forget",
+    "desktop_cache_clear",
+    "desktop_cache_status",
+    "desktop_engine_plan",
 ];
 
 #[test]

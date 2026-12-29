@@ -133,7 +133,7 @@ A capacidade `sight` responde, por recorte, o que os observadores alcançam e a 
 - **Recuperação:** um nível por vez, após 30 s estáveis e com o heap abaixo de 70%. Aperto logo depois da volta dobra a espera, até 4 min.
 - **Regiões recusadas:** o mapa passa ao desenho direto do original. Volta a preparar quando o orçamento sobe de nível ou, se ele não chegou a cair, após 30 s, dobrando a cada recusa seguida até 4 min. O original segue na tela até as novas ficarem prontas. Só um navegador que ignora o tamanho pedido encerra as tentativas naquele mapa.
 - **Qualidade:** o nível limita os efeitos de `table/quality.ts` sem tocar na preferência salva. Câmera, grade, encaixe, visão e comandos não mudam.
-- **Volta rápida** (`maps/region-store.ts`): as regiões dos três últimos mapas da mesa ficam guardadas, em até metade do orçamento. Só voltam à tela depois de um **304** da rota da imagem, que confere o acesso antes de responder. Mudança de pessoa, papel ou `accessVersion`, perda da mesa e saída apagam tudo. Nada vai para o disco, e a Preparação não guarda.
+- **Volta rápida** (`maps/region-store.ts`): as regiões dos três últimos mapas da mesa ficam guardadas, em até metade do orçamento. Só voltam à tela depois de um **304** da rota da imagem, que confere o acesso antes de responder. Mudança de pessoa, papel ou `accessVersion`, perda da mesa e saída apagam tudo. As regiões nunca vão para o disco, e a Preparação não guarda. No Dndicas Desktop, o **arquivo** publicado tem [cache próprio](desktop.md#cache-de-mapas-e-motor-nativo) (DND-202), e a leitura dele já traz a confirmação das regiões: não há um segundo pedido.
 - **Nunca guardados entre cenas:** tokens, posições, paredes, índices de colisão, máscaras de luz e lembranças.
 
 Recurso novo que ocupa memória no mapa usa `control.track(tipo, bytes, soltar?)` e chama `release` ao sair.
@@ -148,6 +148,8 @@ Recurso novo que ocupa memória no mapa usa `control.track(tipo, bytes, soltar?)
 `light.json` guarda cada canal de cada ponto da luz (`light.test.ts`, `light_vectors.rs` e `wasm.test.ts`), sem folga. O Rust soma em precisão simples e arredonda o empate para o par, como `Float32Array` e `Uint8ClampedArray`.
 
 `sight.json` guarda a máscara inteira e uma amostra dos canais (`sight.test.ts`, `sight_vectors.rs` e `wasm.test.ts`), também sem folga.
+
+`map.json` também é conferido pelo aplicativo (`desktop/src-tauri/tests/native_engine.rs`), que compila o mesmo `meridiano-core`. O nativo só adianta contas de `map`; o caminho síncrono do quadro continua sendo WASM ou TypeScript.
 
 Regrave com `pnpm engine:vectors` **só ao acrescentar casos**. Um valor existente que mude é regressão.
 

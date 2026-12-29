@@ -1,6 +1,7 @@
 import { useRef, type RefObject } from "react"
 import { Minus, Plus, Scan } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
+import type { PublishedMap } from "@/features/desktop/map-cache"
 import type { Preview } from "../../scenes/schema"
 import type { Camera } from "../../maps/geometry"
 import { MapViewport, type Control } from "./MapViewport"
@@ -16,6 +17,7 @@ export function SceneViewport({
     cover,
     extra,
     retain,
+    published,
 }: {
     map: Preview
     onControl?: (control: Control | null) => void
@@ -28,6 +30,7 @@ export function SceneViewport({
     extra?: React.ReactNode
     /** Ver `MapViewport`. */
     retain?: string
+    published?: PublishedMap
     /** Resultado da leitura da imagem (falso quando a decodificação falha). Passe uma função estável. */
     onReady?: (loaded: boolean) => void
 }) {
@@ -43,6 +46,7 @@ export function SceneViewport({
                 veiled={veiled}
                 cover={cover}
                 retain={retain}
+                published={published}
                 map={map}
                 grid={map.grid}
                 tool="move"
