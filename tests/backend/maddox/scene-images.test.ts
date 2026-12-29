@@ -56,12 +56,18 @@ const generateAiText = vi.fn(async (input: unknown) => {
 })
 
 // Tetos de tempo curtos: gerador, descrição e JEV que nunca respondem precisam ser abandonados sem travar.
-vi.mock("@/features/maddox/constants", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("@/features/maddox/constants")>()),
-    MADDOX_SCENE_IMAGE_TIMEOUT_MS: 150,
-    MADDOX_SCENE_IMAGE_DESCRIBE_TIMEOUT_MS: 150,
-    MADDOX_SCENE_IMAGE_JEV_TIMEOUT_MS: 150,
-}))
+// O do gerador só é curto com `gen.hang`: quem segura a geração com `gen.gate` não pode correr contra o relógio.
+vi.mock("@/features/maddox/constants", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/features/maddox/constants")>()
+    return {
+        ...actual,
+        get MADDOX_SCENE_IMAGE_TIMEOUT_MS() {
+            return gen.hang ? 150 : actual.MADDOX_SCENE_IMAGE_TIMEOUT_MS
+        },
+        MADDOX_SCENE_IMAGE_DESCRIBE_TIMEOUT_MS: 150,
+        MADDOX_SCENE_IMAGE_JEV_TIMEOUT_MS: 150,
+    }
+})
 vi.mock("@/lib/db", () => ({
     dbConnect: vi.fn(async () => undefined),
     recordAudit: vi.fn(async () => undefined),

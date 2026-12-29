@@ -1,4 +1,4 @@
-use dndicas_desktop::contracts::Signal;
+use dndicas_desktop::contracts::{Refusal, Signal};
 use dndicas_desktop::diagnostics::{private_total, Diagnostics, Sample, Usage, SAMPLE_EVERY_MS};
 
 #[test]
@@ -81,4 +81,14 @@ fn separa_a_memoria_pelo_numero_de_janelas_auxiliares() {
     assert_eq!((windows.detached, windows.restored, windows.failed, windows.open, windows.peak), (1, 1, 2, 0, 5));
     assert_eq!((windows.last_open_ms, windows.slowest_open_ms), (Some(200), Some(300)));
     assert_eq!(windows.memory.map(|usage| usage.map(|usage| usage.peak)), [Some(100), Some(150), None, Some(400)]);
+}
+
+#[test]
+fn separa_as_recusas_do_atalho_sem_guardar_a_combinacao() {
+    let mut diagnostics = Diagnostics::default();
+    for refusal in [Refusal::Conflict, Refusal::Conflict, Refusal::Invalid, Refusal::Failed, Refusal::Stale] {
+        diagnostics.shortcut_refused(refusal);
+    }
+    let audio = serde_json::to_value(diagnostics.report(0)).unwrap()["audio"].clone();
+    assert_eq!(audio, serde_json::json!({ "conflicts": 2, "invalid": 1, "failed": 1 }));
 }

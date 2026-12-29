@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::contracts::Signal;
+use crate::contracts::{Refusal, Signal};
 
 pub const SAMPLE_EVERY_MS: u64 = 30_000;
 
@@ -66,6 +66,16 @@ pub struct Report {
     pub webview_processes: Option<u32>,
     pub samples: SampleCounts,
     pub windows: WindowCounts,
+    pub audio: AudioCounts,
+}
+
+/// Tentativas de registrar o atalho da fala que não deram certo. A combinação nunca entra aqui.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioCounts {
+    pub conflicts: u32,
+    pub invalid: u32,
+    pub failed: u32,
 }
 
 /// Janelas auxiliares desta execução. Conta aberturas, nunca o que havia nelas.
@@ -143,6 +153,18 @@ impl Diagnostics {
                 table_ms.get_or_insert(now);
                 return;
             }
+        };
+        *count = count.saturating_add(1);
+    }
+
+    pub fn shortcut_refused(&mut self, refusal: Refusal) {
+        let audio = &mut self.report.audio;
+        let count = match refusal {
+            Refusal::Conflict => &mut audio.conflicts,
+            Refusal::Invalid => &mut audio.invalid,
+            // O documento que pediu já saiu: não há falha a contar.
+            Refusal::Stale => return,
+            _ => &mut audio.failed,
         };
         *count = count.saturating_add(1);
     }

@@ -1,0 +1,4 @@
+{
+    "valid": ["Ctrl+Shift+KeyM", "Ctrl+Alt+Shift+Digit1", "Alt+Space", "Ctrl+Numpad0", "Alt+ArrowUp", "F1", "F24", "Shift+F9", "Insert", "Pause", "Ctrl+ScrollLock"],
+    "invalid": ["", "KeyM", "Shift+KeyM", "Shift+Ctrl+KeyM", "Ctrl+Ctrl+KeyM", "Ctrl+", "Ctrl+Shift", "Ctrl+M", "Ctrl+Keym", "Ctrl+KeyMM", "Ctrl+KeyÇ", "Super+KeyM", "Ctrl+Escape", "Ctrl+Enter", "F0", "F01", "F25", "F+1", "Ctrl+KeyM+KeyN", " Ctrl+KeyM"]
+}

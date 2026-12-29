@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import { DESKTOP_CONTRACT, infoSchema, reportSchema, savedWindowSchema, windowTicketSchema, type DesktopCapability, type DesktopInfo, type DesktopReport, type DesktopSignal, type DesktopWindowKind, type SavedDesktopWindow } from "./contracts"
+import { audioRegistrationSchema, audioStatusSchema, DESKTOP_CONTRACT, infoSchema, reportSchema, savedWindowSchema, windowTicketSchema, type DesktopAudioStatus, type DesktopCapability, type DesktopInfo, type DesktopReport, type DesktopSignal, type DesktopWindowKind, type SavedDesktopWindow } from "./contracts"
 import { foundMapSchema, mapCacheStatusSchema, nativePlanSchema, type FoundMap, type MapAddress, type MapCacheStatus, type MapCacheTarget, type MapEntry } from "./cache-contract"
 import type { MapView } from "@/features/vtt-engine/contracts"
 import { updateStatusSchema, type UpdateHold, type UpdateRequest, type UpdateStatus } from "./update-contract"
@@ -119,6 +119,11 @@ export async function readSavedWindows(context: string): Promise<SavedDesktopWin
 export const saveWindow = (args: { context: string; key: string; detached: boolean; zoom: number | null }) => auxiliary("save", args)
 export const resetSavedWindows = (context: string) => auxiliary("reset", { context })
 export const answerExit = (decision: "wait" | "stay" | "leave") => auxiliary("leave", { decision })
+
+/** Só uma combinação fica registrada: a nova toma o lugar da anterior. */
+export const registerShortcut = async (shortcut: string) => audioRegistrationSchema.parse(await call("desktop.audio", "desktop_audio_register", { shortcut }))
+export const unregisterShortcut = (id: number) => call("desktop.audio", "desktop_audio_unregister", { id })
+export const readAudioStatus = async (): Promise<DesktopAudioStatus> => audioStatusSchema.parse(await call("desktop.audio", "desktop_audio_status"))
 
 const cache = (command: string, args?: Arguments, options?: { headers: Record<string, string> }) => call("desktop.mapCache", `desktop_cache_${command}`, args, options)
 

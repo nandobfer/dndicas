@@ -59,3 +59,32 @@ export function removeDesktop() {
     Reflect.deleteProperty(window, "__DNDICAS_DESKTOP__")
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__")
 }
+/** Aplicativo com atalho global: guarda um registro, como o Windows, e avisa a página. */
+export function installAudio(answers: Parameters<typeof installDesktop>[0] = {}) {
+    let id = 0,
+        sequence = 0
+    const state = { registration: null as { id: number; held: boolean } | null, foreground: false }
+    const { invoke } = installDesktop({
+        desktop_info: () => ({ ...info, capabilities: [...info.capabilities, "desktop.audio"] }),
+        desktop_audio_register: () => {
+            state.registration = { id: ++id, held: false }
+            return id
+        },
+        desktop_audio_unregister: (args) => {
+            if (state.registration?.id === args.id) state.registration = null
+            return null
+        },
+        desktop_audio_status: () => ({ ...state }),
+        ...answers,
+    })
+    const notify = (detail: object) => window.dispatchEvent(new CustomEvent("dndicas-desktop-audio", { detail }))
+    /** `lost`: o aplicativo mudou de estado, mas o aviso não chegou. */
+    const hold = (held: boolean, lost = false) => {
+        if (!state.registration) return
+        state.registration = { ...state.registration, held }
+        sequence++
+        if (!lost) notify({ id: state.registration.id, sequence, held })
+    }
+    const calls = (command: string) => invoke.mock.calls.filter(([name]) => name === `desktop_audio_${command}`).map(([, args]) => args)
+    return { state, invoke, notify, hold, calls }
+}

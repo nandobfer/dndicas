@@ -2,13 +2,14 @@
 import { expect, it, vi } from "vitest"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { CallContext } from "@/features/campaigns/components/call/CampaignCallProvider"
+import { audioDefaults } from "@/features/campaigns/call/audio-preferences"
 import { defaults } from "@/features/campaigns/call/preferences"
 import { CallSettingsWindow } from "@/features/campaigns/components/call/CallSettingsWindow"
 
 type State = NonNullable<React.ContextType<typeof CallContext>>
 const member = (id: string, name: string, role: string) => ({ id, name, role, primaryColor: "#fff" })
 function setup({ role = "owner", ...extra }: { role?: string } & Record<string, unknown> = {}) {
-    const fns = { changeOnly: vi.fn(), changePtt: vi.fn(), set: vi.fn(), mute: vi.fn(), select: vi.fn() }
+    const fns = { changeOnly: vi.fn(), changePtt: vi.fn(), set: vi.fn(), mute: vi.fn(), select: vi.fn(), setAudio: vi.fn(), pauseShortcut: vi.fn(), changeSilenced: vi.fn() }
     const state = {
         ...fns,
         campaign: { me: { id: "m", role } },
@@ -17,10 +18,14 @@ function setup({ role = "owner", ...extra }: { role?: string } & Record<string, 
             { peer: { local: true, mic: true }, member: member("m", "Ana", role) },
             { peer: { local: false, mic: true }, member: member("p", "Bia", "player") },
         ],
-        devices: { devices: [], pending: false, outputSelection: false, selected: () => undefined, select: fns.select },
+        devices: { devices: [], pending: false, outputSelection: false, selected: () => undefined, away: () => false, select: fns.select },
         busy: false,
         only: false,
         ptt: false,
+        audio: audioDefaults,
+        silenced: false,
+        native: false,
+        shortcutState: "off",
         error: "",
         ...extra,
     }
@@ -79,4 +84,31 @@ it("o menu do participante muda a ordem sem arrastar, e não oferece o que não 
     expect(screen.getByRole("button", { name: "Mover para depois" })).toBeDisabled()
     fireEvent.click(screen.getByRole("button", { name: "Mover para antes" }))
     expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ order: ["m", "p"] }))
+})
+it("no navegador não oferece o que depende do aplicativo", () => {
+    const { window } = setup({ ptt: true })
+    expect(window.queryByRole("switch", { name: "Usar atalho global" })).toBeNull()
+    expect(window.queryByRole("switch", { name: "Continuar ouvindo em segundo plano" })).toBeNull()
+    expect(window.getByRole("switch", { name: "Silenciar microfone" })).toBeTruthy()
+})
+it("no aplicativo, troca o atalho pelo teclado, recusa tecla de escrita e Esc só cancela a edição", () => {
+    const { window, setAudio, pauseShortcut, close } = setup({ ptt: true, native: true, audio: { ...audioDefaults, global: true } })
+    expect(window.getByText("Ctrl + Shift + M")).toBeTruthy()
+    const button = window.getByRole("button", { name: "Alterar atalho" })
+    fireEvent.keyDown(button, { code: "F9", key: "F9" })
+    expect(setAudio).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    expect(pauseShortcut).toHaveBeenLastCalledWith(true)
+    fireEvent.keyDown(button, { code: "KeyT", key: "t", keyCode: 84 })
+    expect(window.getByText(/Use Ctrl ou Alt/)).toBeTruthy()
+    fireEvent.keyDown(button, { key: "Escape" })
+    expect(close).not.toHaveBeenCalled()
+    expect(pauseShortcut).toHaveBeenLastCalledWith(false)
+    fireEvent.click(button)
+    fireEvent.keyDown(button, { code: "KeyT", key: "t", keyCode: 84, altKey: true })
+    expect(setAudio).toHaveBeenCalledExactlyOnceWith({ shortcut: "Alt+KeyT" })
+})
+it("avisa quando a combinação está ocupada", () => {
+    const { window } = setup({ ptt: true, native: true, shortcutState: "conflict", audio: { ...audioDefaults, global: true } })
+    expect(window.getByRole("alert")).toHaveTextContent("Este atalho já está em uso ou não está disponível.")
 })

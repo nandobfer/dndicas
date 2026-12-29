@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { usePushToTalk } from "./usePushToTalk"
 import { useCallDevices } from "./useCallDevices"
+import { useDesktopCallAudio } from "./useDesktopCallAudio"
+import { useAudioPreferences } from "../call/audio-preferences"
+import { Transmission } from "../call/transmission"
 import { useQueryClient } from "@tanstack/react-query"
 import { useTelemetry } from "@nandobfer/integracoes/telemetria/react"
 import type { TelemetryInteraction } from "@nandobfer/integracoes/telemetria/browser"
@@ -38,20 +41,38 @@ export function useCampaignCall(campaign: Campaign) {
             entering.current = recovering.current = undefined
         }
     }, [joined])
-    const [ptt, setPtt] = useState(false),
-        [only, setOnly] = useState(false)
-    const me = snapshot?.peers.find((p) => p.local)
+    const { audio, change: setAudio } = useAudioPreferences(user)
+    const { ptt, only } = audio
+    const onlyNow = useRef(only)
+    useEffect(() => void (onlyNow.current = only), [only])
+    const me = snapshot?.peers.find((p) => p.local),
+        ready = !!me && !snapshot?.reconnecting
+    const [silenced, silence] = useState(false),
+        [wanted, want] = useState(false),
+        [paused, pauseShortcut] = useState(false),
+        [sharing, share] = useState(false)
+    const opening = useRef<Promise<void>>(undefined),
+        interrupt = useRef(() => {})
     const transmit = useCallback((on: boolean) => {
         const call = current.current
-        void call?.microphone(on)?.catch((e) => {
-            if (call === current.current) warn(mediaError(e, "microfone"))
+        want(on)
+        opening.current = call?.microphone(on)?.catch((e) => {
+            if (call !== current.current) return
+            interrupt.current()
+            warn(mediaError(e, "microfone"))
         })
     }, [])
-    const devices = useCallDevices(me ? current.current : null, warn, !!me?.mic, !!me?.video)
-    const hold = usePushToTalk(ptt && !!me && !snapshot?.reconnecting && !devices.pending && !busy, transmit)
-    useEffect(() => {
-        if (!me?.mic) hold.release()
-    }, [me?.mic, hold.release])
+    const [tx] = useState(() => new Transmission(transmit))
+    useEffect(() => void (interrupt.current = () => tx.interrupt()), [tx])
+    useEffect(() => tx.configure(ready, ptt), [tx, ready, ptt])
+    useEffect(() => () => tx.interrupt(), [tx])
+    const devices = useCallDevices(me ? current.current : null, warn, !!me?.mic, !!me?.video, audio, setAudio)
+    const hold = usePushToTalk(ptt && ready, tx)
+    const desktop = useDesktopCallAudio({
+        shortcut: ready && ptt && audio.global && !paused ? audio.shortcut : null,
+        listening: !joined || audio.background,
+        tx,
+    })
     const [names, roster] = useState(new Map<string, string>())
     const members = campaign.members.map((m) => m.id).join(",")
     const missing = snapshot?.peers
@@ -64,8 +85,7 @@ export function useCampaignCall(campaign: Campaign) {
         const ac = new AbortController(),
             { signal } = ac
         set(undefined)
-        setOnly(false)
-        setPtt(false)
+        share(false)
         roster(new Map())
         warn("")
         wait(false)
@@ -103,7 +123,9 @@ export function useCampaignCall(campaign: Campaign) {
                 }
                 fail(reason === "duplicate" ? "Chamada aberta em outra aba ou dispositivo." : "Conexão encerrada. Tente novamente.")
             },
+            () => tx.interrupt(),
         ))
+        if (onlyNow.current) void call.audioOnly(true)
         async function start(retry = true): Promise<void> {
             if (!window.isSecureContext) return fail("Abra a campanha por HTTPS para usar a chamada.", "validation")
             if (!window.RTCPeerConnection) return fail("Este navegador não oferece suporte a chamadas WebRTC.", "validation")
@@ -127,7 +149,7 @@ export function useCampaignCall(campaign: Campaign) {
             moderation.current?.abort()
             current.current = null
         }
-    }, [id, joined, accessVersion, client, user, telemetry])
+    }, [id, joined, accessVersion, client, user, telemetry, tx])
     useEffect(() => {
         if (!joined || !missing) return
         const ac = new AbortController()
@@ -169,7 +191,13 @@ export function useCampaignCall(campaign: Campaign) {
         warn("")
         try {
             if (device === "áudio") await call?.listen()
-            else await call?.toggle(device)
+            else if (device === "câmera") await call?.toggleCamera()
+            else {
+                const on = !me?.mic
+                if (on) silence(false)
+                tx.open(on)
+                await opening.current
+            }
         } catch (e) {
             if (call === current.current) warn(mediaError(e, device))
         } finally {
@@ -183,9 +211,36 @@ export function useCampaignCall(campaign: Campaign) {
         hold,
         only,
         changePtt() {
-            hold.release()
-            transmit(false)
-            setPtt(!ptt)
+            tx.interrupt()
+            setAudio({ ptt: !ptt })
+        },
+        audio,
+        setAudio,
+        /** Pediu para falar, e o microfone ainda não está no ar. */
+        opening: wanted && !me?.mic,
+        silenced,
+        /** Mudo pedido pela pessoa: nenhum atalho fala enquanto ele valer. */
+        changeSilenced(on: boolean) {
+            tx.mute(on)
+            silence(on)
+        },
+        /** O aplicativo aceita atalho global e sabe quando está em segundo plano. */
+        native: desktop.available,
+        shortcutState: desktop.shortcutState,
+        silent: desktop.silent,
+        pauseShortcut,
+        sharing,
+        async changeSharing() {
+            const call = current.current
+            share(true)
+            warn("")
+            try {
+                await call?.share(!me?.screen)
+            } catch {
+                if (call === current.current) warn("Não foi possível compartilhar a tela. Tente novamente.")
+            } finally {
+                if (call === current.current) share(false)
+            }
         },
         async changeOnly() {
             const call = current.current
@@ -193,7 +248,7 @@ export function useCampaignCall(campaign: Campaign) {
             warn("")
             try {
                 await call?.audioOnly(!only)
-                if (call === current.current) setOnly(!only)
+                if (call === current.current) setAudio({ only: !only })
             } catch {
                 if (call === current.current) warn("Não foi possível alterar o modo de vídeo.")
             } finally {
@@ -222,6 +277,9 @@ export function useCampaignCall(campaign: Campaign) {
         names,
         enter: () => {
             entering.current = telemetry.start("campaigns.call.join")
+            // O mudo vale até a pessoa tirar: renovar o acesso passa pelo efeito da chamada, mas não por aqui.
+            silence(false)
+            tx.mute(false)
             join(true)
         },
         leave: () => {

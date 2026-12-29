@@ -179,6 +179,20 @@ function answerForAll() {
     }
 }
 
+const FOCUS = ["focus", "blur"]
+const focusListeners = new Set<() => void>()
+/** Alguma janela da mesa está com o foco. */
+export const isAppFocused = () => document.hasFocus() || [...views].some((view) => view.document.hasFocus())
+/** Avisa quando o foco entra ou sai de qualquer janela da mesa. */
+export function onAppFocus(listener: () => void) {
+    for (const type of FOCUS) window.addEventListener(type, listener)
+    focusListeners.add(listener)
+    return () => {
+        for (const type of FOCUS) window.removeEventListener(type, listener)
+        focusListeners.delete(listener)
+    }
+}
+
 // --- Aparência ---
 
 const SHEETS = 'style, link[rel~="stylesheet"]'
@@ -288,6 +302,7 @@ export function connectView(view: Window) {
     listen("scroll", () => document.dispatchEvent(new Event("scroll")), true)
     listen("resize", () => window.dispatchEvent(new Event("resize")))
     listen("focus", () => (used = realm))
+    for (const type of FOCUS) listen(type, () => focusListeners.forEach((listener) => listener()))
     realm.document.addEventListener("visibilitychange", () => document.dispatchEvent(new Event("visibilitychange")), { signal })
     if (realm.document.hasFocus()) used = realm
     const look = mirrorLook(realm.document)

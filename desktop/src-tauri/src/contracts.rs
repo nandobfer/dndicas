@@ -12,13 +12,14 @@ use crate::{
 pub const CONTRACT_VERSION: u32 = 1;
 pub const MAIN_WINDOW: &str = "main";
 /// Uma por permissão liberada ao site em `permissions/desktop.toml`.
-pub const CAPABILITIES: [&str; 8] = [
+pub const CAPABILITIES: [&str; 9] = [
     "desktop.info",
     "desktop.externalAuth",
     "desktop.externalLinks",
     "desktop.diagnostics",
     "desktop.updates",
     "desktop.windows",
+    "desktop.audio",
     "desktop.mapCache",
     "desktop.nativeEngine",
 ];
@@ -31,7 +32,7 @@ pub struct DesktopInfo {
     pub platform: &'static str,
     pub arch: &'static str,
     pub channel: &'static str,
-    pub capabilities: [&'static str; 8],
+    pub capabilities: [&'static str; 9],
 }
 
 impl DesktopInfo {
@@ -57,6 +58,8 @@ pub enum Refusal {
     /// Pedido desconhecido, trocado ou vencido, ou que não vale no estado atual.
     Stale,
     TooMany,
+    /// Outro programa já usa a combinação.
+    Conflict,
     /// O sistema não concluiu a operação.
     Failed,
 }
