@@ -1,6 +1,7 @@
-import { EngineFailure, type EngineCore, type Lamp, type LightField, type LightRect, type LightTile, type LightTone, type Segment } from "@/features/vtt-engine/contracts"
+import { EngineFailure, type Lamp, type LightField, type LightRect, type LightTile, type LightTone, type Segment } from "@/features/vtt-engine/contracts"
 import type { EngineRuntime } from "@/features/vtt-engine/runtime"
 import { classicCore } from "./classic"
+import { coreFields } from "./fields"
 import type { LightWatch, LightUsage } from "./light-telemetry"
 import type { CheckedUsage } from "./telemetry"
 
@@ -9,7 +10,7 @@ export const COMPARE_MS = 1000
 /** Pontos por lado do trecho conferido. O recorte inteiro no clássico passaria do tempo do quadro. */
 const SAMPLE = 64
 /** Trecho do recorte a conferir: um diferente a cada vez, até passar por todos. */
-function sampleOf([x, y, width, height]: LightRect, step: number, turn: number): LightRect {
+export function sampleOf([x, y, width, height]: LightRect, step: number, turn: number): LightRect {
     const side = SAMPLE * step,
         columns = Math.ceil(width / side),
         cell = turn % (columns * Math.ceil(height / side)),
@@ -65,44 +66,15 @@ export class TableLight {
     ) {}
 
     open(): LightScene {
-        let segments: Segment[] = [],
-            era = 0
-        const fields = new Map<EngineCore, { field: LightField; segments: Segment[] }>()
-        const on = (core: EngineCore) => {
-            let own = fields.get(core)
-            // Paredes novas entram no lugar das anteriores, com os mesmos buffers de trabalho. Até lá, as anteriores ficam aqui para serem soltas.
-            if (own?.segments !== segments) {
-                // Depois de uma nova tentativa o núcleo é outro: o anterior não fica preso aqui.
-                if (core !== classicCore)
-                    for (const [old, { field }] of fields)
-                        if (old !== classicCore && old !== core) {
-                            fields.delete(old)
-                            try {
-                                field.release()
-                            } catch {
-                                // O núcleo anterior já parou.
-                            }
-                        }
-                fields.set(core, (own = { field: core.light.prepare(segments), segments }))
-            }
-            return own.field
-        }
-        /** Solta paredes e recortes guardados no núcleo. */
-        const drop = () => {
-            try {
-                fields.forEach(({ field }) => field.release())
-            } catch {
-                // Um núcleo que falhou não impede apagar a luz nem trocar de mapa.
-            }
-            fields.clear()
-        }
+        let era = 0
+        const { walls, on, drop } = coreFields<LightField>((core, segments) => core.light.prepare(segments))
         const watch = this.usage.watch()
         return {
             get era() {
                 return era
             },
             watch,
-            walls: (next) => void (segments = next),
+            walls,
             tile: (lamps, tone, rect, step) =>
                 this.runtime.use("light", (core) => {
                     const began = performance.now(),

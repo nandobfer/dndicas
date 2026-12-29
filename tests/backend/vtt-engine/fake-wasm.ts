@@ -1,4 +1,4 @@
-import type { Lamp, LightField, LightTone, MovementSpace, Obstacles, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
+import type { Lamp, LightField, LightTone, MovementSpace, Obstacles, ScaleParams, SightField, Trail, Watcher } from "@/features/vtt-engine/contracts"
 import { classicCore } from "@/features/campaigns/engine/classic"
 
 /**
@@ -26,18 +26,39 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         new Uint8Array(memory.buffer, at, data.length).set(data)
         return at
     }
+    /** Mistura e, logo depois dela, um byte por ponto. */
+    const emitSight = (channels: Float32Array, mask: Uint8Array) => {
+        const bytes = new Uint8Array(channels.byteLength + mask.length)
+        bytes.set(new Uint8Array(channels.buffer, channels.byteOffset, channels.byteLength))
+        bytes.set(mask, channels.byteLength)
+        const at = emitLight(bytes)
+        seenAt = at + channels.byteLength
+        return at
+    }
     /** O binário recebe seno e cosseno; o clássico, graus. Os testes usam ângulos inteiros. */
     const degrees = (value: number) => Math.round(value * 1e6) / 1e6
     let shadows: LightField | undefined,
         lamps: Lamp[] = [],
         tone: LightTone | undefined,
         reached = [0, 0]
+    let sight: SightField | undefined,
+        eyes: Watcher[] = [],
+        torches: Lamp[] = [],
+        seenAt = 0,
+        beheld = [0, 0]
     /** Volta ao ângulo que gerou este cosseno: `atan2` sozinho erra na última casa. */
     const angle = (cos: number, sin: number) => {
         const raw = (Math.atan2(sin, cos) * 180) / Math.PI,
             tidy = Math.round(raw * 1e6) / 1e6
         return Math.cos((tidy * Math.PI) / 180) === cos && Math.sin((tidy * Math.PI) / 180) === sin ? tidy : raw
     }
+    const readLamps = (count: number): Lamp[] =>
+        Array.from({ length: count }, (_, i) => {
+            const [x, y, radius, bright, power, r, g, b, cos, sin, limit, whole] = lights.subarray(i * 12, i * 12 + 12)
+            return { origin: { x, y }, radius, bright, power, color: [r, g, b], direction: degrees(angle(cos, sin)), angle: whole ? 360 : degrees((Math.acos(limit) * 360) / Math.PI) }
+        })
+    const readWalls = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({ a: { x: lights[i * 4], y: lights[i * 4 + 1] }, b: { x: lights[i * 4 + 2], y: lights[i * 4 + 3] } }))
     let grid = { x: 0, y: 0, size: 1, rotation: 0 },
         scale: ScaleParams | undefined,
         trail: Trail | undefined,
@@ -67,7 +88,7 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         memory,
         meridiano_abi: () => 1,
         meridiano_version: () => (1 << 16) | (2 << 8) | 3,
-        meridiano_capability: (code: number) => Number(code < 6),
+        meridiano_capability: (code: number) => Number(code < 7),
         meridiano_max_points: () => 1024,
         meridiano_buffer: () => 1024,
         meridiano_grid_set: (x: number, y: number, size: number, cos: number, sin: number) => {
@@ -166,16 +187,11 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         },
         meridiano_light_buffer: (length: number) => (length <= lights.length ? 25600 : 0),
         meridiano_light_walls: (count: number) => {
-            shadows = classicCore.light.prepare(
-                Array.from({ length: count }, (_, i) => ({ a: { x: lights[i * 4], y: lights[i * 4 + 1] }, b: { x: lights[i * 4 + 2], y: lights[i * 4 + 3] } })),
-            )
+            shadows = classicCore.light.prepare(readWalls(count))
             return 1
         },
         meridiano_light_lamps: (count: number) => {
-            lamps = Array.from({ length: count }, (_, i) => {
-                const [x, y, radius, bright, power, r, g, b, cos, sin, limit, whole] = lights.subarray(i * 12, i * 12 + 12)
-                return { origin: { x, y }, radius, bright, power, color: [r, g, b], direction: degrees(angle(cos, sin)), angle: whole ? 360 : degrees((Math.acos(limit) * 360) / Math.PI) }
-            })
+            lamps = readLamps(count)
             return 1
         },
         meridiano_light_tone: (base: number, level: number, floor: number, r: number, g: number, b: number) => {
@@ -192,6 +208,28 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
             shadows ? emitLight(new Uint8Array(shadows.channels(lamps, [x, y, width, height], step).buffer as ArrayBuffer)) : 0,
         meridiano_light_reached: (what: number) => reached[what],
         meridiano_light_clear: () => void (shadows = tone = undefined),
+        meridiano_sight_buffer: (length: number) => (length <= lights.length ? 25600 : 0),
+        meridiano_sight_walls: (count: number) => {
+            sight = classicCore.sight.prepare(readWalls(count))
+            eyes = []
+            torches = []
+            return 1
+        },
+        meridiano_sight_place: (count: number, watching: number) => {
+            const list = readLamps(count)
+            if (watching) eyes = list.map(({ origin, radius, bright, direction, angle }) => ({ origin, radius, direction, angle, dark: bright }))
+            else torches = list
+            return Number(!!sight)
+        },
+        meridiano_sight_area: (x: number, y: number, width: number, height: number, step: number) => {
+            if (!sight) return 0
+            const tile = sight.area(eyes, torches, [x, y, width, height], step)
+            beheld = [tile.sources, tile.walls]
+            return emitSight(tile.channels, tile.mask)
+        },
+        meridiano_sight_mask: () => seenAt,
+        meridiano_sight_reached: (what: number) => beheld[what],
+        meridiano_sight_clear: () => void (sight = undefined),
         ...patch,
     } as unknown as WebAssembly.Exports
 }

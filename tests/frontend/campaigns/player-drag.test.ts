@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { createElement, type ReactNode } from "react"
-import { renderHook } from "@testing-library/react"
+import { act, renderHook } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { Control } from "@/features/campaigns/components/maps/MapViewport"
@@ -12,6 +12,7 @@ import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteract
 import type { Frame } from "@/features/campaigns/maps/renderer"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Actions } from "@/features/campaigns/tokens/interaction"
+import * as interaction from "@/features/campaigns/tools/interaction"
 import * as renderer from "@/features/campaigns/tokens/renderer"
 import { newToken, type Board, type View } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
@@ -23,6 +24,7 @@ import { grid, size } from "../../backend/campaigns/light-scenes"
 vi.mock("@/lib/api", () => ({ api: {} }))
 vi.mock("@/features/campaigns/tokens/renderer", { spy: true })
 vi.mock("@/features/campaigns/drawings/renderer", { spy: true })
+vi.mock("@/features/campaigns/tools/interaction", { spy: true })
 
 const token = (id: string, x: number, patch: Partial<View> = {}): View => ({
     ...newToken({ kind: "npc", name: id, npcId: "n" }, id, 1, { x, y: 100 }, 1),
@@ -104,7 +106,9 @@ function table(items: View[], sources: SceneSource[] = [eye], walls: Wall[] = []
     const wrapper = ({ children }: { children: ReactNode }) =>
         createElement(QueryClientProvider, { client }, createElement(TableContext.Provider, { value: room }, children))
     const hook = renderHook(() => useTokenInteraction(control, actions, [], vision), { wrapper })
-    vision.current = mountVision(control, undefined, grid, size.width, size.height, () => hook.result.current.current?.() ?? [], room)
+    vision.current = mountVision(control, undefined, grid, size.width, size.height, () => hook.result.current.current?.() ?? [], room, undefined, {
+        gesturing: () => !!hook.result.current.current?.gesturing?.(),
+    })
     vision.current.update(board.vision)
     /** Pinta um quadro e devolve os tokens desenhados, na ordem, com a posição de cada um. */
     function paint() {
@@ -113,7 +117,7 @@ function table(items: View[], sources: SceneSource[] = [eye], walls: Wall[] = []
         for (const slot of ["terrain", "objects", "tokens"]) for (const layer of layers.get(slot) ?? []) layer(blank(), viewport)
         return drawn.mock.calls.map(([, t]) => [t.id, Math.round(t.position.x)])
     }
-    return { room, receive, client, control, layers, tool: tools[0], paint, wrapper, invalidate, cached: () => client.getQueryData<Board>(room.key)! }
+    return { vision, room, receive, client, control, layers, tool: tools[0], paint, wrapper, invalidate, cached: () => client.getQueryData<Board>(room.key)! }
 }
 type Tool = Parameters<Control["registerTool"]>[0]
 const event = (type: string) => new PointerEvent(type)
@@ -125,6 +129,8 @@ const move = (patch: object) => ({ type: "frame", member: "p", session: "g", seq
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 })
+    // Parado, o relógio não corta a conferência dos desenhos numa máquina lenta.
+    vi.spyOn(performance, "now").mockReturnValue(0)
     vi.stubGlobal("ImageData", class {})
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((() => blank()) as never)
     vi.mocked(renderer.drawToken).mockImplementation(() => {})
@@ -395,6 +401,106 @@ it("o token que sai da visão no arraste de outra pessoa some, em vez de voltar 
     ].reverse())
 })
 
+it("de volta à origem no meio do gesto, quem só foi revelado pelo arraste não fica na tela", () => {
+    const { tool, receive, paint } = table([hero(), token("inimigo", 130)])
+    tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    tool.move({ x: 280, y: 100 }, event("pointermove"))
+    receive(reveal({ items: [token("orc", 300)], drawings: [] }))
+    expect(paint().map(([id]) => id)).toContain("orc")
+    tool.move({ x: 100, y: 100 }, event("pointermove"))
+    expect(Object.fromEntries(paint())).toEqual({ hero: 100, inimigo: 130 })
+})
+
+/** Ferramentas da mesa sobre a mesma visão. Devolve os ids dos desenhos pintados. */
+function tools({ control, wrapper, layers, vision }: ReturnType<typeof table>, items: Drawing[], frames: object[] = []) {
+    type Args = Parameters<typeof useTableToolCanvas>[0]
+    const hook = renderHook(
+        () => {
+            const own = useTableTools(false, "#fff")
+            useTableToolCanvas({
+                control,
+                vision,
+                campaign: { me: { id: "j" }, members: [] } as unknown as Campaign,
+                map: { grid } as Args["map"],
+                publication: 1,
+                draft: false,
+                paused: false,
+                placing: false,
+                working: false,
+                tools: own,
+                drawings: { items, blocked: false } as unknown as Args["drawings"],
+                realtime: { frames } as unknown as Args["realtime"],
+                onOpenEditor: vi.fn(),
+                onClear: vi.fn(),
+            })
+            return own
+        },
+        { wrapper },
+    )
+    const painted = () => {
+        const draw = vi.mocked(drawingRenderer.drawDrawings)
+        draw.mockClear()
+        for (const layer of layers.get("tools")!) layer(blank(), viewport)
+        return draw.mock.calls.flatMap(([, list]) => list.map((d) => d.id))
+    }
+    const { calls } = vi.mocked(interaction.createToolInteraction).mock
+    return Object.assign(painted, {
+        select: (ids: string[]) => act(() => hook.result.current.select(ids.map((id) => ({ type: "drawing" as const, id, revision: 1 })))),
+        /** Prévia da edição de um desenho, como a ferramenta a publica. */
+        edit: (id: string, shape: Drawing["shape"]) => act(() => calls.at(-1)![0]().editPreview(id, shape)),
+        outlined: () => {
+            const draw = vi.mocked(drawingRenderer.drawDrawingSelection)
+            draw.mockClear()
+            for (const layer of layers.get("selection")!) layer(blank(), viewport)
+            return draw.mock.calls.map(([, shape]) => shape)
+        },
+    })
+}
+const near = (id: string): Drawing => ({ ...drawing(id), shape: newShape("line", [{ x: 110, y: 100 }, { x: 130, y: 100 }])! })
+
+it("o desenho some e volta no mesmo quadro do arraste, sem mensagem da sala; parado, vale a lista dela", () => {
+    const mesa = table([hero()]),
+        painted = tools(mesa, [near("perto"), drawing("longe")]),
+        frame = () => (mesa.paint(), painted())
+    expect(frame()).toEqual(["perto", "longe"])
+    mesa.tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    mesa.tool.move({ x: 310, y: 100 }, event("pointermove"))
+    expect(frame()).toEqual(["longe"])
+    mesa.tool.move({ x: 104, y: 100 }, event("pointermove"))
+    expect(frame()).toEqual(["perto"])
+    mesa.tool.cancel!()
+    expect(frame()).toEqual(["perto", "longe"])
+})
+
+it("o desenho que cruza a borda da visão só aparece inteiro, como na sala", () => {
+    const mesa = table([hero()]),
+        half = { ...drawing("meio"), shape: newShape("line", [{ x: 130, y: 100 }, { x: 170, y: 100 }])! },
+        painted = tools(mesa, [half])
+    mesa.tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    mesa.tool.move({ x: 105, y: 100 }, event("pointermove"))
+    mesa.paint()
+    expect(painted()).toEqual([])
+    mesa.tool.move({ x: 150, y: 100 }, event("pointermove"))
+    mesa.paint()
+    expect(painted()).toEqual(["meio"])
+})
+
+it("editar um desenho não mostra os outros que saíram da visão, nem o contorno deles", () => {
+    const mesa = table([hero()]),
+        edited = near("editado"),
+        other = { ...near("outro") },
+        painted = tools(mesa, [edited, other])
+    painted.select(["editado", "outro"])
+    mesa.tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    mesa.tool.move({ x: 310, y: 100 }, event("pointermove"))
+    mesa.paint()
+    expect(painted()).toEqual([])
+    painted.edit("editado", edited.shape)
+    mesa.paint()
+    expect(painted()).toEqual(["editado"])
+    expect(painted.outlined()).toEqual([edited.shape])
+})
+
 it("pinta o desenho revelado sem acrescentá-lo à lista de desenhos", () => {
     const { control, wrapper, receive, layers } = table([hero()])
     const saved = { items: [drawing("a")], blocked: false }
@@ -430,4 +536,22 @@ it("pinta o desenho revelado sem acrescentá-lo à lista de desenhos", () => {
     expect(saved.items).toHaveLength(1)
     receive(nothing)
     expect(painted()).toEqual(["a"])
+})
+
+it("no primeiro quadro do primeiro arraste, nenhum dos 500 desenhos em área aberta some", () => {
+    const mesa = table([hero()], [{ ...eye, sight: { ...eye.sight!, range: 1000, dark: 1000 } }]),
+        many = Array.from({ length: 500 }, (_, i) => {
+            const [x, y] = [10 + (i % 25) * 12, 20 + Math.floor(i / 25) * 8]
+            return { ...drawing(`d${i}`), shape: newShape("line", [{ x, y }, { x: x + 8, y }])! }
+        }),
+        painted = tools(mesa, many)
+    mesa.paint()
+    expect(painted()).toHaveLength(500)
+    // Cada leitura do relógio custa 10 µs: uma conferência por desenho não caberia no quadro.
+    let clock = 0
+    vi.mocked(performance.now).mockImplementation(() => (clock += 0.01))
+    mesa.tool.start({ x: 100, y: 100 }, event("pointerdown"))
+    mesa.tool.move({ x: 130, y: 100 }, event("pointermove"))
+    mesa.paint()
+    expect(painted()).toHaveLength(500)
 })

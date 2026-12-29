@@ -2,7 +2,7 @@
 
 Motor da mesa virtual em Rust. Guia de integração, contrato e pontos de extensão: `aicontext/modules/vtt-engine.md`.
 
-- `crates/meridiano-core`: a matemática, em `f64`. Compila para WASM e nativo e não conhece navegador, React, Tauri nem regras de D&D. `segments`, `spatial`, `collision` e `light` são reutilizáveis por qualquer mapa com obstáculos, e `movement` por qualquer cena com peças e grupos.
+- `crates/meridiano-core`: a matemática, em `f64`. Compila para WASM e nativo e não conhece navegador, React, Tauri nem regras de D&D. `segments`, `spatial`, `collision`, `light` e `sight` são reutilizáveis por qualquer mapa com obstáculos, e `movement` por qualquer cena com peças e grupos.
 - `crates/meridiano-wasm`: a interface numérica para a página.
 
 ```bash

@@ -17,6 +17,7 @@ import type { useToolRealtime } from "./useToolRealtime"
 import { useRoom } from "../table/realtime/session"
 import { useMeasureEngine } from "./useTableEngine"
 import type { useCampaignDrawings } from "./useCampaignDrawings"
+import type { MountedVision } from "../vision/renderer"
 
 const noModifiers: Modifiers = { free: false, multiple: false }
 /** Ferramenta e opções escolhidas na mesa. Quem guarda é a tela da mesa: a sessão renasce a cada cena ou reconexão. */
@@ -140,6 +141,7 @@ export function useTableToolCanvas({
     onOpenEditor,
     onClear,
     onFocusFail,
+    vision,
 }: {
     control: Control | null
     campaign: Campaign
@@ -158,6 +160,8 @@ export function useTableToolCanvas({
     /** Esc sem gesto em curso. */
     onClear: () => void
     onFocusFail?: () => void
+    /** Visão montada no Canvas: esconde na hora o que saiu dela. */
+    vision?: RefObject<Pick<MountedVision, "hides" | "expects"> | null>
 }) {
     const room = useRoom(),
         engine = useMeasureEngine()
@@ -297,10 +301,13 @@ export function useTableToolCanvas({
         const full = control.register("tools", (ctx, frame) => {
                 const l = latest.current,
                     override = editOverrideRef.current,
-                    known = new Set(l.drawings.items.map((d) => d.id))
-                // Os revelados por um arraste em curso só são pintados: não entram na lista nem na seleção.
-                for (const item of [...l.drawings.items, ...(l.room?.glimpse?.drawings.filter((d) => !known.has(d.id)) ?? [])]) {
+                    known = new Set(l.drawings.items.map((d) => d.id)),
+                    // Os revelados por um arraste em curso só são pintados: não entram na lista nem na seleção.
+                    painted = [...l.drawings.items, ...(l.room?.glimpse?.drawings.filter((d) => !known.has(d.id)) ?? [])]
+                vision?.current?.expects?.(painted.map((d) => d.shape))
+                for (const item of painted) {
                     const shape = override?.id === item.id ? override.shape : item.shape
+                    if (override?.id !== item.id && vision?.current?.hides?.(shape, !known.has(item.id))) continue
                     if (shape.kind === "measure" && shape.options) {
                         drawVisual(
                             ctx,
@@ -322,7 +329,7 @@ export function useTableToolCanvas({
                         )
                     } else drawDrawings(ctx, [item], override)
                 }
-                const entries: VisualEntry[] = l.realtime.frames.map((f) => ({
+                const entries: VisualEntry[] = l.realtime.frames.filter((f) => !vision?.current?.hides?.(f.visual, false)).map((f) => ({
                     memberId: f.memberId,
                     visual: f.visual,
                     at: f.at,
@@ -374,6 +381,7 @@ export function useTableToolCanvas({
                     handles = ["edit", "select"].includes(l.tools.mode)
                 for (const item of l.drawings.items) {
                     if (!l.tools.selection.some((r) => r.type === "drawing" && r.id === item.id)) continue
+                    if (editOverrideRef.current?.id !== item.id && vision?.current?.hides?.(item.shape, false)) continue
                     drawDrawingSelection(
                         ctx,
                         editOverrideRef.current?.id === item.id ? editOverrideRef.current.shape : item.shape,
@@ -393,7 +401,7 @@ export function useTableToolCanvas({
             full()
             selection()
         }
-    }, [control, draft, campaign.me.id, engine])
+    }, [control, draft, campaign.me.id, engine, vision])
 
     useEffect(() => {
         if (draft || !control || typeof control.cancel !== "function") return

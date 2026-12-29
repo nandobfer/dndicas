@@ -11,6 +11,7 @@ pub mod map;
 pub mod measurement;
 pub mod movement;
 pub mod segments;
+pub mod sight;
 pub mod spatial;
 
 pub use collision::{group_passes, rests, sweep, valid_prefix, Body};

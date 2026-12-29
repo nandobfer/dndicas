@@ -19,7 +19,7 @@ fn mix(lamps: &[Lamp], walls: &[Segment], area: &Area) -> Vec<f32> {
     let index = SpatialIndex::new(walls.to_vec());
     let fields: Vec<_> = lamps.iter().map(|l| Field::new(*l, &index)).collect();
     let mut out = vec![9.0; area.columns() * area.rows() * CHANNELS];
-    Painter::default().channels(&fields, area, &mut out);
+    Painter::default().channels(&fields, area, None, &mut out);
     out
 }
 fn master(lamps: &[Lamp], walls: &[Segment], tone: &Tone, area: &Area) -> Vec<u8> {

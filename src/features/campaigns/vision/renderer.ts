@@ -4,6 +4,9 @@ import type { Graph, Segment } from "../barriers/schema"
 import { projectPointToSegment, resolveSightSegments } from "../barriers/geometry"
 import type { Lamp, LightTone } from "@/features/vtt-engine/contracts"
 import { classicLight, type LightScene } from "../engine/light"
+import type { SightScene } from "../engine/sight"
+import type { Shape } from "../drawings/schema"
+import type { Visual } from "../tools/schema"
 import { cssColor, masterFloor, masterTone } from "./master-light"
 import { touches, type Rect } from "./light-channels"
 import { lampOf } from "./perception"
@@ -139,8 +142,10 @@ function masterLight(control: Control, first: Graph, grid: Grid, width: number, 
     }
 }
 /** Luz, visão e cobertura do jogador, calculadas a cada quadro na posição em que os tokens aparecem. */
-function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => readonly View[], room: TableSession | null) {
-    const light = playerLight({ grid, width, height, items, moved: () => room?.movedSources(), track: control.track })
+function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => readonly View[], room: TableSession | null, { sight, gesturing }: PlayerOptions) {
+    const engine = sight?.open(),
+        watch = engine?.watch
+    const light = playerLight({ grid, width, height, items, moved: () => room?.movedSources(), track: control.track, sight: engine })
     const memory = room ? memoryLayer(room, control.invalidate, { width, height }, control.still, control.track) : undefined
     /** Lembranças já pintadas na cobertura, por bloco. */
     const painted = new Map<string, HTMLCanvasElement>()
@@ -148,11 +153,31 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         vision: Vision | undefined
     const off = control.register("terrain", (ctx, frame) => {
         const source = control.source()
+        // Só o fundo do vídeo andou: vale a visão do último quadro inteiro, com os tokens onde estão.
+        if (frame.ground && area && source) {
+            drawMap(ctx, source, frame)
+            shade(ctx, area.canvases[LIT]!, area.canvases[NIGHT], area.from, area.rect)
+            return
+        }
+        const shown = !!area
         area = undefined
-        if (!source || !vision?.scene) return
-        light.read()
-        area = light.paint(frame)
+        if (!source || !vision?.scene) {
+            // Sem cena, a mesa inteira é coberta neste quadro.
+            if (!vision?.scene) watch?.seen({ ms: 0, reduced: 0, refined: 0, pending: false, painted: shown, shared: false, dark: false })
+            return
+        }
+        const began = performance.now()
+        try {
+            light.read()
+            area = light.paint(frame)
+        } catch (error) {
+            // Nem o clássico respondeu: a mesa fica coberta até um quadro válido.
+            light.rest()
+            console.error("Falha ao calcular a visão", error)
+        }
         if (!area) return
+        const { reduced, refined, pending } = area
+        watch?.seen({ ms: performance.now() - began, reduced, refined, pending, painted: area.painted.length > 0, shared: vision.shared, dark: light.dark() })
         if (area.moved) painted.clear()
         for (const key of area.painted) painted.delete(key)
         drawMap(ctx, source, frame)
@@ -179,7 +204,13 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
         }
         ctx.drawImage(canvas, ...area.from, ...area.rect)
     })
-    const unrested = control.onRest?.(light.release)
+    const unrested = control.onRest?.(() => {
+        area = undefined
+        light.rest()
+    })
+    const undrawn = watch && control.onDraw?.(watch.drawn)
+    /** Há um arraste em curso ou à espera de confirmação, ainda que tudo esteja na posição confirmada: vale a percepção do quadro. */
+    const moving = () => light.moving() || !!gesturing?.() || !!room?.frames().length
     return {
         update(next?: Vision) {
             vision = next
@@ -191,8 +222,18 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
          * O token saiu da visão neste quadro. Quem só foi revelado pelo arraste (`provisional`) não consta da lista da sala.
          * O personagem do próprio jogador aparece mesmo no escuro, como na regra do servidor.
          */
-        conceals: (t: View, provisional: boolean) => !!vision?.scene && (provisional || light.moving()) && !(t.kind === "character" && t.self) && !light.sees(t.position),
+        conceals: (t: View, provisional: boolean) => !!vision?.scene && (provisional || moving()) && !(t.kind === "character" && t.self) && !light.sees(t.position),
+        expects(shapes: readonly Shape[]) {
+            if (vision?.scene && moving()) light.gather(shapes)
+        },
+        hides(what: Shape | Visual, provisional: boolean) {
+            if (!vision?.scene || !(provisional || moving())) return false
+            const hidden = !light.shows(what)
+            if (light.unsettled()) control.invalidate()
+            return hidden
+        },
         destroy() {
+            undrawn?.()
             off()
             end()
             unrested?.()
@@ -200,6 +241,22 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
             light.release()
         },
     }
+}
+type PlayerOptions = {
+    /** Motor da visão do jogador. Sem ele, vale o TypeScript direto. */
+    sight?: { open: () => SightScene }
+    /** A própria pessoa arrasta algo ou espera a confirmação. */
+    gesturing?: () => boolean
+}
+export type MountedVision = {
+    destroy: () => void
+    /** `graph` atualiza a luz do mestre sem remontar. */
+    update: (vision?: Vision, graph?: Graph) => void
+    conceals?: (t: View, provisional: boolean) => boolean
+    /** Os desenhos deste quadro, antes de `hides`: vizinhos são conferidos juntos. */
+    expects?: (shapes: readonly Shape[]) => void
+    /** Como `conceals`, para um desenho ou para a prévia de uma ferramenta alheia. */
+    hides?: (what: Shape | Visual, provisional: boolean) => boolean
 }
 export function mountVision(
     control: Control,
@@ -211,7 +268,8 @@ export function mountVision(
     room: TableSession | null,
     /** Motor da luz do mestre. Sem ele, vale o TypeScript direto. */
     light?: { open: () => LightScene },
-): { destroy: () => void; /** `graph` atualiza a luz do mestre sem remontar. */ update: (vision?: Vision, graph?: Graph) => void; conceals?: (t: View, provisional: boolean) => boolean } {
+    player: PlayerOptions = {},
+): MountedVision {
     if (graph) return masterLight(control, graph, grid, width, height, items, light?.open() ?? classicLight())
-    return mountPlayer(control, grid, width, height, items, room)
+    return mountPlayer(control, grid, width, height, items, room, player)
 }

@@ -10,23 +10,10 @@ import { readBarrierGeometry, type Scope } from "./barrier-scenes"
 import { projectPointToSegment, resolveSightSegments, resolveVoidSegments, span, wallKind, wallsOf } from "../barriers/geometry"
 import type { Graph, Segment } from "../barriers/schema"
 import type { Portal } from "../barriers/schema"
-import { shapeWorldPoints, shapeBounds } from "../drawings/geometry"
-import type { Shape } from "../drawings/schema"
-import type { Visual } from "../tools/schema"
 import type { Point } from "../maps/geometry"
 import { followers, type Member } from "../tokens/groups"
 import { encodeWalls, litLamp, sceneView } from "../vision/scene"
-export function visibleShape(view: Pick<Perspective, "path" | "grid">, shape: Shape) {
-    if (!view.path(shape.points) || !view.path(shapeWorldPoints(shape))) return false
-    if (shape.kind === "circle" || shape.kind === "ellipse" || shape.kind === "measure" || shape.fill) {
-        const { min, max } = shapeBounds(shape, view.grid)
-        return view.path([min, { x: min.x, y: max.y }, max, { x: max.x, y: min.y }, min])
-    }
-    return true
-}
-export function visibleVisual(view: Pick<Perspective, "sees" | "path" | "grid">, value: Visual) {
-    return "at" in value ? view.sees(value.at) : "shape" in value ? visibleShape(view, value.shape) : view.path(value.points)
-}
+export { visibleShape, visibleVisual } from "../vision/visibility"
 export type Perspective = ReturnType<ReturnType<typeof projectScene>>
 type Previous = { dependencies: string; computed: ReturnType<typeof perception> }
 /** O que decide se um ponto, um traço ou um token chega ao destinatário, na percepção confirmada ou na de um arraste. */

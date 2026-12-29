@@ -114,20 +114,22 @@ impl Field {
             && origin.x - radius < area.x + f64::from(area.width)
             && origin.y - radius < area.y + f64::from(area.height)
     }
-    /// Pontos iluminados de uma linha reduzida, com o quadrado da distância até a fonte. `mask` tem a largura do recorte.
-    pub fn row(&self, area: &Area, row: usize, mask: &mut [bool], mut visit: impl FnMut(usize, f64)) {
+    /// Marca em `mask`, com a largura do recorte, os pontos alcançados de uma linha reduzida, já sem sombras nem o que fica fora do cone.
+    /// Devolve o centro, a altura e os extremos dela. À parte de [`Field::row`] para existir uma vez só no binário.
+    #[inline(never)]
+    fn cover(&self, area: &Area, row: usize, mask: &mut [bool]) -> Option<Line> {
         let Lamp { origin, radius, facing, cone, .. } = self.lamp;
         let (ox, oy) = (origin.x - area.x - 0.5, origin.y - area.y - 0.5);
         let j = area.sample(row, area.height) as f64;
         if j < (oy - radius).ceil().max(0.0) || j > (oy + radius).min(f64::from(area.height) - 1.0) {
-            return;
+            return None;
         }
         let dy = j - oy;
         let span = (radius * radius - dy * dy).max(0.0).sqrt();
         let lo = (ox - span).ceil().max(0.0);
         let hi = (ox + span).floor().min(f64::from(area.width) - 1.0);
         if lo > hi {
-            return;
+            return None;
         }
         mask[lo as usize..=hi as usize].fill(true);
         for edges in &self.shadows {
@@ -151,28 +153,46 @@ impl Field {
             }
         }
         let first = ((lo - f64::from(area.step >> 1)) / f64::from(area.step)).ceil().max(0.0) as usize;
-        for column in first..area.columns() {
-            let i = area.sample(column, area.width);
-            if i > hi as usize {
-                break;
-            }
-            if !mask[i] {
-                continue;
-            }
-            let dx = i as f64 - ox;
-            let square = dx * dx + dy * dy;
-            if cone.is_some_and(|limit| dx * facing.cos + dy * facing.sin < limit * square.sqrt() - EPSILON) {
-                continue;
-            }
-            if !self.aligned.is_empty() && square != 0.0 {
-                let r = square.sqrt();
-                let towards = Point::new(dx / r, dy / r);
-                if self.aligned.iter().any(|s| s.ray(origin, towards) < r - EPSILON) {
+        let line = Line { ox, dy, first, last: hi as usize };
+        if cone.is_some() || !self.aligned.is_empty() {
+            for (_, i, square) in line.points(area) {
+                if !mask[i] {
                     continue;
                 }
+                let dx = i as f64 - ox;
+                let r = square.sqrt();
+                let outside = cone.is_some_and(|limit| dx * facing.cos + dy * facing.sin < limit * r - EPSILON);
+                let towards = Point::new(dx / r, dy / r);
+                mask[i] = !outside && (square == 0.0 || !self.aligned.iter().any(|s| s.ray(origin, towards) < r - EPSILON));
             }
-            visit(column, square);
         }
+        Some(line)
+    }
+    /// Pontos alcançados de uma linha reduzida, com o quadrado da distância até a origem. `mask` tem a largura do recorte.
+    pub fn row(&self, area: &Area, row: usize, mask: &mut [bool], mut visit: impl FnMut(usize, f64)) {
+        let Some(line) = self.cover(area, row, mask) else { return };
+        for (column, i, square) in line.points(area) {
+            if mask[i] {
+                visit(column, square);
+            }
+        }
+    }
+}
+
+/// O que uma origem alcança de uma linha do recorte.
+struct Line {
+    ox: f64,
+    dy: f64,
+    first: usize,
+    last: usize,
+}
+impl Line {
+    /// Posição reduzida, pixel e quadrado da distância de cada ponto amostrado.
+    fn points<'a>(&'a self, area: &'a Area) -> impl Iterator<Item = (usize, usize, f64)> + 'a {
+        (self.first..area.columns()).map(|column| (column, area.sample(column, area.width))).take_while(|(_, i)| *i <= self.last).map(|(column, i)| {
+            let dx = i as f64 - self.ox;
+            (column, i, dx * dx + self.dy * self.dy)
+        })
     }
 }
 
@@ -202,16 +222,18 @@ pub struct Painter {
 }
 
 impl Painter {
-    /// Soma as fontes numa linha. `note` recebe a coluna, a queda, a distância até o limite do raio e o raio.
-    fn mix(&mut self, fields: &[Field], area: &Area, row: usize, out: &mut [f32], mut note: impl FnMut(usize, f64, f64, f64)) {
-        self.mask.resize(area.width as usize, false);
+    /// Soma as fontes numa linha. `note` recebe a coluna, a queda, a distância até o limite do raio e o raio, e diz se o ponto conta.
+    fn mix(&mut self, fields: &[Field], area: &Area, row: usize, out: &mut [f32], mut note: impl FnMut(usize, f64, f64, f64) -> bool) {
+        self.mask(area.width as usize);
         for field in fields.iter().filter(|f| f.touches(area)) {
             let Lamp { radius, bright, power, color, .. } = field.lamp;
             field.row(area, row, &mut self.mask, |column, square| {
                 let r = square.sqrt();
                 let near = falloff(r, bright, radius);
+                if !note(column, near, radius - r, radius) {
+                    return;
+                }
                 let w = power * near;
-                note(column, near, radius - r, radius);
                 let at = &mut out[column * CHANNELS..][..CHANNELS];
                 // Cada soma volta à precisão simples, como no `Float32Array` da referência.
                 for (sum, part) in at.iter_mut().zip([w * color[0], w * color[1], w * color[2], w]) {
@@ -221,12 +243,20 @@ impl Painter {
             });
         }
     }
-    /// Mistura das fontes em cada ponto, sem ambiente nem piso: a parte comum a quem conduz e a quem joga.
-    pub fn channels(&mut self, fields: &[Field], area: &Area, out: &mut [f32]) {
+    /// Mistura das fontes em cada ponto, sem ambiente nem piso: a parte comum a quem conduz e a quem joga. Com `seen`, um número por ponto,
+    /// os que valem zero ficam sem luz.
+    pub fn channels(&mut self, fields: &[Field], area: &Area, seen: Option<&[u8]>, out: &mut [f32]) {
         out.fill(0.0);
-        for (row, line) in out.chunks_exact_mut(area.columns() * CHANNELS).enumerate() {
-            self.mix(fields, area, row, line, |_, _, _, _| {});
+        let columns = area.columns();
+        for (row, line) in out.chunks_exact_mut(columns * CHANNELS).enumerate() {
+            self.mix(fields, area, row, line, |column, _, _, _| seen.is_none_or(|seen| seen[row * columns + column] != 0));
         }
+    }
+    /// Linha de trabalho, com espaço para a largura do recorte.
+    #[inline(never)]
+    pub(crate) fn mask(&mut self, width: usize) -> &mut [bool] {
+        self.mask.resize(width, false);
+        &mut self.mask
     }
     /// Fatores RGBA que multiplicam o mapa de quem conduz. O piso vale fora das luzes e volta aos poucos na orla de cada uma.
     pub fn master(&mut self, fields: &[Field], tone: &Tone, area: &Area, out: &mut [u8]) {
@@ -245,6 +275,7 @@ impl Painter {
                 for (own, limit) in held[column * 2..][..2].iter_mut().zip([level, floor]) {
                     *own = f64::from(*own).max(hold(near, edge, limit)) as f32;
                 }
+                true
             });
             for ((pixel, sum), own) in line.chunks_exact_mut(4).zip(channels.chunks_exact(CHANNELS)).zip(held.chunks_exact(2)) {
                 let weight = f64::from(sum[3]) + base;

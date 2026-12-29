@@ -15,6 +15,8 @@ import { LightUsage } from "./light-telemetry"
 import { MapEngine } from "./map"
 import { mapUsage } from "./map-telemetry"
 import { TableMovement } from "./movement"
+import { TableSight } from "./sight"
+import { SightUsage } from "./sight-telemetry"
 import type { TableResources } from "./resources"
 import { CheckedUsage, EngineUsage, MovementUsage } from "./telemetry"
 
@@ -42,6 +44,10 @@ export class TableEngine {
     readonly lightUsage = new LightUsage()
     /** Luz do mestre, na mesa e na Preparação aberta sobre ela. */
     readonly light: TableLight
+    readonly sightChecks = new CheckedUsage("sight")
+    readonly sightUsage = new SightUsage()
+    /** Visão do jogador e de "Ver como". */
+    readonly sight: TableSight
     readonly movementUsage = new MovementUsage()
     readonly collision: TableCollision
     readonly movement: TableMovement
@@ -72,18 +78,20 @@ export class TableEngine {
             classic: classicCore,
             load,
             preference: (capability) => enginePreferences()[capability],
-            // A colisão e a movimentação se registram sozinhas: a conferência com o clássico não entra no custo. A luz também.
-            onOperation: (capability, kind, ms) => capability !== "collision" && capability !== "movement" && capability !== "light" && this.diagnostics.operation(capability, kind, ms),
+            // A colisão e a movimentação se registram sozinhas: a conferência com o clássico não entra no custo. A luz e a visão também.
+            onOperation: (capability, kind, ms) => !["collision", "movement", "light", "sight"].includes(capability) && this.diagnostics.operation(capability, kind, ms),
             onCore: () => this.diagnostics.remeasure(),
             onFailure: (failure) => {
                 this.usage.failure(failure)
                 this.collisionUsage.failure(failure)
                 this.movementUsage.failure(failure)
                 this.lightChecks.failure(failure)
+                this.sightChecks.failure(failure)
             },
         })
         this.collision = new TableCollision(this.runtime, () => this.diagnostics, this.collisionUsage)
         this.light = new TableLight(this.runtime, this.lightUsage, this.lightChecks)
+        this.sight = new TableSight(this.runtime, this.sightUsage, this.sightChecks)
         this.maps = new MapEngine(this.runtime)
         this.resources = this.maps.resources
         this.movement = new TableMovement(this.runtime, () => this.diagnostics, this.movementUsage)
@@ -98,7 +106,7 @@ export class TableEngine {
             () => this.runtime.memory(),
         )
     }
-    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste de token, a primeira luz acesa do mestre ou o Diagnóstico. */
+    /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste de token, a primeira luz acesa do mestre, a primeira visão de jogador ou o Diagnóstico. */
     enter() {
         const leave = this.diagnostics.enter()
         this.resources.enter()
@@ -228,6 +236,8 @@ export class TableEngine {
         this.collisionUsage.clear()
         this.lightChecks.clear()
         this.lightUsage.clear()
+        this.sightChecks.clear()
+        this.sightUsage.clear()
         mapUsage.clear()
         this.movementUsage.clear()
         this.resources.usage.clear()
