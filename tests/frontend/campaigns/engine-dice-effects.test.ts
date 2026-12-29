@@ -163,3 +163,25 @@ it("à espera do motor, o lugar está reservado, mas os quadros não são dos da
     effects.started("a")
     expect(usage.snapshot().groups).toBe(0)
 })
+it("o quadro que atravessa a entrada ou a saída dos dados não conta para nenhum dos lados", () => {
+    const sample = () => usage.snapshot().frames.rust.partial
+    effects.admit("a", 1, "full")
+    vi.advanceTimersByTime(2200)
+    effects.started("a")
+    // Pedido 2,3 s antes, com o motor ainda a caminho.
+    frames(1, 2300, {}, 100)
+    expect(sample()).toMatchObject({ rolling: null, still: null })
+    frames(1, 300)
+    expect(effects.level()).toBe("full")
+    expect(sample()).toMatchObject({ rolling: { count: 1, worst: 300 }, still: null })
+    vi.advanceTimersByTime(200)
+    effects.settled("a")
+    frames(1, 300, {}, 100)
+    expect(sample()).toMatchObject({ rolling: { count: 1 }, still: null })
+    frames(1, 17)
+    expect(sample()).toMatchObject({ rolling: { count: 1 }, still: { count: 1 } })
+    // Só com quadros pedidos depois da entrada a lentidão volta a reduzir.
+    roll("b")
+    frames(2, 1100)
+    expect(effects.level()).toBe("economic")
+})

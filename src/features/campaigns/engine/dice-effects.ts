@@ -37,6 +37,8 @@ export class DiceEffects {
     /** Quadros lentos em sequência. Muito lentos, eles não chegam a encher a janela. */
     private run = { frames: 0, since: 0, waited: 0, last: 0 }
     private busy = false
+    /** Quando a mesa passou a ter, ou deixou de ter, dados em movimento. */
+    private turnedAt = -Infinity
     private wait = DICE_RECOVER_MS
     private recoveredAt = -Infinity
     private timer?: ReturnType<typeof setTimeout>
@@ -62,7 +64,10 @@ export class DiceEffects {
     private staged() {
         const { groups, dice } = this.count("moving")
         // Quadros com e sem dados no ar são julgados à parte.
-        if (this.busy !== groups > 0) this.forget()
+        if (this.busy !== groups > 0) {
+            this.forget()
+            this.turnedAt = performance.now()
+        }
         this.busy = groups > 0
         this.usage?.staged(groups, dice)
     }
@@ -135,6 +140,8 @@ export class DiceEffects {
     }
     /** Um quadro concluído da mesa. Parada, ela não produz nenhum. */
     frame({ kind, ms, waited, moved, full }: ComposedFrame) {
+        // Pedido antes da virada e concluído depois: a espera não é só de um dos lados.
+        if (performance.now() - waited < this.turnedAt) return
         const moving = [...this.stage.values()].filter((group) => group.moving)
         if (moved) this.usage?.frame(kind, full, moving.length > 0, waited)
         if (!this.strained(ms > FRAME_60 || waited > SLOW_WAIT_MS, waited)) return
