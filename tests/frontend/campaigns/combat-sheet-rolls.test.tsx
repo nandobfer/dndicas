@@ -1,12 +1,15 @@
 /** @vitest-environment happy-dom */
 import { useState, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { SheetRoll } from "@/features/campaign-shared/components/sheet-roll"
 import { CombatProvider, useCombatMenu } from "@/features/campaigns/components/combat/CombatProvider"
 import { DiceContext, type TableDice } from "@/features/campaigns/hooks/useCampaignDice"
 import { useCampaignCombat } from "@/features/campaigns/hooks/useCampaignCombat"
+import { useSheetAttacksAndTraitsSections } from "@/features/character-sheets/components/sheet-attacks-and-traits"
+import type { CharacterSheet } from "@/features/character-sheets/types/character-sheet.types"
+import { TooltipProvider } from "@/core/ui/tooltip"
 import type { Snapshot } from "@/features/campaigns/combat/schema"
 import type { Campaign } from "@/features/campaigns/types"
 
@@ -23,13 +26,25 @@ vi.mock("@/features/campaigns/components/combat/CharacterSheetWindow", () => ({
     CharacterSheetWindow: ({ toolbar, close }: { toolbar: ReactNode; close: () => void }) => (
         <div data-window-group="preparation">
             <button onClick={close}>Fechar</button>
-            {toolbar}
+            <div data-testid="barra">{toolbar}</div>
+            <SheetCombat />
             <SheetRoll label="Percepção" roll="skill" choice="Percepção" />
         </div>
     ),
 }))
 vi.mock("@/features/campaigns/components/preparation/CampaignNpcs", () => ({ CampaignNpcs: () => null }))
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
+
+vi.mock("@/features/character-sheets/api/character-sheets-queries", () => {
+    const mutation = () => ({ mutate: vi.fn(), isPending: false })
+    return { usePatchSheet: mutation, useAddAttack: mutation, usePatchAttack: mutation, useRemoveAttack: mutation, useAttacks: () => ({ data: [] }) }
+})
+
+/** O cartão real da ficha, onde fica o dado de iniciativa. */
+function SheetCombat() {
+    const form = { watch: () => ({}), setFieldLocally: vi.fn(), patchField: vi.fn() } as unknown as Parameters<typeof useSheetAttacksAndTraitsSections>[0]["form"]
+    return <TooltipProvider>{useSheetAttacksAndTraitsSections({ sheet: { _id: "x", dexterity: 14 } as CharacterSheet, form }).combatStatsCard}</TooltipProvider>
+}
 
 const hero = `character:${"a".repeat(24)}`,
     goblin = `npc:${"b".repeat(24)}`
@@ -76,14 +91,19 @@ const button = (name: string | RegExp) => screen.queryByRole("button", { name })
 const hover = (element: Element) => fireEvent.pointerOver(element, { pointerType: "mouse", relatedTarget: document.body })
 
 describe("ficha de personagem na mesa", () => {
-    it.each(["owner", "player"] as const)("%s: sem seção nem seletor de modo, com destino e erro", (role) => {
-        const { open } = table({ role, dice: { error: "Confira a ficha" } })
+    it.each(["owner", "player"] as const)("%s: sem seção nem seletor de modo, com destino e erro, e a iniciativa só na ficha", (role) => {
+        const { open, roll } = table({ role, dice: { error: "Confira a ficha" } })
         open("aria")
         expect(screen.queryByText("Rolagens")).toBeNull()
         expect(screen.queryByRole("group", { name: "Vantagem nas rolagens" })).toBeNull()
-        expect(button("Rolar iniciativa")).toBeNull()
         expect(screen.getByRole("group", { name: "Quem vê a rolagem" })).toBeVisible()
         expect(screen.getByText("Confira a ficha")).toBeVisible()
+        expect(within(screen.getByTestId("barra")).queryByRole("button", { name: /iniciativa/ })).toBeNull()
+        hover(button("Rolar iniciativa")!)
+        for (const name of ["Desvantagem: rolar iniciativa", "Rolar iniciativa", "Vantagem: rolar iniciativa"]) fireEvent.click(button(name)!)
+        expect(roll.mock.calls.map(([input]) => input)).toEqual(
+            ["disadvantage", "normal", "advantage"].map((mode) => expect.objectContaining({ key: hero, roll: "initiative", mode, encounter: "e" })),
+        )
     })
 
     it("o modo clicado vai no pedido", () => {

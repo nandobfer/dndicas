@@ -58,9 +58,9 @@ Na ficha de personagem aberta pela mesa, por jogador ou mestre, cada dado abre d
 
 - **Quem decide é o contexto.** `SheetRoll` é o único componente usado nas fichas. O `CombatProvider` fornece `SheetRollSet` só para personagem; sem ele (NPC e fora da mesa), o dado é um botão só. Não crie outro botão de rolagem na ficha.
 - **Modo explícito:** `launch` do `CombatProvider` recebe sempre o modo. O seletor do NPC não vale para personagem.
-- **Os lados ficam em portal**, na camada da janela (`[data-window-group]`): dentro da ficha, os cartões e a área rolável os cortariam. `placeRollSet` calcula o lugar pela medida do dado na tela, já com o zoom. Sem espaço, o lado muda de linha.
-- **Ponteiro:** passar o mouse só abre. As áreas encostam umas nas outras, e há 80 ms de tolerância ao sair.
-- **Teclado:** o foco abre, ←/→ andam entre os três e Esc recolhe.
+- **Os lados ficam em portal**, na camada da janela (`[data-window-group]`): dentro da ficha, os cartões e a área rolável os cortariam. `placeRollSet` calcula o lugar pela medida do dado na tela, já com o zoom. Sem espaço, o lado muda de linha. Com o dado cortado pela área rolável, basta um pedaço à vista para abrir, e os lados ficam junto dele.
+- **Ponteiro:** passar o mouse só abre. As áreas encostam umas nas outras, e há 80 ms de tolerância ao sair. O zoom por gesto sobre um lado é repetido no dado do centro (`repeatZoom`), porque o portal fica fora da área que o escuta.
+- **Teclado:** o foco abre, ←/→ andam entre os três e Esc recolhe. Tab a partir de um lado devolve antes o foco ao centro: assim a ordem segue pela ficha, e não pelo fim da janela.
 - **Toque:** tocar rola; segurar 400 ms abre os três, com as dicas à vista, e nunca lança.
 - **Espera:** com `dice.waiting`, os botões ficam à vista com `aria-disabled`. Se sumissem, o conjunto fecharia a cada clique. Nos outros bloqueios, saem da ficha.
 - **Dica de cálculo:** `CalcTooltip` se esconde por `SheetRollQuiet` enquanto o conjunto está aberto.

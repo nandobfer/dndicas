@@ -150,14 +150,26 @@ describe("ponteiro", () => {
         expect(sides()).toHaveLength(0)
     })
 
-    it("a roda sobre um lado recolhe o conjunto e, com Ctrl, não amplia a página", () => {
+    it("com só um pedaço do dado à vista, o ponteiro e o toque longo ainda abrem", () => {
+        // Aparecem os 10 px de cima, na borda inferior da área rolável.
+        top = 690
+        const { unmount } = render(sheet())
+        enter(die())
+        expect(side("Vantagem").parentElement!.style.top).toBe("676px")
+        fireEvent.click(side("Vantagem"))
+        expect(launch).toHaveBeenCalledExactlyOnceWith(picked, "advantage")
+        unmount()
+        vi.useFakeTimers()
+        render(sheet())
+        fireEvent.pointerDown(die(), touch)
+        act(() => vi.advanceTimersByTime(400))
+        expect(sides()).toHaveLength(2)
+    })
+
+    it("a roda sobre um lado recolhe o conjunto", () => {
         render(sheet())
         enter(die())
-        const wheel = new WheelEvent("wheel", { ctrlKey: true, bubbles: true, cancelable: true })
-        // O happy-dom não repassa o Ctrl do construtor.
-        Object.defineProperty(wheel, "ctrlKey", { value: true })
-        act(() => void side("Vantagem").dispatchEvent(wheel))
-        expect(wheel.defaultPrevented).toBe(true)
+        fireEvent.wheel(side("Vantagem"), { deltaY: 10 })
         expect(sides()).toHaveLength(0)
     })
 
@@ -208,6 +220,37 @@ describe("teclado", () => {
         // Recolhido, a seta abre de novo já no lado pedido.
         fireEvent.keyDown(die(), { key: "ArrowRight" })
         expect(side("Vantagem")).toHaveFocus()
+    })
+
+    it.each([
+        ["ArrowLeft", false, "depois"],
+        ["ArrowRight", false, "depois"],
+        ["ArrowLeft", true, "antes"],
+        ["ArrowRight", true, "antes"],
+    ])("de um lado (%s), Tab segue a ordem da ficha a partir do dado (Shift: %s)", (arrow, shiftKey, goal) => {
+        render(
+            <div data-window-group="preparation">
+                <SheetRollContext.Provider value={launch}>
+                    <SheetRollSet.Provider value={{ waiting: false }}>
+                        <input aria-label="início" />
+                        <input aria-label="antes" />
+                        <SheetRoll label="Força" roll="ability" choice="strength" />
+                        <input aria-label="depois" />
+                        <input aria-label="fim" />
+                    </SheetRollSet.Provider>
+                </SheetRollContext.Provider>
+            </div>,
+        )
+        act(() => screen.getByRole("button", { name: "Rolar Força" }).focus())
+        fireEvent.keyDown(document.activeElement!, { key: arrow })
+        expect(document.activeElement).toHaveAccessibleName(/antagem: rolar Força$/)
+        // O happy-dom não move o foco no Tab. Como o navegador, parte do elemento focado depois do `keydown`, na ordem do DOM.
+        expect(fireEvent.keyDown(document.activeElement!, { key: "Tab", shiftKey })).toBe(true)
+        const all = [...document.querySelectorAll<HTMLElement>("input, button")]
+        const rest = shiftKey ? all.slice(0, all.indexOf(document.activeElement as HTMLElement)).reverse() : all.slice(all.indexOf(document.activeElement as HTMLElement) + 1)
+        act(() => rest.find((element) => element.tabIndex >= 0)?.focus())
+        expect(screen.getByLabelText(goal)).toHaveFocus()
+        expect(sides()).toHaveLength(0)
     })
 
     it("levar o foco para outro dado recolhe o anterior", () => {

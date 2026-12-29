@@ -7,7 +7,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { cn } from "@/core/utils"
 import { onAnchorMove } from "@/features/rules/utils/anchor-move"
 import { rarityColors } from "@/lib/config/colors"
-import { placeRollSet, type RollSidePlace } from "../utils/roll-set-position"
+import { inSight, placeRollSet, type RollSidePlace } from "../utils/roll-set-position"
 import { SheetRollQuiet, type RollMode } from "./sheet-roll-context"
 
 export const ROLL_BUTTON =
@@ -26,6 +26,14 @@ type Side = keyof typeof SIDES
 type Opened = "pointer" | "focus" | "touch"
 type Place = ReturnType<typeof placeRollSet> & { icon: number }
 
+/** Repete na ficha o zoom por gesto feito sobre um lado, que fica fora dela. O Safari avisa a pinça do touchpad por eventos próprios. */
+function repeatZoom(event: Event, target: Element) {
+    event.preventDefault()
+    if (event instanceof WheelEvent) return void target.dispatchEvent(new WheelEvent(event.type, event))
+    const { scale, clientX, clientY } = event as Event & { scale: number; clientX: number; clientY: number }
+    target.dispatchEvent(Object.assign(new Event(event.type, { bubbles: true, cancelable: true }), { scale, clientX, clientY }))
+}
+
 /** Só um conjunto aberto por vez: fecha o anterior. */
 let closeOpened: (() => void) | undefined
 
@@ -39,6 +47,7 @@ function RollSide({
     button,
     roll,
     close,
+    zoom,
 }: {
     side: Side
     place: RollSidePlace
@@ -50,6 +59,7 @@ function RollSide({
     button: Ref<HTMLButtonElement>
     roll: (mode: RollMode) => void
     close: () => void
+    zoom: (event: Event) => void
 }) {
     const { mode, hint, color } = SIDES[side]
     const present = useIsPresent(),
@@ -57,21 +67,21 @@ function RollSide({
     const [hovered, hover] = useState(false),
         [focused, focus] = useState(false)
     const area = useRef<HTMLDivElement>(null),
-        latest = useRef(close)
+        latest = useRef({ close, zoom })
     useLayoutEffect(() => {
-        latest.current = close
+        latest.current = { close, zoom }
     })
     useEffect(() => {
         const element = area.current!
-        const wheel = (event: WheelEvent) => {
-            // Fora da janela da ficha, Ctrl + roda ampliaria a página. O ouvinte do React é passivo e não impede isso.
-            if (event.ctrlKey || event.metaKey) event.preventDefault()
-            latest.current()
-        }
-        element.addEventListener("wheel", wheel, { passive: false })
-        return () => element.removeEventListener("wheel", wheel)
+        const abort = new AbortController(),
+            // Os ouvintes do React são passivos e não impedem o navegador de ampliar a página.
+            active = { signal: abort.signal, passive: false }
+        const zoom = (event: Event) => latest.current.zoom(event)
+        element.addEventListener("wheel", (event) => (event.ctrlKey || event.metaKey ? zoom(event) : latest.current.close()), active)
+        for (const name of ["gesturestart", "gesturechange"]) element.addEventListener(name, zoom, active)
+        return () => abort.abort()
     }, [])
-    const { wrapped, height, ...box } = place
+    const { wrapped, size, ...box } = place
     // Sai de trás da borda do dado. O recorte desse lado impede que ele passe por cima do botão do centro.
     const tucked = wrapped ? { opacity: 0 } : { opacity: 0, x: side === "left" ? box.width : -box.width }
     return (
@@ -81,8 +91,8 @@ function RollSide({
                     ref={area}
                     data-roll-side={side}
                     inert={!present}
-                    className={cn("fixed z-[2] flex", side === "left" ? "justify-start" : "justify-end", present ? "pointer-events-auto" : "pointer-events-none")}
-                    style={{ ...box, height, clipPath: wrapped ? undefined : side === "left" ? "inset(-8px 0 -8px -8px)" : "inset(-8px -8px -8px 0)" }}
+                    className={cn("fixed z-[2] flex", side === "left" ? "justify-start" : "justify-end", wrapped === "below" ? "items-end" : "items-start", present ? "pointer-events-auto" : "pointer-events-none")}
+                    style={{ ...box, clipPath: wrapped ? undefined : side === "left" ? "inset(-8px 0 -8px -8px)" : "inset(-8px -8px -8px 0)" }}
                 >
                     <motion.button
                         ref={button}
@@ -98,7 +108,7 @@ function RollSide({
                         transition={{ duration: reduced ? 0 : 0.2, ease: "easeOut" }}
                         className="inline-flex shrink-0 touch-manipulation select-none items-center justify-center bg-slate-950 outline-none hover:bg-[color-mix(in_srgb,currentColor_20%,var(--color-slate-950))] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-current aria-disabled:cursor-default"
                         // Esperando, a cor apaga e o fundo continua opaco: `opacity` deixaria ver o texto de baixo.
-                        style={{ width: height, height, borderRadius: height / 4, color: waiting ? `color-mix(in srgb, ${color} 50%, #020617)` : color }}
+                        style={{ width: size, height: size, borderRadius: size / 4, color: waiting ? `color-mix(in srgb, ${color} 50%, #020617)` : color }}
                         onPointerEnter={() => hover(true)}
                         onPointerLeave={() => hover(false)}
                         onFocus={(e) => focus(e.currentTarget.matches(":focus-visible"))}
@@ -146,11 +156,9 @@ export function RollSet({ action, waiting, roll }: { action: string; waiting: bo
         const button = center.current!,
             at = button.getBoundingClientRect(),
             view = button.closest("[data-window-scroll]")?.getBoundingClientRect()
-        const x = at.left + at.width / 2,
-            y = at.top + at.height / 2
-        if (view && (x < view.left || x > view.right || y < view.top || y > view.bottom)) return
+        if (view && !inSight(at, view)) return
         const bounds = button.closest("[data-window-group]")?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight)
-        return { ...placeRollSet(at, bounds), icon: button.firstElementChild!.getBoundingClientRect().width }
+        return { ...placeRollSet(at, bounds, view), icon: button.firstElementChild!.getBoundingClientRect().width }
     }
     /** Falso quando não há onde abrir. */
     function show(by: Opened) {
@@ -229,6 +237,11 @@ export function RollSet({ action, waiting, roll }: { action: string; waiting: bo
             e.preventDefault()
             e.stopPropagation()
             close()
+            return
+        }
+        if (e.key === "Tab") {
+            // Os lados ficam no fim da janela. O navegador parte do foco atual, então a ordem segue a partir do dado.
+            if (e.target !== center.current) focusCenter()
             return
         }
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
@@ -335,6 +348,7 @@ export function RollSet({ action, waiting, roll }: { action: string; waiting: bo
                                         button={buttons[side]}
                                         roll={launch}
                                         close={close}
+                                        zoom={(event) => repeatZoom(event, center.current!)}
                                     />
                                 ))}
                         </AnimatePresence>
