@@ -105,7 +105,7 @@ Fichas, Diário, itens do Diário, Preparação e Escudo podem ir para outra jan
 - `bridge.ts` reúne tudo o que muda de documento: estilos, atributos do `<html>`, eventos, foco, observadores e quadros de animação. Diferença nova entre documentos se resolve ali, não nos componentes.
 - **Portal novo** (menu, diálogo, dica) usa `usePortalHost()` como `container`. Aberto direto em `document.body`, ele aparece na janela errada.
 - **Medida de tela** dentro de conteúdo destacável usa `viewOf(elemento)`, nunca `window.innerWidth`.
-- **`instanceof HTMLElement`** falha com elemento criado em outra janela; o elemento que já existia continua valendo.
+- **`instanceof`** com `Node`, `Event` e os tipos derivados reconhece elementos de outra janela: é a ponte que ajusta isso.
 - Fechar pelo X ou Alt+F4 chama o `close` da própria janela, com as perguntas de sempre. Conteúdo que pode ter alteração não salva precisa também de `useUpdateHold`: é por ele que fechar o aplicativo sabe que deve esperar ou perguntar.
 - `hidden` em `useDetachable` tira o título e cobre a janela quando o acesso acaba.
 - Na mesa cabe uma ficha por vez; cada ficha destacada tem a sua janela, e pedir a mesma de novo a traz à frente, sem um segundo editor.
