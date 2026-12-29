@@ -13,7 +13,7 @@ vi.mock("@/features/telemetry/server/epic-diagnostics", () => ({ epicDiagnostics
 
 const by = { gesture: "camera", complexity: "medium", quality: "high", platform: "browser" }
 const draw = observed({ operation: FRAME, metric: "draw", dimensions: by }, 8, limits.ms)
-const lot = (over: object = {}) => ({ version: 1, id: crypto.randomUUID(), publication: "pub", release: APP_VERSION, series: [draw], ...over })
+const lot = (over: object = {}) => ({ version: 1, id: crypto.randomUUID(), publication: "pub", release: APP_VERSION, window: { from: Date.now() - 1, to: Date.now() - 1 }, series: [draw], ...over })
 const params = { params: Promise.resolve({ id: "c1" }) }
 const post = (body: unknown, headers: Record<string, string> = {}) =>
     POST(new NextRequest("http://localhost/api/campaigns/c1/table/diagnostics", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost", Host: "localhost", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }), params)
@@ -23,17 +23,17 @@ beforeEach(() => {
     m.person = crypto.randomUUID()
     m.permission.mockReset().mockImplementation(async () => ({ id: m.person }))
     m.member.mockReset().mockResolvedValue({ campaign: { status: "active", kind: "campaign" } })
-    m.emitter = { enabled: true, accept: vi.fn(() => "envio-1"), refuse: vi.fn(), status: () => ({ enabled: true, publication: "pub", available: true, confirmed: ["envio-0"], lost: [] }) }
+    m.emitter = { enabled: true, accept: vi.fn(() => ({ batch: "envio-1", accepted: 1, discarded: 2 })), refuse: vi.fn(), status: () => ({ enabled: true, publication: "pub", available: true, confirmed: ["envio-0"], lost: [] }) }
 })
 
 it("aceita o lote de quem joga a campanha e soma o reenvio uma vez só", async () => {
     const own = lot(),
         first = await post(own)
     expect(first.status).toBe(200)
-    expect((await first.json()).data).toMatchObject({ enabled: true, publication: "pub", batch: "envio-1", confirmed: ["envio-0"] })
-    expect((await (await post(own)).json()).data.batch).toBe("envio-1")
+    expect((await first.json()).data).toMatchObject({ enabled: true, publication: "pub", now: expect.any(Number), batch: "envio-1", accepted: 1, discarded: 2, confirmed: ["envio-0"] })
+    expect((await (await post(own)).json()).data).toMatchObject({ batch: "envio-1", accepted: 1, discarded: 2 })
     expect(m.emitter!.accept).toHaveBeenCalledTimes(1)
-    expect(m.emitter!.accept).toHaveBeenCalledWith([draw])
+    expect(m.emitter!.accept).toHaveBeenCalledWith([draw], own.window)
     expect(m.permission).toHaveBeenCalledWith("campaigns.play")
 })
 
@@ -84,4 +84,32 @@ it("sem ambiente de teste, desligada ou com o pedido de não ser medido, nada é
     m.emitter = null
     expect((await (await post(lot())).json()).data.enabled).toBe(false)
     expect((await (await get()).json()).data).toMatchObject({ enabled: false, publication: null })
+})
+
+it("recusa intervalo invertido, longo, no futuro ou que atravessa a hora", async () => {
+    const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000
+    for (const window of [undefined, { from: 2, to: 1 }, { from: hour - 1, to: hour }, { from: hour - 2_000_000, to: hour - 1_000_000 }, { from: hour + 7_200_000, to: hour + 7_200_000 }])
+        expect((await post(lot({ window }))).status).toBe(400)
+    expect(m.emitter!.accept).not.toHaveBeenCalled()
+})
+
+it("sem Content-Length, para de ler no trecho que passa do limite", async () => {
+    let read = 0
+    const cancel = vi.fn(),
+        body = new ReadableStream<Uint8Array>(
+            {
+                pull(controller) {
+                    read++
+                    controller.enqueue(new Uint8Array(4 * 1024).fill(120))
+                    if (read === 100) controller.close()
+                },
+                cancel,
+            },
+            { highWaterMark: 0 },
+        ),
+        request = new NextRequest("http://localhost/api/campaigns/c1/table/diagnostics", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost", Host: "localhost" }, body, duplex: "half" } as ConstructorParameters<typeof NextRequest>[1])
+    expect(request.headers.has("content-length")).toBe(false)
+    expect((await POST(request, params)).status).toBe(413)
+    expect(read).toBeLessThan(10)
+    expect(cancel).toHaveBeenCalled()
 })

@@ -186,7 +186,7 @@ A capacidade `compose` responde uma pergunta: o que do quadro anterior ainda ser
 - **WASM** (`vtt-engine/bridge.ts`): `measured` envolve cada capacidade depois da conferência de abertura e separa preparo e escrita, execução e leitura com conferência. Preparo e escrita são um número só, assim como leitura e conferência: os adaptadores fazem os dois juntos. Buffer novo em `wasm-*.ts` chama `sent` e `received`.
 - **Aplicativo:** `nativePlan` informa cada plano antecipado (aproveitado, atrasado, só conferido, divergente ou sem resposta), com o cálculo e a ida e volta.
 - **Memória:** `FrameMemory` lê no máximo a cada 5 s, e só com a mesa desenhando. As fontes nunca são somadas.
-- **Envio:** `TableEngine.collection` junta os mesmos quadros em séries por minuto e os manda ao servidor, só no ambiente de teste do épico ([contrato](../../docs/campaigns/dnd-207/contrato-agregados.md)). Etapa, atividade ou métrica nova entra em `engine/diagnostic-catalog.ts`; o servidor recusa o que não está lá.
+- **Envio:** `TableEngine.collection` junta os mesmos quadros em séries por minuto e os manda ao servidor, só no ambiente de teste do épico ([contrato](../../docs/campaigns/dnd-207/contrato-agregados.md)). Etapa, atividade ou métrica nova entra em `engine/diagnostic-catalog.ts`; o servidor recusa o que não está lá. A página só envia para a publicação que a serviu (`usePublication`).
 - **Falha:** erro da medição não chega ao desenho. O quadro entra como perdido.
 - **Fora do alcance:** o tempo interno da placa de vídeo. O tempo de um comando do Canvas é o que o navegador levou para aceitá-lo.
 

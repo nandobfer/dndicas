@@ -477,7 +477,7 @@ it("quadros da mesa: sem atividade, perdas, envio desligado e Zerar", async () =
     expect(state()).not.toContain("Coleta parcial")
 })
 it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Zerar não o apaga", async () => {
-    const reply = { enabled: true, publication: "pub", available: true, batch: null as string | null, confirmed: [] as string[], lost: [] as string[] },
+    const reply = { enabled: true, publication: "pub", available: true, now: Date.now(), batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
         send = vi.fn(async () => Response.json({ success: true, data: reply }))
     vi.stubGlobal("fetch", send)
     let stop = () => {}
@@ -486,11 +486,12 @@ it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Ze
         await open()
         vi.useFakeTimers()
         const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
-        act(() => void (stop = engine.collection.start("c1", { enabled: true, sampleRate: 1 })))
+        act(() => void (stop = engine.collection.start("c1", { enabled: true, sampleRate: 1, publication: "pub" })))
         await pass(0)
         expect(state()).toContain("Envio ao Opex ativo")
         act(() => engine.collection.window.dropped())
         reply.batch = "e1"
+        reply.accepted = 1
         await pass(60_000)
         expect(state()).toContain("Aguardando a confirmação do Opex.")
         expect(state()).not.toContain("Recebimento confirmado")

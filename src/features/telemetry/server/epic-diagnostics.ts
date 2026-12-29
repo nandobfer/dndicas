@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { dimensions, limits, operations, type Dimension } from "@/features/campaigns/engine/diagnostic-catalog"
+import { AGE_MS, hourOf, type Interval, type Receipt } from "@/features/campaigns/engine/diagnostic-contract"
 import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import { amountsOf, amountOf, SeriesSet, type Series } from "../series"
@@ -42,15 +43,17 @@ export function epicTarget(env: Record<string, string | undefined> = process.env
 }
 
 type Batch = { id: string; from: number; body: string; bytes: number; amount: number }
+/** Séries que sairão juntas em um envio. */
+type Pile = { id: string; from: number; series: SeriesSet; received: number; discarded: { invalid: number; limit: number; expired: number; transport: number } }
+const pile = (from: number): Pile => ({ id: randomUUID(), from, series: new SeriesSet(), received: 0, discarded: { invalid: 0, limit: 0, expired: 0, transport: 0 } })
 type Outcome = "accepted" | "lost" | "stop" | { retryAfter: number }
 
 export class EpicDiagnostics {
-    private series = new SeriesSet()
-    private hour = new Set<string>()
-    private from = Date.now()
-    private batch = randomUUID() as string
-    private received = 0
-    private discarded = { invalid: 0, limit: 0, expired: 0, transport: 0 }
+    private open = pile(Date.now())
+    /** O que foi observado na hora anterior e chegou depois da virada. */
+    private late?: Pile & { to: number; since: number }
+    /** Séries de cada hora, para o teto do contrato. */
+    private readonly hours = new Map<number, Set<string>>()
     private queue: Batch[] = []
     private sequence = 0
     private readonly emitter = randomUUID()
@@ -70,25 +73,38 @@ export class EpicDiagnostics {
     status() {
         return { enabled: this.enabled, publication: this.target.publication, available: !this.failures, confirmed: [...this.confirmed], lost: [...this.lost] }
     }
-    /** Soma as séries de um lote já validado. Devolve o envio que as levará. */
-    accept(all: readonly Series[]): string {
+    /** Soma as séries de um lote já validado na hora em que foram observadas. Devolve quantas entraram e o envio que as levará. */
+    accept(all: readonly Series[], window: Interval): Receipt {
         this.turn()
+        const now = Date.now(),
+            total = amountsOf(all)
+        if (now - window.from > AGE_MS) {
+            this.open.received += total
+            this.open.discarded.expired += total
+            return { batch: null, accepted: 0, discarded: total }
+        }
+        const hour = hourOf(Math.min(window.from, now)),
+            target = hour < hourOf(this.open.from) ? this.past(window, now) : this.open,
+            known = this.hours.get(hour) ?? new Set<string>()
+        this.hours.set(hour, known)
+        let discarded = 0
         for (const each of all) {
-            const amount = amountOf(each)
-            this.received += amount
-            const added = this.series.add(each, (key) => {
-                if (this.series.size >= MAX_SERIES || (!this.hour.has(key) && this.hour.size >= MAX_HOUR_SERIES)) return false
-                this.hour.add(key)
+            const added = target.series.add(each, (key) => {
+                if (target.series.size >= MAX_SERIES || (!known.has(key) && known.size >= MAX_HOUR_SERIES)) return false
+                known.add(key)
                 return true
             })
-            if (!added) this.discarded.limit += amount
+            if (!added) discarded += amountOf(each)
         }
-        return this.batch
+        target.received += total
+        target.discarded.limit += discarded
+        const accepted = total - discarded
+        return { batch: accepted ? target.id : null, accepted, discarded }
     }
     /** Chegou um lote fora do esquema. Quantas medições havia nele não dá para saber. */
     refuse() {
-        this.received++
-        this.discarded.invalid++
+        this.open.received++
+        this.open.discarded.invalid++
     }
     tick() {
         if (!this.enabled) return this.rest()
@@ -99,51 +115,67 @@ export class EpicDiagnostics {
     async close() {
         if (!this.enabled) return
         this.cut(Date.now())
+        this.cutLate()
         this.retryAt = 0
         await this.sending
         await this.flush()
     }
 
-    /** Coleta desligada: nada fica guardado para depois. */
+    /** Coleta desligada: nada fica guardado para depois, e quem enviou fica sabendo. */
     private rest() {
-        this.series.take()
+        for (const { id } of this.queue) this.remember(this.lost, id)
+        for (const each of [this.late, this.open]) if (each?.series.size) this.remember(this.lost, each.id)
         this.queue = []
-        this.received = 0
-        this.discarded = { invalid: 0, limit: 0, expired: 0, transport: 0 }
-        this.from = Date.now()
+        this.late = undefined
+        this.open = pile(Date.now())
     }
     /** Fecha as janelas vencidas. Antes de somar também, para nada depois da hora cheia entrar na janela anterior. */
     private turn() {
         const now = Date.now()
         // O processo ficou suspenso: não houve coleta nesse tempo.
-        if (now - this.from > HOUR_MS) {
-            this.cut(this.from + WINDOW_MS)
-            this.from = now
+        if (now - this.open.from > HOUR_MS) {
+            this.cut(this.open.from + WINDOW_MS)
+            this.open.from = now
         }
-        while (now >= this.hourEnd() || now - this.from >= (this.series.size ? ACTIVE_MS : QUIET_MS)) this.cut(now)
+        while (now >= this.hourEnd() || now - this.open.from >= (this.open.series.size ? ACTIVE_MS : QUIET_MS)) this.cut(now)
+        if (this.late && now - this.late.since >= ACTIVE_MS) this.cutLate()
     }
     private hourEnd() {
-        return (Math.floor(this.from / HOUR_MS) + 1) * HOUR_MS
+        return (hourOf(this.open.from) + 1) * HOUR_MS
     }
     private cut(now: number) {
-        const { from } = this,
-            hourEnd = this.hourEnd(),
-            to = Math.min(now, hourEnd, from + WINDOW_MS)
-        if (to <= from) return
-        const all = this.series.take(),
-            body = this.compose(all, from, to),
-            batch = { id: this.batch, from, body, bytes: Buffer.byteLength(body), amount: amountsOf(all) }
-        this.queue.push(batch)
-        this.batch = randomUUID()
-        this.received = 0
-        this.discarded = { invalid: 0, limit: 0, expired: 0, transport: 0 }
-        this.from = to
-        if (to === hourEnd) this.hour.clear()
+        const { open } = this,
+            to = Math.min(now, this.hourEnd(), open.from + WINDOW_MS)
+        if (to <= open.from) return
+        this.open = pile(to)
+        this.seal(open, to)
+        // A hora anterior ainda pode receber atrasados.
+        for (const hour of this.hours.keys()) if (hour < hourOf(to) - 1) this.hours.delete(hour)
+    }
+    private past({ from, to }: Interval, now: number) {
+        // Com um instante só, a janela ainda precisa de duração.
+        to = Math.max(to, from + 1)
+        const { late } = this
+        if (late && (hourOf(late.from) !== hourOf(from) || Math.max(late.to, to) - Math.min(late.from, from) > WINDOW_MS)) this.cutLate()
+        this.late ??= { ...pile(from), to, since: now }
+        this.late.from = Math.min(this.late.from, from)
+        this.late.to = Math.max(this.late.to, to)
+        return this.late
+    }
+    private cutLate() {
+        const { late } = this
+        this.late = undefined
+        if (late) this.seal(late, late.to)
+    }
+    private seal(sealed: Pile, to: number) {
+        const all = sealed.series.take(),
+            body = this.compose(sealed, all, to)
+        this.queue.push({ id: sealed.id, from: sealed.from, body, bytes: Buffer.byteLength(body), amount: amountsOf(all) })
         const heavy = () => this.queue.length > MAX_BATCHES || this.queue.reduce((sum, { bytes }) => sum + bytes, 0) > MAX_BYTES
         // O primeiro pode estar no ar.
         while (this.queue.length > 1 && heavy()) this.lose(this.queue[this.sending ? 1 : 0])
     }
-    private compose(all: readonly Series[], from: number, to: number) {
+    private compose({ id: batch, from, received, discarded }: Pile, all: readonly Series[], to: number) {
         const used = new Set<string>(),
             named = new Set<string>()
         const measurements = all.map(({ operation, metric, dimensions: by, ...value }) => {
@@ -157,11 +189,11 @@ export class EpicDiagnostics {
         return JSON.stringify({
             schema: "opex.test-telemetry",
             version: 1,
-            batch: this.batch,
+            batch,
             emitter: this.emitter,
             sequence: ++this.sequence,
             window: { from: new Date(from).toISOString(), to: new Date(to).toISOString() },
-            collection: { received: this.received, discarded: this.discarded, sampling: telemetry.settings().sampleRate },
+            collection: { received, discarded, sampling: telemetry.settings().sampleRate },
             dimensions: [...named].map((id) => ({ id, label: dimensions[id as Dimension].label, comparable: dimensions[id as Dimension].comparable })),
             operations: [...used].map((id) => ({ id, feature: "campaigns", label: operations.get(id)!.label, parent: operations.get(id)!.parent })),
             measurements,
@@ -173,7 +205,7 @@ export class EpicDiagnostics {
     }
     private lose(batch: Batch) {
         this.queue = this.queue.filter((each) => each !== batch)
-        this.discarded.transport += batch.amount
+        this.open.discarded.transport += batch.amount
         this.remember(this.lost, batch.id)
     }
     /** Um envio por vez, na ordem. */

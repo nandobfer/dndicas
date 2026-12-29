@@ -1,32 +1,81 @@
 import type { NativeCost } from "@/features/vtt-engine/bridge"
 import type { Capability, EngineKind } from "@/features/vtt-engine/contracts"
 import { PAUSE_MS } from "@/features/vtt-engine/diagnostics"
-import { observed, SeriesSet, type Series } from "@/features/telemetry/series"
+import { amountsOf, observed, SeriesSet, type Series } from "@/features/telemetry/series"
 import { COLLECTION, engineOperation, FRAME, GROUND, limits, MEMORY, NATIVE, stageOperation, type Platform } from "./diagnostic-catalog"
+import { hourOf, SPAN_MS, type Interval } from "./diagnostic-contract"
 import { engineOf } from "./frame-context"
 import type { MemorySource } from "./frame-memory"
 import type { FrameRecord, GroundRecord, ProfileObserver } from "./frame-profiler"
 
 type By = Readonly<Record<string, string>>
+type Slot = Interval & { series: SeriesSet }
 
 /** Agregados da janela em curso, para o envio. Fechada, não guarda nada. Zerar a amostra do Diagnóstico não mexe aqui. */
 export class DiagnosticWindow implements ProfileObserver {
-    private readonly series = new SeriesSet()
+    private slots: Slot[] = []
+    private series = new SeriesSet()
     private platform?: Platform
+    /** Quanto o relógio do servidor está à frente do deste aparelho. */
+    private ahead?: number
 
     open(platform: Platform) {
         this.platform = platform
     }
     close() {
         this.platform = undefined
-        this.series.take()
+        this.slots = []
     }
-    take(): Series[] {
-        return this.series.take()
+    /** O que juntou, separado por hora cheia. */
+    take(): { window: Interval; series: Series[] }[] {
+        const slots = this.slots
+        this.slots = []
+        return slots.map(({ from, to, series }) => ({ window: { from, to }, series: series.take() }))
+    }
+    get synced() {
+        return this.ahead !== undefined
+    }
+    /** Acerta o relógio pelo do servidor. Devolve quantas medições saíram: as anteriores ao primeiro acerto que atravessam a hora não se dividem mais. */
+    sync(now: number, received: number): number {
+        const first = !this.synced,
+            ahead = Math.round(now - received)
+        this.ahead = ahead
+        if (!first) return 0
+        for (const slot of this.slots) {
+            slot.from += ahead
+            slot.to += ahead
+        }
+        return this.drop(({ from, to }) => hourOf(from) !== hourOf(to))
+    }
+    /** Descarta o que passou da validade e devolve quantas medições eram. */
+    expire(ms: number): number {
+        const now = this.now()
+        return this.drop(({ from }) => now - from > ms)
+    }
+    private drop(when: (slot: Slot) => boolean) {
+        const gone = this.slots.filter(when)
+        this.slots = this.slots.filter((slot) => !gone.includes(slot))
+        return gone.reduce((sum, { series }) => sum + amountsOf(series.take()), 0)
+    }
+    private now() {
+        return Date.now() + (this.ahead ?? 0)
+    }
+    private slot(): Slot {
+        const now = this.now(),
+            last = this.slots.at(-1)
+        // Relógio que recuou no acerto também abre outro trecho.
+        if (last && now >= last.to && hourOf(last.from) === hourOf(now) && now - last.from <= SPAN_MS) {
+            last.to = now
+            return last
+        }
+        const slot = { from: now, to: now, series: new SeriesSet() }
+        this.slots.push(slot)
+        return slot
     }
     private each(run: (by: { platform: Platform }) => void) {
         if (!this.platform) return
         try {
+            this.series = this.slot().series
             run({ platform: this.platform })
         } catch {
             // O envio nunca atrapalha o desenho nem a leitura local.

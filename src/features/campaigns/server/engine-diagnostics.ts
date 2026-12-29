@@ -6,18 +6,18 @@ import type { Series } from "@/features/telemetry/series"
 import { ok } from "@/lib/api/responses"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { APP_VERSION } from "@/lib/config/version"
-import { LOT_BYTES, lotSchema, type CollectionReply } from "../engine/diagnostic-contract"
+import { AGE_MS, LOT_BYTES, lotSchema, type CollectionReply, type Receipt } from "../engine/diagnostic-contract"
 import { requireCampaignMember } from "./access"
 import { requirePlayable } from "./adventures/playable"
 
 const MINUTE_MS = 60_000
 const PER_MINUTE = 30
-/** Reenvios reconhecidos por este tempo, mais longo que a validade de um lote na página. */
-const KNOWN_MS = 10 * MINUTE_MS
+/** Folga para a diferença entre os relógios. */
+const AHEAD_MS = MINUTE_MS
 const MAX_KNOWN = 5_000
 
 /** Em memória: o app roda em processo único. */
-const store = globalThis as typeof globalThis & { __engineDiagnostics?: { hits: Map<string, { since: number; count: number }>; known: Map<string, { at: number; batch: string }> } }
+const store = globalThis as typeof globalThis & { __engineDiagnostics?: { hits: Map<string, { since: number; count: number }>; known: Map<string, { at: number; receipt: Receipt }> } }
 const memory = () => (store.__engineDiagnostics ??= { hits: new Map(), known: new Map() })
 
 function limit(person: string) {
@@ -33,18 +33,43 @@ async function player(id: string) {
     requirePlayable((await requireCampaignMember(id, person)).campaign)
     return person
 }
-const off: CollectionReply = { enabled: false, publication: null, available: false, batch: null, confirmed: [], lost: [] }
+const nothing: Receipt = { batch: null, accepted: 0, discarded: 0 }
 /** Quem pede para não ser medido não é, mesmo que a página envie. */
 const refused = ({ headers }: NextRequest) => headers.get("dnt") === "1" || headers.get("sec-gpc") === "1"
-function reply(batch: string | null) {
+const answer = (reply: Omit<CollectionReply, "now">) => ok<CollectionReply>({ ...reply, now: Date.now() }, { headers: { "Cache-Control": "no-store" } })
+const off = () => answer({ enabled: false, publication: null, available: false, confirmed: [], lost: [], ...nothing })
+/** Desligado no meio, ainda diz o que houve com os envios anteriores. */
+function reply(receipt = nothing) {
     const status = epicDiagnostics()?.status()
-    return ok<CollectionReply>(status?.enabled ? { ...status, batch } : off, { headers: { "Cache-Control": "no-store" } })
+    return status ? answer({ ...status, ...receipt }) : off()
+}
+/** Para de ler assim que passa do limite, com ou sem `Content-Length`. */
+async function readLot(req: NextRequest) {
+    const large = new DomainError(413, "O diagnóstico enviado é grande demais.", "PAYLOAD_TOO_LARGE")
+    if (Number(req.headers.get("content-length")) > LOT_BYTES) throw large
+    const reader = req.body?.getReader(),
+        chunks: Uint8Array[] = []
+    let size = 0
+    for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
+        size += part.value.byteLength
+        if (size > LOT_BYTES) {
+            // Quem envia pode nunca responder ao cancelamento.
+            void reader?.cancel().catch(() => {})
+            throw large
+        }
+        chunks.push(part.value)
+    }
+    try {
+        return lotSchema.safeParse(JSON.parse(Buffer.concat(chunks).toString())).data
+    } catch {
+        return undefined
+    }
 }
 
 /** Se há coleta neste ambiente e o que o Opex já confirmou. */
 export const diagnosticsStatusRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     await player(params.id)
-    return refused(req) ? ok(off, { headers: { "Cache-Control": "no-store" } }) : reply(null)
+    return refused(req) ? off() : reply()
 })
 
 /** Agregados de um minuto de mesa. A pessoa e a campanha servem só para autorizar: não seguem com os dados nem são gravadas. */
@@ -53,20 +78,11 @@ export const diagnosticsRoute = withRoute<{ id: string }>(async ({ req, params }
     if (refusal) throw new DomainError(refusal.status, "Envie o diagnóstico pela mesa do D&Dicas.", refusal.code)
     const person = await player(params.id),
         emitter = epicDiagnostics()
-    if (!emitter?.enabled || refused(req)) return ok(off, { headers: { "Cache-Control": "no-store" } })
+    if (refused(req)) return off()
+    if (!emitter?.enabled) return reply()
     limit(person)
-    const large = new DomainError(413, "O diagnóstico enviado é grande demais.", "PAYLOAD_TOO_LARGE")
-    if (Number(req.headers.get("content-length")) > LOT_BYTES) throw large
-    const text = await req.text()
-    if (Buffer.byteLength(text) > LOT_BYTES) throw large
-    let raw: unknown
-    try {
-        raw = JSON.parse(text)
-    } catch {
-        raw = null
-    }
-    const lot = lotSchema.safeParse(raw).data
-    if (!lot) {
+    const lot = await readLot(req)
+    if (!lot || lot.window.to > Date.now() + AHEAD_MS) {
         emitter.refuse()
         throw new DomainError(400, "O diagnóstico enviado não é válido.", "INVALID_DIAGNOSTICS")
     }
@@ -76,10 +92,10 @@ export const diagnosticsRoute = withRoute<{ id: string }>(async ({ req, params }
         key = `${person}:${lot.id}`,
         now = Date.now()
     for (const [old, { at }] of known) {
-        if (now - at < KNOWN_MS && known.size < MAX_KNOWN) break
+        if (now - at < AGE_MS && known.size < MAX_KNOWN) break
         known.delete(old)
     }
-    let batch = known.get(key)?.batch
-    if (!batch) known.set(key, { at: now, batch: (batch = emitter.accept(lot.series as Series[])) })
-    return reply(batch)
+    let receipt = known.get(key)?.receipt
+    if (!receipt) known.set(key, { at: now, receipt: (receipt = emitter.accept(lot.series as Series[], lot.window)) })
+    return reply(receipt)
 })

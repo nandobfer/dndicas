@@ -63,10 +63,13 @@ export class DiagnosticCollection {
         this.listeners.forEach((notify) => notify())
     }
 
-    /** `sampleRate`: parte das aberturas da mesa que é medida. Devolve o encerramento, que envia o que sobrou. */
-    start(campaignId: string, { enabled, sampleRate }: { enabled: boolean; sampleRate: number }): () => void {
+    /**
+     * `publication`: a que serviu esta página, e não a que responder primeiro. `sampleRate`: parte das aberturas da mesa que é medida.
+     * Devolve o encerramento, que envia o que sobrou.
+     */
+    start(campaignId: string, { enabled, sampleRate, publication }: { enabled: boolean; sampleRate: number; publication: string | null }): () => void {
         this.set(idle)
-        if (!enabled) return () => {}
+        if (!enabled || !publication) return () => {}
         if (Math.random() >= sampleRate) {
             this.set({ phase: "unsampled" })
             return () => {}
@@ -74,9 +77,9 @@ export class DiagnosticCollection {
         const url = withBasePath(`/api/campaigns/${encodeURIComponent(campaignId)}/table/diagnostics`),
             retries = new Set<ReturnType<typeof setTimeout>>(),
             /** Envios do servidor ao Opex que levam dados daqui. */
-            pending = new Map<string, number>()
+            pending = new Map<string, { at: number; amount: number }>()
         let queue: Waiting[] = [],
-            publication: string | null = null,
+            answered = false,
             over = false
         this.set({ phase: "checking" })
         this.window.open(platformOf())
@@ -90,38 +93,51 @@ export class DiagnosticCollection {
             release()
             settle({ phase })
         }
+        /** Perdas antes do servidor: ele só sabe delas por aqui. */
+        const miss = (amount: number) => {
+            if (!amount) return
+            this.window.lost(amount)
+            settle({ lost: this.state.lost + amount })
+        }
         const lose = (entry: Waiting) => {
             queue = queue.filter((each) => each !== entry)
-            this.window.lost(entry.amount)
-            settle({ lost: this.state.lost + entry.amount })
+            miss(entry.amount)
         }
-        const learn = (reply: CollectionReply) => {
-            if (!reply.enabled || !reply.publication) return end("off")
-            // Outra versão entrou no ar: o código desta página não é o dela.
-            if (publication && publication !== reply.publication) return end("stale")
-            publication = reply.publication
-            if (reply.batch) pending.set(reply.batch, Date.now())
-            let { confirmedAt } = this.state,
+        const learn = (reply: CollectionReply, received: number) => {
+            // Outra versão está no ar: o código desta página não é o dela.
+            if (reply.enabled && reply.publication !== publication) return end("stale")
+            miss(this.window.sync(reply.now, received))
+            answered = true
+            if (reply.batch && reply.accepted) pending.set(reply.batch, { at: Date.now(), amount: (pending.get(reply.batch)?.amount ?? 0) + reply.accepted })
+            let { confirmedAt, lost } = this.state,
                 missed = false
-            for (const [batch, at] of pending) {
+            // O que o servidor não aceitou, ou o Opex recusou depois, ele mesmo já contou.
+            lost += reply.discarded
+            for (const [batch, { at, amount }] of pending) {
                 if (reply.confirmed.includes(batch)) confirmedAt = Date.now()
-                else if (reply.lost.includes(batch) || Date.now() - at > CONFIRM_MS) missed = true
+                else if (reply.lost.includes(batch)) {
+                    lost += amount
+                    missed = true
+                } else if (Date.now() - at > CONFIRM_MS) missed = true
                 else continue
                 pending.delete(batch)
             }
-            settle({ phase: "on", confirmedAt, failing: !reply.available || missed })
+            settle({ phase: "on", confirmedAt, lost, failing: !reply.available || missed })
+            if (!reply.enabled) end("off")
         }
         /** `null`: vale tentar de novo. */
         const ask = async (init?: RequestInit): Promise<"done" | "refused" | null> => {
             try {
-                const response = await fetch(url, { cache: "no-store", ...init })
+                const response = await fetch(url, { cache: "no-store", ...init }),
+                    received = Date.now()
                 if (over) return "done"
                 if ([401, 403, 404, 409].includes(response.status)) {
                     end(response.status === 409 ? "stale" : "off")
                     return "done"
                 }
                 if (response.ok) {
-                    learn(((await response.json()) as { data: CollectionReply }).data)
+                    const { data } = (await response.json()) as { data: CollectionReply }
+                    if (!over) learn(data, received)
                     return "done"
                 }
                 return response.status === 429 || response.status >= 500 ? null : "refused"
@@ -147,9 +163,10 @@ export class DiagnosticCollection {
             retries.add(retry)
         }
         const pack = () => {
-            if (!publication) return
-            for (const series of lots(this.window.take(), LOT_BYTES - 512))
-                queue.push({ lot: { version: 1, id: crypto.randomUUID(), publication, release: APP_VERSION, series: series as Lot["series"] }, at: Date.now(), attempts: 0, busy: false, amount: amountsOf(series) })
+            if (!answered) return miss(this.window.expire(VALID_MS))
+            for (const { window, series: all } of this.window.take())
+                for (const series of lots(all, LOT_BYTES - 512))
+                    queue.push({ lot: { version: 1, id: crypto.randomUUID(), publication, release: APP_VERSION, window, series: series as Lot["series"] }, at: Date.now(), attempts: 0, busy: false, amount: amountsOf(series) })
             for (const entry of [...queue]) if (!entry.busy && Date.now() - entry.at > VALID_MS) lose(entry)
             while (queue.length > WAITING) lose(queue[0])
         }
@@ -164,7 +181,7 @@ export class DiagnosticCollection {
         }
         const timer = setInterval(() => {
             // Sem saber se há coleta, ou só à espera da confirmação, basta perguntar.
-            if (!publication || (!flush() && pending.size)) void hello()
+            if ((!flush() && pending.size) || !answered) void hello()
         }, EVERY_MS)
         const hidden = () => document.hidden && void flush(true),
             leave = () => void flush(true)

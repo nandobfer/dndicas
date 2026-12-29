@@ -29,9 +29,10 @@ Tudo com relógio simulado e Canvas de mentira. Nenhuma tela foi aberta.
 | Buffers das respostas não são percorridos | `frame-profiler.test.ts` |
 | Planos da Preparação e leituras anteriores a **Zerar** ficam fora | `table-samples.test.ts` |
 | Vídeo de fundo medido em separado | `engine-frame-renderer.test.ts` |
-| Envio da mesa: um por minuto, perdas, confirmação e desligado | `engine-diagnostic-transport.test.ts` |
-| Rota: acesso, catálogo, totais, tamanho, frequência e reenvio | `engine-diagnostics-route.test.ts` |
-| Envio ao Opex: destino, janelas, reenvio, recusas e encerramento | `epic-diagnostics.test.ts` |
+| Envio da mesa: um por minuto, perdas parciais e totais, confirmação, virada da hora e desligado | `engine-diagnostic-transport.test.ts` |
+| Página presa à publicação que a serviu | `publication.test.tsx`, `engine-diagnostic-transport.test.ts` |
+| Rota: acesso, catálogo, totais, intervalo, tamanho sem `Content-Length`, frequência e reenvio | `engine-diagnostics-route.test.ts` |
+| Envio ao Opex: destino, janelas, atrasados da hora anterior, reenvio, recusas e encerramento | `epic-diagnostics.test.ts` |
 | Séries e cotas atuais inalteradas | `budget.test.ts` |
 
 O catálogo inteiro também foi conferido uma vez com o validador real da OPE-293 (`parseBatch` e `checkWindow`, em `da7581dd`), sem recusas. Esse teste não ficou no repositório.
@@ -66,4 +67,5 @@ O catálogo inteiro também foi conferido uma vez com o validador real da OPE-29
 
 1. Ligue **Integrações › Telemetria** para prévia e abra a mesa. O painel mostra **Envio ao Opex ativo**.
 2. Jogue por um minuto. Em até dois minutos depois, **Recebimento confirmado pelo Opex**.
-3. No Opex, peça ao Prognóstico a análise dessa publicação e confira atividades, motores e versão.
+3. Anote aqui o horário do recebimento e a publicação.
+4. No Opex, peça ao Prognóstico a análise dessa publicação e confira atividades, motores e versão.

@@ -92,11 +92,11 @@ it("medir não muda pixels, ordem das camadas nem a quantidade de desenhos", () 
 })
 it("o quadro desenhado vai para o envio com as mesmas etapas da leitura local, e Zerar não o tira de lá", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: false }, { status: 503 })))
-    const stop = engine.collection.start("c1", { enabled: true, sampleRate: 1 })
+    const stop = engine.collection.start("c1", { enabled: true, sampleRate: 1, publication: "pub" })
     table(true).renderer.draw(view, everything(), clock - 7)
     const [{ costs }] = engine.samples.snapshot().groups
     engine.clear()
-    const sent = engine.collection.window.take().flatMap((each) => (each.metric === "duration" && each.kind === "distribution" ? [[each.operation.split(".").at(-1), each.sum]] : []))
+    const sent = engine.collection.window.take().flatMap(({ series }) => series).flatMap((each) => (each.metric === "duration" && each.kind === "distribution" ? [[each.operation.split(".").at(-1), each.sum]] : []))
     expect(Object.fromEntries(sent)).toEqual(Object.fromEntries(costs.map(({ stage, stats }) => [stage, stats.total])))
     stop()
 })

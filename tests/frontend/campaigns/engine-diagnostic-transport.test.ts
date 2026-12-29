@@ -17,18 +17,20 @@ const record: FrameRecord = {
     interval: 120,
     surfaces: [{ full: false, area: 100, reused: 60, regions: 1 }] as unknown as FrameRecord["surfaces"],
 }
-const reply = (over: Partial<CollectionReply> = {}): CollectionReply => ({ enabled: true, publication: "pub", available: true, batch: null, confirmed: [], lost: [], ...over })
+const reply = (over: Partial<CollectionReply> = {}): CollectionReply => ({ enabled: true, publication: "pub", available: true, now: Date.now(), batch: null, accepted: 0, discarded: 0, confirmed: [], lost: [], ...over })
 const send = vi.fn<typeof fetch>()
 const answer = (over: Partial<CollectionReply> = {}) => async () => Response.json({ success: true, data: reply(over) })
 const posts = () => send.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(String(init!.body)) as Lot)
+const amount = ({ series }: Lot) => series.reduce((sum, each) => sum + (each.kind === "distribution" ? each.count : 1), 0)
+const CAMPAIGN = "campanha-do-teste"
 let collection: DiagnosticCollection, stop: () => void
-const start = async (settings = { enabled: true, sampleRate: 1 }) => {
-    stop = collection.start("c1", settings)
+const start = async (settings: { enabled?: boolean; sampleRate?: number; publication?: string | null } = {}) => {
+    stop = collection.start(CAMPAIGN, { enabled: true, sampleRate: 1, publication: "pub", ...settings })
     await vi.advanceTimersByTimeAsync(0)
 }
 
 beforeEach(() => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ now: new Date("2026-12-29T17:30:00.000Z") })
     vi.stubGlobal("fetch", send)
     send.mockReset().mockImplementation(answer())
     collection = new DiagnosticCollection()
@@ -54,13 +56,15 @@ it("junta os quadros de um minuto em um envio, com o que o servidor aceita e sem
     expect(of("campaigns.table.frame", "pauses")).toMatchObject({ total: 100 })
     expect(of("campaigns.table.frame", "reused_area")).toMatchObject({ numerator: 6000, denominator: 10000 })
     expect(of("campaigns.table.frame.light", "wasm_sent")).toMatchObject({ total: 10000 })
-    expect(JSON.stringify(lot)).not.toMatch(/scene|c1/)
+    expect(Object.keys(lot).sort()).toEqual(["id", "publication", "release", "series", "version", "window"])
+    for (const { dimensions } of lot.series) for (const name of Object.keys(dimensions)) expect(["engine", "gesture", "complexity", "quality", "platform"]).toContain(name)
+    expect(JSON.stringify(lot)).not.toContain(CAMPAIGN)
 })
 
 it("só diz que o Opex recebeu depois da confirmação dele", async () => {
     await start()
     collection.window.frame(record)
-    send.mockImplementation(answer({ batch: "e1" }))
+    send.mockImplementation(answer({ batch: "e1", accepted: 5 }))
     await vi.advanceTimersByTimeAsync(60_000)
     expect(collection.snapshot()).toMatchObject({ phase: "on", waiting: true, confirmedAt: null })
     send.mockImplementation(answer({ confirmed: ["e1"] }))
@@ -84,13 +88,15 @@ it("tenta três vezes o mesmo lote e conta a perda", async () => {
 })
 
 it("desligada, fora do sorteio ou em outro ambiente, não guarda nem envia quadros", async () => {
-    await start({ enabled: false, sampleRate: 1 })
+    await start({ enabled: false })
+    await start({ publication: null })
     expect(send).not.toHaveBeenCalled()
     vi.spyOn(Math, "random").mockReturnValue(0.9)
-    await start({ enabled: true, sampleRate: 0.5 })
+    await start({ sampleRate: 0.5 })
     expect(collection.snapshot().phase).toBe("unsampled")
     expect(send).not.toHaveBeenCalled()
     send.mockImplementation(answer({ enabled: false, publication: null }))
+    vi.mocked(Math.random).mockRestore()
     await start()
     expect(collection.snapshot().phase).toBe("off")
     collection.window.frame(record)
@@ -115,4 +121,82 @@ it("ao sair da mesa, envia o que sobrou", async () => {
     stop()
     expect(posts()).toHaveLength(1)
     expect(send.mock.lastCall![1]).toMatchObject({ keepalive: true })
+})
+
+it("a primeira resposta vir de outra publicação já impede o envio, mesmo com a mesma versão do aplicativo", async () => {
+    send.mockImplementation(answer({ publication: "pub-b" }))
+    await start({ publication: "pub-a" })
+    collection.window.frame(record)
+    expect(collection.snapshot().phase).toBe("stale")
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(send).toHaveBeenCalledTimes(1)
+})
+
+it("o que o servidor não aceitou conta como perda e não é confirmado", async () => {
+    await start()
+    collection.window.frame(record)
+    send.mockImplementation(async (_url, init) => Response.json({ success: true, data: reply({ discarded: init?.method === "POST" ? 7 : 0 }) }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(collection.snapshot()).toMatchObject({ waiting: false, confirmedAt: null, lost: 7 })
+    collection.window.frame(record)
+    send.mockImplementation(answer({ batch: "e1", accepted: 5, discarded: 2 }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(collection.snapshot()).toMatchObject({ waiting: true, confirmedAt: null, lost: 9 })
+    send.mockImplementation(answer({ confirmed: ["e1"] }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(collection.snapshot()).toMatchObject({ waiting: false, confirmedAt: expect.any(Number), lost: 9 })
+})
+
+it("a recusa posterior do Opex soma à perda o que tinha sido aceito, também quando ela encerra a coleta", async () => {
+    for (const enabled of [true, false]) {
+        await start()
+        collection.window.frame(record)
+        send.mockImplementation(answer({ batch: "e1", accepted: 5, discarded: 2 }))
+        await vi.advanceTimersByTimeAsync(60_000)
+        send.mockImplementation(answer({ lost: ["e1"], enabled }))
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(collection.snapshot()).toMatchObject({ phase: enabled ? "on" : "off", waiting: false, confirmedAt: null, lost: 7 })
+        stop()
+        send.mockImplementation(answer())
+    }
+})
+
+it("na virada da hora separa a amostra, e o reenvio mantém o intervalo", async () => {
+    vi.setSystemTime(new Date("2026-12-29T17:59:30.000Z"))
+    await start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(20_000)
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(10_000)
+    collection.window.frame(record)
+    send.mockRejectedValueOnce(new Error("rede"))
+    await vi.advanceTimersByTimeAsync(25_000 + 5_000)
+    const all = posts(),
+        at = (time: string) => Date.parse(`2026-12-29T${time}.000Z`)
+    expect(all).toHaveLength(3)
+    expect(all[0].window).toEqual({ from: at("17:59:35"), to: at("17:59:55") })
+    expect(all[1].window).toEqual({ from: at("18:00:05"), to: at("18:00:05") })
+    expect(amount(all[0])).toBeGreaterThan(amount(all[1]))
+    expect(all[2]).toEqual(all[0])
+    for (const lot of all) expect(lotSchema.safeParse(lot).success).toBe(true)
+})
+
+it("data as observações pelo relógio do servidor, inclusive as anteriores à primeira resposta", async () => {
+    const server = Date.parse("2026-12-29T18:10:00.000Z"),
+        local = Date.now()
+    send.mockImplementation(async () => Response.json({ success: true, data: reply({ now: server + Date.now() - local }) }))
+    stop = collection.start(CAMPAIGN, { enabled: true, sampleRate: 1, publication: "pub" })
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts()[0].window).toEqual({ from: server, to: server })
+})
+
+it("sem resposta do servidor, descarta o que venceu e conta a perda", async () => {
+    send.mockRejectedValue(new Error("rede"))
+    await start()
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(7 * 60_000)
+    expect(posts()).toHaveLength(0)
+    expect(collection.snapshot().lost).toBeGreaterThan(0)
 })

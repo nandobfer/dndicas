@@ -20,13 +20,17 @@ Precisa de tudo isto:
 
 - Uma vez por minuto de uso e ao sair da mesa, em lotes de até 16 KiB. Sem uso, nada é enviado.
 - Até 8 lotes em memória, por 5 minutos, com três tentativas. Nada é gravado no aparelho.
-- O reenvio usa o mesmo identificador e não soma duas vezes.
-- O servidor confere origem, sessão, participação, tamanho, frequência (30 por minuto), catálogo, dimensões e totais. Página de outra publicação é recusada.
+- O reenvio usa o mesmo identificador e o mesmo intervalo, e não soma duas vezes.
+- Cada lote diz de quando a quando observou (`window`), no relógio do servidor, que a página acerta a cada resposta. A amostra é separada na hora cheia. O que é anterior à primeira resposta e atravessa a hora não se divide mais: conta como perda.
+- O servidor devolve quantas medições entraram e quantas ficaram de fora, com o envio que leva as aceitas. Só essas podem aparecer como confirmadas; as recusadas, na hora ou depois pelo Opex, somam nas perdas do painel.
+- O servidor confere origem, sessão, participação, tamanho, frequência (30 por minuto), catálogo, dimensões e totais. O corpo é lido até o limite, mesmo sem `Content-Length`.
+- A página guarda a publicação que veio no HTML dela (`usePublication`) e só envia para essa. A versão do aplicativo não basta: dois deploys podem ter a mesma.
 - A pessoa e a campanha servem só para autorizar. Não seguem com os dados.
 
 ## Do servidor ao Opex
 
 - Soma todas as mesas em uma janela de 1 minuto com uso, ou de 4 minutos vazia, sem atravessar a hora cheia.
+- O que foi observado na hora anterior e chega depois da virada vai em um envio próprio, com a janela daquela hora. Dentro da mesma hora, entra na janela aberta, porque o Opex soma por hora. Com mais de 10 minutos, conta em `discarded.expired`.
 - Até 200 séries por envio e 500 por hora. O que passa conta em `discarded.limit`.
 - Falha de rede, 429, 5xx e publicação pendente reenviam o mesmo lote em 5, 15, 60 e 300 s. Até 60 lotes ou 5 MB em memória.
 - 401, 403 e 410 encerram o envio. As demais recusas contam como perda.

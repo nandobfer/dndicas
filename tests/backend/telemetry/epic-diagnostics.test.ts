@@ -35,6 +35,7 @@ async function pass(emitter: EpicDiagnostics, ms: number) {
     }
 }
 const create = () => new EpicDiagnostics(epicTarget(env)!)
+const add = (emitter: EpicDiagnostics, series: Series[], from = Date.now(), to = from) => emitter.accept(series, { from, to })
 
 beforeEach(() => {
     vi.useFakeTimers({ now: new Date("2026-12-29T18:04:00.000Z") })
@@ -80,8 +81,8 @@ it("os nomes do catálogo cabem no contrato", () => {
 
 it("soma os lotes de um minuto num envio só, no formato do exemplo do Opex", async () => {
     const emitter = create(),
-        id = emitter.accept([light(3), { operation: FRAME, metric: "reused_area", dimensions: { ...by, engine: undefined! }, kind: "ratio", numerator: 1, denominator: 2 }])
-    expect(emitter.accept([light(20)])).toBe(id)
+        { batch: id } = add(emitter, [light(3), { operation: FRAME, metric: "reused_area", dimensions: { ...by, engine: undefined! }, kind: "ratio", numerator: 1, denominator: 2 }])
+    expect(add(emitter, [light(20)])).toEqual({ batch: id, accepted: 1, discarded: 0 })
     await pass(emitter, 60_000)
     expect(send).toHaveBeenCalledTimes(1)
     const [url, init] = send.mock.calls[0]
@@ -115,7 +116,7 @@ it("sem uso, avisa que está no ar em janelas contínuas que não atravessam a h
 
 it("falha temporária reenvia o mesmo lote, respeitando a espera pedida", async () => {
     const emitter = create(),
-        id = emitter.accept([light(3)])
+        { batch: id } = add(emitter, [light(3)])
     send.mockImplementationOnce(refuse(429, "RATE_LIMITED", { "Retry-After": "30" })).mockRejectedValueOnce(new Error("rede"))
     await pass(emitter, 60_000)
     expect(emitter.status()).toMatchObject({ available: false, confirmed: [] })
@@ -129,7 +130,7 @@ it("falha temporária reenvia o mesmo lote, respeitando a espera pedida", async 
 
 it("um 200 que não é do Opex não confirma nada", async () => {
     const emitter = create()
-    emitter.accept([light(3)])
+    add(emitter, [light(3)])
     send.mockImplementation(async () => new Response("<html>", { status: 200 }))
     await pass(emitter, 60_000)
     expect(emitter.status()).toMatchObject({ available: false, confirmed: [] })
@@ -137,15 +138,15 @@ it("um 200 que não é do Opex não confirma nada", async () => {
 
 it("lote recusado conta como perda no seguinte, e credencial recusada encerra", async () => {
     const emitter = create(),
-        id = emitter.accept([light(3), light(4)])
+        { batch: id } = add(emitter, [light(3), light(4)])
     send.mockImplementationOnce(refuse(422, "INVALID_BATCH"))
     await pass(emitter, 60_000)
     expect(emitter.status().lost).toEqual([id])
-    emitter.accept([light(5)])
+    add(emitter, [light(5)])
     await pass(emitter, 60_000)
     expect(sent[0].collection.discarded.transport).toBe(2)
     send.mockImplementation(refuse(410, "PUBLICATION_ENDED"))
-    emitter.accept([light(5)])
+    add(emitter, [light(5)])
     await pass(emitter, 60_000)
     expect(emitter.enabled).toBe(false)
     const calls = send.mock.calls.length
@@ -155,7 +156,7 @@ it("lote recusado conta como perda no seguinte, e credencial recusada encerra", 
 
 it("passa do teto de séries sem crescer, e conta o que ficou de fora", async () => {
     const emitter = create()
-    emitter.accept(Array.from({ length: 230 }, (_, i) => observed({ operation: stageOperation("light"), metric: "duration", dimensions: { engine: `m${i}` } }, 1, limits.ms)))
+    add(emitter, Array.from({ length: 230 }, (_, i) => observed({ operation: stageOperation("light"), metric: "duration", dimensions: { engine: `m${i}` } }, 1, limits.ms)))
     await pass(emitter, 60_000)
     expect(sent[0].measurements).toHaveLength(200)
     expect(sent[0].collection).toMatchObject({ received: 230, discarded: { limit: 30 } })
@@ -163,15 +164,56 @@ it("passa do teto de séries sem crescer, e conta o que ficou de fora", async ()
 
 it("ao encerrar o processo, envia o que ainda não tinha saído; desligada, não guarda nem envia", async () => {
     const emitter = create()
-    emitter.accept([light(3)])
+    add(emitter, [light(3)])
     await vi.advanceTimersByTimeAsync(10_000)
     await emitter.close()
     expect(sent).toHaveLength(1)
-    emitter.accept([light(3)])
+    add(emitter, [light(3)])
     telemetry.configure({ enabled: false })
     await pass(emitter, 5 * 60_000)
     expect(sent).toHaveLength(1)
     telemetry.configure({ enabled: true })
     await pass(emitter, 5 * 60_000)
     expect(sent.slice(1).every(({ measurements }) => !measurements.length)).toBe(true)
+})
+
+it("diz por lote o que entrou: parte, nada, e o envio só confirma o que levou", async () => {
+    const emitter = create(),
+        many = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => observed({ operation: stageOperation("light"), metric: "duration", dimensions: { engine: `${prefix}${i}` } }, 1, limits.ms)),
+        first = add(emitter, many("a", 190))
+    expect(add(emitter, many("b", 15))).toEqual({ batch: first.batch, accepted: 10, discarded: 5 })
+    expect(add(emitter, many("c", 3))).toEqual({ batch: null, accepted: 0, discarded: 3 })
+    await pass(emitter, 60_000)
+    expect(sent[0].collection).toMatchObject({ received: 208, discarded: { limit: 8 } })
+    expect(emitter.status().confirmed).toEqual([first.batch])
+})
+
+it("o que foi observado antes da hora cheia vai na hora anterior, e o vencido não entra", async () => {
+    const at = (time: string) => Date.parse(`2026-12-29T${time}.000Z`)
+    vi.setSystemTime(at("17:58:30"))
+    const emitter = create()
+    await pass(emitter, 100_000)
+    const before = add(emitter, [light(3)], at("17:59:35"), at("17:59:55")),
+        after = add(emitter, [light(4)], at("18:00:05"))
+    expect(after.batch).not.toBe(before.batch)
+    expect(add(emitter, [light(5)], at("17:59:58")).batch).toBe(before.batch)
+    expect(add(emitter, [light(6)], at("17:49:00"))).toEqual({ batch: null, accepted: 0, discarded: 1 })
+    await pass(emitter, 65_000)
+    const of = (id: string | null) => sent.find(({ batch }) => batch === id)!
+    expect(of(before.batch)).toMatchObject({ window: { from: "2026-12-29T17:59:35.000Z", to: "2026-12-29T17:59:58.001Z" }, collection: { received: 2 }, measurements: [{ sum: 8 }] })
+    expect(of(after.batch)).toMatchObject({ window: { from: "2026-12-29T18:00:00.000Z" }, collection: { received: 2, discarded: { expired: 1 } }, measurements: [{ sum: 4 }] })
+    expect(sent.map(({ sequence }) => sequence)).toEqual(sent.map((_, i) => i + 1))
+})
+
+it("a coleta que se encerra avisa que se perdeu também o que ainda não tinha saído", async () => {
+    const emitter = create()
+    send.mockImplementation(refuse(410, "PUBLICATION_ENDED"))
+    const { batch } = add(emitter, [light(3)])
+    await pass(emitter, 60_000)
+    expect(emitter.status()).toMatchObject({ enabled: false, lost: [batch], confirmed: [] })
+    const other = create(),
+        open = add(other, [light(3)])
+    telemetry.configure({ enabled: false })
+    await pass(other, 5_000)
+    expect(other.status().lost).toEqual([open.batch])
 })
