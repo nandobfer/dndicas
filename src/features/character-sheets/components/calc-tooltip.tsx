@@ -4,6 +4,7 @@ import { useState, useCallback } from "react"
 import { createPortal } from "react-dom"
 import { cn } from "@/core/utils"
 import { GlassBackdrop } from "@/components/ui/glass-backdrop"
+import { SheetRollQuiet } from "@/features/campaign-shared/components/sheet-roll-context"
 import type { CalcPart } from "../utils/dnd-calculations"
 
 // Attribute colors match attributeColors in src/lib/config/colors.ts
@@ -49,6 +50,8 @@ function getTooltipPosition(pos: { x: number; y: number }) {
 
 export function CalcTooltip({ formula, parts, result, children, className }: CalcTooltipProps) {
     const [visible, setVisible] = useState(false)
+    // Os três botões de um dado da ficha, abertos aqui dentro, ficariam embaixo da dica.
+    const [quiet, setQuiet] = useState(false)
     const [pos, setPos] = useState({ x: 0, y: 0 })
 
     const handleMouseMove = useCallback((e: React.MouseEvent) => {
@@ -76,8 +79,8 @@ export function CalcTooltip({ formula, parts, result, children, className }: Cal
                 setVisible((open) => !open)
             }}
         >
-            {children}
-            {visible && typeof document !== "undefined" && createPortal(
+            <SheetRollQuiet.Provider value={setQuiet}>{children}</SheetRollQuiet.Provider>
+            {visible && !quiet && typeof document !== "undefined" && createPortal(
                 <div
                     style={{
                         position: "fixed",

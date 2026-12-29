@@ -11,3 +11,13 @@ it("somente a ficha autorizada na mesa oferece o dado", () => {
     fireEvent.click(screen.getByLabelText("Rolar Percepção"))
     expect(launch).toHaveBeenCalledWith({ roll: "skill", choice: "Percepção" })
 })
+it("sem o conjunto da ficha de personagem, passar o mouse não abre outros botões", () => {
+    render(
+        <SheetRollContext.Provider value={vi.fn()}>
+            <SheetRoll label="dano" roll="damage" choice="a" />
+            <SheetRoll label="Percepção" roll="skill" choice="Percepção" />
+        </SheetRollContext.Provider>,
+    )
+    for (const button of screen.getAllByRole("button")) fireEvent.pointerOver(button, { pointerType: "mouse" })
+    expect(screen.getAllByRole("button")).toHaveLength(2)
+})

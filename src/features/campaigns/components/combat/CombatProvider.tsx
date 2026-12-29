@@ -6,7 +6,7 @@ import { AnimatePresence } from "framer-motion"
 import { ChevronDown, ChevronsDown, ChevronsUp, ClipboardCheck, Dices, Files, Minus, Swords } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ArmorClassBadge, HpSummary } from "@/features/campaign-shared/components/initiative"
-import { SheetRollContext, SheetRollSuffix, SheetRoll } from "@/features/campaign-shared/components/sheet-roll"
+import { SheetRollContext, SheetRollSet, SheetRollSuffix, SheetRoll } from "@/features/campaign-shared/components/sheet-roll"
 import { SKILL_ATTRIBUTE_MAP } from "@/features/character-sheets/utils/dnd-calculations"
 import { randomId } from "@/lib/random-id"
 import type { ActorView, Choice, Linked, Change } from "../../combat/schema"
@@ -36,6 +36,8 @@ const modes: IconOption<Linked["mode"]>[] = [
     { value: "advantage", label: "Vantagem", Icon: ChevronsUp },
     { value: "disadvantage", label: "Desvantagem", Icon: ChevronsDown },
 ]
+const free = { waiting: false },
+    held = { waiting: true }
 const RollChip = ({ name, children }: { name: string; children: ReactNode }) => (
     <span className="flex min-w-0 items-center justify-between gap-1 rounded-lg border border-white/10 bg-black/20 py-1 pl-2 pr-1">
         <span className="min-w-0 truncate" title={name}>
@@ -114,7 +116,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     const entersOrder = (a: ActorView, choice: Choice) => a.public && choice.roll === "initiative" && a.initiative === null
     const suffix = (a: ActorView, choice: Choice) =>
         entersOrder(a, choice) ? (dice?.destination.suffix ? " · pública, entra na ordem" : "") : (dice?.destination.suffix ?? "")
-    const launch = (a: ActorView, choice: Choice, how = mode) => {
+    const launch = (a: ActorView, choice: Choice, how: Linked["mode"]) => {
         if (!dice?.enabled || !rollable(a) || !a.key || !a.revision) return
         dice.sheet({
             ...choice,
@@ -245,6 +247,20 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         select(undefined)
         expand(false)
     }
+    const rollTarget = current && (
+        <>
+            {dice && <RollDestination d={dice} />}
+            {!rollable(current) && (
+                <p className="text-xs text-muted-foreground">
+                    Sem token público. A iniciativa pode ser informada pelo mestre.{owner && " Para rolar por esta ficha, escolha Secreta."}
+                </p>
+            )}
+        </>
+    )
+    const rollError = <WindowError>{dice?.error}</WindowError>
+    /** Na ficha de personagem, os dados continuam à vista enquanto a mesa confirma: sumir tiraria o conjunto debaixo do ponteiro. */
+    const waiting = !!dice?.waiting || !!queue,
+        canRoll = !!current && rollable(current) && !suspended && (current.kind === "character" ? dice?.enabled || dice?.waiting : dice?.enabled && !queue)
     const toolbar = current && (
         <div className="@container space-y-3 p-2 text-sm">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -253,15 +269,20 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                 <Summary row={current} />
             </div>
             {current.edit && <CombatantStateEditor expanded={adjust} row={current} apply={change} busy={busy} />}
-            <WindowSection title="Rolagens" Icon={Dices}>
-                {rollable(current) ? (
-                    <>
-                        {dice && <RollDestination d={dice} />}
-                        <IconOptions label="Vantagem nas rolagens" value={mode} onChange={setMode} options={modes} />
-                        <p className="flex items-center gap-2 text-xs">
-                            Iniciativa <SheetRoll label="iniciativa" roll="initiative" />
-                        </p>
-                        {current.kind === "npc" && (
+            {current.kind === "character" ? (
+                <div className="space-y-2">
+                    {rollTarget}
+                    {rollError}
+                </div>
+            ) : (
+                <WindowSection title="Rolagens" Icon={Dices}>
+                    {rollTarget}
+                    {rollable(current) && (
+                        <>
+                            <IconOptions label="Vantagem nas rolagens" value={mode} onChange={setMode} options={modes} />
+                            <p className="flex items-center gap-2 text-xs">
+                                Iniciativa <SheetRoll label="iniciativa" roll="initiative" />
+                            </p>
                             <details className="group/rolls text-xs">
                                 <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                                     <span className="mr-auto">Salvaguardas e perícias</span>
@@ -280,18 +301,11 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                                     ))}
                                 </div>
                             </details>
-                        )}
-                    </>
-                ) : (
-                    <>
-                        {dice && <RollDestination d={dice} />}
-                        <p className="text-xs text-muted-foreground">
-                            Sem token público. A iniciativa pode ser informada pelo mestre.{owner && " Para rolar por esta ficha, escolha Secreta."}
-                        </p>
-                    </>
-                )}
-                <WindowError>{dice?.error}</WindowError>
-            </WindowSection>
+                        </>
+                    )}
+                    {rollError}
+                </WindowSection>
+            )}
         </div>
     )
     return (
@@ -358,18 +372,20 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                     {(!key || current) && (
                     <AnimatePresence>
                     {current && (
-                        <SheetRollContext.Provider key={current.id} value={rollable(current) && dice.enabled && !queue && !suspended ? (choice) => launch(current, choice) : null}>
+                        <SheetRollContext.Provider key={current.id} value={canRoll ? (choice, how = current.kind === "npc" ? mode : "normal") => launch(current, choice, how) : null}>
                             <SheetRollSuffix.Provider value={(choice) => suffix(current, choice)}>
                                 {current.kind === "character" ? (
-                                    <CharacterSheetWindow
-                                        hidden={suspended}
-                                        campaign={campaign}
-                                        card={{ _id: current.id.split(":")[1], name: current.name, revision: current.revision! }}
-                                        apply={change}
-                                        toolbar={toolbar}
-                                        hpBusy={busy}
-                                        close={leave}
-                                    />
+                                    <SheetRollSet.Provider value={waiting ? held : free}>
+                                        <CharacterSheetWindow
+                                            hidden={suspended}
+                                            campaign={campaign}
+                                            card={{ _id: current.id.split(":")[1], name: current.name, revision: current.revision! }}
+                                            apply={change}
+                                            toolbar={toolbar}
+                                            hpBusy={busy}
+                                            close={leave}
+                                        />
+                                    </SheetRollSet.Provider>
                                 ) : (
                                     <PreparationWindow editor hidden={suspended} title={current.name} close={leave}>
                                         {toolbar}

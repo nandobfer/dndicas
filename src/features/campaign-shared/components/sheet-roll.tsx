@@ -1,25 +1,32 @@
 "use client"
-import { createContext, useContext } from "react"
+import { useContext } from "react"
 import { Dices } from "lucide-react"
 import type { Choice } from "@/features/campaigns/combat/schema"
-export const SheetRollContext = createContext<((choice: Choice) => void) | null>(null)
-/** Destino da rolagem no fim do rótulo ("Rolar Percepção em segredo"). Vazio na pública. */
-export const SheetRollSuffix = createContext<(choice: Choice) => string>(() => "")
+import { SheetRollContext, SheetRollSet, SheetRollSuffix } from "./sheet-roll-context"
+import { ROLL_BUTTON, RollSet } from "./sheet-roll-set"
+
+export { SheetRollContext, SheetRollSet, SheetRollSuffix }
 export function SheetRoll({ label, ...choice }: Choice & { label: string }) {
-    const launch = useContext(SheetRollContext)
-    const title = `Rolar ${label}${useContext(SheetRollSuffix)(choice)}`
-    return launch ? (
+    const launch = useContext(SheetRollContext),
+        set = useContext(SheetRollSet)
+    const action = `${label}${useContext(SheetRollSuffix)(choice)}`,
+        title = `Rolar ${action}`
+    if (!launch) return null
+    // Dano não tem vantagem nem desvantagem.
+    if (set && choice.roll !== "damage") return <RollSet action={action} waiting={set.waiting} roll={(mode) => launch(choice, mode)} />
+    return (
         <button
             type="button"
             aria-label={title}
             title={title}
-            className="inline-flex items-center gap-1 rounded-md p-1 text-primary hover:bg-primary/20"
+            aria-disabled={set?.waiting || undefined}
+            className={ROLL_BUTTON}
             onClick={(e) => {
                 e.stopPropagation()
-                launch(choice)
+                if (!set?.waiting) launch(choice)
             }}
         >
             <Dices size={16} />
         </button>
-    ) : null
+    )
 }
