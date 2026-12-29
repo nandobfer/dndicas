@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { arrangeOrder, GAP, measurePanel, MIN_TILE, MIN_TOUCH_TILE, moveInOrder, movePanel, PADDING, placeCards, placePanel, resizePanel, SNAP, TILE, tileHeight, type Shape } from "@/features/campaigns/call/layout"
+import { arrangeOrder, BAR_TOUCH_HEIGHT, BAR_TOUCH_WIDTH, GAP, measurePanel, MIN_TILE, MIN_TOUCH_TILE, moveInOrder, movePanel, PADDING, placeBar, placeCards, placePanel, placeRequests, REQUESTS_WIDTH, resizePanel, SMALL_TOUCH_HEIGHT, SNAP, TILE, tileHeight, type Shape } from "@/features/campaigns/call/layout"
 import { defaults, type Panel } from "@/features/campaigns/call/preferences"
-import { resizeWindow, type WindowEdge } from "@/components/ui/glass-window-bounds"
+import { resizeWindow, type WindowEdge, type WindowRect } from "@/components/ui/glass-window-bounds"
 
 const area = { width: 1000, height: 700 }
 const shape = (big: number, small = 0, touch = false): Shape => ({ big, small, touch })
@@ -11,7 +11,7 @@ const show = (panel: Panel, of = shape(2), space = area) => placePanel(panel, me
 function resize(panel: Panel, edge: WindowEdge, dx: number, dy: number, of = shape(2), space = area) {
     const frame = measurePanel(of, panel, space),
         rect = placePanel(panel, frame, space)
-    const to = resizeWindow({ rect, edge, dx, dy, min: { width: 0, height: 0 }, area: { left: 0, top: 0, right: space.width, bottom: space.height } })
+    const to = resizeWindow({ rect, edge, dx, dy, min: { width: 0, height: 0 }, area: { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity } })
     const next = resizePanel(of, panel, { rect, tile: frame.tile }, to, edge, space)
     return { before: rect, next, after: show(next, of, space), frame: measurePanel(of, next, space) }
 }
@@ -40,6 +40,16 @@ describe("posição", () => {
     it("arrastar de novo solta da borda", () => {
         const size = { width: 200, height: 200 }
         expect(movePanel(defaults.panel, { x: 500, y: 300, ...size }, area)).toMatchObject({ dockX: undefined, dockY: undefined, x: 500, y: 300 })
+    })
+    it.each([4, 26, 2 * SNAP])("com só %i px de curso ainda dá para soltar no meio, e as duas bordas grudam", (slack) => {
+        const size = { width: area.width - slack, height: area.height - slack },
+            half = slack / 2,
+            start = { ...defaults.panel, tile: 300 }
+        const next = movePanel(start, { x: half, y: half, ...size }, area)
+        expect(next).toMatchObject({ dockX: undefined, dockY: undefined, x: half, y: half })
+        expect(placePanel(next, size, area)).toMatchObject({ x: half, y: half })
+        expect(movePanel(start, { x: 0, y: slack, ...size }, area)).toMatchObject({ dockX: "left", dockY: "bottom" })
+        expect(movePanel(start, { x: slack, y: 0, ...size }, area)).toMatchObject({ dockX: "right", dockY: "top" })
     })
     it("a área menor ajusta só a exibição: com o espaço de volta, o painel volta ao lugar", () => {
         const panel = free({ x: 700, y: 400 }),
@@ -135,9 +145,103 @@ describe("tamanho", () => {
             expect(frame.item.big.width).toBeLessThan(150)
         }
     })
+    it.each([
+        ["vertical", "s", 0, 40], ["vertical", "n", 0, -40], ["vertical", "sw", -4, 60],
+        ["horizontal", "e", 40, 0], ["horizontal", "w", -40, 0], ["horizontal", "se", 60, 4],
+    ] as const)("com a lista já rolando na %s, puxar %s para fora (%i, %i) amplia os vídeos dentro da área", (orientation, edge, dx, dy) => {
+        for (const count of [6, 12]) {
+            // Com 6, a lista enche a área encolhendo os vídeos, sem rolar ainda. A borda também não tem para onde ir.
+            const panel: Panel = { ...defaults.panel, orientation },
+                { before, after, next, frame } = resize(panel, edge, dx, dy, shape(count)),
+                tile = measurePanel(shape(count), panel, area).tile
+            expect(next.tile! - tile).toBe(Math.round(orientation === "vertical" ? (Math.abs(dy) * 16) / 9 : Math.abs(dx)))
+            expect(frame.overflow).toBe(true)
+            const along = orientation === "vertical" ? "height" : "width"
+            expect(after[along]).toBe(area[along])
+            expect(after.x + after.width).toBe(area.width)
+            expect(after.y).toBe(0)
+            expect(before.width).toBeLessThanOrEqual(area.width)
+            // Sem limite do ponteiro, ainda cabe um vídeo inteiro.
+            const huge = resize(panel, edge, dx * 100, dy * 100, shape(count))
+            expect(huge.after.width).toBeLessThanOrEqual(area.width)
+            expect(huge.after.height).toBeLessThanOrEqual(area.height)
+            expect(huge.frame.item.big.height).toBeLessThan(area.height)
+            // E o caminho de volta diminui o que foi ampliado.
+            expect(resize(next, edge, -dx, -dy, shape(count)).next.tile).toBeLessThan(next.tile!)
+        }
+    })
+    // Celular de 568 × 320 deitado, em "Ver como": sobram 468 × 75.
+    it.each([[1, 0], [6, 0], [0, 6], [2, 3]])("em 75 px de altura a barra cabe inteira ao lado da lista: %i abertos e %i recolhidos", (big, small) => {
+        const tight = { width: 468, height: 75 }
+        for (const orientation of ["vertical", "horizontal"] as const) {
+            const panel: Panel = { ...defaults.panel, orientation },
+                frame = measurePanel(shape(big, small, true), panel, tight),
+                rect = placePanel(panel, frame, tight),
+                bar = placeBar(rect, frame, true)
+            expect(rect.width).toBeLessThanOrEqual(tight.width)
+            expect(rect.height).toBeLessThanOrEqual(tight.height)
+            // Alça e dois botões de 44 px, os recuos e as bordas.
+            expect(bar.width).toBeGreaterThanOrEqual(3 * 44 + 8 + 2)
+            expect(bar.height).toBeGreaterThanOrEqual(44 + 2)
+            // E ao lado dela cabem um recolhido inteiro, na altura, e um cartão, na largura.
+            expect(rect.height - 2 - 2 * PADDING).toBeGreaterThanOrEqual(SMALL_TOUCH_HEIGHT)
+            expect(rect.width - bar.width - 2 * PADDING).toBeGreaterThanOrEqual(big && !small ? frame.tile : frame.item.small.width)
+            if (small) expect(frame.item.small.width).toBeGreaterThanOrEqual(MIN_TOUCH_TILE)
+        }
+    })
+    it("a barra não encolhe com os vídeos em nenhuma área", () => {
+        for (const width of [200, 344, 468, 900])
+            for (const height of [20, 60, 110, 160, 300])
+                for (const orientation of ["vertical", "horizontal"] as const) {
+                    const panel = free({ orientation }),
+                        frame = measurePanel(shape(2, 1, true), panel, { width, height }),
+                        bar = placeBar(placePanel(panel, frame, { width, height }), frame, true)
+                    expect(bar.width).toBeGreaterThanOrEqual(BAR_TOUCH_WIDTH + 2)
+                    expect(bar.height).toBeGreaterThanOrEqual(BAR_TOUCH_HEIGHT + 2)
+                }
+    })
     it("só com recolhidos não há o que redimensionar", () => {
         const panel = free()
         expect(resizePanel(shape(0, 2), panel, { rect: show(panel, shape(0, 2)), tile: TILE }, { x: 0, y: 0, width: 900, height: 600 }, "se", area)).toBe(panel)
+    })
+})
+
+describe("pedidos de travessia", () => {
+    const cross = (a: WindowRect, b: WindowRect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    /** O retângulo da lista cheia, com as contas da classe de `FloorRequests`: ela pode ir até 8 px abaixo da área. */
+    function requests(panel: Panel, of: Shape, space: typeof area) {
+        const frame = measurePanel(of, panel, space),
+            rect = placePanel(panel, frame, space),
+            bar = placeBar(rect, frame, of.touch),
+            { top, right, bottom, width } = placeRequests(rect, bar, space)
+        return { rect, bar, list: { x: space.width - right - width, y: top, width, height: space.height + 8 - top - bottom } }
+    }
+    it("no lugar padrão, a lista abre à esquerda do painel, sem cobrir nada dele", () => {
+        const { rect, list } = requests(defaults.panel, shape(3), area)
+        expect(cross(rect, list)).toBe(false)
+        expect(list).toMatchObject({ y: 0, width: REQUESTS_WIDTH, x: rect.x - 8 - REQUESTS_WIDTH })
+    })
+    it("longe do canto, a lista fica no lugar dela", () => {
+        expect(requests(free(), shape(2), area).list).toMatchObject({ x: area.width - REQUESTS_WIDTH, y: 0, height: area.height + 8 })
+    })
+    it.each([
+        ["desktop", { width: 1000, height: 700 }, false],
+        ["celular em pé", { width: 344, height: 560 }, true],
+        ["celular deitado", { width: 560, height: 190 }, true],
+        ["celular deitado em Ver como", { width: 468, height: 75 }, true],
+    ] as const)("em nenhum lugar do painel a lista cobre a alça ou os botões: %s", (_, space, touch) => {
+        for (const orientation of ["vertical", "horizontal"] as const)
+            for (const collapsed of [false, true])
+                for (const of of [shape(1, 0, touch), shape(0, 3, touch), shape(8, 2, touch)])
+                    for (const dockX of ["left", "right", undefined] as const)
+                        for (const dockY of ["top", "bottom", undefined] as const) {
+                            const { bar, list } = requests({ x: space.width / 3, y: space.height / 3, dockX, dockY, orientation, collapsed }, of, space)
+                            expect(cross(bar, list), JSON.stringify({ orientation, collapsed, of, dockX, dockY, bar, list })).toBe(false)
+                            // O pedido continua legível.
+                            expect(list.width).toBeGreaterThanOrEqual(130)
+                            expect(list.height).toBeGreaterThanOrEqual(64)
+                            expect(list.x).toBeGreaterThanOrEqual(0)
+                        }
     })
 })
 

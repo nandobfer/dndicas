@@ -37,7 +37,9 @@ function Table({ start, saved }: { start: Person[]; saved: Partial<Preferences> 
             <section onPointerDown={map} onWheel={map}>
                 <canvas aria-label="Mapa" />
             </section>
-            <TableCallOverlay />
+            <section data-campaign-table data-testid="mesa">
+                <TableCallOverlay />
+            </section>
         </CallContext.Provider>
     )
 }
@@ -100,6 +102,7 @@ beforeEach(() => {
     })
 })
 afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
 })
@@ -183,6 +186,103 @@ it("arrastar um cartão muda a ordem, sem mover o painel", async () => {
     click("Mostrar vídeos em linha")
     await carry(cards()[2]!, -2 * (box(cards()[1]!).x - box(cards()[0]!).x), 0)
     expect(order()).toEqual(["a", "b", "c"])
+})
+/** Um dedo no cartão. O relógio do teste diz quanto tempo ele ficou parado. */
+function finger(target: Element) {
+    const at = (x: number, y: number) => ({ touches: [{ identifier: 1, target, clientX: x, clientY: y }] })
+    return {
+        down: () => fireEvent.touchStart(target, at(100, 100)),
+        move: (dx: number, dy: number) => fireEvent.touchMove(target, at(100 + dx, 100 + dy)),
+        up: () => fireEvent.touchEnd(target, { touches: [], changedTouches: at(0, 0).touches }),
+        wait: (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms)),
+    }
+}
+it("no toque, deslizar rola a lista: não muda a ordem nem move o painel, por mais que o dedo demore", async () => {
+    vi.useFakeTimers()
+    open()
+    const place = box(panel()),
+        step = box(cards()[1]!).y - box(cards()[0]!).y,
+        touch = finger(cards()[0]!)
+    touch.down()
+    await touch.wait(100)
+    // O navegador só rola se ninguém recusar o movimento.
+    expect(touch.move(0, 20)).toBe(true)
+    await touch.wait(400)
+    expect(touch.move(0, 2 * step)).toBe(true)
+    await touch.wait(100)
+    touch.up()
+    await touch.wait(100)
+    expect(order()).toEqual(["a", "b", "c"])
+    expect(prefs.order).toEqual([])
+    expect(box(panel())).toEqual(place)
+    expect(writes).toBe(0)
+})
+it("no toque, segurar parado pega o cartão, e arrastar muda a ordem sem mover o painel", async () => {
+    vi.useFakeTimers()
+    open()
+    const place = box(panel()),
+        step = box(cards()[1]!).y - box(cards()[0]!).y,
+        touch = finger(cards()[0]!)
+    touch.down()
+    // O dedo nunca fica imóvel: uma tremida não desfaz a espera.
+    await touch.wait(100)
+    touch.move(1, 2)
+    await touch.wait(150)
+    // Agora o movimento é do cartão, e a lista não rola junto.
+    expect(touch.move(0, 10)).toBe(false)
+    await touch.wait(50)
+    touch.move(0, 2 * step)
+    await touch.wait(50)
+    touch.up()
+    await touch.wait(100)
+    expect(order()).toEqual(["b", "c", "a"])
+    expect(prefs.order).toEqual(["b", "c", "a"])
+    expect(box(panel())).toEqual(place)
+    expect(prefs.panel).toEqual(defaults.panel)
+    expect(writes).toBe(1)
+})
+it("com a lista rolando, puxar a base para fora amplia os vídeos", () => {
+    open(Array.from({ length: 12 }, (_, i) => `p${i}`))
+    const before = box(cards()[0]!).width
+    drag(handle("s")!, 0, 45)
+    expect(box(cards()[0]!).width).toBe(before + 80)
+    expect(box(panel())).toMatchObject({ y: 0, height: 700 })
+    expect(prefs.panel.tile).toBe(before + 80)
+})
+it("no celular deitado a barra vai para o lado da lista, e a alça e os dois botões funcionam", () => {
+    // Dedo como ponteiro principal: alvos de 44 px.
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), addEventListener() {}, removeEventListener() {} }))
+    size = { width: 468, height: 75 }
+    open()
+    const bar = () => document.querySelector<HTMLElement>("[data-call-bar]")!
+    expect(bar().parentElement).not.toHaveClass("flex-col")
+    // 8 px de recuo e três alvos de 44: a alça fica com o que sobra dos botões.
+    expect(box(bar()).width).toBeGreaterThanOrEqual(8 + 3 * 44)
+    expect(box(panel()).width).toBeGreaterThan(box(bar()).width + 100)
+    expect(box(panel()).height).toBeLessThanOrEqual(75)
+    expect(grip()).toHaveClass("flex-1", "h-full")
+    drag(grip(), -60, 0)
+    expect(prefs.panel.dockX).toBeUndefined()
+    click("Mostrar vídeos em linha")
+    expect(prefs.panel.orientation).toBe("horizontal")
+    click("Recolher painel")
+    expect(prefs.panel.collapsed).toBe(true)
+    click("Expandir painel")
+    expect(cards()).toHaveLength(3)
+})
+it("avisa a mesa onde os pedidos de travessia cabem, só ao fim do gesto, e limpa o aviso ao sair", async () => {
+    const view = open(),
+        spot = (side: string) => screen.getByTestId("mesa").style.getPropertyValue(`--requests-${side}`)
+    // À esquerda do painel, com 8 px entre os dois.
+    expect([spot("right"), spot("top"), spot("bottom"), spot("width")]).toEqual([`${1000 - box(panel()).x + 8}px`, "0px", "0px", "288px"])
+    const before = spot("right")
+    drag(grip(), -600, 0, null)
+    expect(spot("right")).toBe(before)
+    fireEvent.pointerUp(document, { pointerId: 1 })
+    expect(spot("right")).toBe("0px")
+    act(() => setPrefs((latest) => ({ ...latest, hidden: true })))
+    await waitFor(() => expect(spot("width")).toBe(""))
+    view.unmount()
 })
 it("arrastar a partir de um botão ou do menu do participante não muda a ordem", async () => {
     open()

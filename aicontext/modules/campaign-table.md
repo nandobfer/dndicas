@@ -29,8 +29,11 @@ Cada cena mantém suas [paredes e portas](campaign-barriers.md) mesmo quando com
 
 - **Área:** as margens ficam só no `globals.css`: abaixo do cabeçalho e do "Ver como", depois da barra de ferramentas (`--toolbar-space`, que `useToolbarGrid` também publica na raiz da mesa) e acima de `--table-floor`.
 - **Geometria** (`call/layout.ts`, funções puras): `tile`, a largura do vídeo em 16:9, é a única medida escolhida, e o tamanho do painel sai dela. Sem escolha, os vídeos encolhem de 184 px até o mínimo legível (128 px, ou 176 px no toque) e depois a lista rola. Não guarde largura nem altura do painel.
+- **Barra:** nunca encolhe com os vídeos (`BAR_WIDTH`, `BAR_TOUCH_WIDTH`). Quando não cabe um vídeo legível debaixo dela, como no celular deitado, ela passa para o lado da lista (`Frame.beside`).
 - **Limites só na exibição:** tela menor ou gente nova ajusta o que se vê, sem regravar a preferência. Com o espaço de volta, o painel volta ao lugar.
-- **Encaixe:** a até 16 px da borda, em cada eixo (`dockX`, `dockY`).
+- **Encaixe:** a até 16 px da borda, em cada eixo (`dockX`, `dockY`). Com pouca folga a faixa encolhe para um quarto dela, e o meio continua livre.
+- **Lista cheia:** a borda no sentido da lista já está no limite. Puxá-la para fora amplia os vídeos, e a lista rola. Por isso o gesto de tamanho não limita o retângulo: quem limita é `resizePanel`.
+- **Pedidos de travessia:** abrem por cima (`z-40`) e desviam do painel. `placeRequests` calcula o lugar, e `CallPanel` publica `--requests-top`, `-right`, `-bottom` e `-width` na raiz da mesa ao fim de cada gesto. Sem espaço, os pedidos cobrem vídeos, mas nunca a barra.
 - **Gestos:** a barra move e as bordas redimensionam (`useWindowGesture`, o mesmo das janelas); o cartão troca de lugar (`@dnd-kit`, 6 px no mouse e 200 ms parado no toque). O gesto fica no painel e grava uma vez, no fim, sobre o estado mais recente.
 - **Eventos do menu:** o menu do participante sai em portal, mas os eventos do React sobem até o cartão. `CallPanelItem` só começa o arraste com o alvo dentro dele no DOM e fora de botões; sem isso, ajustar o volume mudaria a ordem.
 - **Recolher:** `panel.collapsed` não mexe em `small`, e expandir devolve o estado de cada um. **Ocultar vídeos**, no cabeçalho, tira o painel da tela. O áudio está em `CallAudio` e não depende de nenhum dos dois.

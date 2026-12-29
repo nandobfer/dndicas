@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence } from "framer-motion"
 import { closestCenter, DndContext, MouseSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent } from "@dnd-kit/core"
 import { horizontalListSortingStrategy, SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
@@ -6,13 +6,30 @@ import { AudioLines, ChevronDown, ChevronUp, Columns3, GripHorizontal, Rows3 } f
 import type { WindowSize } from "@/components/ui/glass-window-bounds"
 import { EDGE_CURSOR, RESIZE_HANDLES, useWindowGesture } from "@/components/ui/use-window-gesture"
 import { cn } from "@/lib/utils"
-import { arrangeOrder, BAR_HEIGHT, BAR_TOUCH_HEIGHT, isCompact, measurePanel, moveInOrder, movePanel, placeCards, placePanel, resizePanel } from "../../call/layout"
+import {
+    arrangeOrder,
+    BAR_HEIGHT,
+    BAR_TOUCH_HEIGHT,
+    BAR_TOUCH_WIDTH,
+    BAR_WIDTH,
+    isCompact,
+    measurePanel,
+    moveInOrder,
+    movePanel,
+    placeBar,
+    placeCards,
+    placePanel,
+    placeRequests,
+    resizePanel,
+} from "../../call/layout"
 import type { Panel } from "../../call/preferences"
 import { useTableLayout } from "../../hooks/useTableLayout"
 import { useCall, type Person } from "./CampaignCallProvider"
 import { CallPanelItem } from "./CallPanelItem"
 
 const DURATION = "180ms ease-out"
+/** Ninguém limita o retângulo do redimensionamento antes do `resizePanel`: com a lista cheia, a borda para e os vídeos ainda crescem. */
+const UNBOUND = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
 const action = "grid size-6 shrink-0 place-items-center rounded-md hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-primary"
 /** Some até o mouse ou o foco chegar. Sem mouse, fica à vista. O lugar é fixo: nada se desloca. */
 const discreet =
@@ -41,6 +58,21 @@ export function CallPanel({ people, area }: { people: Person[]; area: WindowSize
         rect = placePanel(panel, frame, area),
         list = placeCards(small, frame, panel.orientation)
 
+    // Os pedidos de travessia abrem por cima e desviam da barra. No meio do gesto eles ficam onde estão.
+    const root = useRef<HTMLDivElement>(null),
+        moving = !!live,
+        spot = placeRequests(rect, placeBar(rect, frame, large), area)
+    useLayoutEffect(() => {
+        const table = root.current!.closest<HTMLElement>("[data-campaign-table]")
+        if (!table || moving) return
+        for (const [side, value] of Object.entries({ top: spot.top, right: spot.right, bottom: spot.bottom, width: spot.width }))
+            table.style.setProperty(`--requests-${side}`, `${value}px`)
+    }, [moving, spot.top, spot.right, spot.bottom, spot.width])
+    useLayoutEffect(() => {
+        const table = root.current!.closest<HTMLElement>("[data-campaign-table]")
+        return () => ["top", "right", "bottom", "width"].forEach((side) => table?.style.removeProperty(`--requests-${side}`))
+    }, [])
+
     // Sem transição no gesto, ao soltar um cartão (ele já está no lugar) e quando é a tela que muda, inclusive na primeira exibição.
     const animated = !live && !dropped && settled === area
     useEffect(() => {
@@ -56,9 +88,9 @@ export function CallPanel({ people, area }: { people: Person[]; area: WindowSize
     const gesture = useWindowGesture({
         enabled: true,
         min: { width: 0, height: 0 },
-        begin: () => {
+        begin: (edge) => {
             from.current = { panel, shape, area, rect, tile: frame.tile }
-            return { rect, area: { left: 0, top: 0, right: area.width, bottom: area.height } }
+            return { rect, area: edge ? UNBOUND : { left: 0, top: 0, right: area.width, bottom: area.height } }
         },
         update: (to, edge) => {
             const start = from.current
@@ -103,6 +135,7 @@ export function CallPanel({ people, area }: { people: Person[]; area: WindowSize
         fold = panel.collapsed ? "Expandir painel" : "Recolher painel"
     return (
         <div
+            ref={root}
             role="group"
             aria-label="Vídeos da chamada"
             data-call-panel
@@ -115,8 +148,12 @@ export function CallPanel({ people, area }: { people: Person[]; area: WindowSize
                 transition: animated ? ["left", "top", "width", "height"].map((side) => `${side} ${DURATION}`).join(", ") : "none",
             }}
         >
-            <div className="flex size-full flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950/65 shadow-xl backdrop-blur-xl">
-                <div className="flex shrink-0 items-center px-1" style={{ height: large ? BAR_TOUCH_HEIGHT : BAR_HEIGHT }}>
+            <div className={cn("flex size-full overflow-hidden rounded-xl border border-white/15 bg-slate-950/65 shadow-xl backdrop-blur-xl", !frame.beside && "flex-col")}>
+                <div
+                    data-call-bar
+                    className="flex shrink-0 items-center px-1"
+                    style={frame.beside ? { width: large ? BAR_TOUCH_WIDTH : BAR_WIDTH } : { height: large ? BAR_TOUCH_HEIGHT : BAR_HEIGHT }}
+                >
                     <div
                         data-call-grip
                         title="Arrastar painel de vídeos"
@@ -167,7 +204,7 @@ export function CallPanel({ people, area }: { people: Person[]; area: WindowSize
                             <div
                                 data-call-list
                                 className={cn(
-                                    "min-h-0 flex-1 overscroll-contain [scrollbar-width:thin]",
+                                    "min-h-0 min-w-0 flex-1 overscroll-contain [scrollbar-width:thin]",
                                     vertical ? "touch-pan-y" : "touch-pan-x",
                                     !frame.overflow ? "overflow-hidden" : vertical ? "overflow-x-hidden overflow-y-auto" : "overflow-x-auto overflow-y-hidden",
                                 )}

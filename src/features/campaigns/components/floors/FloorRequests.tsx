@@ -5,13 +5,13 @@ import { fadeUp } from "@/components/motion/presets"
 import type { CampaignFloors } from "../../hooks/useCampaignFloors"
 import type { Campaign } from "../../types"
 
-/** Pedidos de travessia para o mestre, de qualquer andar que ele esteja vendo. Ficam à direita, abaixo do botão de voltar do "Ver como", e rolam quando não cabem acima dos controles da base. */
+/** Pedidos de travessia para o mestre, de qualquer andar que ele esteja vendo. Ficam à direita, abaixo do botão de voltar do "Ver como", e rolam quando não cabem acima dos controles da base. Os `--requests-*` vêm do painel de vídeos, para os pedidos não cobrirem a barra dele. */
 export function FloorRequests({ campaign, floors: { state, busy, send } }: { campaign: Campaign; floors: CampaignFloors }) {
     const reduced = useReducedMotion()
     if (campaign.me.role !== "owner" || !state) return null
     const name = (id?: string) => state.floors.find((f) => f.id === id)?.name ?? "outro andar"
     return (
-        <div className="pointer-events-auto absolute right-[calc(var(--table-right,0px)_+_0.5rem)] top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem)] z-40 flex w-72 max-w-[calc(100%_-_var(--table-left,0px)_-_var(--table-right,0px)_-_1rem)] max-h-[max(4rem,calc(100%_-_var(--table-top,0px)_-_var(--table-watch,0px)_-_var(--table-floor,0px)_-_0.5rem))] flex-col gap-2 overflow-y-auto overscroll-contain" aria-live="polite">
+        <div className="pointer-events-auto absolute right-[calc(var(--table-right,0px)_+_0.5rem_+_var(--requests-right,0px))] top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem_+_var(--requests-top,0px))] z-40 flex w-[var(--requests-width,18rem)] max-w-[calc(100%_-_var(--table-left,0px)_-_var(--table-right,0px)_-_1rem)] max-h-[max(4rem,calc(100%_-_var(--table-top,0px)_-_var(--table-watch,0px)_-_var(--table-floor,0px)_-_0.5rem_-_var(--requests-top,0px)_-_var(--requests-bottom,0px)))] flex-col gap-2 overflow-y-auto overscroll-contain" aria-live="polite">
             <AnimatePresence initial={false}>
                 {state.requests.map((r) => (
                     <motion.section
@@ -30,7 +30,7 @@ export function FloorRequests({ campaign, floors: { state, busy, send } }: { cam
                                 {r.passage ?? "uma passagem"}: {name(r.from)} → {name(r.to)}
                             </span>
                         </p>
-                        <div className="flex justify-end gap-2">
+                        <div className="flex flex-wrap justify-end gap-2">
                             <Button size="sm" variant="ghost" disabled={busy} onClick={() => send({ action: "refuse", target: r.operation })}>
                                 Recusar
                             </Button>

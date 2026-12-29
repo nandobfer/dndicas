@@ -161,8 +161,10 @@ it("o pedido chega só ao mestre, com origem e destino, e pode ser liberado ou r
     view.rerender(<FloorRequests campaign={master} floors={floors} />)
     const card = screen.getByRole("region", { name: "Pedido de Ana" })
     expect(card.textContent).toContain("Ana quer levar hero, pet por Escada: Térreo → Torre")
-    // Encostado à direita: não há mais coluna do zoom.
-    expect(card.parentElement!.className).toContain("right-[calc(var(--table-right,0px)_+_0.5rem)]")
+    // Encostado à direita, sem coluna do zoom. O desvio do painel de vídeos vem dele (`placeRequests`).
+    for (const place of ["right-[calc(var(--table-right,0px)_+_0.5rem_+_var(--requests-right,0px))]", "w-[var(--requests-width,18rem)]"])
+        expect(card.parentElement!.className).toContain(place)
+    expect(card.parentElement!.className).toMatch(/max-h-\S+var\(--requests-top,0px\)_-_var\(--requests-bottom,0px\)/)
     fireEvent.click(within(card).getByRole("button", { name: "Liberar" }))
     fireEvent.click(within(card).getByRole("button", { name: "Recusar" }))
     expect(floors.send.mock.calls.map(([a]) => a.action)).toEqual(["approve", "refuse"])
@@ -181,7 +183,7 @@ it("o pedido desce para baixo do botão de voltar à visão do mestre", () => {
     const request = { operation: "op", status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" }
     render(<FloorRequests campaign={master} floors={floorsOf(state({ requests: [request] }))} />)
     expect(screen.getByRole("region", { name: "Pedido de Ana" }).parentElement!.className).toContain(
-        "top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem)]",
+        "top-[calc(var(--table-top,0px)_+_var(--table-watch,0px)_+_0.5rem_+_var(--requests-top,0px))]",
     )
     // Os dois partem do mesmo topo: a reserva precisa caber o botão, que no toque tem 2.75rem.
     const reserve = readFileSync("src/app/globals.css", "utf8").match(/:has\(\[data-table-watch\]\) \{ --table-watch: ([\d.]+)rem/)![1]
