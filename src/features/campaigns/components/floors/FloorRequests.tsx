@@ -65,7 +65,8 @@ export function FloorRequestsMenu({ campaign, floors }: { campaign: Campaign; fl
 }
 /** Só existe com pedidos. Quando some ou se esconde com o foco nele, o foco vai para "Ações da mesa", que nunca sai do cabeçalho. */
 function RequestsMenu({ campaign, floors: { state, busy, send } }: { campaign: Campaign; floors: CampaignFloors }) {
-    const trigger = useRef<HTMLButtonElement>(null)
+    const trigger = useRef<HTMLButtonElement>(null),
+        rightClicked = useRef(false)
     // Esta limpeza roda antes de o botão sair do DOM, ainda com o foco.
     useLayoutEffect(() => {
         const button = trigger.current
@@ -86,9 +87,15 @@ function RequestsMenu({ campaign, floors: { state, busy, send } }: { campaign: C
             <GlassDropdownMenuContent
                 align="start"
                 collisionPadding={8}
+                onInteractOutside={({ detail: { originalEvent: e } }) => {
+                    // A mesma regra do Radix: dispensado com o botão direito (ou Ctrl + clique), o menu não devolve o foco.
+                    rightClicked.current = "button" in e && (e.button === 2 || (e.button === 0 && e.ctrlKey))
+                }}
                 onCloseAutoFocus={(e) => {
+                    const keep = rightClicked.current
+                    rightClicked.current = false
                     // Em tela pequena, responder fecha as ações e esconde o botão; e o pedido pode sumir com o menu aberto. Nos dois casos o botão não recebe o foco.
-                    if (document.activeElement !== document.body) return
+                    if (keep || document.activeElement !== document.body) return
                     e.preventDefault()
                     trigger.current?.focus()
                     if (document.activeElement === document.body) focusActions()

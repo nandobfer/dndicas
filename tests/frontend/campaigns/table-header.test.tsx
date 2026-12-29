@@ -136,6 +136,28 @@ describe("foco ao responder a um pedido pelo teclado", () => {
         update()
         expect(other).toHaveFocus()
     })
+    it.each([
+        ["o botão direito", { button: 2 }, false],
+        ["Ctrl + clique", { button: 0, ctrlKey: true }, false],
+        ["o botão esquerdo", { button: 0 }, true],
+    ])("dispensar o menu com %s fora dele", async (_, click, back) => {
+        await start("op")
+        // Botão escondido, como em tela pequena: visível, o próprio Radix o focaria e esconderia um erro daqui.
+        vi.spyOn(screen.getByRole("button", { name: /^Pedidos de travessia/, hidden: true }), "focus").mockImplementation(() => {})
+        const closed = vi.fn()
+        // O Radix decide o foco neste evento, depois de o menu sair do DOM.
+        screen.getByRole("menu").addEventListener("focusScope.autoFocusOnUnmount", closed)
+        await waitFor(() => {
+            if (screen.queryByRole("menu")) fireEvent.pointerDown(document.body, { pointerType: "mouse", ...click })
+            expect(closed).toHaveBeenCalled()
+        })
+        expect(back ? actions() : document.body).toHaveFocus()
+        // A escolha vale só para aquela vez.
+        fireEvent.keyDown(button(), { key: "Enter" })
+        await waitFor(() => expect(document.activeElement!.closest("[role=menu]")).not.toBeNull())
+        refuse()
+        await waitFor(() => expect(actions()).toHaveFocus())
+    })
     it("depois de tocar no mapa, sem nada focado, o pedido que some não traz o foco para o cabeçalho", async () => {
         const update = await start("op")
         refuse()
