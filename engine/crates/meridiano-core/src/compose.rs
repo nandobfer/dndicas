@@ -24,11 +24,15 @@ pub struct View {
     pub density: f64,
 }
 
+// O binário tem teto de tamanho, e este módulo é escrito para caber nele: `inline(never)` onde há dois chamadores, um só `Plan` montado,
+// a área somada ao acrescentar e um `Vec` (um vetor fixo de `MAX_RECTS` é zerado número por número).
 impl View {
+    #[inline(never)]
     fn valid(&self) -> bool {
-        let side = |n: f64| (1.0..=MAX_SIDE).contains(&n) && n.floor() == n;
-        let scale = |n: f64| n.is_finite() && n > 0.0;
-        side(self.width) && side(self.height) && scale(self.zoom) && scale(self.density) && self.x.is_finite() && self.y.is_finite()
+        let side = |n: f64| (1.0..=MAX_SIDE).contains(&n) && n as u32 as f64 == n;
+        // Um infinito ou um `NaN` em qualquer parcela deixa a soma não finita.
+        let finite = (self.x + self.y + self.zoom + self.density).is_finite();
+        side(self.width) && side(self.height) && self.zoom > 0.0 && self.density > 0.0 && finite
     }
 }
 
@@ -37,8 +41,8 @@ pub struct Plan {
     pub full: bool,
     pub dx: f64,
     pub dy: f64,
-    count: usize,
-    rects: [Rect; MAX_RECTS],
+    rects: Vec<Rect>,
+    area: f64,
 }
 
 /// Pixels que o quadro andou, ou nada se não forem inteiros ou se nada do anterior continuar na tela.
@@ -50,13 +54,7 @@ fn shift(from: f64, to: f64, density: f64, side: f64) -> Option<f64> {
 
 impl Plan {
     pub fn rects(&self) -> &[Rect] {
-        &self.rects[..self.count]
-    }
-
-    fn whole(view: &View) -> Self {
-        let mut rects = [[0.0; 4]; MAX_RECTS];
-        rects[0] = [0.0, 0.0, view.width, view.height];
-        Self { full: true, dx: 0.0, dy: 0.0, count: 1, rects }
+        &self.rects
     }
 
     /// Acrescenta só o que ainda não está coberto. `false`: não coube.
@@ -66,7 +64,7 @@ impl Plan {
             return true;
         }
         let (right, bottom) = (x + w, y + h);
-        for i in from..self.count {
+        for i in from..self.rects.len() {
             let [a, b, c, d] = self.rects[i];
             let (c, d) = (a + c, b + d);
             if a >= right || b >= bottom || c <= x || d <= y {
@@ -78,38 +76,48 @@ impl Plan {
                 && self.add([x, top, a - x, low - top], i + 1)
                 && self.add([c, top, right - c, low - top], i + 1);
         }
-        if self.count == MAX_RECTS {
+        if self.rects.len() == MAX_RECTS {
             return false;
         }
-        self.rects[self.count] = rect;
-        self.count += 1;
+        self.rects.push(rect);
+        self.area += w * h;
         true
     }
 
     /// Nada: entrada inválida.
     pub fn new(before: Option<&View>, now: &View, dirty: &[Rect]) -> Option<Self> {
-        let sound = |r: &Rect| r.iter().all(|n| n.is_finite()) && r[2] >= 0.0 && r[3] >= 0.0;
-        if !now.valid() || before.is_some_and(|view| !view.valid()) || dirty.len() > MAX_DIRTY || !dirty.iter().all(sound) {
+        if !now.valid() || before.is_some_and(|view| !view.valid()) || dirty.len() > MAX_DIRTY {
             return None;
         }
-        Some(Self::reuse(before, now, dirty).unwrap_or_else(|| Self::whole(now)))
+        if !dirty.as_flattened().iter().all(|n| n.is_finite()) || dirty.iter().any(|r| r[2] < 0.0 || r[3] < 0.0) {
+            return None;
+        }
+        let mut plan = Self { full: false, dx: 0.0, dy: 0.0, rects: Vec::new(), area: 0.0 };
+        if before.and_then(|before| plan.reuse(before, now, dirty)).is_none() {
+            (plan.full, plan.dx, plan.dy) = (true, 0.0, 0.0);
+            plan.rects.clear();
+            plan.add([0.0, 0.0, now.width, now.height], 0);
+        }
+        Some(plan)
     }
 
-    fn reuse(before: Option<&View>, now: &View, dirty: &[Rect]) -> Option<Self> {
+    /// Nada: o quadro anterior não serve, e o que já foi acrescentado é descartado por quem chamou.
+    fn reuse(&mut self, old: &View, now: &View, dirty: &[Rect]) -> Option<()> {
         let View { width, height, .. } = *now;
-        let old = before.filter(|b| b.width == width && b.height == height && b.zoom == now.zoom && b.density == now.density)?;
+        if old.width != width || old.height != height || old.zoom != now.zoom || old.density != now.density {
+            return None;
+        }
         let dx = shift(old.x, now.x, now.density, width)?;
         let dy = shift(old.y, now.y, now.density, height)?;
-        let mut plan = Self { full: false, dx, dy, count: 0, rects: [[0.0; 4]; MAX_RECTS] };
+        (self.dx, self.dy) = (dx, dy);
         // As faixas que a câmera descobriu, sem repetir o canto.
-        let mut fits = plan.add([if dx > 0.0 { 0.0 } else { width + dx }, 0.0, dx.abs(), height], 0);
-        fits &= plan.add([dx.max(0.0), if dy > 0.0 { 0.0 } else { height + dy }, width - dx.abs(), dy.abs()], 0);
+        let mut fits = self.add([if dx > 0.0 { 0.0 } else { width + dx }, 0.0, dx.abs(), height], 0);
+        fits &= self.add([dx.max(0.0), if dy > 0.0 { 0.0 } else { height + dy }, width - dx.abs(), dy.abs()], 0);
         for [x, y, w, h] in dirty {
             let (left, top) = (x.floor().max(0.0), y.floor().max(0.0));
-            fits &= plan.add([left, top, (x + w).ceil().min(width) - left, (y + h).ceil().min(height) - top], 0);
+            fits &= self.add([left, top, (x + w).ceil().min(width) - left, (y + h).ceil().min(height) - top], 0);
         }
-        let painted: f64 = plan.rects().iter().map(|r| r[2] * r[3]).sum();
         // Perto do Canvas inteiro, recortar custa mais do que refazer tudo.
-        (fits && painted * 4.0 < width * height * 3.0).then_some(plan)
+        (fits && self.area * 4.0 < width * height * 3.0).then_some(())
     }
 }

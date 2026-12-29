@@ -20,7 +20,7 @@
 
 ## Ainda não conferido
 
-- **Binário WASM real:** tamanho, memória e equivalência ficam para o job **Motor da mesa (Rust)** no GitHub Actions. O alvo WASM não está instalado no servidor. O limite de 72 KiB não mudou, e o binário já tinha 71.086 bytes antes desta entrega: se não couber, a decisão é do dono.
+- **Binário WASM real:** 73.671 bytes, para um teto de 72 KiB (73.728) que não mudou. Eram 71.086 antes desta entrega, e a primeira versão da composição chegou a 85.799. Restam **57 bytes**: a próxima adição ao núcleo vai pedir redução em outro ponto ou decisão do dono sobre o teto. Os 16 casos de `wasm.test.ts` passaram no servidor, com o alvo WASM baixado em `/tmp` pela mesma soma do `Dockerfile`; o job **Motor da mesa (Rust)** confirma no GitHub Actions.
 - **TypeScript do projeto** e suíte completa: GitHub Actions.
 - **Aparência em navegador, PWA e desktop.** Nenhuma tela foi aberta. O Canvas simulado não tem suavização de bordas nem fontes reais.
 - **Desempenho.** Nenhum ganho foi medido. Compare os motores pelo Diagnóstico, com a mesma cena e os mesmos gestos. `campaigns.table.render` guarda só o pior quadro de cada minuto, e o Diagnóstico mostra a distribuição: os dois não são a mesma medida.
