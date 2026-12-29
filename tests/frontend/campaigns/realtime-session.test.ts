@@ -519,3 +519,44 @@ it("arrastar por vários quadros usa só a sala, sem HTTP, e solta com um cancel
         vi.useRealTimers()
     }
 })
+
+it.each([true, false])("quadro repetido, atrasado ou de gesto encerrado não muda nada (com entrega=%s)", (counted) => {
+    const client = new QueryClient(),
+        room = new TableSession({ id: "a", me: { userId: "b" } } as Campaign, "scene", 1, client, vi.fn())
+    const frame = (session: string, sequence: number, delivery: number, x?: number) =>
+        room.receive({
+            type: "frame", member: "m", session, sequence, ...(counted ? { delivery, generation: 0 } : {}),
+            ...(x === undefined ? {} : { items: [{ id: "a", revision: 1, position: { x, y: 0 } }] }),
+        } as unknown as Parameters<TableSession["receive"]>[0])
+    const x = () => room.frames()[0]?.items[0].position.x
+    frame("g", 2, 2, 20)
+    frame("g", 1, 1, 10)
+    expect(x()).toBe(20)
+    frame("g", 4, 4)
+    frame("g", 3, 3, 30)
+    frame("g", 4, 4, 40)
+    expect(x()).toBeUndefined()
+    // O UUID não ordena os gestos: o encerramento atrasado do antigo não derruba o novo.
+    frame("h", 1, 5, 50)
+    frame("g", 4, 4)
+    expect(x()).toBe(50)
+    // Depois de reconectar, a sala conta de novo.
+    room.disconnect()
+    frame("i", 1, 1, 70)
+    expect(x()).toBe(70)
+    client.clear()
+})
+it("a mensagem de movimento antiga não apaga a prévia de um arraste mais novo", () => {
+    const client = new QueryClient(),
+        room = new TableSession({ id: "a", me: { userId: "b" } } as Campaign, "scene", 1, client, vi.fn())
+    const receive = (m: object) => room.receive(m as Parameters<TableSession["receive"]>[0])
+    client.setQueryData(room.key, { version: 1, revision: 5, conflicts: [], items: [{ id: "a", revision: 5, position: { x: 0, y: 0 } }] })
+    receive({ type: "frame", member: "m", session: "g", sequence: 1, items: [{ id: "a", revision: 5, position: { x: 9, y: 0 } }] })
+    receive({ type: "move", member: "m", revision: 4, items: [{ id: "a", revision: 4, position: { x: 3, y: 0 } }] })
+    expect(room.frames()).toHaveLength(1)
+    expect(client.getQueryData<Board>(room.key)?.items[0].position.x).toBe(0)
+    receive({ type: "move", member: "m", revision: 6, items: [{ id: "a", revision: 6, position: { x: 12, y: 0 } }] })
+    expect(room.frames()).toHaveLength(0)
+    expect(client.getQueryData<Board>(room.key)?.items[0].position.x).toBe(12)
+    client.clear()
+})

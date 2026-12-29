@@ -38,15 +38,28 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             pool = imagePool(control.invalidate, () => toast.warning("Imagem indisponível. Reabra a cena para tentar novamente."))
         active.current = tool
         const { state } = tool
-        const placed = (local: View[]) => drawnTokens(latest.current.actions.items, room?.motion() ?? latest.current.frames, local, room?.glimpse)
-        const items = () => [...placed(state.local), ...state.local.filter((t) => t.id === "preview")]
+        // As camadas do mesmo quadro partem das mesmas listas: a composição é feita uma vez.
+        const compose = () => {
+            let last: { from: unknown[]; drawn: View[] } | undefined
+            return (local: View[]) => {
+                const from = [latest.current.actions.items, room?.motion() ?? latest.current.frames, local, room?.glimpse] as const
+                if (last && from.every((part, i) => part === last!.from[i])) return last.drawn
+                const drawn = [...drawnTokens(...from), ...local.filter((t) => t.id === "preview")]
+                last = { from: [...from], drawn }
+                return drawn
+            }
+        }
+        const placed = compose(),
+            still = compose(),
+            none: View[] = []
+        const items = () => placed(state.local)
         /** Durante um arraste, some na hora quem saiu da visão. O que o próprio jogador arrasta continua visível. */
         const shown = () => {
             const known = new Set(latest.current.actions.items.map((t) => t.id))
             return items().filter((t) => state.local.includes(t) || !vision?.current?.conceals?.(t, !known.has(t.id)))
         }
         // A luz do mestre não acompanha a forma provisória das alças; a prévia do arraste continua.
-        positions.current = () => (tool.handles() ? placed([]) : items())
+        positions.current = () => (tool.handles() ? still(none) : items())
         const remove = control.addTool ? control.addTool(tool.tool) : control.registerTool(tool.tool)
         const layers = (["objects", "tokens"] as const).map((slot) =>
             control.register(slot, (ctx, f) => {
@@ -103,6 +116,8 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                 ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
             }
         })
+        // O tempo do ponteiro ao desenho só vale para o quadro que já mostra o token no lugar novo.
+        const drawn = engine ? control.onDraw?.(engine.diagnostics.shown) : undefined
         const modifier = (e: KeyboardEvent) => {
             if (e.key === "Shift") tool.shift(e.type === "keydown")
             if (e.key === "Control" || e.key === "Meta") tool.measure(e.ctrlKey || e.metaKey)
@@ -129,7 +144,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             room.cursor(point)
         }
         if (room) {
-            room.bindCanvas(control.invalidate, tool.movement, engine?.collision.crosses)
+            room.bindCanvas(control.invalidate, tool.movement, engine?.collision.crosses, engine?.movement.glide)
             control.element().addEventListener("pointermove", pointer)
             control.element().addEventListener("pointerleave", pointer)
         }
@@ -178,6 +193,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             window.removeEventListener("blur", blur)
             // Trocar de cena no meio do arraste desmonta a ferramenta: o motor preso ao gesto é solto junto.
             tool.release()
+            drawn?.()
             active.current = null
             positions.current = null
             remove()

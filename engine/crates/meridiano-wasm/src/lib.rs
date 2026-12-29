@@ -8,12 +8,14 @@ use std::cell::RefCell;
 
 mod collision;
 pub use collision::*;
+mod movement;
+pub use movement::*;
 
 use meridiano_core::{Diagonal, Grid, Point, Rotation, Scale, Snap, Trail, MAX_POINTS};
 
 pub const ABI: u32 = 1;
-/// Versão de cada capacidade, na ordem dos códigos: 0 é `grid`, 1 é `measurement`, 2 é `collision`. Zero quer dizer ausente.
-const CAPABILITIES: [u32; 3] = [1, 1, 1];
+/// Versão de cada capacidade, na ordem dos códigos: 0 é `grid`, 1 é `measurement`, 2 é `collision`, 3 é `movement`. Zero quer dizer ausente.
+const CAPABILITIES: [u32; 4] = [1, 1, 1, 1];
 
 /// Entrada: pares `x, y` a partir do início. Saída de `meridiano_measure_path`: total em `OUT` e um valor por trecho em seguida.
 pub const OUT: usize = MAX_POINTS * 2;

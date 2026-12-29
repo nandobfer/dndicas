@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 /** Na ordem dos códigos do binário, como em `src/features/vtt-engine/contracts.ts`. */
-const capabilities = ["grid", "measurement", "collision"]
+const capabilities = ["grid", "measurement", "collision", "movement"]
 
 /** Confere o binário e devolve o que o manifesto diz dele. Lança se ele não puder ir para a página. */
 export function describe(bytes) {

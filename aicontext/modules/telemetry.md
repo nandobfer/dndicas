@@ -56,7 +56,7 @@ nem outra instância: a chave do SDK é uma só por processo.
   A DND-179 (jogar novamente) pediu 8 na Preparação, e o limite subiu para 1.613, com 4.447 das 4.500 amostras no teste.
   A DND-180 (duração real das execuções) pediu 13 na Preparação, e o limite subiu para 1.626, com 4.471 das 4.500 amostras no teste.
   A DND-181 (o que a rodada resolveu e o que falta) pediu 3 na Preparação, e o limite subiu para 1.629, com 4.474 das 4.500 amostras no teste. **A folga é pequena.**
-  A DND-190 e a DND-191 (motor da mesa) não publicaram nada: com um lote do navegador, as séries do SDK completam as 1.629. A contagem fica no [Diagnóstico](vtt-engine.md).
+  A DND-190, a DND-191 e a DND-194 (motor da mesa) não publicaram nada: com um lote do navegador, as séries do SDK completam as 1.629. A contagem fica no [Diagnóstico](vtt-engine.md).
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 

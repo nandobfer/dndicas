@@ -181,3 +181,16 @@ it("remove paredes, ocupantes e desenhos na mesma geração e rejeita o lote rev
     session.disconnect()
     client.clear()
 })
+
+it("um quadro da perspectiva anterior que chega depois do lote não ressuscita o gesto encerrado", () => {
+    const { session, receive, publish, end } = observer()
+    const frame = (generation: number, delivery: number) =>
+        receive({ type: "frame", member: "p", session: "g", sequence: delivery, delivery, generation, items: [{ id: "a", revision: 1, position: { x: 99, y: 35 } }] })
+    publish([token("a", 35)])
+    frame(1, 1)
+    expect(session.frames()).toHaveLength(1)
+    publish([token("a", 105, 2)], { ended: ["g"] })
+    frame(1, 2)
+    expect(session.frames()).toHaveLength(0)
+    end()
+})

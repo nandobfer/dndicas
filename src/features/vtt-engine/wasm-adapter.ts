@@ -12,6 +12,7 @@ import {
     type Trail,
 } from "./contracts"
 import { collisionExports, createWasmCollision } from "./wasm-collision"
+import { createWasmMovement, movementExports } from "./wasm-movement"
 
 type Call = (...values: number[]) => number
 const common = ["meridiano_abi", "meridiano_version", "meridiano_capability", "meridiano_max_points", "meridiano_buffer"] as const
@@ -19,6 +20,7 @@ const owned = {
     grid: ["meridiano_grid_set", "meridiano_grid_from_world", "meridiano_grid_to_world", "meridiano_grid_cell", "meridiano_grid_snap"],
     measurement: ["meridiano_measure_set", "meridiano_measure_path", "meridiano_trail_clear", "meridiano_trail_pop", "meridiano_trail_push", "meridiano_trail_reach"],
     collision: collisionExports,
+    movement: movementExports,
 } as const
 type Name = (typeof common)[number] | (typeof owned)[Capability][number]
 const diagonals = { simple: 0, alternating: 1, euclidean: 2 } as const
@@ -149,6 +151,7 @@ export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
             },
         },
         collision: createWasmCollision(call, memory),
+        movement: createWasmMovement(call, memory),
     }
     const problems = Object.fromEntries(
         capabilities.map((capability, code) => [
@@ -177,6 +180,27 @@ function verify(core: EngineCore, capability: Capability): FailureReason | null 
                 crossed = wall.crosses(token.position, { x: 200, y: 50 })
             wall.release()
             return straight === 1 && around === 2 && crossed ? null : "artifact"
+        }
+        if (capability === "movement") {
+            const space = core.movement.open(),
+                size = { width: 1, height: 1 }
+            space.apply({
+                sequence: 1,
+                replace: true,
+                upserts: [
+                    { key: 1, group: 1, position: { x: 25, y: 50 }, size },
+                    { key: 2, group: 1, position: { x: 75, y: 50 }, size },
+                ],
+                removed: [],
+            })
+            const held = space.grab([{ key: 2, position: { x: 75, y: 50 } }]),
+                moved = space.carry({ x: 10, y: -5 }),
+                end = space.land(grid, { x: 62, y: -18 })
+            space.follow(1, 100, [{ from: { x: 0, y: 0 }, to: { x: 10, y: 20 } }])
+            const [half] = space.sample(150, 100)
+            space.clear()
+            const right = held.join() === "2,1" && moved[0].x === 85 && moved[1].x === 35 && moved[1].y === 45
+            return right && end.x === 85 && end.y === 5 && half.x === 5 && half.y === 10 ? null : "artifact"
         }
         const path = core.measurement.path({ ...grid, enabled: true, distance: 1.5, diagonal: "alternating" }, [
             { x: 10, y: -20 },

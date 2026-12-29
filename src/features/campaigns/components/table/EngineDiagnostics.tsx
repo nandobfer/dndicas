@@ -8,15 +8,16 @@ import { bands, mixes, type Band, type FrameReport, type Mix, type PassageCosts,
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
-import type { CollisionReport } from "../../engine/telemetry"
+import type { CollisionReport, MovementReport, MoveOutcome } from "../../engine/telemetry"
 import { TableWindow, WindowError, WindowSection } from "../window"
 
-const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens" }
+const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens", movement: "Movimentação de tokens" }
 /** Em que momento o recurso trabalha: é quando a troca passa a valer. */
 const moments: Record<Capability, { next: string; first: string }> = {
     grid: { next: "da próxima medição", first: "na primeira medição" },
     measurement: { next: "da próxima medição", first: "na primeira medição" },
     collision: { next: "do próximo arraste", first: "no primeiro arraste de jogador em mapa com paredes" },
+    movement: { next: "do próximo arraste", first: "no primeiro arraste de token" },
 }
 const sizes: Record<Band, string> = {
     none: "Sem obstáculos",
@@ -175,13 +176,66 @@ function Passages({ passages, crossings, operations, usage }: { passages: Passag
     )
 }
 
+const outcomes: Record<MoveOutcome, string> = {
+    confirmed: "Confirmados",
+    refused: "Recusados",
+    uncertain: "Sem confirmação",
+    failed: "Com falha",
+    cancelled: "Cancelados",
+    unchanged: "Soltos no mesmo lugar",
+}
+function Movements({ operations, responses, superseded, usage }: { operations: Record<EngineKind, Stats | null>; responses: Record<EngineKind, Stats | null>; superseded: number; usage: MovementReport }) {
+    const used = (["classic", "rust"] as const).filter((kind) => operations[kind] || usage[kind].started)
+    if (!used.length) return null
+    return (
+        <>
+            {used.map((kind) => {
+                const stats = operations[kind],
+                    response = responses[kind],
+                    counts = usage[kind]
+                return (
+                    <div key={kind} className="space-y-1" data-engine-operations={`movement-${kind}`}>
+                        <p className="font-medium">
+                            {resources.movement} · {engines[kind]}
+                        </p>
+                        <Facts
+                            rows={[
+                                ["Arrastes iniciados", count(counts.started)],
+                                ...(Object.keys(outcomes) as MoveOutcome[]).flatMap((name): [string, string][] => (counts[name] ? [[outcomes[name], count(counts[name])]] : [])),
+                                ...(response ? [[`Do ponteiro ao desenho (${count(response.count)})`, three(response)] as [string, string]] : []),
+                                ...(stats
+                                    ? ([
+                                          ["Contas", count(stats.count)],
+                                          ["Média por conta", ms(stats.total / stats.count)],
+                                          ["Mediana · p95 · pior", three(stats)],
+                                      ] as [string, string][])
+                                    : []),
+                            ]}
+                        />
+                    </div>
+                )
+            })}
+            <Facts
+                rows={[
+                    ["Movimentos substituídos antes do desenho", count(superseded)],
+                    ["Solturas ajustadas pela mesa", count(usage.adjusted)],
+                    ["Iniciados no Rust e gravados pelo clássico", count(usage.recovered)],
+                    ["Contas conferidas com o clássico · diferentes", `${count(usage.compared)} · ${count(usage.diverged)}`],
+                    ["Falhas na movimentação · retornos ao clássico", `${count(usage.failures)} · ${count(usage.fallbacks)}`],
+                ]}
+            />
+        </>
+    )
+}
+
 function Diagnostics({ engine }: { engine: TableEngine }) {
-    const { runtime, diagnostics, usage, collisionUsage } = engine
+    const { runtime, diagnostics, usage, collisionUsage, movementUsage } = engine
     const chosen = useEnginePreferences(),
         state = useSyncExternalStore(runtime.subscribe, runtime.snapshot, runtime.snapshot),
         report = useSyncExternalStore(diagnostics.subscribe, diagnostics.snapshot, diagnostics.snapshot),
         used = useSyncExternalStore(usage.subscribe, usage.snapshot, usage.snapshot),
-        passed = useSyncExternalStore(collisionUsage.subscribe, collisionUsage.snapshot, collisionUsage.snapshot)
+        passed = useSyncExternalStore(collisionUsage.subscribe, collisionUsage.snapshot, collisionUsage.snapshot),
+        dragged = useSyncExternalStore(movementUsage.subscribe, movementUsage.snapshot, movementUsage.snapshot)
     const measured = mixes.some((mix) => report.frames[mix].draws),
         { heap, heapLimit, heapPeak, wasm, wasmPeak } = report.memory
     const operations = (["grid", "measurement"] as const).flatMap((capability) =>
@@ -247,6 +301,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                     <p className="text-xs text-muted-foreground">Nenhuma medição realizada.</p>
                 )}
                 <Passages passages={report.passages} crossings={report.crossings} operations={report.operations.collision} usage={passed} />
+                <Movements operations={report.operations.movement} responses={report.responses} superseded={report.superseded} usage={dragged} />
                 <Facts
                     rows={[
                         ...(["classic", "rust"] as const).map((kind): [string, string] => [

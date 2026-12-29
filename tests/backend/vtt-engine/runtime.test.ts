@@ -130,7 +130,7 @@ describe("escolha do motor", () => {
     let runtime: EngineRuntime
     beforeEach(() => {
         vi.clearAllMocks()
-        preference = { grid: "auto", measurement: "auto", collision: "auto" }
+        preference = { grid: "auto", measurement: "auto", collision: "auto", movement: "auto" }
         loads = []
         runtime = new EngineRuntime({
             classic: classicCore,
@@ -161,7 +161,7 @@ describe("escolha do motor", () => {
     })
     it("com tudo em Clássico, e no que só é exibido, nada é baixado", () => {
         runtime.use("measurement", cell, true)
-        preference = { grid: "classic", measurement: "classic", collision: "classic" }
+        preference = { grid: "classic", measurement: "classic", collision: "classic", movement: "classic" }
         runtime.begin()
         runtime.use("grid", cell)
         expect(loads).toHaveLength(0)
@@ -181,7 +181,7 @@ describe("escolha do motor", () => {
         expect(runtime.kind("measurement")).toBe("rust")
     })
     it("o gesto só carrega e só prende as capacidades que usa", async () => {
-        preference = { grid: "classic", measurement: "classic", collision: "auto" }
+        preference = { grid: "classic", measurement: "classic", collision: "auto", movement: "auto" }
         runtime.begin(["grid", "measurement"])
         runtime.begin(["collision"], true)
         expect(loads).toHaveLength(0)
@@ -204,7 +204,7 @@ describe("escolha do motor", () => {
         const first = runtime.request()
         loads[0].reject(new EngineFailure("network"))
         await first
-        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement", "collision"], loading: true, fallback: false }]])
+        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement", "collision", "movement"], loading: true, fallback: false }]])
         runtime.begin()
         runtime.use("grid", cell)
         runtime.end()

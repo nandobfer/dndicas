@@ -24,6 +24,7 @@ import type { Portal } from "../barriers/schema"
 import { TOUCH_REACH } from "../table/touch"
 import { useTableCommands } from "./useTableCommands"
 import { useRoom } from "../table/realtime/session"
+import { CONFIRM_WITHIN } from "../table/realtime/errors"
 
 const front = (refs: Ref[]) => refs.find((r) => r.type === "token")?.id
 /** Devolve o foco ao mapa, sem tirá-lo de um campo, menu ou janela. */
@@ -123,6 +124,17 @@ export function useTableEditor(
     useEffect(() => {
         if (held && !waiting) hold(undefined)
     }, [held, waiting])
+    // Gravado, mas o quadro oficial não chegou: a projeção sai e a mesa é relida, em vez de travar a edição.
+    const overdue = waiting && !mutation.isPending
+    useEffect(() => {
+        if (!overdue) return
+        const timer = setTimeout(() => {
+            hold(undefined)
+            toast.error("Sem confirmação da mesa. Confira a seleção antes de mover de novo.")
+            room?.resync()
+        }, CONFIRM_WITHIN)
+        return () => clearTimeout(timer)
+    }, [overdue, room])
     const blocked = busy || mutation.isPending || waiting
     const editor: Editor = {
         items: drawings.items,

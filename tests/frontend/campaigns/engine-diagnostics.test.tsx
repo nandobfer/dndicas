@@ -8,6 +8,7 @@ import { TableEngine } from "@/features/campaigns/engine/measurement"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import type { Visual } from "@/features/campaigns/tools/schema"
+import { newToken } from "@/features/campaigns/tokens/schema"
 import { EngineFailure, type EngineCore } from "@/features/vtt-engine/contracts"
 import { setEnginePreference } from "@/features/vtt-engine/preferences"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
@@ -20,6 +21,7 @@ beforeEach(() => {
     setEnginePreference("grid", "auto")
     setEnginePreference("measurement", "auto")
     setEnginePreference("collision", "auto")
+    setEnginePreference("movement", "auto")
     load.mockReset().mockImplementation(async () => createWasmCore(fakeExports()))
     engine = new TableEngine(load)
     leave = engine.enter()
@@ -37,7 +39,7 @@ async function open() {
     fireEvent.click(opener)
     return { opener, dialog: await screen.findByRole("dialog", { name: "Diagnóstico" }) }
 }
-const resource = (name: "grid" | "measurement" | "collision") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
+const resource = (name: "grid" | "measurement" | "collision" | "movement") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
 const text = () => document.body.textContent
 const measure = () =>
     act(() => {
@@ -65,7 +67,7 @@ it("cada recurso tem a própria preferência, guardada no aparelho e separada do
     await waitFor(() => expect(text()).toContain("Meridiano 1.2.3"))
     expect(resource("grid").getByText("Clássico (TypeScript)")).toBeTruthy()
     fireEvent.click(resource("measurement").getByText("Clássico"))
-    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto" })
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto", movement: "auto" })
     measure()
     expect(resource("grid").getByText("Rust (WASM)")).toBeTruthy()
     expect(resource("measurement").getByText("Clássico (TypeScript)")).toBeTruthy()
@@ -130,6 +132,39 @@ it("a colisão tem preferência, custo por faixa, preparação do índice e dive
     wrong = false
     fireEvent.click(resource("collision").getByRole("button", { name: /Tentar novamente/ }))
     await waitFor(() => expect(resource("collision").getByText(/Motor Rust disponível/)).toBeTruthy())
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(rows("rust")).toBe(""))
+})
+it("a movimentação tem preferência, contagem de arrastes, tempo até o desenho e limpeza próprias", async () => {
+    await open()
+    expect(resource("movement").getByText("Movimentação de tokens")).toBeTruthy()
+    const token = {
+            ...newToken({ kind: "pseudo", name: "t" }, "a", 1, { x: 35, y: 35 }, 1),
+            color: "#fff", canMove: true, canFrame: false,
+        },
+        items = [token],
+        view = engine.movement.view("cena"),
+        drag = (outcome: "confirmed" | "refused", adjusted = false) => act(() => {
+            const cmd = {}
+            view.begin()
+            view.aim()
+            expect(view.carry(items, items, { x: 5, y: 0 })[0].position).toEqual({ x: 40, y: 35 })
+            engine.diagnostics.shown()
+            view.sent(cmd)
+            view.end()
+            engine.movementUsage.settle(cmd, outcome, adjusted)
+        })
+    drag("confirmed")
+    await waitFor(() => expect(resource("movement").getByText(/Motor Rust disponível\. A troca vale a partir do próximo arraste\./)).toBeTruthy())
+    drag("refused")
+    drag("confirmed", true)
+    const rows = (kind: string) => document.querySelector(`[data-engine-operations="movement-${kind}"]`)?.textContent ?? ""
+    await waitFor(() => expect(rows("rust")).toContain("Confirmados1Recusados1Do ponteiro ao desenho (2)"))
+    expect(rows("rust")).toContain("Arrastes iniciados2")
+    expect(rows("classic")).toContain("Arrastes iniciados1Confirmados1")
+    expect(screen.getByText("Solturas ajustadas pela mesa").nextElementSibling?.textContent).toBe("1")
+    // A régua continua sem amostra.
+    expect(text()).toContain("Nenhuma medição realizada.")
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(rows("rust")).toBe(""))
 })

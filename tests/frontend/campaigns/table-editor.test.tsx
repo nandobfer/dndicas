@@ -5,6 +5,7 @@ import { DrawingOptions } from "@/features/campaigns/components/tools/DrawingOpt
 import { useTableEditor } from "@/features/campaigns/hooks/useTableEditor"
 import { useTableTools } from "@/features/campaigns/hooks/useTableTools"
 import { TableContext, TableSession, UnconfirmedOperation } from "@/features/campaigns/table/realtime/session"
+import { CONFIRM_WITHIN } from "@/features/campaigns/table/realtime/errors"
 import { api } from "@/lib/api"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { newToken } from "@/features/campaigns/tokens/schema"
@@ -227,6 +228,22 @@ it.each([true, false])("mantém o destino até as duas projeções ou recusa (su
     await waitFor(() => expect(result.current.working).toBe(false))
     expect(result.current.preview).toHaveLength(0)
     expect(result.current.tokenItems[0].position).toEqual(ok ? delta : { x: 0, y: 0 })
+})
+it("gravado sem quadro oficial, solta a projeção no prazo e relê a mesa", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+        const { result, room, token, drawing } = setupEditor()
+        const resync = vi.spyOn(room, "resync").mockImplementation(() => {})
+        act(() => result.current.editor.commit({ action: "move", targets: [tokenRef(token), drawingRef(drawing)], delta: { x: 30, y: 40 } }))
+        await act(async () => vi.advanceTimersByTimeAsync(CONFIRM_WITHIN - 1000))
+        expect(result.current.tokenItems[0].position).toEqual({ x: 30, y: 40 })
+        expect(resync).not.toHaveBeenCalled()
+        await act(async () => vi.advanceTimersByTimeAsync(2000))
+        expect(result.current.tokenItems[0].position).toEqual({ x: 0, y: 0 })
+        expect(resync).toHaveBeenCalledOnce()
+    } finally {
+        vi.useRealTimers()
+    }
 })
 it("projeta o grupo do jogador sem prévia e retira tudo ao perder controle", async () => {
     const { result, command, token, drawing, rerender } = setupEditor("v1")

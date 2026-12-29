@@ -1,12 +1,15 @@
 /** Contrato entre a mesa e os motores. Puro: sem React, sem navegador e sem regra de Campanhas. */
-export const capabilities = ["grid", "measurement", "collision"] as const
-/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. */
+export const capabilities = ["grid", "measurement", "collision", "movement"] as const
+/**
+ * `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes.
+ * `movement`: posições de quem é arrastado, aqui ou por outra pessoa.
+ */
 export type Capability = (typeof capabilities)[number]
 
 /** Forma da interface com o binário. Sobe junto com `ABI` em `engine/crates/meridiano-wasm/src/lib.rs`. */
 export const ENGINE_ABI = 1
 /** Versão que a aplicação espera de cada capacidade. A posição em `capabilities` é o código dela no binário. */
-export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1 }
+export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, movement: 1 }
 
 export type EngineKind = "classic" | "rust"
 export const preferences = ["auto", "classic", "rust"] as const
@@ -53,6 +56,33 @@ export interface CollisionEngine {
     prepare(segments: Segment[]): Obstacles
 }
 
+/** Um token em cena. `key` é um número só deste aparelho; `group` zero é sem grupo; `size` em células. */
+export type Mover = { key: number; group: number; position: Point; size: { width: number; height: number } }
+/** Só o que mudou. `sequence` cresce a cada lote da mesma cena; `replace` troca a cena inteira. */
+export type MoverBatch = { sequence: number; replace: boolean; upserts: readonly Mover[]; removed: readonly number[] }
+export type Glide = { from: Point; to: Point }
+/** Cena em memória. Só guarda posições: não sabe quem pode mover, nem o que cada pessoa vê. */
+export interface MovementSpace {
+    /** Aplica o lote inteiro ou lança. `false`: repetido ou mais antigo, e nada mudou. Encerra o que `grab` pegou. */
+    apply(batch: MoverBatch): boolean
+    /** Pega os condutores, cada um na origem dele no gesto, e os demais membros dos grupos. Devolve as chaves de quem anda junto. */
+    grab(leaders: readonly { key: number; position: Point }[]): number[]
+    /** Posições de quem foi pego, na ordem de `grab`, com o mesmo deslocamento desde a origem. */
+    carry(delta: Point): Point[]
+    /** Onde o primeiro condutor encaixa se for solto em `p`. */
+    land(grid: GridParams, p: Point): Point
+    /** Quadro recebido em `at` de um arraste alheio. */
+    follow(track: number, at: number, glides: readonly Glide[]): void
+    unfollow(track: number): void
+    /** Todos os arrastes alheios no mesmo instante, pela ordem crescente das faixas. `span`: tempo para alcançar o destino. */
+    sample(now: number, span: number): Point[]
+    clear(): void
+}
+export interface MovementEngine {
+    /** Uma cena vazia. O núcleo guarda uma por vez: abrir outra solta a anterior. */
+    open(): MovementSpace
+}
+
 /** `divergence`: respondeu diferente do clássico na conferência por amostra. */
 export type FailureReason = "unsupported" | "network" | "timeout" | "artifact" | "version" | "capability" | "execution" | "result" | "divergence"
 export class EngineFailure extends Error {
@@ -73,6 +103,7 @@ export interface EngineCore {
     readonly grid: GridEngine
     readonly measurement: MeasurementEngine
     readonly collision: CollisionEngine
+    readonly movement: MovementEngine
     /** Por que a capacidade não pode ser usada neste núcleo, ou `null` se pode. */
     problem(capability: Capability): FailureReason | null
     /** Bytes de memória linear reservados, ou `null` se não se aplica. */
