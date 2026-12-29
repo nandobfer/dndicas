@@ -199,7 +199,9 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         error,
         pending: !!pending,
         submitting: pending?.draft === draft,
-        enabled: ready && !room?.observing && !room?.switching && !pending && !lost,
+        enabled: ready && !watching && !pending && !lost,
+        /** Só falta a mesa confirmar a rolagem anterior. */
+        waiting: ready && !watching && !!pending && !lost,
         retry: () => {
             warn("")
             again((n) => n + 1)
