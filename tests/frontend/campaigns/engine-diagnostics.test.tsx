@@ -409,7 +409,7 @@ it("Dados e efeitos: vazio no começo, conclusões e custo depois, e Zerar limpa
     act(() => {
         engine.diceUsage.begin()("animated")
         engine.diceUsage.begin()("failure")
-        engine.dice.frame({ kind: "rust", ms: 2, waited: 17, moved: true, full: false })
+        engine.dice.frame({ kind: "rust", ms: 2, waited: 17, askedAt: performance.now() - 17, moved: true, full: false })
     })
     await waitFor(() => expect(facts()).toContain("Resultados recebidos2"))
     expect(facts()).toContain("Em 3D até o fim1")
