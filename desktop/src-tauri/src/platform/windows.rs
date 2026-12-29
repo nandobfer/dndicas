@@ -14,17 +14,18 @@ use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use webview2_com::{
-    take_pwstr, GetNonDefaultPermissionSettingsCompletedHandler,
+    take_pwstr, DownloadStartingEventHandler, GetNonDefaultPermissionSettingsCompletedHandler,
     Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2Environment, ICoreWebView2Environment8, ICoreWebView2NavigationCompletedEventArgs2,
-        ICoreWebView2PermissionSettingCollectionView, ICoreWebView2Profile4, ICoreWebView2_13, COREWEBVIEW2_PERMISSION_KIND,
-        COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
-        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS, COREWEBVIEW2_PERMISSION_STATE,
-        COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PROCESS_FAILED_KIND,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
-        COREWEBVIEW2_WEB_ERROR_STATUS,
+        ICoreWebView2PermissionSettingCollectionView, ICoreWebView2Profile4, ICoreWebView2_13, ICoreWebView2_4,
+        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+        COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS, COREWEBVIEW2_PERMISSION_STATE, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
     },
-    NavigationCompletedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler, SetPermissionStateCompletedHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    SetPermissionStateCompletedHandler,
 };
 use windows::{
     core::{Interface, BOOL, HSTRING, PWSTR},
@@ -248,16 +249,45 @@ fn watch(window: &WebviewWindow) -> tauri::Result<()> {
 unsafe fn bind(core: &ICoreWebView2, app: &AppHandle) -> windows::core::Result<()> {
     let mut token = 0;
 
+    // Roda depois do tratamento do Tauri, que já registrou o destino ou cancelou a navegação proibida.
+    let handle = app.clone();
+    let starting = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut cancelled, mut navigation) = (BOOL::default(), 0);
+        args.Cancel(&mut cancelled)?;
+        args.NavigationId(&mut navigation)?;
+        if !cancelled.as_bool() {
+            lock(&handle.state::<Shell>().load).identified(navigation);
+        }
+        Ok(())
+    }));
+    core.add_NavigationStarting(&starting, &mut token)?;
+
+    let handle = app.clone();
+    let download = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut address = PWSTR::null();
+        args.DownloadOperation()?.Uri(&mut address)?;
+        if let Ok(url) = Url::parse(&take_pwstr(address)) {
+            let shell = handle.state::<Shell>();
+            lock(&shell.load).downloading(&url, shell.now());
+        }
+        Ok(())
+    }));
+    core.cast::<ICoreWebView2_4>()?.add_DownloadStarting(&download, &mut token)?;
+
     let handle = app.clone();
     let completed = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
-        let (mut success, mut error, mut http) = (BOOL::default(), COREWEBVIEW2_WEB_ERROR_STATUS::default(), 0);
+        let (mut success, mut error, mut http, mut navigation) = (BOOL::default(), COREWEBVIEW2_WEB_ERROR_STATUS::default(), 0, 0);
         args.IsSuccess(&mut success)?;
         args.WebErrorStatus(&mut error)?;
+        args.NavigationId(&mut navigation)?;
         if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
             args.HttpStatusCode(&mut http)?;
         }
-        let action = lock(&handle.state::<Shell>().load).completed(load_outcome(success.as_bool(), http, error.0));
+        let shell = handle.state::<Shell>();
+        let action = lock(&shell.load).completed(navigation, load_outcome(success.as_bool(), http, error.0), shell.now());
         act(&handle, action);
         Ok(())
     }));

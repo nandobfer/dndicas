@@ -64,9 +64,9 @@ export function useTableTelemetry(
     useEffect(() => () => desktop?.settle(), [desktop])
     useEffect(() => {
         if (!room) return
-        room.bindSignals(signals)
+        room.bindSignals(signals, () => desktop?.disconnected())
         return () => room.bindSignals()
-    }, [room, signals])
+    }, [room, signals, desktop])
     return useCallback(() => {
         signals?.usable()
         desktop?.usable()

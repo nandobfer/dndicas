@@ -31,7 +31,11 @@ O projeto Rust é independente do `engine/` e tem `Cargo.lock` próprio. A pasta
 
 ## Navegação
 
-A janela só carrega o site (origem, porta e prefixo exatos) e a tela local. Não há novas abas: `links.ts` leva cliques externos e `window.open` ao navegador padrão, com ação da pessoa. O Rust aceita só HTTPS público, recusa imitações do domínio e limita a 4 aberturas em 10 s.
+A janela só carrega o site (origem, porta e prefixo exatos) e a tela local. Não há novas abas. `links.ts` abre na própria janela os links do site que pediriam outra aba, porque o navegador padrão tem outra sessão: é uma navegação completa, que sai da mesa e respeita os avisos de alteração não salva (voltar: Alt+Seta para a esquerda). Vão ao navegador padrão, com ação da pessoa, os endereços externos e os textos públicos (`/termos`, `/privacidade`).
+
+`LoadState` só considera o fim da navegação atual, pelo número que o WebView2 dá a ela. Conexão abortada vira falha de rede depois de 2 s, tempo para saber se o endereço era um download.
+
+O Rust aceita só HTTPS público, recusa imitações do domínio e limita a 4 aberturas em 10 s.
 
 Câmera, microfone, área de transferência e reprodução podem ser pedidos só pela origem do site. O WebView2 guarda recusas e não tem tela para desfazê-las, então a de câmera e microfone volta a "perguntar" em instantes.
 
@@ -44,7 +48,7 @@ O Google recusa navegadores embutidos, então a conta é escolhida no navegador 
 1. O site, no aplicativo, cria uma prova aleatória e envia só o resumo SHA-256 a `start`. Recebe a referência pública e um código curto.
 2. O aplicativo abre `/desktop/auth?pedido=<referência>`.
 3. A página inicia o Google com o cabeçalho `x-dndicas-desktop`. `withDesktopFlow` usa cookies `dndicas-desktop.*`: a sessão do navegador não é lida, trocada nem encerrada.
-4. A pessoa confere o código e a conta, e confirma (`approve`). Identidade simulada do Perfix é recusada.
+4. A pessoa confere o código e a conta, e confirma (`approve`). A página leva uma confirmação assinada com a tentativa e a conta mostradas; se outra aba trocou a conta, `approve` responde 409 (`IDENTITY_CHANGED`). Identidade simulada do Perfix é recusada.
 5. O aplicativo consulta `status` por POST e, autorizado, troca referência e prova no provider interno `desktop`.
 
 - Uso único: `findOneAndUpdate` de `approved` para `consumed`. A validade (10 min) é conferida em cada operação; o TTL só limpa.
@@ -53,13 +57,13 @@ O Google recusa navegadores embutidos, então a conta é escolhida no navegador 
 - Rotas: origem exata, JSON, Zod estrito e limite por IP em memória.
 - Auditoria em `LoginDesktop`: `APROVAR` (obrigatória, antes de liberar), `ABORTAR` e `LOGIN`.
 
-E-mail e senha usam o `SignIn` comum. Entrada e saída terminam com navegação completa (`leavePage`), que descarta conexões e dados em memória. A saída confere `/api/auth/session` antes de confirmar; sem resposta, avisa que a pessoa continua conectada. Outras sessões não são encerradas.
+E-mail e senha usam o `SignIn` comum. `login-lock.ts` deixa um método por vez: com o Google aberto, a senha só volta depois de cancelar. Entrada e saída terminam com navegação completa (`leavePage`), que descarta conexões e dados em memória. A saída confere `/api/auth/session` antes de confirmar; sem resposta, avisa que a pessoa continua conectada. Outras sessões não são encerradas.
 
 ## Diagnóstico
 
 A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do aplicativo. **Nada é publicado**: as 1.629 séries estão ocupadas ([telemetry.md](telemetry.md)), e por isso o Prognóstico não tem dados do desktop.
 
-- `useTableTelemetry` alimenta `DesktopTableWatch` no mesmo ponto de `TableSignals.usable()`.
+- `useTableTelemetry` alimenta `DesktopTableWatch` no mesmo ponto de `TableSignals.usable()`. As quedas vêm da pausa da mesa e do fechamento do tempo real (`TableSession.bindSignals`).
 - Só o número de aberturas é gravado no computador. O resto vale para o processo aberto.
 - Memória é a privada do processo principal e a soma dos processos do WebView2, que já inclui JavaScript e WASM: não some. Um processo sem leitura torna o total **Indisponível**.
 - Coleta a cada 30 s, só com a janela à vista.

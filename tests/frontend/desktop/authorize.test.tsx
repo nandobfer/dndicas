@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { DesktopAuthorize } from "@/features/desktop/components/DesktopAuthorize"
 
 const login = { reference: "r".repeat(32), code: "ABC-234" }
-const identity = { name: "Ana", email: "ana@example.com", image: null }
+const identity = { name: "Ana", email: "ana@example.com", image: null, confirmation: "assinada" }
 const props = { login, identity, simulated: false, failure: null }
 afterEach(() => {
     vi.unstubAllGlobals()
@@ -20,7 +20,7 @@ it("mostra a conta e o código e só autoriza com a confirmação", async () => 
     expect(fetcher).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "O código é igual, entrar" }))
     expect(await screen.findByText("Login autorizado")).toBeTruthy()
-    expect(JSON.parse(String(fetcher.mock.calls[0]![1]!.body))).toEqual({ reference: login.reference, decision: "approve" })
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1]!.body))).toEqual({ reference: login.reference, decision: "approve", confirmation: "assinada" })
 })
 
 it("sem conta escolhida, começa o Google marcado como do desktop e pedindo a conta", async () => {

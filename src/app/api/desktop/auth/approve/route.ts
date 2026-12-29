@@ -1,7 +1,7 @@
 import { ok } from "@/lib/api/responses"
 import { DomainError, parseBody, withRoute } from "@/lib/api/route"
 import { approveLogin, denyLogin } from "@/features/desktop/server/login-service"
-import { clearDesktopIdentity, desktopIdentity, simulating } from "@/features/desktop/server/oauth"
+import { clearDesktopIdentity, confirms, desktopIdentity, simulating } from "@/features/desktop/server/oauth"
 import { guardLogin, NO_STORE } from "@/features/desktop/server/request-guard"
 import { decisionSchema } from "@/features/desktop/server/schemas"
 
@@ -16,7 +16,8 @@ export const POST = withRoute(async ({ req }) => {
     if (await simulating()) throw new DomainError(403, "Encerre o \"Visualizar como\" antes de entrar no Dndicas Desktop.", "SIMULATED_IDENTITY")
     const identity = await desktopIdentity()
     if (!identity) throw new DomainError(401, "Entre com o Google de novo para confirmar.", "UNAUTHENTICATED")
-    const { reference, decision } = body.data
+    const { reference, decision, confirmation } = body.data
+    if (!(await confirms(confirmation, reference, identity.id))) throw new DomainError(409, "A conta escolhida mudou em outra aba ou esta confirmação venceu. Recarregue a página e confira a conta.", "IDENTITY_CHANGED")
     if (decision === "approve") await approveLogin(reference, identity.id)
     else await denyLogin(reference, identity.id)
     return clearDesktopIdentity(ok({ decision }, NO_STORE))

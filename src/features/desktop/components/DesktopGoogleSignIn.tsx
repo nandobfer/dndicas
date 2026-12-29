@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react"
 import { Button } from "@/core/ui/button"
 import { notifyAuthSessionChanged } from "@/features/auth/auth-session-events"
 import { desktopLogin, LoginStopped, stopDesktopLogin } from "../auth"
+import { claimLogin, releaseLogin } from "../login-lock"
 import type { StartedLogin } from "../login-contract"
 import { hasCapability, openExternalAuth, useDesktop } from "../runtime"
 import { leavePage } from "../session"
@@ -29,12 +30,16 @@ export function DesktopGoogleSignIn({ destination, disabled, Trigger }: { destin
     }
 
     async function start() {
+        if (!claimLogin("google")) return
         setStep({ name: "starting" })
         try {
             await desktopLogin({ onWaiting: (login) => setStep({ name: "waiting", login }), onFinishing: () => setStep({ name: "finishing" }) })
-            if (mounted.current) leavePage(destination)
-            else notifyAuthSessionChanged("signed-in")
+            // A página recomeça: o login segue ocupado até lá.
+            if (mounted.current) return leavePage(destination)
+            releaseLogin()
+            notifyAuthSessionChanged("signed-in")
         } catch (error) {
+            releaseLogin()
             if (!mounted.current) return
             setStep({ name: "idle", error: error instanceof LoginStopped ? undefined : error instanceof Error ? error.message : "Não foi possível abrir o navegador. Tente de novo." })
         }
@@ -46,7 +51,7 @@ export function DesktopGoogleSignIn({ destination, disabled, Trigger }: { destin
             <div role="group" aria-label="Entrar com Google pelo navegador" className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4 text-center">
                 <p className="text-sm text-white/80" role="status">Continue no navegador e confirme que o código é este:</p>
                 <p className="font-mono text-2xl font-semibold tracking-widest">{login.code}</p>
-                <p className="text-xs text-white/60">Depois de confirmar lá, esta janela entra sozinha.</p>
+                <p className="text-xs text-white/60">Depois de confirmar lá, esta janela entra sozinha. Para usar e-mail e senha, cancele antes.</p>
                 {step.error && <p role="alert" className="text-sm text-red-300">{step.error}</p>}
                 <div className="flex gap-2">
                     <Button

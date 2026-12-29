@@ -37,14 +37,19 @@ impl Failure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Loaded,
-    /// Navegação trocada por outra, bloqueada ou transformada em download.
+    /// Navegação cancelada.
     Dropped,
+    /// Conexão interrompida. Também é o fim de um endereço que virou download.
+    Aborted,
     Failed(Failure),
 }
 
-/// `COREWEBVIEW2_WEB_ERROR_STATUS`: conexão interrompida pela própria página e operação cancelada.
+/// `COREWEBVIEW2_WEB_ERROR_STATUS`: conexão interrompida e operação cancelada.
 const ABORTED: i32 = 9;
 const CANCELED: i32 = 14;
+
+/// Prazo para o aviso de download chegar, antes ou depois do fim da navegação.
+pub const DOWNLOAD_GRACE_MS: u64 = 2_000;
 
 /// O WebView2 também marca 4xx como falha, mas nesses casos o site respondeu com a página de erro dele.
 pub fn load_outcome(success: bool, http_status: i32, error: i32) -> Outcome {
@@ -52,7 +57,8 @@ pub fn load_outcome(success: bool, http_status: i32, error: i32) -> Outcome {
         502..=504 | 520..=530 => Outcome::Failed(Failure::Unavailable),
         1.. => Outcome::Loaded,
         _ if success => Outcome::Loaded,
-        _ if error == ABORTED || error == CANCELED => Outcome::Dropped,
+        _ if error == ABORTED => Outcome::Aborted,
+        _ if error == CANCELED => Outcome::Dropped,
         _ => Outcome::Failed(Failure::Network),
     }
 }
@@ -81,11 +87,26 @@ pub struct LoadState {
     /// A tela local está mostrando uma falha e aguarda a pessoa.
     failed: bool,
     last: Option<Url>,
+    /// Navegação atual no WebView2. O fim de outra, já substituída ou bloqueada, não diz nada sobre a página.
+    navigation: Option<u64>,
+    /// Conexão interrompida que ainda pode ser um download.
+    aborted: Option<u64>,
+    /// Último download do endereço atual.
+    download: Option<u64>,
 }
 
 impl Default for LoadState {
     fn default() -> Self {
-        Self { shown: Page::Bootstrap, target: Page::Bootstrap, waiting: None, failed: false, last: None }
+        Self {
+            shown: Page::Bootstrap,
+            target: Page::Bootstrap,
+            waiting: None,
+            failed: false,
+            last: None,
+            navigation: None,
+            aborted: None,
+            download: None,
+        }
     }
 }
 
@@ -93,12 +114,26 @@ impl LoadState {
     /// Navegação autorizada começou.
     pub fn started(&mut self, target: Page, url: &Url, now: u64) {
         self.target = target;
+        self.aborted = None;
+        self.download = None;
         if target == Page::Site {
             self.last = Some(url.clone());
             self.failed = false;
             if self.shown == Page::Bootstrap {
                 self.waiting = Some(now);
             }
+        }
+    }
+
+    /// Número que o WebView2 deu à navegação que acabou de começar.
+    pub fn identified(&mut self, navigation: u64) {
+        self.navigation = Some(navigation);
+    }
+
+    /// Um download começou. Só conta o do endereço que a janela tentava abrir.
+    pub fn downloading(&mut self, url: &Url, now: u64) {
+        if self.last.as_ref() == Some(url) && self.aborted.take().is_none() {
+            self.download = Some(now);
         }
     }
 
@@ -110,7 +145,10 @@ impl LoadState {
         }
     }
 
-    pub fn completed(&mut self, outcome: Outcome) -> Action {
+    pub fn completed(&mut self, navigation: u64, outcome: Outcome, now: u64) -> Action {
+        if self.navigation.is_some_and(|current| current != navigation) {
+            return Action::None;
+        }
         match (self.target, outcome) {
             (Page::Bootstrap, Outcome::Loaded) if !self.failed => Action::OpenSite,
             (Page::Bootstrap, _) => Action::None,
@@ -119,6 +157,11 @@ impl LoadState {
                 Action::Ready
             }
             (Page::Site, Outcome::Dropped) => Action::None,
+            (Page::Site, Outcome::Aborted) => {
+                let downloaded = self.download.take().is_some_and(|at| now.saturating_sub(at) < DOWNLOAD_GRACE_MS);
+                self.aborted = (!downloaded).then_some(now);
+                Action::None
+            }
             (Page::Site, Outcome::Failed(failure)) => self.fail(failure),
         }
     }
@@ -128,6 +171,9 @@ impl LoadState {
     }
 
     pub fn tick(&mut self, now: u64) -> Action {
+        if self.aborted.is_some_and(|since| now.saturating_sub(since) >= DOWNLOAD_GRACE_MS) {
+            return self.fail(Failure::Network);
+        }
         match self.waiting {
             Some(since) if now.saturating_sub(since) >= LOAD_TIMEOUT_MS => self.fail(Failure::Timeout),
             _ => Action::None,
@@ -136,6 +182,7 @@ impl LoadState {
 
     fn fail(&mut self, failure: Failure) -> Action {
         self.waiting = None;
+        self.aborted = None;
         self.failed = true;
         Action::ShowFailure(failure)
     }

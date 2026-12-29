@@ -1,4 +1,15 @@
+import { BASE_PATH } from "@/lib/base-path"
 import { isDesktop, openExternalLink } from "./runtime"
+
+/** Textos públicos: não usam a sessão, e abri-los na janela apagaria o cadastro que está sendo preenchido. */
+const PUBLIC_TEXTS = ["/termos", "/privacidade"]
+
+/** Página do próprio site: fica na janela, porque o navegador padrão tem outra sessão. */
+function belongsHere(address: string) {
+    const url = new URL(address)
+    if (url.origin !== window.location.origin || !(url.pathname === BASE_PATH || url.pathname.startsWith(`${BASE_PATH}/`))) return false
+    return !PUBLIC_TEXTS.includes(url.pathname.slice(BASE_PATH.length))
+}
 
 function linkOf(event: MouseEvent) {
     const link = event.composedPath().find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement && Boolean(node.href))
@@ -8,13 +19,17 @@ function linkOf(event: MouseEvent) {
 }
 
 /**
- * Na janela do aplicativo não existem novas abas nem outros sites: esses links vão para o navegador padrão, e só com ação
- * da pessoa. O aplicativo confere o endereço de novo antes de abrir.
+ * Na janela do aplicativo não existem novas abas nem outros sites: o que abriria à parte no próprio site troca a página
+ * atual, com os avisos de alteração não salva, e o resto vai para o navegador padrão, só com ação da pessoa. O aplicativo
+ * confere o endereço de novo antes de abrir.
  */
 export function watchExternalLinks(onRefused: () => void): () => void {
     if (!isDesktop()) return () => undefined
     const abort = new AbortController()
-    const open = (url: string) => void openExternalLink(url).catch(onRefused)
+    const open = (url: string) => {
+        if (belongsHere(url)) window.location.assign(url)
+        else void openExternalLink(url).catch(onRefused)
+    }
     const click = (event: MouseEvent) => {
         if (!event.isTrusted || event.button > 1) return
         const url = linkOf(event)

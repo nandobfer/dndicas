@@ -1,6 +1,6 @@
 import type { NextAuthOptions } from "next-auth"
 import { getServerSession } from "next-auth"
-import { decode } from "next-auth/jwt"
+import { decode, encode } from "next-auth/jwt"
 import CredentialsProvider from "next-auth/providers/credentials"
 import { cookies, headers } from "next/headers"
 import type { NextRequest, NextResponse } from "next/server"
@@ -115,6 +115,23 @@ export async function desktopIdentity(): Promise<DesktopIdentity | null> {
     const user = session?.user
     if (!user?.id || user.status !== "active") return null
     return { id: user.id, name: user.name || user.username || "Sua conta", email: user.email ?? "", image: user.image ?? null }
+}
+
+const CONFIRMATION = "dndicas-desktop.confirmation"
+
+/**
+ * Prova de que a página mostrou esta conta para esta tentativa. A sessão isolada é uma só por navegador, e outra aba pode
+ * trocá-la depois. Vale uma vez porque a tentativa decidida não volta a ficar pendente.
+ */
+export const signConfirmation = (reference: string, userId: string) => encode({ token: { reference, userId }, secret: secretOf(), salt: CONFIRMATION, maxAge: MAX_AGE })
+
+export async function confirms(token: string, reference: string, userId: string): Promise<boolean> {
+    try {
+        const shown = await decode({ token, secret: secretOf(), salt: CONFIRMATION })
+        return shown?.reference === reference && shown.userId === userId
+    } catch {
+        return false
+    }
 }
 
 /** "Visualizar como" ligado nesta aba: a autorização é só da identidade real. */

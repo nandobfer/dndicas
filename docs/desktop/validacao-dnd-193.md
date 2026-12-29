@@ -31,3 +31,4 @@ Pré-requisito: site com as rotas `/api/desktop/auth/*` e Google ligado na integ
 | 12 | Diagnóstico | Versão, capacidades e memória | Pendente |
 | 13 | Sair, também sem rede | Volta ao login; sem rede, avisa que continua conectado | Pendente |
 | 14 | Desinstalar | Aplicativo removido | Pendente |
+| 15 | Na mesa, **Revisar** no Escudo e baixar um arquivo | A revisão abre na mesma janela, sem novo login; o download não mostra a tela de falha | Pendente |

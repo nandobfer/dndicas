@@ -14,6 +14,7 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { GlassImageUploader } from "@/components/ui/glass-image-uploader"
 import { useAuth } from "@/core/hooks/useAuth"
 import { DesktopGoogleSignIn } from "@/features/desktop/components/DesktopGoogleSignIn"
+import { claimLogin, releaseLogin, useLoginMethod } from "@/features/desktop/login-lock"
 import { isDesktop, useDesktop } from "@/features/desktop/runtime"
 import { leavePage, signOutDesktop } from "@/features/desktop/session"
 import { notifyAuthSessionChanged } from "./auth-session-events"
@@ -130,23 +131,27 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAv
     const searchParams = useSearchParams()
     const [identifier, setIdentifier] = React.useState("")
     const [password, setPassword] = React.useState("")
-    const [isSubmitting, setIsSubmitting] = React.useState(false)
+    const method = useLoginMethod()
+    const isSubmitting = method === "password"
     const callbackUrl = forceRedirectUrl || searchParams.get("callbackUrl") || fallbackRedirectUrl || "/"
     const [error, setError] = React.useState<string | null>(() => signInErrorMessage(searchParams.get("error")))
 
     async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault()
+        if (!claimLogin("password")) return
         setError(null)
-        setIsSubmitting(true)
 
-        const result = await signIn("credentials", {
-            identifier,
-            password,
-            redirect: false,
-            callbackUrl: authDestination(callbackUrl, true),
-        })
-
-        setIsSubmitting(false)
+        let result: Awaited<ReturnType<typeof signIn>>
+        try {
+            result = await signIn("credentials", {
+                identifier,
+                password,
+                redirect: false,
+                callbackUrl: authDestination(callbackUrl, true),
+            })
+        } finally {
+            releaseLogin()
+        }
 
         if (!result || result.error) {
             setError("Email, usuário ou senha inválidos. Confira seus dados e tente novamente.")
@@ -190,7 +195,7 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAv
                         )}
                     </div>
                     {error && <p className="text-sm text-red-300">{error}</p>}
-                    <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90" disabled={isSubmitting}>{isSubmitting ? "Entrando..." : "Entrar"}</Button>
+                    <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90" disabled={method !== null}>{isSubmitting ? "Entrando..." : "Entrar"}</Button>
                     {googleEnabled && (
                         <>
                             <div className="relative py-1">
@@ -201,7 +206,7 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAv
                                     <span className="bg-black px-2 text-white/40">ou</span>
                                 </div>
                             </div>
-                            {inDesktop ? <DesktopGoogleSignIn destination={authDestination(callbackUrl, false)} disabled={isSubmitting} Trigger={GoogleButton} /> : <GoogleButton onClick={handleGoogleSignIn} disabled={isSubmitting} />}
+                            {inDesktop ? <DesktopGoogleSignIn destination={authDestination(callbackUrl, false)} disabled={method !== null} Trigger={GoogleButton} /> : <GoogleButton onClick={handleGoogleSignIn} disabled={isSubmitting} />}
                         </>
                     )}
                     <p className="text-center text-sm text-white/50">

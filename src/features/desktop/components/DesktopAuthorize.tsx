@@ -9,7 +9,7 @@ import { DESKTOP_FLOW_HEADER, desktopAuthPage } from "../login-contract"
 
 interface Props {
     login: { reference: string; code: string } | null
-    identity: { name: string; email: string; image: string | null } | null
+    identity: { name: string; email: string; image: string | null; /** Prende a decisão à conta e à tentativa mostradas. */ confirmation: string } | null
     simulated: boolean
     failure: string | null
 }
@@ -66,7 +66,7 @@ export function DesktopAuthorize({ login, identity, simulated, failure }: Props)
     }
     const decide = (decision: "approve" | "deny") =>
         run(async () => {
-            await send("/api/desktop/auth/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reference: login?.reference, decision }) })
+            await send("/api/desktop/auth/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reference: login?.reference, decision, confirmation: identity?.confirmation }) })
             setDecided(decision)
         })
 
