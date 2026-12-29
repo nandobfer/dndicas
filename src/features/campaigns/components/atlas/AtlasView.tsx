@@ -435,7 +435,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, journey = nul
                 </div>
                 <div className={cn("min-h-0 min-w-0 @3xl:block", mode === "list" && "hidden")}>
                     {current && image && map ? (
-                        <AtlasMap ref={canvas} key={`${current.id}:${image.src}`} campaignId={campaignId} map={map} image={image} routes={routes} selected={selected} places={places} parent={parentMap} draft={active?.draft ?? null} onDraft={draw} onSelect={select} onOpen={open} onDrawn={setDrawn} />
+                        <AtlasMap ref={canvas} key={`${current.id}:${image.src}`} campaignId={campaignId} map={map} image={image} routes={routes} selected={selected} places={places} parent={parentMap} draft={active?.draft ?? null} onDraft={draw} onSelect={select} onOpen={open} onDrawn={setDrawn} refresh={async () => (await mapQuery.refetch()).data?.image?.key === map.image?.key} />
                     ) : current?.hasMap && mapQuery.isError ? (
                         <ErrorState card title="Não foi possível carregar este mapa." description="Os lugares continuam na lista." onRetry={() => void mapQuery.refetch()} isRetrying={mapQuery.isFetching} />
                     ) : current?.hasMap && !map ? (

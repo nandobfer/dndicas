@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect, type RefObject } from "react"
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, type RefObject } from "react"
 import { Button } from "@/components/ui/opex/button"
 import type { Grid } from "../../maps/schema"
 import type { Preview } from "../../scenes/schema"
@@ -21,6 +21,7 @@ export function MapViewport({
     onControl,
     ready,
     whole,
+    refresh,
     autoFocus = false,
     dice,
     veiled = false,
@@ -45,11 +46,14 @@ export function MapViewport({
     ready?: (loaded: boolean) => void
     /** O original foi lido inteiro. Use para confirmar algo sobre a imagem: a miniatura não basta. */
     whole?: (loaded: boolean) => void
+    /** Confere, antes de uma nova tentativa, se a imagem ainda é a atual. Com `false`, quem chama já vai abrir a nova e esta não é lida de novo. */
+    refresh?: () => Promise<boolean>
 }) {
     const canvas = useRef<HTMLCanvasElement>(null),
         back = useRef<HTMLCanvasElement>(null),
         [retry, again] = useState(0),
         [state, update] = useState<MapState>("loading"),
+        [checking, check] = useState(false),
         maps = useMapEngine()
     const inputs = useRef({ grid, tool })
     const notify = useRef(onControl),
@@ -65,12 +69,24 @@ export function MapViewport({
     const { width, height, image, thumbnail } = map,
         video = !!map.video
     const opened = useRef<OpenedMap>(undefined)
+    const reopen = useCallback(async () => {
+        if (checking) return
+        const current = opened.current
+        if (refresh) {
+            check(true)
+            const same = await refresh().finally(() => check(false))
+            if (!same || opened.current !== current) return
+        }
+        if (state === "degraded") return current?.retry()
+        update("loading")
+        again((n) => n + 1)
+    }, [checking, refresh, state])
     useEffect(() => {
         if (state !== "failed" && state !== "degraded") return
-        const reconnect = () => (state === "failed" ? again((n) => n + 1) : opened.current?.retry())
+        const reconnect = () => void reopen()
         window.addEventListener("online", reconnect)
         return () => window.removeEventListener("online", reconnect)
-    }, [state])
+    }, [state, reopen])
     useEffect(() => {
         const el = canvas.current!
         let latest: MapState = "loading"
@@ -142,12 +158,7 @@ export function MapViewport({
                     {state === "failed" ? (
                         <div role="alert" className="grid justify-items-center gap-2 text-center">
                             <p>Não foi possível abrir o mapa.</p>
-                            <Button
-                                onClick={() => {
-                                    update("loading")
-                                    again(retry + 1)
-                                }}
-                            >
+                            <Button disabled={checking} onClick={() => void reopen()}>
                                 Tentar novamente
                             </Button>
                         </div>
@@ -170,7 +181,7 @@ export function MapViewport({
                     {state === "degraded" ? (
                         <>
                             O mapa está em qualidade reduzida.
-                            <Button size="sm" variant="ghost" className="pointer-events-auto" onClick={() => opened.current?.retry()}>
+                            <Button size="sm" variant="ghost" className="pointer-events-auto" disabled={checking} onClick={() => void reopen()}>
                                 Tentar novamente
                             </Button>
                         </>

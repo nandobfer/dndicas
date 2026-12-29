@@ -626,6 +626,55 @@ describe("coleta da abertura", () => {
         await waitFor(() => expect(measured()).toEqual(["preparation.atlas.open/ok"]))
     })
 
+    describe("nova tentativa", () => {
+        const url = (key: string, small: boolean) => `/${ID(1)}/image?v=${key}${small ? "&thumbnail=1" : ""}`
+        let reads: string[]
+        let broken: Set<string>
+        const count = (key: string, small = false) => reads.filter((src) => src.endsWith(url(key, small))).length
+        beforeEach(() => {
+            reads = []
+            broken = new Set()
+            maps[ID(1)]!.image = { width: 8000, height: 4000, key: "k1" }
+            vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(async function (this: HTMLImageElement) {
+                const src = this.getAttribute("src")!
+                reads.push(src)
+                if ([...broken].some((end) => src.endsWith(end))) throw new Error("404")
+            })
+        })
+
+        it.each([
+            ["com a miniatura antiga na tela", [false], "O mapa está em qualidade reduzida."],
+            ["sem nenhuma imagem", [false, true], "Não foi possível abrir o mapa."],
+        ])("%s, abre a imagem trocada sem aviso em tempo real", async (_, lost, notice) => {
+            for (const small of lost) broken.add(url("k1", small))
+            renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+            await screen.findByText(notice)
+            maps[ID(1)] = { ...maps[ID(1)]!, image: { width: 6000, height: 3000, key: "k2" } }
+            fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+            await waitFor(() => expect([count("k2"), count("k2", true)]).toEqual([1, 1]))
+            await waitFor(() => expect(canvas.current?.camera()).toEqual(fitToViewport(VIEW, { width: 6000, height: 3000 })))
+            expect(screen.queryByText(notice)).toBeNull()
+            expect([count("k1"), count("k1", true)]).toEqual([1, 1])
+        })
+
+        it.each([
+            ["a mesma imagem", false],
+            ["a consulta também em falha", true],
+        ])("com %s, relê o original sem trocar o mapa aberto", async (_, offline) => {
+            broken.add(url("k1", false))
+            renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+            await screen.findByText("O mapa está em qualidade reduzida.")
+            const opened = canvas.current
+            broken.clear()
+            if (offline) fail[`/campaigns/c1/atlas/nodes/${ID(1)}`] = failure(500, "falhou")
+            fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+            await waitFor(() => expect(count("k1")).toBe(2))
+            await waitFor(() => expect(screen.queryByText("O mapa está em qualidade reduzida.")).toBeNull())
+            expect(count("k1", true)).toBe(1)
+            expect(canvas.current).toBe(opened)
+        })
+    })
+
     it("a imagem que não abre é uma abertura que falhou", async () => {
         asMaster()
         vi.spyOn(HTMLImageElement.prototype, "decode").mockRejectedValue(new Error("quebrada"))
