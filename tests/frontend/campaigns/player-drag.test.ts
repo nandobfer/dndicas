@@ -445,7 +445,7 @@ function tools({ control, wrapper, layers, vision }: ReturnType<typeof table>, i
     }
     const { calls } = vi.mocked(interaction.createToolInteraction).mock
     return Object.assign(painted, {
-        select: (ids: string[]) => act(() => hook.result.current.select(ids.map((id) => ({ type: "drawing" as const, id })))),
+        select: (ids: string[]) => act(() => hook.result.current.select(ids.map((id) => ({ type: "drawing" as const, id, revision: 1 })))),
         /** Prévia da edição de um desenho, como a ferramenta a publica. */
         edit: (id: string, shape: Drawing["shape"]) => act(() => calls.at(-1)![0]().editPreview(id, shape)),
         outlined: () => {

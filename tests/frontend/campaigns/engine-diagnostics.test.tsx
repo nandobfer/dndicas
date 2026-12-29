@@ -332,7 +332,7 @@ it("mostra a visão: escolha própria, tipo de visão, custo por motor e falha c
     const scene = engine.sight.open(),
         look = () => act(() => {
             scene.area([{ origin: { x: 5, y: 5 }, radius: 9, direction: 0, angle: 360, dark: 4 }], [], [0, 0, 16, 16], 1)
-            scene.watch!.seen({ ms: 1, reduced: 1, refined: 0, pending: false, shared: true, dark: true })
+            scene.watch!.seen({ ms: 1, reduced: 1, refined: 0, pending: false, painted: true, shared: true, dark: true })
             scene.watch!.drawn()
         })
     const rows = (kind: string) => document.querySelector(`[data-engine-sight="${kind}"]`)?.textContent ?? "",

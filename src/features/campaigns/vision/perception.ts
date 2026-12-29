@@ -114,12 +114,15 @@ export const LONGEST = 16384
 /** Pontos entre dois vértices, dois por pixel. */
 export const steps = (a: Point, b: Point) => Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2))
 /** Pontos conferidos num traço, dois por pixel. `null` no fim: o traço é longo demais para ser conferido. */
-export function* samples(points: Point[]) {
+export function* samples(points: Point[]): Generator<Point | null, void> {
     let budget = LONGEST
     for (const [i, b] of points.entries()) {
         const a = points[i - 1] ?? b,
             n = steps(a, b)
-        if ((budget -= n) < 0) return yield null
+        if ((budget -= n) < 0) {
+            yield null
+            return
+        }
         for (let j = 1; j <= n; j++) yield { x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n }
     }
 }

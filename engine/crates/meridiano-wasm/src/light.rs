@@ -43,9 +43,13 @@ impl State {
         channels: Vec::new(),
         reached: [0; 2],
     };
+    #[inline(never)]
     fn reach(&mut self, area: &Area) {
-        let near = || self.eyes.iter().chain(&self.fields).filter(|f| f.touches(area));
-        self.reached = [near().count() as u32, near().map(Field::walls).sum::<usize>() as u32];
+        let mut reached = [0; 2];
+        for field in self.eyes.iter().chain(&self.fields).filter(|f| f.touches(area)) {
+            reached = [reached[0] + 1, reached[1] + field.walls() as u32];
+        }
+        self.reached = reached;
     }
     pub(crate) fn reached(&self, what: u32) -> u32 {
         self.reached.get(what as usize).copied().unwrap_or(0)
@@ -59,8 +63,8 @@ impl State {
     }
     #[inline(never)]
     pub(crate) fn walls(&mut self, count: u32) -> i32 {
-        self.fields.clear();
-        self.eyes.clear();
+        empty(&mut self.fields);
+        empty(&mut self.eyes);
         let values = (count as usize).checked_mul(LIGHT_SEGMENT).and_then(|len| self.input.get(..len)).filter(|values| near(values));
         self.walls = values.map(|values| {
             let segment = |n: &[f64; LIGHT_SEGMENT]| Segment::new(Point::new(n[0], n[1]), Point::new(n[2], n[3]));
@@ -105,14 +109,31 @@ impl State {
         out.as_ptr()
     }
     pub(crate) fn clear(&mut self) {
-        *self = State { input: std::mem::take(&mut self.input), ..State::EMPTY };
+        // Campo a campo, menos a entrada: um `State` novo por cima pesa no binário. Campo novo em `State` entra aqui.
+        self.walls = None;
+        empty(&mut self.fields);
+        empty(&mut self.eyes);
+        self.tone = None;
+        self.painter = None;
+        self.pixels = Vec::new();
+        self.channels = Vec::new();
+        self.reached = [0; 2];
     }
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State::EMPTY) };
+    /// O do mestre e o da visão.
+    static STATES: [RefCell<State>; 2] = const { [RefCell::new(State::EMPTY), RefCell::new(State::EMPTY)] };
+}
+pub(crate) fn with<T>(sight: bool, run: impl FnOnce(&mut State) -> T) -> T {
+    STATES.with(|states| run(&mut states[usize::from(sight)].borrow_mut()))
 }
 
+/// Uma cópia só no binário: cada `drop` de campos embutido pesa no limite de 64 KiB.
+#[inline(never)]
+fn empty(fields: &mut Vec<Field>) {
+    *fields = Vec::new();
+}
 fn near(values: &[f64]) -> bool {
     values.iter().all(|n| n.abs() <= FAR)
 }
@@ -145,24 +166,24 @@ fn room<T: Copy>(buffer: &mut Vec<T>, len: usize, blank: T) -> &mut [T] {
 /// Garante espaço para `len` números e devolve onde escrevê-los. Zero se for demais. O endereço vale até o próximo pedido maior.
 #[no_mangle]
 pub extern "C" fn meridiano_light_buffer(len: u32) -> *mut f64 {
-    STATE.with_borrow_mut(|state| state.buffer(len))
+    with(false, |state| state.buffer(len))
 }
 
 /// Troca as paredes pelas `count` escritas na entrada e descarta as fontes. Recusadas, não sobra nenhuma.
 #[no_mangle]
 pub extern "C" fn meridiano_light_walls(count: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.walls(count))
+    with(false, |state| state.walls(count))
 }
 
 /// Troca as fontes pelas `count` escritas na entrada, na ordem em que se somam. Recusadas, não sobra nenhuma.
 #[no_mangle]
 pub extern "C" fn meridiano_light_lamps(count: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.place(count, false))
+    with(false, |state| state.place(count, false))
 }
 
 #[no_mangle]
 pub extern "C" fn meridiano_light_tone(base: f64, level: f64, floor: f64, r: f64, g: f64, b: f64) -> i32 {
-    STATE.with_borrow_mut(|state| {
+    with(false, |state| {
         let valid = near(&[base, level, floor, r, g, b]) && level > 0.0 && floor > 0.0;
         state.tone = valid.then_some(Tone { base, level, floor, color: [r, g, b] });
         i32::from(valid)
@@ -173,7 +194,7 @@ pub extern "C" fn meridiano_light_tone(base: f64, level: f64, floor: f64, r: f64
 /// serve. O endereço vale até o próximo recorte.
 #[no_mangle]
 pub extern "C" fn meridiano_light_master(x: f64, y: f64, width: u32, height: u32, step: u32) -> *const u8 {
-    STATE.with_borrow_mut(|state| {
+    with(false, |state| {
         let (Some(tone), Some(area), true) = (state.tone, area(x, y, width, height, step), state.walls.is_some()) else {
             return std::ptr::null();
         };
@@ -187,17 +208,17 @@ pub extern "C" fn meridiano_light_master(x: f64, y: f64, width: u32, height: u32
 /// Mistura das fontes no recorte, sem ambiente nem piso: `CHANNELS` números de precisão simples por ponto.
 #[no_mangle]
 pub extern "C" fn meridiano_light_channels(x: f64, y: f64, width: u32, height: u32, step: u32) -> *const f32 {
-    STATE.with_borrow_mut(|state| state.mix(x, y, width, height, step, false))
+    with(false, |state| state.mix(x, y, width, height, step, false))
 }
 
 /// Tamanho do último recorte: 0 devolve as fontes que o alcançam, 1 as paredes ao alcance delas.
 #[no_mangle]
 pub extern "C" fn meridiano_light_reached(what: u32) -> u32 {
-    STATE.with_borrow(|state| state.reached(what))
+    with(false, |state| state.reached(what))
 }
 
 /// Solta paredes, fontes e recortes. A entrada fica: a página pode guardar o endereço dela.
 #[no_mangle]
 pub extern "C" fn meridiano_light_clear() {
-    STATE.with_borrow_mut(State::clear);
+    with(false, State::clear);
 }

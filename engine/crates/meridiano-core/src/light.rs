@@ -224,7 +224,7 @@ pub struct Painter {
 impl Painter {
     /// Soma as fontes numa linha. `note` recebe a coluna, a queda, a distância até o limite do raio e o raio, e diz se o ponto conta.
     fn mix(&mut self, fields: &[Field], area: &Area, row: usize, out: &mut [f32], mut note: impl FnMut(usize, f64, f64, f64) -> bool) {
-        self.mask.resize(area.width as usize, false);
+        self.mask(area.width as usize);
         for field in fields.iter().filter(|f| f.touches(area)) {
             let Lamp { radius, bright, power, color, .. } = field.lamp;
             field.row(area, row, &mut self.mask, |column, square| {
@@ -253,6 +253,7 @@ impl Painter {
         }
     }
     /// Linha de trabalho, com espaço para a largura do recorte.
+    #[inline(never)]
     pub(crate) fn mask(&mut self, width: usize) -> &mut [bool] {
         self.mask.resize(width, false);
         &mut self.mask
