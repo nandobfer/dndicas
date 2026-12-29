@@ -61,19 +61,33 @@ export function createWasmLight(call: (name: Name, ...values: number[]) => numbe
         if (!address || address % unit || address + length > memory.buffer.byteLength) throw new EngineFailure("result")
         return { size, address, length }
     }
+    const wipe = () => {
+        resident = placed = toned = undefined
+        try {
+            call("meridiano_light_clear")
+        } catch {
+            // Vale a falha que trouxe até aqui.
+        }
+    }
     return {
         prepare(segments) {
             const settle = () => {
                 if (resident === own) return
                 resident = placed = undefined
-                const view = room(segments.length * SEGMENT)
-                segments.forEach(({ a, b }, i) => {
-                    view[i * SEGMENT] = a.x
-                    view[i * SEGMENT + 1] = a.y
-                    view[i * SEGMENT + 2] = b.x
-                    view[i * SEGMENT + 3] = b.y
-                })
-                ask("meridiano_light_walls", segments.length)
+                try {
+                    const view = room(segments.length * SEGMENT)
+                    segments.forEach(({ a, b }, i) => {
+                        view[i * SEGMENT] = a.x
+                        view[i * SEGMENT + 1] = a.y
+                        view[i * SEGMENT + 2] = b.x
+                        view[i * SEGMENT + 3] = b.y
+                    })
+                    ask("meridiano_light_walls", segments.length)
+                } catch (error) {
+                    // Sem dono, ninguém mais soltaria os buffers do mapa anterior.
+                    wipe()
+                    throw error
+                }
                 resident = own
             }
             const own: LightField = {

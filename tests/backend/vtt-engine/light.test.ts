@@ -265,6 +265,30 @@ describe("luz da mesa", () => {
         scene.release()
         expect(clear).toHaveBeenCalledTimes(2)
     })
+    it.each([
+        ["recusadas", "meridiano_light_walls", () => 0],
+        ["com erro", "meridiano_light_walls", () => { throw new Error("trap") }],
+        ["sem espaço na entrada", "meridiano_light_buffer", () => 0],
+    ])("paredes novas %s depois de um recorte válido: a sombra sai no clássico e o núcleo solta os buffers", async (_, name, fail) => {
+        leave()
+        let broken = false
+        const base = fakeExports() as unknown as Fake,
+            clear = vi.fn(base.meridiano_light_clear)
+        mount(createWasmCore({ ...base, meridiano_light_clear: clear, [name]: (...n: number[]) => (broken ? fail() : base[name](...n)) } as unknown as WebAssembly.Exports))
+        await engine.runtime.request()
+        const scene = open()
+        ask(scene)
+        expect(state().effective).toBe("rust")
+        clear.mockClear()
+        broken = true
+        scene.walls([])
+        expect(ask(scene)).toEqual(classicCore.light.prepare([]).master([lamp(10.5)], tone, rect, 1).data)
+        expect(state()).toMatchObject({ phase: "failed", effective: "classic" })
+        expect(clear).toHaveBeenCalledOnce()
+        scene.rest()
+        expect(() => scene.release()).not.toThrow()
+        expect(clear).toHaveBeenCalledOnce()
+    })
     it("fechar um mapa solta a luz dele mesmo com o núcleo em falha", async () => {
         leave()
         const clear = vi.fn(() => { throw new Error("trap") })
