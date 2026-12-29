@@ -129,7 +129,7 @@ pub(crate) fn with<T>(sight: bool, run: impl FnOnce(&mut State) -> T) -> T {
     STATES.with(|states| run(&mut states[usize::from(sight)].borrow_mut()))
 }
 
-/// Uma cópia só no binário: cada `drop` de campos embutido pesa no limite de 64 KiB.
+/// Uma cópia só no binário: cada `drop` de campos embutido pesa no limite de tamanho.
 #[inline(never)]
 fn empty(fields: &mut Vec<Field>) {
     *fields = Vec::new();

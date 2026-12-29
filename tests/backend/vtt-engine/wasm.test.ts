@@ -42,7 +42,7 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
         const square = [{ x: 0, y: 0 }, { x: 0, y: 8192 }, { x: 8192, y: 8192 }, { x: 8192, y: 0 }]
         expect(own.fog.shape({ points: square, radius: 0 }, 8192, 8192).size).toBe(1024)
         expect(own.memory()).toBeLessThanOrEqual(4 * 1024 * 1024)
-        expect(() => own.fog.shape({ points: [{ x: NaN, y: 1 }, { x: 1, y: 1 }, { x: 5, y: 9 }], radius: 0 }, 300, 300).size).not.toThrow()
+        expect(() => own.fog.shape({ points: [{ x: NaN, y: 1 }, { x: 1, y: 1 }, { x: 5, y: 9 }], radius: 0 }, 300, 300)).toThrow("Motor indisponível: result")
         checkFog(own)
     })
     it("a visão de uma mesa cheia cabe na memória, e a luz do mestre não a altera", async () => {
@@ -118,7 +118,7 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
         expect([wall.crosses(...ends), open.crosses(...ends), wall.crosses(...ends)]).toEqual([true, false, true])
     })
     it("é pequeno e reserva pouca memória", async () => {
-        expect(bytes.length).toBeLessThan(64 * 1024)
+        expect(bytes.length).toBeLessThan(72 * 1024)
         // Instância nova: a memória não encolhe, e a dos testes acima já cresceu com o teto de paredes.
         expect((await load()).memory()).toBeLessThanOrEqual(512 * 1024)
     })

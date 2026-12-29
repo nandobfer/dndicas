@@ -22,7 +22,7 @@ Quinze defeitos provocados de propósito, um por vez, deixaram os testes vermelh
 
 ## Ainda não conferido
 
-- **Binário WASM real**: limite de 64 KiB, memória e a mesma equivalência. Job **Motor da mesa (Rust)** no GitHub Actions. O último binário publicado tinha 64.702 dos 65.536 bytes. A interface passou a ser compilada para tamanho, mas o resultado só é conhecido no CI.
+- **Binário WASM real**: limite de 72 KiB (era de 64 KiB; subiu por decisão do dono com a névoa), memória e a mesma equivalência. Job **Motor da mesa (Rust)** no GitHub Actions. Medido em 29/12/2026, o binário tem 71.086 bytes.
 - **TypeScript do projeto** e suíte completa: GitHub Actions.
 - **Aparência em navegador e PWA.** Nenhuma tela foi aberta.
 - **Desempenho.** Nada aqui afirma que o Rust é mais rápido. No servidor ele soma custo, porque toda conta também roda no TypeScript.

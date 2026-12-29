@@ -132,7 +132,7 @@ A capacidade `fog` faz as contas da [exploração](campaign-exploration.md) sobr
 - **Navegador** (`TableFog`): só `darken`, quando um bloco chega ou é refeito com o mapa original. Câmera, vídeo e repintura não calculam nada. Vale para o jogador, para **Ver como** e para a prévia do mestre.
 - **Falha no navegador**: o bloco é refeito no clássico, e todos os que o Rust compôs antes saem da tela e são pedidos de novo (`origin` e `holds`). Em **Tentar novamente**, a camada aberta solta o núcleo substituído na hora, mesmo que uma medição em curso ainda o use. Um ponto opaco fora da máscara autorizada invalida a resposta.
 - **Conferência no navegador**: um bloco inteiro, no máximo uma vez por segundo.
-- **Tamanho**: `meridiano-wasm` é compilado com `opt-level = "s"` para caber nos 64 KiB. O núcleo continua otimizado para velocidade.
+- **Tamanho**: o binário fica abaixo de 72 KiB (`wasm.test.ts`). O limite era de 64 KiB e subiu com a névoa (DND-201); interface e núcleo seguem otimizados para velocidade.
 
 `TableResources` (`engine/resources.ts`) é o dono da memória da mesa e da Preparação aberta sobre ela. É TypeScript: o binário não mudou e não há capacidade nova para escolher. Admissão, reserva, expulsão e liberação passam só por ele.
 
