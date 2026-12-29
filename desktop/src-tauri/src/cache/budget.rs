@@ -16,12 +16,12 @@ pub fn limit(free: u64, used: u64) -> u64 {
     (available / SHARE).min(available.saturating_sub(RESERVE)).min(CEILING)
 }
 
-/// Arquivos a remover para caberem mais `needed` bytes, os vencidos antes e depois os parados há mais tempo.
-pub fn excess(entries: &[Entry], limit: u64, needed: u64, now: u64) -> Vec<(String, Discard)> {
+/// Arquivos a remover para caberem mais `needed` bytes em `coming` arquivos, os vencidos antes e depois os parados há mais tempo.
+pub fn excess(entries: &[Entry], limit: u64, needed: u64, coming: usize, now: u64) -> Vec<(String, Discard)> {
     let mut order: Vec<&Entry> = entries.iter().collect();
     order.sort_by_key(|entry| entry.used);
     let mut used = needed.saturating_add(entries.iter().map(|entry| entry.bytes).sum());
-    let mut count = entries.len() + usize::from(needed > 0);
+    let mut count = entries.len() + coming;
     let mut leaving = Vec::new();
     for entry in order {
         let expired = now.saturating_sub(entry.used) > MAX_IDLE_MS;

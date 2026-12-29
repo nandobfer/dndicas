@@ -4,13 +4,13 @@
 
 - Políticas em Rust: cifra e integridade, índice, orçamento de disco, geração, limpeza, diagnóstico, contrato e vetores de `map.json`.
 - Vitest no servidor: chave por arquivo e pessoa, acesso retirado durante o 304, cena trocada na mesma versão e simulação do Perfix.
-- Vitest na página, com o aplicativo simulado: primeira abertura e reabertura, arquivo novo, cópia corrompida, servidor fora do ar, acesso negado, limpeza durante a gravação, troca de identidade durante a leitura, A → B → A, disco com falha, web, aplicativo anterior, Preparação e vídeo.
+- Vitest na página, com o aplicativo simulado: primeira abertura e reabertura, arquivo novo, cópia corrompida, servidor fora do ar, acesso negado, limpeza durante a gravação e entre a confirmação e a leitura, acesso retirado com o aplicativo fechado, troca de identidade durante a leitura, A → B → A, disco com falha, web, aplicativo anterior, Preparação e vídeo.
 
 O aplicativo simulado não é evidência de aparelho real. O typecheck e a suíte completa ficam no GitHub Actions.
 
 ## O que o GitHub Actions confere
 
-Além das políticas e da compilação, `verify-app-update.mjs` termina com o cache no aplicativo instalado: grava, relê, confere que os arquivos não têm conteúdo nem identificador em claro, fecha, abre e relê; chave errada, gravação atrasada e limpeza são recusadas ou cumpridas; e o planejamento nativo responde. O resultado fica em `cache`, no relatório. **Ainda não foi executado.**
+Além das políticas e da compilação, `verify-app-update.mjs` termina com o cache no aplicativo instalado: grava, relê, confere que os arquivos não têm conteúdo nem identificador em claro, fecha, abre e relê; só então troca de conta e confere que o mapa da anterior saiu; chave errada, gravação atrasada e limpeza são recusadas ou cumpridas; e o planejamento nativo responde. O resultado fica em `cache`, no relatório. **Ainda não foi executado.**
 
 ## Roteiro no Windows
 
@@ -33,3 +33,4 @@ O site aberto pelo aplicativo precisa ter esta entrega. Use um mapa grande (8.00
 | 13 | Anotar os tempos do Rust nativo e do WASM em mapas pequenos, médios e grandes | Números registrados aqui; o nativo só é usado se vencer | Pendente |
 | 14 | Instalar a versão nova sobre a anterior | O cache continua ou é refeito, sem erro | Pendente |
 | 15 | A mesma mesa no navegador e na PWA | Nenhuma mudança | Pendente |
+| 16 | Tirar o jogador da campanha com o aplicativo fechado e reabrir pelo endereço da campanha | O acesso é recusado e os arquivos dela saem do disco | Pendente |

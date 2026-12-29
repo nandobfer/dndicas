@@ -75,3 +75,65 @@ fn ha_teto_de_quantidade() {
     assert_eq!(cache.status().files as usize, MAX_ENTRIES);
     assert_eq!(cache.find(&at("cena-0")).unwrap().entry, None);
 }
+
+#[test]
+fn duas_gravacoes_ao_mesmo_tempo_nao_dividem_o_mesmo_espaco() {
+    let lab = Lab::new();
+    let cache = lab.open();
+    save(&cache, "a", "\"1\"", MAP).unwrap();
+    let size = cache.status().bytes;
+    cache.clear();
+    // Cabe uma e meia.
+    lab.free.store(RESERVE + size + size / 2, Ordering::SeqCst);
+    let generation = cache.find(&at("a")).unwrap().generation;
+    let stage = |slot: &str| cache.stage(header(slot, "\"1\"", generation), MAP.to_vec());
+
+    let first = stage("a").unwrap().unwrap();
+    assert_eq!(stage("b").err(), Some(Refusal::Failed));
+    assert_eq!((cache.status().faults.space, lab.files().len()), (1, 1));
+    // Desistir devolve o lugar.
+    drop(first);
+    let second = stage("b").unwrap().unwrap();
+    cache.commit(second).unwrap();
+    assert_eq!((cache.status().files, cache.status().bytes), (1, size));
+    // Guardada, ela ocupa o lugar uma vez só: a próxima a tira para caber.
+    lab.free.store(RESERVE + size / 2, Ordering::SeqCst);
+    cache.commit(stage("c").unwrap().unwrap()).unwrap();
+    assert_eq!((cache.status().files, cache.status().discards.space), (1, 1));
+}
+
+#[test]
+fn gravacao_recusada_ou_com_falha_devolve_o_lugar() {
+    let lab = Lab::new();
+    let cache = lab.open();
+    save(&cache, "a", "\"1\"", MAP).unwrap();
+    let size = cache.status().bytes;
+    cache.clear();
+    lab.free.store(RESERVE + size, Ordering::SeqCst);
+
+    std::fs::remove_dir_all(&lab.folder).unwrap();
+    assert_eq!(save(&cache, "a", "\"1\"", MAP), Err(Refusal::Failed));
+    assert_eq!(cache.status().faults.write, 1);
+    std::fs::create_dir_all(&lab.folder).unwrap();
+
+    let generation = cache.find(&at("a")).unwrap().generation;
+    let late = cache.stage(header("a", "\"1\"", generation), MAP.to_vec()).unwrap().unwrap();
+    cache.clear();
+    assert_eq!(cache.commit(late), Err(Refusal::Stale));
+    save(&cache, "a", "\"1\"", MAP).unwrap();
+}
+
+#[test]
+fn as_gravacoes_em_curso_contam_no_teto_de_quantidade() {
+    let lab = Lab::new();
+    let cache = lab.open();
+    for index in 0..MAX_ENTRIES {
+        save(&cache, &format!("cena-{index}"), "\"1\"", b"x").unwrap();
+    }
+    let generation = cache.find(&at("nova-a")).unwrap().generation;
+    let staged = ["nova-a", "nova-b"].map(|slot| cache.stage(header(slot, "\"1\"", generation), b"x".to_vec()).unwrap().unwrap());
+    for staged in staged {
+        cache.commit(staged).unwrap();
+    }
+    assert_eq!(cache.status().files as usize, MAX_ENTRIES);
+}

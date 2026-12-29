@@ -151,14 +151,14 @@ try {
     for (const [name, value] of Object.entries(expected)) check(windows[name] === value, `Janela auxiliar: "${name}" deveria ser ${value}.`)
     check(windows.saved.length === 1 && windows.saved[0].key === "sheet:teste", "A organização das janelas não foi guardada.")
 
-    const first = await store("cache", { empty: true, read: true, other: true, planned: true })
+    const first = await store("cache", { empty: true, read: true, planned: true })
     await close()
     const files = storedFiles()
     check(files.length > 1, "O mapa não foi guardado no disco.")
     for (const file of files) check(!/MAPA-DE-TESTE|conta-teste|campanha-teste/.test(readFileSync(file, "latin1")), "O cache guardou conteúdo ou identificador em claro.")
     open()
     await until(() => last()?.version === next, "").catch(() => check(false, "O aplicativo não abriu depois de guardar o mapa."))
-    const second = await store("cache-again", { kept: true, refused: true, late: true, forgotten: true, files: 0, pending: 0 })
+    const second = await store("cache-again", { kept: true, switched: true, refused: true, late: true, forgotten: true, files: 0, pending: 0 })
     cache = { ...first, ...second }
     await close()
     await uninstall(folder, executable)

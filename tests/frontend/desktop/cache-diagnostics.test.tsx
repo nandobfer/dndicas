@@ -28,6 +28,12 @@ it("mostra a ocupação e diz quando ainda não há medição", async () => {
     expect(value("Taxa de reaproveitamento")).toBe("Ainda não medido")
     expect(screen.getByText(/Ainda não há medições suficientes/)).toBeTruthy()
 })
+it("só com consultas inelegíveis não mostra uma taxa de 0%", async () => {
+    await open()
+    ;(await import("@/features/desktop/cache-telemetry")).desktopUsage.finished("miss", false)
+    await waitFor(() => expect(value("Taxa de reaproveitamento")).toBe("Sem consulta elegível concluída"))
+    expect(value("Consultas nesta página · elegíveis concluídas")).toBe("1 · 0")
+})
 it("instalação anterior não mostra nada nem é consultada", async () => {
     const invoke = await open({}, [])
     expect(screen.queryByText("Cache de mapas")).toBeNull()

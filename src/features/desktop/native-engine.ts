@@ -80,7 +80,7 @@ export class NativePlans {
             (answer) => {
                 this.busy = false
                 const totalMs = performance.now() - start
-                this.usage.planned(totalMs, answer.computeMs)
+                this.usage.planned(totalMs)
                 if (this.held !== next) return this.usage.engine("late")
                 next.answer = { ...answer, totalMs }
                 this.settle(next)
@@ -99,7 +99,7 @@ export class NativePlans {
         if (!samePlan(answer.plan, against.plan)) {
             this.usage.engine("different")
             this.usage.stop("divergence")
-        } else if (against.wasmMs !== null) this.usage.compared(pixels, answer.totalMs, against.wasmMs)
+        } else if (against.wasmMs !== null) this.usage.compared(pixels, { native: answer.totalMs, compute: answer.computeMs, wasm: against.wasmMs })
     }
 }
 export const nativePlans = () => (hasCapability("desktop.nativeEngine") ? new NativePlans() : undefined)

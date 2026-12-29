@@ -1,7 +1,7 @@
 //! Leitura, gravação e limpeza. Cifra e disco correm sem a trava; cada operação confere, ao terminar, se ainda vale.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -57,6 +57,8 @@ struct State {
     generation: u64,
     /// Conta, campanha e acesso da última consulta.
     context: Option<(String, String, String)>,
+    /// Gravações em curso: bytes de cada uma, pelo nome do arquivo. Ocupam lugar até `commit` ou desistência.
+    reserved: HashMap<String, u64>,
     /// Fora do índice, mas o sistema não deixou apagar.
     doomed: Vec<String>,
     broken: bool,
@@ -69,17 +71,19 @@ pub struct MapCache {
     state: Mutex<State>,
 }
 
-/// Gravação cifrada em arquivo provisório, à espera de `commit`. Abandonada, apaga o provisório.
-pub struct Staged {
+/// Gravação cifrada em arquivo provisório, à espera de `commit`. Abandonada, apaga o provisório e devolve o lugar reservado.
+pub struct Staged<'a> {
+    cache: &'a MapCache,
     temp: PathBuf,
     entry: Entry,
     place: Place,
     generation: u64,
 }
 
-impl Drop for Staged {
+impl Drop for Staged<'_> {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.temp);
+        self.cache.lock().reserved.remove(&self.entry.file);
     }
 }
 
@@ -140,8 +144,9 @@ impl State {
         self.doomed.retain(|file| fs::remove_file(folder.join(file)).is_err_and(|error| error.kind() != io::ErrorKind::NotFound));
     }
 
-    fn prune(&mut self, limit: u64, needed: u64, now: u64) -> bool {
-        let leaving = budget::excess(&self.index.entries, limit, needed, now);
+    /// Abre lugar para o que está reservado.
+    fn prune(&mut self, limit: u64, now: u64) -> bool {
+        let leaving = budget::excess(&self.index.entries, limit, self.reserved.values().sum(), self.reserved.len(), now);
         for (file, reason) in &leaving {
             self.remove(*reason, |entry| entry.file == *file);
         }
@@ -179,7 +184,7 @@ impl MapCache {
                 let _ = fs::remove_file(file.path());
             }
         }
-        let mut state = State { index, generation: 1, context: None, doomed: Vec::new(), broken: false, counts };
+        let mut state = State { index, generation: 1, context: None, reserved: HashMap::new(), doomed: Vec::new(), broken: false, counts };
         state.persist(&folder);
         Ok(Self { folder, ports, state: Mutex::new(state) })
     }
@@ -258,13 +263,14 @@ impl MapCache {
     }
 
     /// `None`: este arquivo já está guardado.
-    pub fn stage(&self, header: Header, body: Vec<u8>) -> Result<Option<Staged>, Refusal> {
+    pub fn stage(&self, header: Header, body: Vec<u8>) -> Result<Option<Staged<'_>>, Refusal> {
         let size = body.len() as u64;
         let key = Key::parse(&header.key).filter(|_| header.at.valid() && is_tag(&header.tag)).ok_or(Refusal::Invalid)?;
         if size == 0 || size > MAX_FILE {
             return Err(Refusal::Invalid);
         }
         let bytes = size + OVERHEAD;
+        let file = random_name();
         let place = {
             let mut state = self.lock();
             if state.generation != header.generation {
@@ -281,17 +287,21 @@ impl MapCache {
             if state.index.entries.iter().any(|entry| entry.at(&place) && entry.tag == header.tag) {
                 return Ok(None);
             }
-            let Some(limit) = self.limit(&state).filter(|limit| bytes <= *limit) else {
+            let reserved: u64 = state.reserved.values().sum();
+            let room = state.reserved.len() < budget::MAX_ENTRIES;
+            let Some(limit) = self.limit(&state).filter(|limit| room && reserved + bytes <= *limit) else {
                 state.counts.fault(Fault::Space);
                 return Err(Refusal::Failed);
             };
-            if state.prune(limit, bytes, (self.ports.now)()) {
+            // Na mesma vez da trava: a próxima gravação já encontra este lugar ocupado.
+            state.reserved.insert(file.clone(), bytes);
+            if state.prune(limit, (self.ports.now)()) {
                 state.persist(&self.folder);
             }
             place
         };
-        let file = random_name();
         let staged = Staged {
+            cache: self,
             temp: self.folder.join(format!("{file}.parte")),
             entry: Entry {
                 file,
@@ -316,7 +326,7 @@ impl MapCache {
         Ok(Some(staged))
     }
 
-    pub fn commit(&self, staged: Staged) -> Result<(), Refusal> {
+    pub fn commit(&self, staged: Staged<'_>) -> Result<(), Refusal> {
         let mut state = self.lock();
         if state.generation != staged.generation {
             state.counts.late += 1;
@@ -326,6 +336,7 @@ impl MapCache {
             state.counts.fault(Fault::Write);
             return Err(Refusal::Failed);
         }
+        state.reserved.remove(&staged.entry.file);
         state.remove(Discard::Replaced, |entry| entry.same_slot(&staged.place));
         state.index.entries.push(Entry { used: (self.ports.now)(), ..staged.entry.clone() });
         state.persist(&self.folder);
@@ -379,7 +390,7 @@ impl MapCache {
     /// Refaz o que ficou pendente e acompanha o espaço livre.
     pub fn maintain(&self) {
         let mut state = self.lock();
-        let pruned = self.limit(&state).is_some_and(|limit| state.prune(limit, 0, (self.ports.now)()));
+        let pruned = self.limit(&state).is_some_and(|limit| state.prune(limit, (self.ports.now)()));
         if pruned || state.broken {
             state.persist(&self.folder);
         } else {

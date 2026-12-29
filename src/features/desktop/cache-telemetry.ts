@@ -15,17 +15,21 @@ const KEPT = 64
 export type DesktopUsageReport = {
     outcomes: Record<MapOutcome, number>
     faults: Record<CacheFault, number>
-    /** Acertos sobre as consultas que terminaram com o mapa. `null` sem nenhuma. */
+    /** Consultas que poderiam reaproveitar o cache, inclusive as que falharam. Recusadas e canceladas ficam de fora. */
+    eligible: number
+    /** Acertos sobre `eligible`. `null` sem nenhuma. */
     rate: number | null
     received: number
     reused: number
     reads: Stats | null
     engine: {
-        /** Do pedido à resposta conferida, com a comunicação. */
+        /** Nativo e WASM nas mesmas contas. Do pedido à resposta conferida, com a comunicação. */
         native: Stats | null
-        /** Só a conta, dentro do aplicativo. */
+        /** Só a conta, dentro do aplicativo, nesses mesmos pares. */
         compute: Stats | null
         wasm: Stats | null
+        /** Toda resposta nativa, com ou sem par: não serve para comparar. */
+        answers: Stats | null
         used: number
         late: number
         failed: number
@@ -43,9 +47,11 @@ const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floo
 export class DesktopUsage {
     private readonly outcomes = zeros(mapOutcomes)
     private readonly faults = zeros(cacheFaults)
+    private eligible = 0
     private received = 0
     private reused = 0
     private readonly reads = new Sample()
+    private readonly answers = new Sample()
     private readonly native = new Sample()
     private readonly compute = new Sample()
     private readonly wasm = new Sample()
@@ -62,15 +68,16 @@ export class DesktopUsage {
     }
     readonly snapshot = (): DesktopUsageReport => (this.report ??= this.build())
     private build(): DesktopUsageReport {
-        const { hit, miss } = this.outcomes
+        const { eligible } = this
         return {
             outcomes: { ...this.outcomes },
             faults: { ...this.faults },
-            rate: hit + miss ? hit / (hit + miss) : null,
+            eligible,
+            rate: eligible ? this.outcomes.hit / eligible : null,
             received: this.received,
             reused: this.reused,
             reads: this.reads.stats(),
-            engine: { native: this.native.stats(), compute: this.compute.stats(), wasm: this.wasm.stats(), ...this.counts, stopped: this.stopped },
+            engine: { native: this.native.stats(), compute: this.compute.stats(), wasm: this.wasm.stats(), answers: this.answers.stats(), ...this.counts, stopped: this.stopped },
             lost: this.lost,
         }
     }
@@ -84,8 +91,11 @@ export class DesktopUsage {
             this.lost++
         }
     }
-    finished(outcome: MapOutcome) {
-        this.count(() => this.outcomes[outcome]++)
+    finished(outcome: MapOutcome, eligible: boolean) {
+        this.count(() => {
+            this.outcomes[outcome]++
+            if (eligible && outcome !== "cancelled") this.eligible++
+        })
     }
     fault(fault: CacheFault) {
         this.count(() => this.faults[fault]++)
@@ -99,18 +109,17 @@ export class DesktopUsage {
             this.reads.add(ms)
         })
     }
-    planned(totalMs: number, computeMs: number) {
-        this.count(() => {
-            this.native.add(totalMs)
-            this.compute.add(computeMs)
-        })
+    planned(totalMs: number) {
+        this.count(() => this.answers.add(totalMs))
     }
     engine(event: keyof DesktopUsage["counts"]) {
         this.count(() => this.counts[event]++)
     }
     /** A mesma conta pelos dois motores. */
-    compared(pixels: number, native: number, wasm: number) {
+    compared(pixels: number, { native, compute, wasm }: { native: number; compute: number; wasm: number }) {
         this.count(() => {
+            this.native.add(native)
+            this.compute.add(compute)
             this.wasm.add(wasm)
             const pairs = this.pairs[sizeOf(pixels)]
             pairs.push({ native, wasm })

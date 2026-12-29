@@ -62,9 +62,12 @@ function page(report, surface) {
             await write(before.generation)
             const start = performance.now()
             const plan = await call("desktop_engine_plan", { view: { width: 8192, height: 6000, x: 0, y: 0, zoom: 0.2, viewWidth: 800, viewHeight: 600, density: 1 }, previous: null })
-            return { empty: before.entry === null, read: await read(key), other: (await find({ ...at, account: "outra-conta" })).entry === null, planned: plan.visible > 0 && plan.regions.length >= plan.visible, planMs: performance.now() - start, computeMs: plan.computeUs / 1000 }
+            return { empty: before.entry === null, read: await read(key), planned: plan.visible > 0 && plan.regions.length >= plan.visible, planMs: performance.now() - start, computeMs: plan.computeUs / 1000 }
         }
         const kept = before.entry?.tag === tag && (await read(key))
+        // Só agora: consultar por outra conta apaga o que era da anterior.
+        const switched = (await find({ ...at, account: "outra-conta" })).entry === null && (await find()).entry === null
+        await write((await find()).generation)
         // Sem a chave certa não abre, e a entrada sai.
         const refused = !(await read(wrong)) && (await find()).entry === null
         const { generation } = await find()
@@ -73,7 +76,7 @@ function page(report, surface) {
         const late = await write(generation).then(() => false, () => true)
         const forgotten = (await find()).entry === null
         const { files, pending } = await call("desktop_cache_clear")
-        return { kept, refused, late, forgotten, files, pending }
+        return { kept, switched, refused, late, forgotten, files, pending }
     }
     let windows = null
     let stored = null

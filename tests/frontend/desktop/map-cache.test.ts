@@ -221,6 +221,26 @@ it("limpeza durante a gravação não é desfeita por ela", async () => {
     await flush()
     expect(disk.size).toBe(0)
 })
+it("limpeza entre a confirmação e a leitura não é desfeita pela volta à rede", async () => {
+    await (await launch()).open()
+    asked = []
+    let fail!: (error: unknown) => void
+    const { open } = await launch({ answers: { desktop_cache_read: () => new Promise((_, reject) => (fail = reject)) } })
+    const { states } = await open()
+    expect(asked.map(({ status }) => status)).toEqual([304])
+    await (await import("@/features/desktop/map-cache")).forgetMaps({ kind: "campaign", campaign: "c" })
+    fail("stale")
+    await flush()
+    expect(states.at(-1)).toBe("refining")
+    expect(asked.map(({ status }) => status)).toEqual([304, 200])
+    expect(disk.size).toBe(0)
+})
+it("a cópia ilegível é substituída no disco pela mesma abertura", async () => {
+    await (await launch()).open()
+    disk.forEach((entry) => (entry.key = "outra"))
+    await (await launch()).open()
+    expect([...disk.values()].map(({ key }) => key)).toEqual(['chave "1"'])
+})
 it("mudança de acesso durante a leitura não deixa o resultado chegar à tela", async () => {
     let go!: (value: ArrayBuffer) => void
     await (await launch()).open()
@@ -262,9 +282,23 @@ it.each([
     ["sem chave, como na simulação do Perfix", { keyless: true }],
 ])("resposta %s abre o mapa e não guarda nada", async (_, patch) => {
     Object.assign(server, patch)
-    const { open } = await launch()
+    const { open, usage } = await launch()
     expect((await open()).states.at(-1)).toBe("refining")
     expect(commands()).not.toContain("desktop_cache_write")
+    expect(usage()).toMatchObject({ outcomes: { miss: 1 }, eligible: 0, rate: null })
+})
+it("falha de rede ou do servidor numa consulta elegível conta na taxa; recusa não", async () => {
+    await (await launch()).open()
+    const { open, usage } = await launch()
+    await open()
+    server.offline = true
+    await open()
+    server.offline = false
+    server.status = 500
+    await open()
+    server.status = 409
+    await open()
+    expect(usage()).toMatchObject({ outcomes: { hit: 1, failed: 2, refused: 1 }, eligible: 3, rate: 1 / 3 })
 })
 it("disco cheio ou aplicativo sem resposta não impedem a abertura", async () => {
     const fail = () => {

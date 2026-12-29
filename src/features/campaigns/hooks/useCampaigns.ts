@@ -36,7 +36,10 @@ export function useCampaign(id: string) {
         queryFn: ({ signal }) => get<Campaign>(`${root}/${encodeURIComponent(id)}`, signal),
     })
     useEffect(() => {
-        if (query.data && isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)) revoke(id)
+        if (!isAxiosError(query.error) || ![401, 403, 404].includes(query.error.response?.status ?? 0)) return
+        if (query.data) revoke(id)
+        // Perdeu o acesso com o aplicativo fechado: aqui não há nada a encerrar, só os mapas no disco.
+        else void forgetMaps({ kind: "campaign", campaign: id })
     }, [query.error, query.data, id, revoke])
     return revoked ? { ...query, data: undefined, isLoading: true } : query
 }

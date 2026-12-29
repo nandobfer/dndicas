@@ -32,21 +32,23 @@ const storageRows = ({ bytes, limit, files, pending, discards, faults, late }: M
     ["Gravações atrasadas descartadas", count(late)],
     ...(pending ? [["Arquivos à espera de remoção", count(pending)] as [string, string]] : []),
 ]
-const readingRows = ({ outcomes, faults, rate, received, reused, reads, lost }: DesktopUsageReport): [string, string][] => [
-    ["Consultas nesta página", count(sum(outcomes))],
+const readingRows = ({ outcomes, faults, eligible, rate, received, reused, reads, lost }: DesktopUsageReport): [string, string][] => [
+    ["Consultas nesta página · elegíveis concluídas", `${count(sum(outcomes))} · ${count(eligible)}`],
     ["Reaproveitados · baixados", `${count(outcomes.hit)} · ${count(outcomes.miss)}`],
-    ["Taxa de reaproveitamento", rate === null ? NONE : rate.toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1 })],
+    ["Taxa de reaproveitamento", rate === null ? (sum(outcomes) ? "Sem consulta elegível concluída" : NONE) : rate.toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1 })],
     ["Recusados · com falha · cancelados", `${count(outcomes.refused)} · ${count(outcomes.failed)} · ${count(outcomes.cancelled)}`],
     ["Recebido pela rede · lido do disco", `${size(received)} · ${size(reused)}`],
     ["Leitura do disco (média · p95)", mean(reads)],
     ["Vezes em que o cache não ajudou", count(sum(faults))],
     ...(lost ? [["Medições perdidas", count(lost)] as [string, string]] : []),
 ]
-const engineRows = ({ native, compute, wasm, used, late, failed, different }: DesktopUsageReport["engine"]): [string, string][] => [
-    ["Operações medidas: nativo · WASM", `${count(native?.count ?? 0)} · ${count(wasm?.count ?? 0)}`],
+const engineRows = ({ native, compute, wasm, answers, used, late, failed, different }: DesktopUsageReport["engine"]): [string, string][] => [
+    ["Contas comparadas nos dois motores", count(wasm?.count ?? 0)],
     ["Rust nativo com a comunicação (média · p95)", mean(native)],
     ["Rust nativo, só a conta (média · p95)", mean(compute)],
     ["Rust WASM (média · p95)", mean(wasm)],
+    ["Todas as respostas nativas, com ou sem par", count(answers?.count ?? 0)],
+    ["Tempo de todas as respostas (média · p95)", mean(answers)],
     ["Respostas nativas usadas · descartadas", `${count(used)} · ${count(late)}`],
     ["Falhas · divergências", `${count(failed)} · ${count(different)}`],
 ]

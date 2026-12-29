@@ -50,6 +50,17 @@ it("sem medições suficientes, a resposta pronta não é usada, só comparada",
     own.compare(view(), null, planRegions(view(), null), 0.1)
     expect(usage.snapshot().engine).toMatchObject({ native: { count: 1, total: 2 }, compute: { total: 0.01 }, wasm: { count: 1, total: 0.1 }, used: 0, late: 0 })
 })
+it("a comparação usa as mesmas contas nos dois motores", async () => {
+    const { plans, pair, usage } = await setup()
+    await pair(3, 1)
+    const own = plans()
+    own.ahead(view(), null)
+    now += 500
+    own.close()
+    await answers.pop()!(planRegions(view(), null))
+    await pair(5, 2)
+    expect(usage.snapshot().engine).toMatchObject({ native: { count: 2, total: 8 }, compute: { count: 2 }, wasm: { count: 2, total: 3 }, answers: { count: 3, total: 508 } })
+})
 it("com a comunicação mais cara que a conta, continua no caminho síncrono", async () => {
     const { plans, pair, usage } = await setup()
     for (let i = 0; i < 10; i++) await pair(3, 0.1)
@@ -81,7 +92,8 @@ it("resposta de abertura encerrada é descartada", async () => {
     own.ahead(view(), null)
     own.close()
     await answers.pop()!(planRegions(view(), null))
-    expect(usage.snapshot().engine).toMatchObject({ late: 1, used: 0 })
+    // Sem par, o tempo dela não entra na comparação.
+    expect(usage.snapshot().engine).toMatchObject({ late: 1, used: 0, answers: { count: 1 }, native: null, compute: null, wasm: null })
 })
 it.each([
     ["falha", () => new Error("ipc"), "failure", { failed: 1 }],

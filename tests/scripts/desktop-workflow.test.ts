@@ -101,9 +101,16 @@ describe("cache de mapas no Windows (DND-202)", () => {
         const order = ['store("cache",', "await close()\n    const files = storedFiles()", "em claro", 'store("cache-again",', "await uninstall("].map((text) => script.indexOf(text))
         expect(order).toEqual([...order].sort((a, b) => a - b))
         expect(order[0]).toBeGreaterThan(0)
-        expect(script).toContain("kept: true, refused: true, late: true, forgotten: true, files: 0, pending: 0")
+        expect(script).toContain("kept: true, switched: true, refused: true, late: true, forgotten: true, files: 0, pending: 0")
         expect(readFileSync("desktop/src-tauri/src/cache/mod.rs", "utf8")).toContain('ROOT: &str = "mapas"')
         expect(readFileSync("desktop/src-tauri/src/platform/windows.rs", "utf8")).toContain("app_local_data_dir()")
+    })
+    it("a troca de conta, que apaga o mapa, só é testada depois da reabertura", () => {
+        const site = readFileSync("scripts/desktop/test-site.mjs", "utf8")
+        const [saved, kept, other] = ["return { empty:", "const kept =", "outra-conta"].map((text) => site.indexOf(text))
+        expect(saved).toBeGreaterThan(0)
+        expect(kept).toBeGreaterThan(saved)
+        expect(other).toBeGreaterThan(kept)
     })
     it("mudar o planejamento compartilhado também confere o aplicativo", () => {
         expect(cargo).toMatch(/meridiano-core = \{ path = "[^"]*engine\/crates\/meridiano-core"/)

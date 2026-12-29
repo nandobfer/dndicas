@@ -66,7 +66,11 @@ export async function readPublishedMap<T>(map: PublishedMap, { kind, url, signal
     const { account, campaign, scene } = map,
         slot = `${scene}:${kind}`,
         at: MapAddress = { account, campaign, access: `${map.member}:${map.role}:${map.access}`, slot }
-    let outcome: MapOutcome = "failed"
+    let outcome: MapOutcome = "failed",
+        /** Deixa de ser quando o servidor recusa ou responde com o que não pode ser guardado. */
+        eligible = true,
+        /** Só a geração desta abertura vale para gravar: uma nova desfaria a limpeza feita no meio do caminho. */
+        target: FoundMap | undefined
     const check = () => {
         if (!signal.aborted && current()) return
         outcome = "cancelled"
@@ -80,12 +84,16 @@ export async function readPublishedMap<T>(map: PublishedMap, { kind, url, signal
             signal,
         })
         check()
-        if (reply.ok || (tag && reply.status === 304)) return reply
+        if (reply.ok || (tag && reply.status === 304)) {
+            eligible = lasting(reply) && reply.headers.has(MAP_KEY_HEADER)
+            return reply
+        }
         void reply.body?.cancel().catch(() => {})
         outcome = "refused"
         if ([401, 403, 404].includes(reply.status)) void forgetMaps({ kind: "campaign", campaign })
         else if (reply.status === 409) map.outdated()
         else outcome = "failed"
+        eligible = outcome === "failed"
         throw new Error("Mapa recusado")
     }
     const lasting = (reply: Response) => !/no-store/i.test(reply.headers.get("cache-control") ?? "")
@@ -118,40 +126,42 @@ export async function readPublishedMap<T>(map: PublishedMap, { kind, url, signal
             if (outcome === "cancelled") throw error
             check()
             desktopUsage.fault("read")
+            // O descarte muda a geração: a próxima abertura volta a guardar.
+            target = undefined
             void forgetMaps({ kind: "slot", account, campaign, slot })
         }
     }
-    async function remote(reply: Response, found?: FoundMap) {
+    async function remote(reply: Response) {
         const tag = reply.headers.get("etag"),
             key = reply.headers.get(MAP_KEY_HEADER)
         if (tag) confirmed?.(tag)
         const bytes = await reply.arrayBuffer()
         desktopUsage.downloaded(bytes.byteLength)
+        if (!tag || bytes.byteLength > MAX_CACHED_MAP) eligible = false
         check()
         const image = await open(bytes, reply.headers.get("content-type") ?? "")
         outcome = "miss"
         if (!lasting(reply)) void forgetMaps({ kind: "slot", account, campaign, slot })
-        else if (found && tag && key && bytes.byteLength <= MAX_CACHED_MAP) {
+        else if (target && tag && key && bytes.byteLength <= MAX_CACHED_MAP) {
             const release = hold(bytes.byteLength)
             // Sem espera: o mapa já pode aparecer. A geração impede que ela desfaça uma limpeza.
-            void attempt("write", storeMap({ at, tag, key, generation: found.generation }, bytes), READ_MS).finally(release)
+            void attempt("write", storeMap({ at, tag, key, generation: target.generation }, bytes), READ_MS).finally(release)
         }
         return image
     }
     try {
-        const found = await attempt("find", findMap(at), FIND_MS)
+        const found = (target = await attempt("find", findMap(at), FIND_MS))
         check()
         const reply = await ask(found?.entry?.tag)
-        if (reply.status !== 304) return await remote(reply, found)
+        if (reply.status !== 304) return await remote(reply)
         const kept = await local(found!, reply)
         if (kept) return kept.image
-        // Uma única volta à rede, sem o validador que levaria ao mesmo 304. A geração pode ter mudado com o descarte.
-        const again = await ask()
-        return await remote(again, reply.headers.has(MAP_KEY_HEADER) ? await attempt("find", findMap(at), FIND_MS) : undefined)
+        // Uma única volta à rede, sem o validador que levaria ao mesmo 304. A cópia ilegível sai do disco sem mudar a geração.
+        return await remote(await ask())
     } catch (error) {
         if (signal.aborted) outcome = "cancelled"
         throw error
     } finally {
-        desktopUsage.finished(outcome)
+        desktopUsage.finished(outcome, eligible)
     }
 }

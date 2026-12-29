@@ -154,8 +154,9 @@ Só o **original** e a **miniatura** em imagem do mapa publicado na mesa. Vídeo
 
 Falha ou lentidão do disco nunca impede a abertura: ela segue pela rede e é contada.
 
-- **Geração:** `find` devolve um número que toda limpeza aumenta. Uma gravação com o número antigo é recusada, então nada volta depois de limpar, sair ou perder o acesso.
-- **Limpeza:** saída, troca de conta (`DesktopIdentity`, que inclui a simulada), saída ou perda da campanha (`useCampaignRealtime`, `useCampaigns`) e o botão no Diagnóstico. Um jeito novo de perder acesso chama `forgetMaps`.
+- **Geração:** `find` devolve um número que toda limpeza aumenta. Uma gravação com o número antigo é recusada, então nada volta depois de limpar, sair ou perder o acesso. A abertura usa a mesma geração até o fim, inclusive quando volta à rede: **não consulte `find` de novo para gravar**.
+- **Lugar reservado:** `stage` reserva bytes e vaga antes de gravar o provisório, e gravações simultâneas não dividem o mesmo espaço.
+- **Limpeza:** saída, troca de conta (`DesktopIdentity`, que inclui a simulada), saída ou perda da campanha (`useCampaignRealtime`, `useCampaigns`), inclusive quando o acesso acabou com o aplicativo fechado e a primeira consulta da campanha é recusada, e o botão no Diagnóstico. Um jeito novo de perder acesso chama `forgetMaps`.
 - Arquivo que o Windows não deixa apagar já não vale; a remoção é tentada de novo.
 
 ### Motor nativo
@@ -172,7 +173,7 @@ A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do apli
 - Memória é a privada do processo principal e a soma dos processos do WebView2, que já inclui JavaScript e WASM: não some. Um processo sem leitura torna o total **Indisponível**.
 - Coleta a cada 30 s, só com alguma janela à vista.
 - `desktop.windows`: destacadas, restauradas, falhas, tempo de abertura e memória do WebView2 com 0, 1, 2 e 3 ou mais auxiliares. A diferença entre as faixas é a estimativa do custo de cada janela. Cada tentativa que falha conta uma vez, seja recusada na autorização, na abertura ou na página (`failed`). A restauração recusada antes de pedir a janela, como a de um item sem acesso, conta pelo sinal `window-refused`, sem dizer qual era. Desistir não conta.
-- `desktop.cache`: ocupação, descartes e falhas, contados no aplicativo; acertos, bytes, tempos e motores, contados na página (`cache-telemetry.ts`). A taxa é de acertos sobre consultas que terminaram com o mapa, e sem consultas fica **Ainda não medido**. Nada identifica mapa, cena ou pessoa.
+- `desktop.cache`: ocupação, descartes e falhas, contados no aplicativo; acertos, bytes, tempos e motores, contados na página (`cache-telemetry.ts`). A taxa é de acertos sobre consultas **elegíveis**, com as que falharam; ficam fora as recusadas, as canceladas e as que o servidor não deixa guardar (`no-store`, sem chave). Os tempos do nativo e do WASM lado a lado vêm das mesmas contas; os de todas as respostas nativas aparecem à parte. Nada identifica mapa, cena ou pessoa.
 - **Conexões da mesa:** o pico de WebSockets abertos com 0, 1, 2 e 3 ou mais auxiliares, medido na página (`windows/connections.ts`). Destacar não pode aumentar o número.
 
 ## Compilar e testar
