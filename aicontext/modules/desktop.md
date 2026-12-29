@@ -1,6 +1,6 @@
-# Dndicas Desktop — DND-193, DND-196 e DND-198
+# Dndicas Desktop — DND-193, DND-196, DND-198 e DND-202
 
-Aplicativo Tauri 2 para Windows x64 que abre o site em uma janela WebView2. O backend, a sessão, o Perfix e a mesa são os mesmos da web: não há servidor embarcado, banco local nem regra de jogo no aplicativo. Estar no desktop **nunca** dá permissão no servidor, e a entrega não criou chave no Perfix.
+Aplicativo Tauri 2 para Windows x64 que abre o site em uma janela WebView2. O backend, a sessão, o Perfix e a mesa são os mesmos da web: não há servidor embarcado, banco local nem regra de jogo no aplicativo. O cache de mapas é descartável e não abre nada sozinho. Estar no desktop **nunca** dá permissão no servidor, e a entrega não criou chave no Perfix.
 
 ## Onde fica
 
@@ -10,15 +10,17 @@ Aplicativo Tauri 2 para Windows x64 que abre o site em uma janela WebView2. O ba
 | `desktop/src-tauri/src/platform/windows.rs` | Única parte que conhece Tauri, WebView2 e Windows. Pertence ao executável |
 | `desktop/src-tauri/src/update/` · `platform/updater.rs` | Atualizador: decisões puras e a execução no Windows |
 | `desktop/src-tauri/src/windows/` · `platform/auxiliary.rs` | Janelas auxiliares: decisões puras e a execução no Windows |
+| `desktop/src-tauri/src/cache/` · `platform/cache.rs` · `native_engine.rs` | Cache de mapas e planejamento do Meridiano |
 | `desktop/src-tauri/{capabilities,permissions}` · `build.rs` | Comandos negados por padrão e liberados por página |
 | `desktop/bootstrap/` | Tela local de carregamento, erro e **Tentar novamente** |
 | `src/features/desktop/` | Contrato, login, links, saída e diagnóstico no site |
 | `src/features/desktop/windows/` · `src/app/desktop/janela` | Coordenador das janelas destacadas e a superfície vazia delas |
+| `src/features/desktop/{map-cache,native-engine,cache-telemetry}.ts` | Leitura coordenada com o servidor, motor nativo e medições |
 | `src/app/desktop/page.tsx` | Página pública de download, ligada no rodapé |
 | `src/app/desktop/auth` · `src/app/api/desktop/auth/*` | Autorização no navegador e rotas da tentativa |
 | `scripts/desktop/` · `.github/workflows/desktop-{windows,release}.yml` | Conferência do instalador e da atualização; publicação |
 
-O projeto Rust é independente do `engine/` e tem `Cargo.lock` próprio. A pasta fica fora da imagem Docker.
+O projeto Rust tem `Cargo.lock` próprio e usa de `engine/` só a crate `meridiano-core`, por caminho. A pasta fica fora da imagem Docker.
 
 ## Endereço do site
 
@@ -128,6 +130,39 @@ Fichas, Diário, itens do Diário, Preparação e Escudo podem ir para outra jan
 
 Ao abrir a mesa, cada módulo reabre o que era dele (`useRestoredWindows`) depois de conferir o acesso; o que não existe mais é dispensado sem abrir janela. Os itens do Diário são lidos antes de abrir, inclusive os que continuam montados (`resumePending`). Redefinir descarta na hora o que ainda ia ser restaurado e as leituras da organização já começadas; até o aplicativo responder, nada é lido nem restaurado. **Janelas**, no cabeçalho da mesa, traz à frente, reintegra, restaura e redefine.
 
+## Cache de mapas e motor nativo
+
+### O que é guardado
+
+Só o **original** e a **miniatura** em imagem do mapa publicado na mesa. Vídeo, Preparação, Atlas, tokens, máscaras de luz, fichas e respostas de API ficam de fora. Não há modo offline: **sem resposta do servidor nenhum mapa abre**, mesmo com a cópia no disco.
+
+- Ficam em `mapas/`, na pasta local do aplicativo (uma por canal e por endereço do site), cifrados com AES-256-GCM. O índice guarda conta, campanha, acesso e cena só como resumo com sal.
+- A chave é calculada pelo servidor (`campaigns/server/map-cache.ts`), depois de conferir o acesso, e vai em `X-Map-Key`. **Nunca a grave, registre em log ou ponha em URL.** Sem ela, copiar a pasta não abre nada.
+- Limite de disco: 5% do espaço disponível, até 2 GB, deixando 2 GB livres; sai o que está há mais tempo sem uso, e tudo sai após 90 dias parado (`cache/budget.rs`). São valores iniciais, a calibrar no Windows.
+
+### Como um mapa abre
+
+`readPublishedMap` (`map-cache.ts`) procura a cópia, faz **um** pedido com o `ETag` dela e decide pela resposta:
+
+| Resposta | O que acontece |
+|---|---|
+| 304 com chave | Lê do disco. Cópia ilegível sai, e o arquivo é baixado uma vez |
+| 200 | Usa a rede e guarda em segundo plano |
+| 200 com `no-store` ou sem chave (simulação do Perfix) | Usa a rede e não guarda |
+| 401, 403, 404 | Não abre e apaga a campanha do disco |
+| 409 | A mesa mudou: consulta a mesa de novo, sem apagar |
+
+Falha ou lentidão do disco nunca impede a abertura: ela segue pela rede e é contada.
+
+- **Geração:** `find` devolve um número que toda limpeza aumenta. Uma gravação com o número antigo é recusada, então nada volta depois de limpar, sair ou perder o acesso. A abertura usa a mesma geração até o fim, inclusive quando volta à rede: **não consulte `find` de novo para gravar**.
+- **Lugar reservado:** `stage` reserva bytes e vaga antes de gravar o provisório, e gravações simultâneas não dividem o mesmo espaço. O que o provisório já escreveu volta ao cálculo do limite, porque já saiu do espaço livre; a escrita para durante essa medição (`disk`), para as duas medidas serem do mesmo instante.
+- **Limpeza:** saída, troca de conta (`DesktopIdentity`, que inclui a simulada), saída ou perda da campanha (`useCampaignRealtime`, `useCampaigns`), inclusive quando o acesso acabou com o aplicativo fechado e a primeira consulta da campanha é recusada, e o botão no Diagnóstico. Um jeito novo de perder acesso chama `forgetMaps`.
+- Arquivo que o Windows não deixa apagar já não vale; a remoção é tentada de novo.
+
+### Motor nativo
+
+`desktop_engine_plan` faz no Rust do aplicativo a conta de regiões que o WASM faz na página. **Nenhum quadro espera por ele:** enquanto a miniatura está na tela, `NativePlans` adianta a conta do original, e a resposta só serve à mesma câmera e nível. Ele só é usado nos tamanhos de mapa em que a mediana, **com a comunicação incluída**, é menor que a do WASM (8 pares); até lá, até 40 comparações por página. A conta é curta, então é esperado que o WASM vença. Falha ou resposta diferente o desliga até recarregar.
+
 ## Diagnóstico
 
 A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do aplicativo. **Nada é publicado**: as 1.629 séries estão ocupadas ([telemetry.md](telemetry.md)), e por isso o Prognóstico não tem dados do desktop.
@@ -138,6 +173,7 @@ A seção **Dndicas Desktop** aparece no Diagnóstico da mesa só dentro do apli
 - Memória é a privada do processo principal e a soma dos processos do WebView2, que já inclui JavaScript e WASM: não some. Um processo sem leitura torna o total **Indisponível**.
 - Coleta a cada 30 s, só com alguma janela à vista.
 - `desktop.windows`: destacadas, restauradas, falhas, tempo de abertura e memória do WebView2 com 0, 1, 2 e 3 ou mais auxiliares. A diferença entre as faixas é a estimativa do custo de cada janela. Cada tentativa que falha conta uma vez, seja recusada na autorização, na abertura ou na página (`failed`). A restauração recusada antes de pedir a janela, como a de um item sem acesso, conta pelo sinal `window-refused`, sem dizer qual era. Desistir não conta.
+- `desktop.cache`: ocupação, descartes e falhas, contados no aplicativo; acertos, bytes, tempos e motores, contados na página (`cache-telemetry.ts`). A taxa é de acertos sobre consultas **elegíveis**, com as que falharam; ficam fora as recusadas, as canceladas e as que o servidor não deixa guardar (`no-store`, sem chave). Os tempos do nativo e do WASM lado a lado vêm das mesmas contas; os de todas as respostas nativas aparecem à parte. Nada identifica mapa, cena ou pessoa.
 - **Conexões da mesa:** o pico de WebSockets abertos com 0, 1, 2 e 3 ou mais auxiliares, medido na página (`windows/connections.ts`). Destacar não pode aumentar o número.
 
 ## Compilar e testar
@@ -150,7 +186,7 @@ pnpm desktop:dev
 pnpm desktop:build
 ```
 
-O workflow compila, instala em silêncio, confere arquitetura, versão e identidade, e desinstala. Depois compila uma versão seguinte, assina com chaves descartáveis, recusa pacote adulterado e chave de outro canal, e atualiza de uma para a outra: primeiro só com o instalador (`verify-update.mjs`), depois pelo próprio aplicativo, com site e endereço de atualização de mentira na máquina do Actions (`verify-app-update.mjs`), que no fim também destaca uma janela e confere a ida e a volta do conteúdo. O repositório é público, então o instalador só é guardado criptografado:
+O workflow compila, instala em silêncio, confere arquitetura, versão e identidade, e desinstala. Depois compila uma versão seguinte, assina com chaves descartáveis, recusa pacote adulterado e chave de outro canal, e atualiza de uma para a outra: primeiro só com o instalador (`verify-update.mjs`), depois pelo próprio aplicativo, com site e endereço de atualização de mentira na máquina do Actions (`verify-app-update.mjs`), que no fim também destaca uma janela, confere a ida e a volta do conteúdo e guarda um mapa de mentira, que precisa estar cifrado e continuar lá ao reabrir. Mudança em `meridiano-core` também o dispara. O repositório é público, então o instalador só é guardado criptografado:
 
 - `vars.DESKTOP_TEST_CERTIFICATE`: certificado X.509 (PEM) do destinatário. Só a parte pública.
 - `vars.DESKTOP_TEST_URL`: endereço de teste, opcional.
@@ -158,4 +194,4 @@ O workflow compila, instala em silêncio, confere arquitetura, versão e identid
 
 Para abrir: `openssl cms -decrypt -binary -inform DER -in instalador.cms -inkey chave.pem -out teste.tar`. O arquivo traz `anterior/` (instalador) e `atualizacao/` (o que hospedar no endereço de teste).
 
-Fora desta versão: cache local (E13), dispositivos (E14) e dados (E15). Roteiros de validação: [aplicativo](../../docs/desktop/validacao-dnd-193.md), [atualizações](../../docs/desktop/validacao-dnd-196.md) e [janelas](../../docs/desktop/validacao-dnd-198.md).
+Fora desta versão: dispositivos (E14) e dados (E15). Roteiros de validação: [aplicativo](../../docs/desktop/validacao-dnd-193.md), [atualizações](../../docs/desktop/validacao-dnd-196.md), [janelas](../../docs/desktop/validacao-dnd-198.md) e [cache de mapas](../../docs/desktop/validacao-dnd-202.md).

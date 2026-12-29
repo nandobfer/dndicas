@@ -8,6 +8,7 @@ import { api, unwrapApi, apiErrorMessage } from "@/lib/api"
 import { trackCampaignAction } from "@/lib/observability/umami"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign, InvitePreview } from "../types"
+import { forgetMaps } from "@/features/desktop/map-cache"
 import type { CampaignEdit, CampaignInput } from "../schemas"
 import { useCampaignRealtime } from "./useCampaignRealtime"
 
@@ -35,7 +36,10 @@ export function useCampaign(id: string) {
         queryFn: ({ signal }) => get<Campaign>(`${root}/${encodeURIComponent(id)}`, signal),
     })
     useEffect(() => {
-        if (query.data && isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)) revoke(id)
+        if (!isAxiosError(query.error) || ![401, 403, 404].includes(query.error.response?.status ?? 0)) return
+        if (query.data) revoke(id)
+        // Perdeu o acesso com o aplicativo fechado: aqui não há nada a encerrar, só os mapas no disco.
+        else void forgetMaps({ kind: "campaign", campaign: id })
     }, [query.error, query.data, id, revoke])
     return revoked ? { ...query, data: undefined, isLoading: true } : query
 }
@@ -87,7 +91,8 @@ export function useCampaignAction(id: string) {
             }
         },
         onSuccess: (_, action) => {
-            if (action.kind !== "leave") void client.invalidateQueries({ queryKey: ["campaigns"] })
+            if (action.kind === "leave") void forgetMaps({ kind: "campaign", campaign: id })
+            else void client.invalidateQueries({ queryKey: ["campaigns"] })
         },
         onError,
     })

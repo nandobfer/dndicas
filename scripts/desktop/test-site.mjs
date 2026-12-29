@@ -4,14 +4,14 @@ import { basename } from "node:path"
 
 /**
  * Site e servidor de atualizações de mentira para `verify-app-update.mjs`. A página faz o papel do Dndicas: informa que não há
- * nada aberto, para quando o aplicativo pede, conta o que o aplicativo respondeu, repassa os pedidos do teste e destaca uma janela.
+ * nada aberto, para quando o aplicativo pede, conta o que o aplicativo respondeu, repassa os pedidos do teste, destaca uma janela e usa o cache de mapas.
  */
 
 const REPORT = "/__teste/estado"
 const SURFACE = "/desktop/janela"
 
 function page(report, surface) {
-    const call = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args)
+    const call = (name, args, options) => window.__TAURI_INTERNALS__.invoke(name, args, options)
     const tell = async (probe) => {
         const { page } = await call("desktop_update_status")
         if (page !== null) await call("desktop_update_activity", { page, probe, holds: [], frozen: document.documentElement.hasAttribute("inert") })
@@ -47,7 +47,39 @@ function page(report, surface) {
         const { windows } = await call("desktop_diagnostics")
         return { unauthorized, moved, frame, afterReuse, native, returned: field.ownerDocument === document && field.value === "rascunho", saved, detached: windows.detached, failed: windows.failed }
     }
+    /** Cache de mapas (DND-202) com um arquivo de mentira. `again`: o aplicativo foi reaberto desde a gravação. */
+    const cache = async (again) => {
+        const base64 = (fill) => btoa(String.fromCharCode(...new Uint8Array(32).fill(fill)))
+        const [key, wrong] = [base64(7), base64(8)]
+        const at = { account: "conta-teste", campaign: "campanha-teste", access: "membro:player:1", slot: "cena:image" }
+        const tag = '"mapa-teste"'
+        const text = "MAPA-DE-TESTE-EM-CLARO ".repeat(4_096)
+        const find = (where = at) => call("desktop_cache_find", { at: where })
+        const write = (generation) => call("desktop_cache_write", new TextEncoder().encode(text), { headers: { "x-map-entry": JSON.stringify({ at, tag, key, generation }) } })
+        const read = (secret) => call("desktop_cache_read", { at, tag, secret }).then((bytes) => new TextDecoder().decode(bytes) === text, () => false)
+        const before = await find()
+        if (!again) {
+            await write(before.generation)
+            const start = performance.now()
+            const plan = await call("desktop_engine_plan", { view: { width: 8192, height: 6000, x: 0, y: 0, zoom: 0.2, viewWidth: 800, viewHeight: 600, density: 1 }, previous: null })
+            return { empty: before.entry === null, read: await read(key), planned: plan.visible > 0 && plan.regions.length >= plan.visible, planMs: performance.now() - start, computeMs: plan.computeUs / 1000 }
+        }
+        const kept = before.entry?.tag === tag && (await read(key))
+        // Só agora: consultar por outra conta apaga o que era da anterior.
+        const switched = (await find({ ...at, account: "outra-conta" })).entry === null && (await find()).entry === null
+        await write((await find()).generation)
+        // Sem a chave certa não abre, e a entrada sai.
+        const refused = !(await read(wrong)) && (await find()).entry === null
+        const { generation } = await find()
+        await write(generation)
+        await call("desktop_cache_forget", { target: { kind: "campaign", campaign: at.campaign } })
+        const late = await write(generation).then(() => false, () => true)
+        const forgotten = (await find()).entry === null
+        const { files, pending } = await call("desktop_cache_clear")
+        return { kept, switched, refused, late, forgotten, files, pending }
+    }
     let windows = null
+    let stored = null
     // `false`: um site que responde à pergunta, mas não conhece o bloqueio.
     let freezes = true
     window.addEventListener("dndicas-desktop-freeze", (event) => freezes && document.documentElement.toggleAttribute("inert", event.detail === true))
@@ -56,10 +88,11 @@ function page(report, surface) {
         await tell(null).catch(() => undefined)
         try {
             const [{ version }, status] = [await call("desktop_info"), await call("desktop_update_status")]
-            const { action } = await (await fetch(report, { method: "POST", body: JSON.stringify({ version, status, windows }) })).json()
+            const { action } = await (await fetch(report, { method: "POST", body: JSON.stringify({ version, status, windows, stored }) })).json()
             if (action?.startsWith("install")) freezes = action === "install"
             if (action?.startsWith("install")) await call("desktop_update_request", { request: "install-now" })
             if (action === "windows") windows = await detach().catch((error) => ({ error: JSON.stringify(error) ?? String(error) }))
+            if (action?.startsWith("cache")) stored = await cache(action === "cache-again").catch((error) => ({ error: JSON.stringify(error) ?? String(error) }))
             if (action === "acknowledge") await call("desktop_update_acknowledge")
         } catch (error) {
             await fetch(report, { method: "POST", body: JSON.stringify({ error: JSON.stringify(error) ?? String(error) }) }).catch(() => undefined)

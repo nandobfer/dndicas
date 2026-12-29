@@ -3,6 +3,7 @@ import type { MapOpening } from "../engine/map-telemetry"
 import type { ProgressiveSource } from "./map-source"
 import type { Handle, Scope } from "../engine/resources"
 import type { Level } from "../engine/resource-budget"
+import type { MapFiles } from "./map-file-loader"
 import { blockSize, RegionCache } from "./region-cache"
 import { confirmTag, tagOf, type RegionStore } from "./region-store"
 import { plannable } from "./regions"
@@ -23,6 +24,9 @@ type Options = {
     /** Sem ele, o caminho clássico: espera o original e o desenha direto. */
     progressive: boolean
     plan: (view: MapView, previous: number | null) => MapPlan
+    /** A tela já tem câmera, mas o original ainda não chegou: dá para adiantar a conta. */
+    ahead?: (view: MapView, previous: number | null) => void
+    files: MapFiles
     /** Motor que planejaria agora. Quando muda, o plano em uso é refeito. */
     engine: () => EngineKind
     opening: MapOpening
@@ -49,15 +53,6 @@ export type OpenedMap = {
     destroy: () => void
 }
 
-/** Decodificação do próprio navegador, com a orientação EXIF aplicada. Cancelar solta o arquivo e os pixels. */
-async function read(url: string, signal: AbortSignal) {
-    const img = new Image()
-    signal.addEventListener("abort", () => img.removeAttribute("src"), { once: true })
-    img.src = url
-    await img.decode()
-    return img
-}
-
 /** Quanto esperar para preparar regiões de novo, quando a falha não chegou a reduzir o orçamento. Dobra a cada recusa seguida, até o teto. */
 const RETRY_MS = 30_000
 const RETRY_MAX_MS = 240_000
@@ -68,7 +63,7 @@ export function openMap(file: MapFile, options: Options): OpenedMap {
 }
 
 /** Caminho clássico: a imagem inteira, decodificada pelo navegador e desenhada de uma vez. */
-function openDirect(file: MapFile, { report, opening, invalidate, scope }: Options): OpenedMap {
+function openDirect(file: MapFile, { report, opening, invalidate, scope, files }: Options): OpenedMap {
     const { width, height } = file
     let image: HTMLImageElement | undefined,
         /** Leitura do original: em andamento ou já concluída. Cancelar solta também o que ela trouxe. */
@@ -92,7 +87,7 @@ function openDirect(file: MapFile, { report, opening, invalidate, scope }: Optio
     }
     function load() {
         const { signal } = (reading = new AbortController())
-        void read(file.image, signal).then(
+        void files.read("image", signal).then(
             (original) => {
                 if (signal.aborted) return
                 image = original
@@ -138,7 +133,7 @@ function openDirect(file: MapFile, { report, opening, invalidate, scope }: Optio
     }
 }
 
-function openProgressive(file: MapFile, { plan, engine, opening, report, invalidate, scope, retain }: Options): OpenedMap {
+function openProgressive(file: MapFile, { plan, ahead, files, engine, opening, report, invalidate, scope, retain }: Options): OpenedMap {
     const { width, height } = file,
         abort = new AbortController(),
         { signal } = abort
@@ -177,8 +172,10 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
         opening.refined()
         say("ready")
     }
-    function planFor({ camera, view, ...frame }: Frame, density: number) {
-        const at: MapView = { width, height, ...camera, viewWidth: view.width, viewHeight: view.height, density }
+    const viewOf = ({ camera, view }: Frame, density: number): MapView => ({ width, height, ...camera, viewWidth: view.width, viewHeight: view.height, density })
+    function planFor(frame: Frame, density: number) {
+        const { camera, view } = frame,
+            at = viewOf(frame, density)
         if (!plannable(at)) return
         const key = [camera.x, camera.y, camera.zoom, view.width, view.height, density, frame.map.width].join()
         if (planned?.key !== key || planned.engine !== engine()) {
@@ -208,6 +205,10 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
                 // Regiões guardadas da última visita, já confirmadas: nítidas antes de o original chegar.
                 if (!original) for (const { image: bitmap, region: r } of cache?.others(-1) ?? []) ctx.drawImage(bitmap, r.x, r.y, r.width, r.height)
                 if (original) settle()
+                else if (ahead && reading) {
+                    const at = viewOf(frame, density)
+                    if (plannable(at)) ahead(at, level)
+                }
                 return
             }
             const { x, y, zoom } = frame.camera
@@ -268,6 +269,7 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
         broken = true
         cache?.close()
         cache = undefined
+        if (files.confirms) retain?.store.drop(retain.key)
         if (preview) {
             opening.interrupted()
             say("degraded")
@@ -276,9 +278,19 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
             say("failed")
         }
     }
+    /** O servidor disse qual é o arquivo, na mesma leitura do original. */
+    function confirmed(found: string) {
+        if (signal.aborted) return
+        if (tag && tag !== found) {
+            cache?.close()
+            cache = undefined
+        }
+        tag = found
+        if (retain) adopt(retain, found)
+    }
     const loadOriginal = () => {
         const own = (reading = new AbortController())
-        void read(file.image, own.signal).then((image) => {
+        void files.read("image", own.signal, confirmed).then((image) => {
             if (own.signal.aborted) return
             original = image
             held = scope.track("image", pixels(image))
@@ -289,7 +301,7 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
                 cache = undefined
             } else {
                 if (paused === undefined) cache ??= regions()
-                if (retain && !tag) void tagOf(file.image, signal).then((found) => (tag ??= found))
+                if (retain && !tag && !files.confirms) void tagOf(file.image, signal).then((found) => (tag ??= found))
             }
             say("refining")
             invalidate()
@@ -349,13 +361,19 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
         }
     })
     /** Volta à mesma cena: aproveita as regiões guardadas, se o servidor confirmar o acesso e o arquivo. */
-    async function resume({ store, key }: NonNullable<Options["retain"]>) {
-        const kept = store.tag(key, file)
+    async function resume(from: NonNullable<Options["retain"]>) {
+        const kept = from.store.tag(from.key, file)
         if (!kept) return
         const same = await confirmTag(file.image, kept, signal)
         if (signal.aborted || !scope.current) return
-        if (!same || native) return store.drop(key)
+        if (!same) return from.store.drop(from.key)
         tag = kept
+        adopt(from, kept)
+    }
+    function adopt({ store, key }: NonNullable<Options["retain"]>, confirmed: string) {
+        const kept = store.tag(key, file)
+        if (!kept) return
+        if (native || kept !== confirmed || !scope.current) return store.drop(key)
         const found = store.take(key, kept)
         if (!found) return
         cache ??= regions()
@@ -365,9 +383,9 @@ function openProgressive(file: MapFile, { plan, engine, opening, report, invalid
     }
     say("loading")
     loadOriginal()
-    if (retain) void resume(retain)
+    if (retain && !files.confirms) void resume(retain)
     if (file.thumbnail)
-        void read(file.thumbnail, signal).then(
+        void files.read("thumbnail", signal).then(
             (image) => {
                 waiting = false
                 // Atrasada: o original já está na tela.

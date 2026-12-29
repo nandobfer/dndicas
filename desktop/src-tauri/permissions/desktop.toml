@@ -21,6 +21,13 @@ permissions = [
     "allow-desktop-update-cancel-schedule",
     "allow-desktop-update-cancel-exit",
     "allow-desktop-update-acknowledge",
+    "allow-desktop-cache-find",
+    "allow-desktop-cache-read",
+    "allow-desktop-cache-write",
+    "allow-desktop-cache-forget",
+    "allow-desktop-cache-clear",
+    "allow-desktop-cache-status",
+    "allow-desktop-engine-plan",
 ]
 
 [[set]]

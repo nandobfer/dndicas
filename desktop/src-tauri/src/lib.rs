@@ -2,8 +2,10 @@
 //! assim os testes não carregam o WebView2.
 
 pub mod auth;
+pub mod cache;
 pub mod contracts;
 pub mod diagnostics;
+pub mod native_engine;
 pub mod navigation;
 pub mod scope;
 pub mod update;

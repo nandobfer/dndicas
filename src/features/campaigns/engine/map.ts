@@ -2,6 +2,9 @@ import type { EngineCore, EngineKind, MapPlan, MapView, Preference } from "@/fea
 import { enginePreferences } from "@/features/vtt-engine/preferences"
 import { EngineRuntime } from "@/features/vtt-engine/runtime"
 import { loadWasmCore } from "@/features/vtt-engine/wasm-loader"
+import type { PublishedMap } from "@/features/desktop/map-cache"
+import { nativePlans } from "@/features/desktop/native-engine"
+import { mapFiles } from "../maps/map-file-loader"
 import { openMap, type MapFile, type OpenedMap } from "../maps/progressive-loader"
 import { classicCore } from "./classic"
 import { mapUsage, type MapMode, type MapOpening, type MapOrigin } from "./map-telemetry"
@@ -42,7 +45,7 @@ export class MapEngine {
      * só aí a imagem decodificada também sai, ou a leitura dela é cancelada. Quem abre chama `wake` quando a área volta.
      */
     open(
-        file: MapFile & { video: boolean; retain?: string },
+        file: MapFile & { video: boolean; retain?: string; /** O que a mesa publicou, para o cache do aplicativo. */ published?: PublishedMap },
         origin: MapOrigin,
         report: Report,
         invalidate: () => void,
@@ -62,22 +65,31 @@ export class MapEngine {
         }
         const { resources } = this,
             scope = resources.scope(origin === "table" ? Rank.seen : Rank.preparation, sizeOf(file.width * file.height)),
-            retain = file.retain ? { store: this.store, key: file.retain } : undefined
+            retain = file.retain ? { store: this.store, key: file.retain } : undefined,
+            files = mapFiles(file, scope, origin === "table" && !file.video ? file.published : undefined),
+            native = progressive ? nativePlans() : undefined
         const plan = (view: MapView, previous: number | null): MapPlan => {
+            const ready = native?.take(view, previous)
+            if (ready) return ready
             const tried: EngineKind[] = []
+            let cost = 0
             const run = (core: EngineCore) => {
                 tried.push((last = core.kind))
-                return core.map.plan(view, previous)
+                const start = performance.now(),
+                    result = core.map.plan(view, previous)
+                cost = performance.now() - start
+                return result
             }
             const answer = this.runtime.use("map", run, false, preference)
             if (tried.length > 1) opening.recovered()
+            native?.compare(view, previous, answer, last === "rust" ? cost : null)
             return answer
         }
         // O Rust ficou pronto com a câmera parada: sem um quadro novo, a abertura terminaria no planejador anterior.
         const unsubscribe = this.runtime.subscribe(() => last && last !== engine() && invalidate())
         // Com mais ou menos memória, o que se prepara em volta da tela muda.
         const unwatch = resources.budget.subscribe(invalidate)
-        const { retry, rest, wake, destroy } = openMap(file, { progressive, plan, engine, opening, report, invalidate, scope, retain })
+        const { retry, rest, wake, destroy } = openMap(file, { progressive, plan, files, ahead: native && ((view, previous) => native.ahead(view, previous)), engine, opening, report, invalidate, scope, retain })
         scope.relief.add(() => shown() || rest(empty()))
         let closed = false
         return {
@@ -91,6 +103,7 @@ export class MapEngine {
                 unsubscribe()
                 unwatch()
                 destroy()
+                native?.close()
                 scope.close()
                 release()
             },

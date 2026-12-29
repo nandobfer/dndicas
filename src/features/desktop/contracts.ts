@@ -2,7 +2,7 @@ import { z } from "zod"
 
 /** Versão do contrato com a instalação. Independente da versão do aplicativo e do ABI do Meridiano. */
 export const DESKTOP_CONTRACT = 1
-export const DESKTOP_CAPABILITIES = ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates", "desktop.windows"] as const
+export const DESKTOP_CAPABILITIES = ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates", "desktop.windows", "desktop.mapCache", "desktop.nativeEngine"] as const
 export type DesktopCapability = (typeof DESKTOP_CAPABILITIES)[number]
 
 /** Instalações mais novas podem anunciar capacidades que esta versão do site não conhece: elas são ignoradas. */

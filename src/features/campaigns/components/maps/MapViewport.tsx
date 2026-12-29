@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, type RefObject } from "react"
 import { Button } from "@/components/ui/opex/button"
+import type { PublishedMap } from "@/features/desktop/map-cache"
 import type { Grid } from "../../maps/schema"
 import type { Preview } from "../../scenes/schema"
 import type { Camera } from "../../maps/geometry"
@@ -28,6 +29,7 @@ export function MapViewport({
     veiled = false,
     cover = false,
     retain,
+    published,
 }: {
     map: Preview
     tool: Tool
@@ -46,6 +48,8 @@ export function MapViewport({
     cover?: boolean
     /** Identidade da cena na mesa: ao voltar logo a ela, as regiões prontas são aproveitadas. */
     retain?: string
+    /** O que a mesa publicou, para o cache do aplicativo. Passe um objeto estável. */
+    published?: PublishedMap
     /** Há uma imagem utilizável, ainda que só a miniatura. */
     ready?: (loaded: boolean) => void
     /** O original foi lido inteiro. Use para confirmar algo sobre a imagem: a miniatura não basta. */
@@ -144,7 +148,7 @@ export function MapViewport({
             update(latest)
         }
         const current = maps.open(
-            { width, height, image, thumbnail, video, retain },
+            { width, height, image, thumbnail, video, retain, published },
             cover ? "table" : "preparation",
             report,
             () => control.current?.invalidate(),
@@ -168,7 +172,7 @@ export function MapViewport({
             current.destroy()
             opened.current = undefined
         }
-    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover, retain])
+    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover, retain, published])
     const waiting = state === "loading" || state === "failed"
     return (
         <div className={`relative min-w-0 flex-1 overflow-hidden bg-slate-950 ${cover ? "" : "rounded-xl"}`}>
