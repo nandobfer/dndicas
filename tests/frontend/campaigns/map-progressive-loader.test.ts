@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { openMap, type MapFile, type MapState, type OpenedMap } from "@/features/campaigns/maps/progressive-loader"
 import type { ProgressiveSource } from "@/features/campaigns/maps/map-source"
+import { mapFiles } from "@/features/campaigns/maps/map-file-loader"
 import { Rank, TableResources } from "@/features/campaigns/engine/resources"
 import { planRegions } from "@/features/campaigns/maps/regions"
 import type { Frame } from "@/features/campaigns/maps/renderer"
@@ -43,11 +44,13 @@ afterEach(() => {
 
 function open(patch: Partial<MapFile> = {}, options: { progressive?: boolean } = {}) {
     const states: MapState[] = [],
-        table = new TableResources(() => ({ bytes: 64 * 1024 * 1024, concurrency: 4 }))
+        table = new TableResources(() => ({ bytes: 64 * 1024 * 1024, concurrency: 4 })),
+        scope = table.scope(Rank.seen),
+        opened = { ...file, ...patch }
     let source!: ProgressiveSource
     const map: OpenedMap = openMap(
-        { ...file, ...patch },
-        { progressive: true, plan: planRegions, engine: () => "classic", opening, invalidate, scope: table.scope(Rank.seen), report: (state, from) => (states.push(state), (source = from)), ...options },
+        opened,
+        { progressive: true, plan: planRegions, engine: () => "classic", opening, invalidate, scope, files: mapFiles(opened, scope), report: (state, from) => (states.push(state), (source = from)), ...options },
     )
     /** Desenha com a câmera dada e devolve o que foi pintado: `[origem, x, y, largura, altura]` em pixels do mapa. */
     const paint = (zoom = 0.2, x = 0, y = 0) => {

@@ -6,8 +6,8 @@ import type { Table } from "../scenes/schema"
 export function latestTable(previous: Table | undefined, next: Table) {
     if (!previous || previous.version < next.version) return next
     if (previous.version > next.version) return previous
-    // A mesma versão da mesa pode trocar de cena (o participante mudou de andar) ou de nome.
-    const label = ({ activeScene: scene }: Table) => JSON.stringify([scene?.id, scene?.name, scene?.floor])
+    // A mesma versão da mesa pode trocar de cena (o participante mudou de andar), de nome ou de imagem.
+    const label = ({ activeScene: scene }: Table) => JSON.stringify([scene?.id, scene?.name, scene?.floor, scene?.imageRevision])
     return label(previous) === label(next) ? previous : next
 }
 export function bindTable(channel: ReturnType<typeof acquireChannel>, client: QueryClient, user: string) {

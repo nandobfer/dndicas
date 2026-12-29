@@ -18,7 +18,7 @@ Abra [dndicas.com.br](https://dndicas.com.br/) no navegador. No Chrome para Andr
 
 O ícone abre a página inicial. No iOS pode ser necessário entrar novamente dentro do aplicativo. As publicações chegam sem reinstalação. Após a primeira visita online e a instalação do serviço, abrir uma página sem rede mostra **Tentar novamente**. Catálogo, fichas e campanhas precisam de internet. [Detalhes técnicos e validação](aicontext/modules/pwa.md).
 
-Há também uma versão de teste do **Dndicas Desktop** para Windows x64, ainda sem download público nem atualização automática. Nele, a chamada da campanha aceita um atalho global para falar com outro programa em uso. [Detalhes técnicos](aicontext/modules/desktop.md).
+Há também uma versão de teste do **Dndicas Desktop** para Windows x64, ainda sem download público nem atualização automática. Ele guarda os mapas já abertos, cifrados, para que a volta à mesa não os baixe de novo; abrir ainda exige internet e acesso à campanha. Nele, a chamada da campanha aceita um atalho global para falar com outro programa em uso. [Detalhes técnicos](aicontext/modules/desktop.md).
 
 Nas campanhas com mestre humano, abra **Paredes e portas** em **Cenas → Preparar** ou na mesa. Clique para traçar paredes, pressione Enter para concluir e arraste sobre um segmento no modo **Porta** para criar um vão. A preparação só afeta o grupo após a publicação. [Regras de movimento e portas](aicontext/modules/campaign-barriers.md).
 

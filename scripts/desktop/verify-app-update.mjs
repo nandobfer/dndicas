@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as wait } from "node:timers/promises"
@@ -12,7 +12,8 @@ import { assertInstalled, runInstaller, uninstall, until } from "./windows.mjs"
  * Atualiza pelo próprio aplicativo: ele acha a versão, baixa, confere, pergunta, chama o instalador e confirma ao reabrir.
  * O site e o endereço de atualização são de mentira, nesta máquina: por isso mexe no arquivo de hosts e nos certificados
  * confiáveis, e só roda na máquina descartável do GitHub Actions.
- * No fim, destaca uma janela auxiliar (DND-198) e confere que o conteúdo vai e volta vivo.
+ * No fim, destaca uma janela auxiliar (DND-198) e confere que o conteúdo vai e volta vivo, e guarda um mapa de mentira (DND-202),
+ * que precisa estar cifrado no disco e continuar lá depois de o aplicativo fechar e abrir.
  * Antes, com um site que não confirma o bloqueio da página, exige que nada seja instalado. Roda depois de `verify-update.mjs`,
  * que diz se esta máquina deixa o instalador reabrir o aplicativo.
  * Uso: node scripts/desktop/verify-app-update.mjs <instalador anterior> <pasta gerada por manifest.mjs>
@@ -87,6 +88,21 @@ const reopens = JSON.parse(readFileSync("desktop-report/atualizacao.json", "utf8
 let reopened = false
 let installMs = null
 let windows = null
+let cache = null
+/** Os arquivos do cache deste aplicativo: a pasta de dados locais da identidade de teste. */
+const { identifier } = JSON.parse(readFileSync("desktop/src-tauri/tauri.conf.json", "utf8"))
+const storedFiles = () => {
+    const root = join(process.env.LOCALAPPDATA, identifier, "mapas")
+    return existsSync(root) ? readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)) : []
+}
+async function store(action, expected) {
+    lab.reports.length = 0
+    lab.ask(action)
+    await until(() => last()?.stored, "").catch(() => check(false, "O cache de mapas não respondeu."))
+    const { stored } = last()
+    for (const [name, value] of Object.entries(expected)) check(stored[name] === value, `Cache de mapas: "${name}" deveria ser ${value}.`)
+    return stored
+}
 try {
     runInstaller(previous, ["/S"], folder)
     await until(() => existsSync(executable), "A instalação inicial não terminou.")
@@ -134,6 +150,16 @@ try {
     const expected = { unauthorized: 0, moved: true, frame: true, afterReuse: 1, native: false, returned: true, detached: 1, failed: 0 }
     for (const [name, value] of Object.entries(expected)) check(windows[name] === value, `Janela auxiliar: "${name}" deveria ser ${value}.`)
     check(windows.saved.length === 1 && windows.saved[0].key === "sheet:teste", "A organização das janelas não foi guardada.")
+
+    const first = await store("cache", { empty: true, read: true, planned: true })
+    await close()
+    const files = storedFiles()
+    check(files.length > 1, "O mapa não foi guardado no disco.")
+    for (const file of files) check(!/MAPA-DE-TESTE|conta-teste|campanha-teste/.test(readFileSync(file, "latin1")), "O cache guardou conteúdo ou identificador em claro.")
+    open()
+    await until(() => last()?.version === next, "").catch(() => check(false, "O aplicativo não abriu depois de guardar o mapa."))
+    const second = await store("cache-again", { kept: true, switched: true, refused: true, late: true, forgotten: true, files: 0, pending: 0 })
+    cache = { ...first, ...second }
     await close()
     await uninstall(folder, executable)
 } finally {
@@ -145,6 +171,6 @@ try {
 mkdirSync("desktop-report", { recursive: true })
 writeFileSync(
     "desktop-report/atualizacao-pelo-aplicativo.json",
-    `${JSON.stringify({ de: version, para: next, commit: process.env.GITHUB_SHA ?? null, reabertura: reopened ? "pelo instalador" : "pedida ao instalador; esta máquina não a permite", confirmacao: "uma vez", duracaoMs: installMs, janelas: windows }, null, 4)}\n`,
+    `${JSON.stringify({ de: version, para: next, commit: process.env.GITHUB_SHA ?? null, reabertura: reopened ? "pelo instalador" : "pedida ao instalador; esta máquina não a permite", confirmacao: "uma vez", duracaoMs: installMs, janelas: windows, cache }, null, 4)}\n`,
 )
 console.log(`Atualização pelo aplicativo verificada: ${version} -> ${next}`)

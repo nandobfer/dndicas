@@ -39,6 +39,7 @@ Toda mutação usa `X-Operation` (UUID de `randomId` mantido na repetição) e, 
 - **Sem worker:** `createImageBitmap` já é assíncrono, e levar o original a um worker duplicaria a imagem.
 - **Volta ao original inteiro** se o navegador não tem `createImageBitmap`, ignora o tamanho pedido, falha num recorte, ou se o arquivo não tem as dimensões registradas.
 - **Troca de mapa:** `destroy` cancela as leituras, fecha os bitmaps (na mesa, `retain` guarda as regiões prontas para a volta rápida, que exige um 304 do servidor) e descarta o que chegar depois, mesmo que o endereço volte a ser o mesmo.
+- **De onde vêm os arquivos** (`maps/map-file-loader.ts`): do navegador, ou do [cache do aplicativo](desktop.md#cache-de-mapas-e-motor-nativo) quando `published` diz qual mapa a mesa publicou. Preparação e vídeo não passam `published` e nunca vão ao disco. `usePublishedMap` devolve um objeto estável: um novo reabre o mapa.
 - A densidade escolhe o nível e nunca move coordenada. A orientação EXIF é aplicada pelo navegador, uma vez; a miniatura já sai girada do servidor.
 - O original ainda precisa chegar inteiro para a qualidade máxima. Não há pirâmide guardada no S3.
 

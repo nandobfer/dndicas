@@ -9,6 +9,7 @@ import { missing, requireCampaignMember } from "./access"
 import { multi, requireFloor, sequenceOf, wantedScene } from "./floors/access"
 import { snapshot, videoOf } from "./maps"
 import { readAsset } from "./map-assets"
+import { expectedMap, outdated, sameMap, withKey } from "./map-cache"
 import { z } from "zod"
 import { loadBarriers } from "./barrier-scenes"
 import { MemberModel } from "../models"
@@ -128,19 +129,36 @@ function fileOf({ storageKey, mimeType, thumbnailKey, video }: Awaited<ReturnTyp
     return { key: storageKey, type: mimeType }
 }
 async function serveMap({ params, req }: MapFile, kind: MapKind) {
-    const { id, actor, scene, version, real, member, access } = await current(params.id, wantedScene(req))
-    if (!scene || params.version !== String(version)) throw missing()
+    const expected = expectedMap(req),
+        // Para o aplicativo, 404 é perda de acesso. O que mudou na mesa sai diferente.
+        gone = () => (expected ? outdated() : missing())
+    const before = await current(params.id, wantedScene(req)),
+        { id, scene, version } = before
+    if (!scene || params.version !== String(version) || (expected && !sameMap(expected, scene))) throw gone()
     const { asset } = await snapshot(id, scene.mapId, scene.mapVersionId)
     const file = fileOf(asset, kind)
-    if (!file) throw missing()
-    const headers = mapHeaders(`${asset._id}${marks[kind]}`)
-    if (req.headers.get("if-none-match") === headers.ETag) return new Response(null, { status: 304, headers })
+    if (!file) throw gone()
+    const mark = `${asset._id}${marks[kind]}`,
+        headers = mapHeaders(mark)
+    /** O acesso pode ter mudado enquanto o arquivo era localizado: nem o arquivo nem o 304 saem sem esta conferência. */
+    async function confirm() {
+        const latest = await current(id, scene!.sceneId)
+        if (
+            latest.access !== before.access ||
+            latest.member !== before.member ||
+            latest.owner !== before.owner ||
+            latest.real !== before.real ||
+            latest.actor !== before.actor ||
+            latest.version !== version ||
+            latest.scene?.imageRevision !== scene!.imageRevision
+        )
+            throw gone()
+        return expected ? withKey(headers, latest, scene!.sceneId, mark) : headers
+    }
+    if (req.headers.get("if-none-match") === headers.ETag) return new Response(null, { status: 304, headers: await confirm() })
     const body = await readAsset(file.key)
     try {
-        const latest = await current(id, scene.sceneId)
-        if (latest.access !== access || latest.member !== member || latest.real !== real || latest.actor !== actor || latest.version !== version)
-            throw missing()
-        return new Response(body, { headers: { ...headers, "Content-Type": file.type } })
+        return new Response(body, { headers: { ...(await confirm()), "Content-Type": file.type } })
     } catch (error) {
         await body.cancel().catch(() => undefined)
         throw error

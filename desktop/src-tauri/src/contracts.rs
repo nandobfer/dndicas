@@ -12,7 +12,7 @@ use crate::{
 pub const CONTRACT_VERSION: u32 = 1;
 pub const MAIN_WINDOW: &str = "main";
 /// Uma por permissão liberada ao site em `permissions/desktop.toml`.
-pub const CAPABILITIES: [&str; 7] = [
+pub const CAPABILITIES: [&str; 9] = [
     "desktop.info",
     "desktop.externalAuth",
     "desktop.externalLinks",
@@ -20,6 +20,8 @@ pub const CAPABILITIES: [&str; 7] = [
     "desktop.updates",
     "desktop.windows",
     "desktop.audio",
+    "desktop.mapCache",
+    "desktop.nativeEngine",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -30,7 +32,7 @@ pub struct DesktopInfo {
     pub platform: &'static str,
     pub arch: &'static str,
     pub channel: &'static str,
-    pub capabilities: [&'static str; 7],
+    pub capabilities: [&'static str; 9],
 }
 
 impl DesktopInfo {

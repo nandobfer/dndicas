@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { audioRegistrationSchema, audioStatusSchema, DESKTOP_CONTRACT, infoSchema, reportSchema, savedWindowSchema, windowTicketSchema, type DesktopAudioStatus, type DesktopCapability, type DesktopInfo, type DesktopReport, type DesktopSignal, type DesktopWindowKind, type SavedDesktopWindow } from "./contracts"
+import { foundMapSchema, mapCacheStatusSchema, nativePlanSchema, type FoundMap, type MapAddress, type MapCacheStatus, type MapCacheTarget, type MapEntry } from "./cache-contract"
+import type { MapView } from "@/features/vtt-engine/contracts"
 import { updateStatusSchema, type UpdateHold, type UpdateRequest, type UpdateStatus } from "./update-contract"
 
 declare global {
@@ -34,9 +36,10 @@ function publish(next: DesktopState) {
     for (const listener of listeners) listener()
 }
 
-async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
+type Arguments = Record<string, unknown> | Uint8Array
+async function invoke(command: string, args?: Arguments, options?: { headers: Record<string, string> }): Promise<unknown> {
     const tauri = await import("@tauri-apps/api/core")
-    return tauri.invoke(command, args)
+    return tauri.invoke(command, args, options)
 }
 
 let loading: Promise<void> | undefined
@@ -66,9 +69,9 @@ export function useDesktop(): DesktopState {
     return useSyncExternalStore(subscribe, current, () => ABSENT)
 }
 
-async function call(capability: DesktopCapability, command: string, args?: Record<string, unknown>) {
+async function call(capability: DesktopCapability, command: string, args?: Arguments, options?: { headers: Record<string, string> }) {
     if (!hasCapability(capability)) throw new Error("Recurso indisponível nesta versão do Dndicas Desktop.")
-    return invoke(command, args)
+    return invoke(command, args, options)
 }
 
 export const openExternalAuth = (reference: string) => call("desktop.externalAuth", "desktop_external_auth", { reference })
@@ -121,3 +124,19 @@ export const answerExit = (decision: "wait" | "stay" | "leave") => auxiliary("le
 export const registerShortcut = async (shortcut: string) => audioRegistrationSchema.parse(await call("desktop.audio", "desktop_audio_register", { shortcut }))
 export const unregisterShortcut = (id: number) => call("desktop.audio", "desktop_audio_unregister", { id })
 export const readAudioStatus = async (): Promise<DesktopAudioStatus> => audioStatusSchema.parse(await call("desktop.audio", "desktop_audio_status"))
+
+const cache = (command: string, args?: Arguments, options?: { headers: Record<string, string> }) => call("desktop.mapCache", `desktop_cache_${command}`, args, options)
+
+export const findMap = async (at: MapAddress): Promise<FoundMap> => foundMapSchema.parse(await cache("find", { at }))
+/** `secret`: a chave que o servidor mandou ao confirmar este arquivo. */
+export async function readStoredMap(at: MapAddress, tag: string, secret: string): Promise<ArrayBuffer> {
+    const bytes = await cache("read", { at, tag, secret })
+    if (Object.prototype.toString.call(bytes) !== "[object ArrayBuffer]" || !(bytes as ArrayBuffer).byteLength) throw new Error("Resposta fora do contrato")
+    return bytes as ArrayBuffer
+}
+/** Os bytes vão no corpo, sem virar uma lista em JSON. */
+export const storeMap = (entry: MapEntry, body: ArrayBuffer) => cache("write", new Uint8Array(body), { headers: { "x-map-entry": JSON.stringify(entry) } })
+export const forgetStoredMaps = async (target: MapCacheTarget): Promise<MapCacheStatus> => mapCacheStatusSchema.parse(await cache("forget", { target }))
+export const clearStoredMaps = async (): Promise<MapCacheStatus> => mapCacheStatusSchema.parse(await cache("clear"))
+export const readMapCacheStatus = async (): Promise<MapCacheStatus> => mapCacheStatusSchema.parse(await cache("status"))
+export const planNatively = async (view: MapView, previous: number | null) => nativePlanSchema.parse(await call("desktop.nativeEngine", "desktop_engine_plan", { view, previous }))

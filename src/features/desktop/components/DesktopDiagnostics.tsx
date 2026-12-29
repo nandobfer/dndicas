@@ -11,6 +11,8 @@ import { hasCapability, readDesktopReport, useDesktop } from "../runtime"
 import type { UpdateStatus } from "../update-contract"
 import { showUpdates, useDesktopUpdates } from "../updates"
 import { connectionUses } from "../windows/connections"
+import { DesktopCacheDiagnostics } from "./DesktopCacheDiagnostics"
+import { Rows } from "./Rows"
 
 const REFRESH_MS = 5_000
 const UNAVAILABLE = "Indisponível"
@@ -22,25 +24,14 @@ const labels: Record<DesktopCapability, string> = {
     "desktop.updates": "Atualizações",
     "desktop.windows": "Janelas destacáveis",
     "desktop.audio": "Atalho global e áudio da chamada",
+    "desktop.mapCache": "Cache de mapas",
+    "desktop.nativeEngine": "Motor Rust nativo",
 }
 
 const seconds = (ms: number | null | undefined) => (ms == null ? "Ainda não medido" : `${(ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`)
 const memory = (usage: DesktopReport["mainMemory"] | undefined) => {
     const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024).toLocaleString("pt-BR")} MB`
     return usage ? `${mb(usage.current)} (${mb(usage.peak)})` : UNAVAILABLE
-}
-
-function Rows({ rows }: { rows: [string, string][] }) {
-    return (
-        <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs">
-            {rows.map(([label, value]) => (
-                <div key={label} className="contents">
-                    <dt className="text-muted-foreground">{label}</dt>
-                    <dd className="text-right tabular-nums">{value}</dd>
-                </div>
-            ))}
-        </dl>
-    )
 }
 
 const updateRows = ({ report }: UpdateStatus): [string, string][] => [
@@ -126,6 +117,7 @@ export function DesktopDiagnostics() {
                     </Button>
                 </>
             )}
+            <DesktopCacheDiagnostics />
             {measured &&
                 (report ? (
                     <>
