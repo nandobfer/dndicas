@@ -262,7 +262,12 @@ it.each([true, false])("falar com a fonte ainda calada é recusado, e a volta de
 })
 it.each(["publicação", "troca"])("falar com a fonte calada durante a %s é recusado, mesmo que ela volte antes de terminar", async (step) => {
     const { mic, tracks, pub, p, gate, replaceTrack, interrupted } = publisher()
-    const tx = new Transmission((on) => void mic.set(on).catch(() => tx.interrupt()))
+    const requests: Promise<void>[] = []
+    const tx = new Transmission((on) => {
+        const request = mic.set(on)
+        requests.push(request)
+        void request.catch(() => tx.interrupt())
+    })
     interrupted.mockImplementation(() => tx.interrupt())
     tx.configure(true, true)
     const pending = Promise.withResolvers<void>()
@@ -278,7 +283,7 @@ it.each(["publicação", "troca"])("falar com a fonte calada durante a %s é rec
     if (step === "troca") {
         await mic.set(true)
         gate.wait = pending.promise
-        void mic.select("b")
+        requests.push(mic.select("b"))
         await vi.waitFor(() => expect(replaceTrack).toHaveBeenCalled())
     }
     pub.unmute.mockClear()
@@ -286,12 +291,12 @@ it.each(["publicação", "troca"])("falar com a fonte calada durante a %s é rec
     raw.dispatchEvent(new Event("mute"))
     tx.release("global")
     tx.press("global")
+    const press = requests.at(-1)
     raw.muted = false
     raw.dispatchEvent(new Event("unmute"))
     pending.resolve()
-    await vi.waitFor(() => expect(pub.isMuted).toBe(true))
-    // Um `set(false)` aqui invalidaria o pedido que o teste procura: só deixa a fila esvaziar.
-    await new Promise((done) => setTimeout(done))
+    await expect(press).rejects.toThrow("Fonte sem áudio")
+    await Promise.allSettled(requests)
     expect(pub.unmute).not.toHaveBeenCalled()
     expect([raw.enabled, pub.isMuted, tx.wanted]).toEqual([false, true, false])
     tx.release("global")
