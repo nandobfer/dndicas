@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
+import type { NextAuthOptions } from "next-auth"
 import { encode } from "next-auth/jwt"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { makeRequest, readJson } from "../helpers/http"
@@ -12,7 +13,7 @@ vi.mock("next/headers", async () => (await import("./mocks")).headersModule)
 vi.mock("next-auth", async (original) => {
     const real = await original<typeof import("next-auth")>()
     const { incoming } = await import("./mocks")
-    const getServerSession = (options: Parameters<typeof real.getServerSession>[2]) =>
+    const getServerSession = (options: NextAuthOptions) =>
         real.getServerSession({ headers: {}, cookies: Object.fromEntries(incoming.cookies) } as never, { getHeader() {}, setHeader() {} } as never, options)
     return { ...real, getServerSession }
 })

@@ -48,7 +48,7 @@ O Google recusa navegadores embutidos, então a conta é escolhida no navegador 
 1. O site, no aplicativo, cria uma prova aleatória e envia só o resumo SHA-256 a `start`. Recebe a referência pública e um código curto.
 2. O aplicativo abre `/desktop/auth?pedido=<referência>`.
 3. A página inicia o Google com o cabeçalho `x-dndicas-desktop`. `withDesktopFlow` usa cookies `dndicas-desktop.*`: a sessão do navegador não é lida, trocada nem encerrada.
-4. A pessoa confere o código e a conta, e confirma (`approve`). A página leva uma confirmação assinada com a tentativa, a conta e o login mostrados (`desktopLogin`, novo a cada entrada com o Google); se outra aba entrou de novo, mesmo com a mesma conta, `approve` responde 409 (`IDENTITY_CHANGED`). Identidade simulada do Perfix é recusada.
+4. A pessoa confere o código e a conta, e confirma (`approve`). A página leva uma confirmação assinada com a tentativa, a conta e o login mostrados (`desktopLogin`, novo a cada entrada com o Google); se outra aba entrou de novo, mesmo com a mesma conta, `approve` responde 409 (`IDENTITY_CHANGED`). Identidade simulada do Perfix é recusada, e `src/app/desktop/layout.tsx` mostra a faixa de "Visualizar como".
 5. O aplicativo consulta `status` por POST e, autorizado, troca referência e prova no provider interno `desktop`.
 
 - Uso único: `findOneAndUpdate` de `approved` para `consumed`. A validade (10 min) é conferida em cada operação; o TTL só limpa.
