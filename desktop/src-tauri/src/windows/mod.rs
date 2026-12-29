@@ -1,5 +1,6 @@
 //! Janelas auxiliares da mesa: quem pode abrir, quais estão abertas e onde ficam. A página da janela principal continua dona do conteúdo.
 
+pub mod exit;
 pub mod layout;
 pub mod persistence;
 
@@ -16,6 +17,8 @@ use crate::{contracts::Refusal, scope::AppScope};
 pub const LABEL_PREFIX: &str = "auxiliar-";
 pub const MAX_OPEN: usize = 12;
 pub const TICKET_MS: u64 = 10_000;
+/// Prazo para a página pôr o conteúdo na janela. Depois dele, a janela vazia é fechada.
+pub const READY_MS: u64 = 15_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -25,6 +28,16 @@ pub enum Kind {
     JournalItem,
     Preparation,
     Shield,
+}
+
+/// Tudo o que a página pode pedir sobre uma janela já aberta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Control {
+    /// O conteúdo está na janela: ela pode aparecer.
+    Ready,
+    Focus,
+    Close,
 }
 
 /// Identificadores montados pelo site: só o alfabeto deles, para nunca virarem caminho, rótulo ou texto.
@@ -38,6 +51,8 @@ pub struct Entry {
     pub kind: Kind,
     pub context: String,
     pub key: String,
+    /// Reaberta pela organização salva, e não pela pessoa.
+    pub restored: bool,
 }
 
 impl Entry {
@@ -59,22 +74,30 @@ pub struct Ticket {
     pub ticket: String,
 }
 
+#[derive(Debug)]
+struct Open {
+    entry: Entry,
+    /// Pedido da abertura.
+    at: u64,
+    ready: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Registry {
     last: u32,
     pending: Vec<Pending>,
-    open: Vec<Entry>,
+    open: Vec<Open>,
 }
 
 impl Registry {
     /// Autoriza uma única abertura, por pouco tempo.
-    pub fn prepare(&mut self, kind: Kind, context: &str, key: &str, now: u64) -> Result<Ticket, Refusal> {
+    pub fn prepare(&mut self, kind: Kind, context: &str, key: &str, restored: bool, now: u64) -> Result<Ticket, Refusal> {
         if !valid_key(context) || !valid_key(key) {
             return Err(Refusal::Invalid);
         }
         self.expire(now);
         let same = |entry: &Entry| entry.context == context && entry.key == key;
-        if self.open.iter().any(same) || self.pending.iter().any(|pending| same(&pending.entry)) {
+        if self.open.iter().any(|open| same(&open.entry)) || self.pending.iter().any(|pending| same(&pending.entry)) {
             return Err(Refusal::Stale);
         }
         if self.open.len() + self.pending.len() >= MAX_OPEN {
@@ -82,7 +105,7 @@ impl Registry {
         }
         self.last += 1;
         let ticket = random();
-        let entry = Entry { id: self.last, kind, context: context.to_owned(), key: key.to_owned() };
+        let entry = Entry { id: self.last, kind, context: context.to_owned(), key: key.to_owned(), restored };
         self.pending.push(Pending { ticket: ticket.clone(), entry, at: now });
         Ok(Ticket { id: self.last, ticket })
     }
@@ -92,8 +115,8 @@ impl Registry {
         self.expire(now);
         let ticket = surface_ticket(scope, url)?;
         let index = self.pending.iter().position(|pending| pending.ticket == ticket)?;
-        let entry = self.pending.remove(index).entry;
-        self.open.push(entry.clone());
+        let Pending { entry, at, .. } = self.pending.remove(index);
+        self.open.push(Open { entry: entry.clone(), at, ready: false });
         Some(entry)
     }
 
@@ -102,22 +125,34 @@ impl Registry {
     }
 
     pub fn get(&self, id: u32) -> Option<&Entry> {
-        self.open.iter().find(|entry| entry.id == id)
+        self.open.iter().find(|open| open.entry.id == id).map(|open| &open.entry)
     }
 
-    pub fn open(&self) -> &[Entry] {
-        &self.open
+    pub fn count(&self) -> usize {
+        self.open.len()
+    }
+
+    /// O conteúdo chegou. Devolve quanto a abertura levou, só na primeira vez.
+    pub fn ready(&mut self, id: u32, now: u64) -> Option<u64> {
+        let open = self.open.iter_mut().find(|open| open.entry.id == id && !open.ready)?;
+        open.ready = true;
+        Some(now.saturating_sub(open.at))
+    }
+
+    /// Janelas abertas que nunca receberam conteúdo.
+    pub fn abandoned(&self, now: u64) -> Vec<Entry> {
+        self.open.iter().filter(|open| !open.ready && now.saturating_sub(open.at) >= READY_MS).map(|open| open.entry.clone()).collect()
     }
 
     pub fn closed(&mut self, id: u32) -> Option<Entry> {
-        let index = self.open.iter().position(|entry| entry.id == id)?;
-        Some(self.open.remove(index))
+        let index = self.open.iter().position(|open| open.entry.id == id)?;
+        Some(self.open.remove(index).entry)
     }
 
     /// A página principal saiu ou recarregou: o conteúdo das auxiliares foi com ela.
     pub fn orphan(&mut self) -> Vec<Entry> {
         self.pending.clear();
-        std::mem::take(&mut self.open)
+        self.open.drain(..).map(|open| open.entry).collect()
     }
 }
 

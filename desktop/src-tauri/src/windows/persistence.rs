@@ -8,7 +8,8 @@ use super::{layout::SavedPlacement, valid_key, Kind};
 pub const VERSION: u64 = 1;
 pub const MAX_CONTEXTS: usize = 24;
 pub const MAX_WINDOWS: usize = 24;
-const ZOOM: std::ops::RangeInclusive<f64> = 0.25..=2.0;
+/// Os limites de `sheet-scale.ts`.
+pub const ZOOM: std::ops::RangeInclusive<f64> = 0.25..=2.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

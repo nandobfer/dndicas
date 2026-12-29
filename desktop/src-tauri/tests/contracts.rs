@@ -1,9 +1,10 @@
 use dndicas_desktop::contracts::{authorize, Caller, DesktopInfo, Refusal, Signal, CAPABILITIES, MAIN_WINDOW};
 use dndicas_desktop::scope::AppScope;
 use dndicas_desktop::update::{channel::Channel, Request};
+use dndicas_desktop::windows::{Control, Kind};
 use url::Url;
 
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 20] = [
     "desktop_retry",
     "desktop_info",
     "desktop_external_auth",
@@ -11,6 +12,12 @@ const COMMANDS: [&str; 14] = [
     "desktop_external_link",
     "desktop_diagnostics",
     "desktop_diagnostics_mark",
+    "desktop_window_prepare",
+    "desktop_window_control",
+    "desktop_window_saved",
+    "desktop_window_save",
+    "desktop_window_reset",
+    "desktop_window_leave",
     "desktop_update_status",
     "desktop_update_check",
     "desktop_update_activity",
@@ -46,6 +53,7 @@ fn cada_comando_exige_a_janela_e_a_pagina_dele() {
         (MAIN_WINDOW, &other, Caller::Site),
         (MAIN_WINDOW, &other, Caller::Bootstrap),
         ("outra", &site, Caller::Site),
+        ("auxiliar-1", &site, Caller::Site),
     ] {
         assert_eq!(authorize(&scope, window, page, caller), Err(Refusal::Forbidden));
     }
@@ -61,6 +69,11 @@ fn argumento_fora_do_contrato_nao_e_aceito() {
     for raw in ["\"downgrade\"", r#"{"install-now":"https://exemplo.com/a.exe"}"#] {
         assert!(serde_json::from_str::<Request>(raw).is_err(), "{raw}");
     }
+    for (raw, action) in [("\"ready\"", Control::Ready), ("\"focus\"", Control::Focus), ("\"close\"", Control::Close)] {
+        assert_eq!(serde_json::from_str::<Control>(raw).unwrap(), action);
+    }
+    assert!(serde_json::from_str::<Control>("\"navigate\"").is_err());
+    assert!(serde_json::from_str::<Kind>("\"map\"").is_err(), "o mapa não sai da janela principal");
     assert_eq!(serde_json::to_string(&Refusal::TooMany).unwrap(), r#"{"code":"too-many"}"#);
 }
 
