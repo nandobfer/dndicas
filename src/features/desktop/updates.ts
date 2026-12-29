@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { hasCapability, readUpdateStatus, reportActivity } from "./runtime"
-import { currentHolds, freezePage, onUpdateHolds, watchEditedDialogs } from "./update-activity"
+import { currentHolds, freezePage, isPageFrozen, onUpdateHolds, watchEditedDialogs } from "./update-activity"
 import type { UpdateStatus } from "./update-contract"
 
 /** Pergunta do aplicativo logo antes de encerrar; `detail` é o número que a resposta repete. */
@@ -57,10 +57,11 @@ export function startUpdates(): () => void {
     }
     async function report(probe: number | null) {
         const holds = currentHolds()
-        const key = `${page}:${holds.join()}`
+        const frozen = isPageFrozen()
+        const key = `${page}:${frozen}:${holds.join()}`
         if (page === null || (probe === null && key === sent.key && Date.now() - sent.at < REPEAT_MS)) return
         sent = { key, at: Date.now() }
-        await reportActivity(page, holds, probe)
+        await reportActivity(page, holds, probe, frozen)
     }
     /** O número da página muda a cada navegação: uma recusa pede o número atual e tenta mais uma vez. */
     async function tell(probe: number | null) {

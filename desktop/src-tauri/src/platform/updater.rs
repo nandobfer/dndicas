@@ -1,6 +1,7 @@
 //! Executa o que `update` decide: rede, perguntas nativas e instalador. A página nunca escolhe endereço, chave, canal ou arquivo.
 
 use std::{
+    env, fs,
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -48,6 +49,10 @@ const MAX_REDIRECTS: usize = 5;
 const ANSWER_STEPS: u32 = 30;
 const ANSWER_STEP: Duration = Duration::from_millis(100);
 
+/// Os mesmos nomes de `installer.nsh`.
+const MARK_FILE: &str = "instalacao.txt";
+const MARK_ARGUMENT: &str = "/INICIO=";
+
 const PROCEED: i32 = 101;
 const LEAVE: i32 = 102;
 const STAY: i32 = 103;
@@ -71,7 +76,7 @@ impl Updater {
         let distribution =
             Distribution::parse(env!("DNDICAS_DESKTOP_CHANNEL"), env!("DNDICAS_DESKTOP_UPDATE_KEY"), env!("DNDICAS_DESKTOP_UPDATE_URL"))?;
         let store = Store::new(folder);
-        let updates = Updates::new(distribution, &installed, store.load(), wall() ^ u64::from(std::process::id()), wall());
+        let updates = Updates::new(distribution, &installed, store.load(), wall() ^ u64::from(std::process::id()), &mark());
         // Se não gravar, o desfecho é calculado de novo na próxima abertura.
         let _ = store.save(|| updates.saved().clone());
         Ok(Self {
@@ -135,8 +140,8 @@ impl Updater {
         lock(&self.updates).check_now(self.now())
     }
 
-    pub fn report(&self, page: u64, probe: Option<u64>, holds: Vec<Hold>) -> Result<(), Refusal> {
-        lock(&self.activity).report(self.now(), page, probe, holds)
+    pub fn report(&self, page: u64, probe: Option<u64>, frozen: bool, holds: Vec<Hold>) -> Result<(), Refusal> {
+        lock(&self.activity).report(self.now(), page, probe, frozen, holds)
     }
 
     pub fn request(&self, app: &AppHandle, request: Request) -> Result<(), Refusal> {
@@ -158,6 +163,11 @@ impl Updater {
         lock(&self.updates).acknowledge();
         self.persist()
     }
+}
+
+/// Deixada pelo instalador ao lado do executável.
+fn mark() -> String {
+    env::current_exe().ok().and_then(|path| fs::read_to_string(path.with_file_name(MARK_FILE)).ok()).unwrap_or_default()
 }
 
 fn wall() -> u64 {
@@ -391,9 +401,11 @@ impl Port for Exit<'_> {
         lock(&self.updater.activity).holds(self.updater.now())
     }
 
-    /// A página também para: o WebView2 roda em outro processo e pode guardar o foco do teclado.
+    /// A página também precisa parar: o WebView2 roda em outro processo e pode guardar o foco do teclado. O aviso só parte daqui;
+    /// quem confirma é a resposta dela à próxima pergunta.
     fn freeze(&mut self, on: bool) -> bool {
         self.updater.frozen.store(on, Ordering::SeqCst);
+        lock(&self.updater.activity).freeze(on);
         let Some(window) = self.app.get_webview_window(MAIN_WINDOW) else { return false };
         let enabled = window.set_enabled(!on);
         let told = window.eval(format!("window.dispatchEvent(new CustomEvent('dndicas-desktop-freeze', {{ detail: {on} }}))"));
@@ -401,6 +413,10 @@ impl Port for Exit<'_> {
             let _ = window.set_focus();
         }
         enabled.is_ok() && told.is_ok()
+    }
+
+    fn pause(&mut self) {
+        thread::sleep(ANSWER_STEP);
     }
 
     fn clock(&mut self) -> u64 {
@@ -411,7 +427,7 @@ impl Port for Exit<'_> {
         self.updater.store.save(latest).is_ok()
     }
 
-    fn install(&mut self, release: &Release, mode: Mode) -> Result<(), Failure> {
+    fn install(&mut self, release: &Release, mode: Mode, started: u64) -> Result<(), Failure> {
         let package = lock(&self.updater.package);
         let Some((_, bytes)) = package.as_ref().filter(|(version, _)| *version == release.version) else { return Err(Failure::Installer) };
         let distribution = lock(&self.updater.updates).distribution().cloned().ok_or(Failure::Installer)?;
@@ -420,6 +436,7 @@ impl Port for Exit<'_> {
         self.app
             .updater_builder()
             .pubkey(distribution.key)
+            .installer_args([format!("{MARK_ARGUMENT}{started}")])
             .endpoints(vec![distribution.manifest])
             .and_then(|builder| builder.target(PLATFORM).restart_after_install(mode == Mode::Now).build())
             .and_then(|updater| updater.restore_update(release.raw.clone()))

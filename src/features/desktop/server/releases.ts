@@ -38,6 +38,13 @@ export interface DesktopRelease {
 /** `none`: o canal ainda não publicou. `error`: não foi possível saber. */
 export type ReleaseResult = { status: "available"; release: DesktopRelease } | { status: "none" } | { status: "error" }
 
+/** Motivo fixo da recusa. A mensagem de um erro qualquer pode trazer um trecho do que o endereço respondeu. */
+class ManifestRefusal extends Error {
+    constructor(readonly code: "configuracao" | "assinatura" | "canal") {
+        super(code)
+    }
+}
+
 /** Chave pública do canal, a mesma compilada no aplicativo. Sem ela, nenhuma versão é oferecida. */
 const channelKey = (channel: PublicChannel) => (channel === "estavel" ? process.env.DESKTOP_UPDATE_KEY_ESTAVEL : process.env.DESKTOP_UPDATE_KEY_BETA)?.trim() ?? ""
 
@@ -45,12 +52,12 @@ const channelKey = (channel: PublicChannel) => (channel === "estavel" ? process.
 export function readRelease(channel: PublicChannel, text: string): DesktopRelease {
     const { dndicas } = envelope.parse(JSON.parse(text))
     const key = channelKey(channel)
-    if (!key) throw new Error("Falta a chave pública do canal.")
+    if (!key) throw new ManifestRefusal("configuracao")
     // Nada do conteúdo é usado antes desta linha.
-    if (!verifyUpdateSignature(dndicas.signed, dndicas.proof, key)) throw new Error("A assinatura do manifesto não é deste canal.")
+    if (!verifyUpdateSignature(dndicas.signed, dndicas.proof, key)) throw new ManifestRefusal("assinatura")
     const data = signed.parse(JSON.parse(dndicas.signed))
     const url = `${RELEASES}/desktop-${channel}-v${data.version}/dndicas-desktop-${channel}-${data.version}-x64-setup.exe`
-    if (data.channel !== channel || !VERSION[channel].test(data.version) || data.url !== url) throw new Error("O manifesto não é deste canal.")
+    if (data.channel !== channel || !VERSION[channel].test(data.version) || data.url !== url) throw new ManifestRefusal("canal")
     const { version, notes, published, size, sha256 } = data
     return { channel, version, notes, published, url, size, sha256 }
 }
@@ -64,7 +71,7 @@ async function load(channel: PublicChannel): Promise<ReleaseResult> {
         return { status: "available", release: readRelease(channel, bytes.toString("utf8")) }
     } catch (error) {
         if (error instanceof SafeFetchError) return { status: error.status === 404 ? "none" : "error" }
-        loggerFor({ module: "desktop-releases" }).warn({ channel, reason: error instanceof z.ZodError ? "formato" : (error as Error).message }, "Manifesto do Dndicas Desktop recusado")
+        loggerFor({ module: "desktop-releases" }).warn({ channel, reason: error instanceof ManifestRefusal ? error.code : "formato" }, "Manifesto do Dndicas Desktop recusado")
         return { status: "error" }
     }
 }

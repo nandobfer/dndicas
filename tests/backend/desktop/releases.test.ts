@@ -2,7 +2,8 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import real from "./fixtures/manifesto-assinado.json"
 
-const { safeFetch } = vi.hoisted(() => ({ safeFetch: vi.fn() }))
+const { safeFetch, warn } = vi.hoisted(() => ({ safeFetch: vi.fn(), warn: vi.fn() }))
+vi.mock("@/lib/logger", () => ({ loggerFor: () => ({ warn }) }))
 vi.mock("@/lib/net/safe-fetch", async (original) => ({ ...(await original<typeof import("@/lib/net/safe-fetch")>()), safeFetch }))
 
 /** Par de chaves descartável no formato do `tauri signer`. */
@@ -37,6 +38,7 @@ const load = () => import("@/features/desktop/server/releases")
 beforeEach(() => {
     vi.resetModules()
     safeFetch.mockReset()
+    warn.mockReset()
     vi.stubEnv("DESKTOP_UPDATE_KEY_ESTAVEL", stable.key)
     vi.stubEnv("DESKTOP_UPDATE_KEY_BETA", beta.key)
 })
@@ -105,4 +107,29 @@ it("sem a chave do canal no servidor, nem um manifesto legítimo é oferecido", 
     const { desktopRelease } = await load()
     safeFetch.mockResolvedValue(answer())
     expect(await desktopRelease("estavel", 0)).toEqual({ status: "error" })
+})
+
+it("o log da recusa leva só um código fixo, nunca o que o endereço respondeu", async () => {
+    const body = "https://segredo.exemplo/?token=abc"
+    const cases: [string, string][] = [
+        [body, "formato"],
+        [JSON.stringify({ dndicas: { signed: body } }), "formato"],
+        [JSON.stringify({ dndicas: { signed: body, proof: body } }), "assinatura"],
+        [JSON.stringify({ dndicas: { signed: body, proof: stable.prove(body) } }), "formato"],
+        [text({ url: body }), "canal"],
+    ]
+    for (const [answered, reason] of cases) {
+        vi.resetModules()
+        warn.mockReset()
+        const { desktopRelease } = await load()
+        safeFetch.mockResolvedValueOnce({ bytes: Buffer.from(answered) })
+        expect(await desktopRelease("estavel", 0)).toEqual({ status: "error" })
+        expect(warn.mock.calls).toEqual([[{ channel: "estavel", reason }, "Manifesto do Dndicas Desktop recusado"]])
+    }
+    vi.resetModules()
+    vi.stubEnv("DESKTOP_UPDATE_KEY_ESTAVEL", "")
+    warn.mockReset()
+    safeFetch.mockResolvedValueOnce(answer())
+    await (await load()).desktopRelease("estavel", 0)
+    expect(warn.mock.calls[0]![0]).toEqual({ channel: "estavel", reason: "configuracao" })
 })

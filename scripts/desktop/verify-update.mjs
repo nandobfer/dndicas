@@ -26,9 +26,16 @@ await until(() => existsSync(executable), "A instalação inicial não terminou.
 assertInstalled(executable, before)
 
 // Sem a pasta: a atualização precisa achar sozinha onde o aplicativo está.
-runInstaller(next, ["/P", "/UPDATE"])
+const started = Date.now()
+runInstaller(next, ["/P", "/UPDATE", `/INICIO=${started}`])
 await until(() => installedVersion(executable).version.startsWith(numbers(after.version)), "A atualização não trocou a versão instalada.")
 assertInstalled(executable, after)
+// `FILETIME`: centenas de nanossegundos desde 1601.
+const mark = join(folder, "instalacao.txt")
+await until(() => existsSync(mark), "O instalador não registrou o término.")
+const [attempt, finished] = readFileSync(mark, "utf8").split(" ")
+const took = Number(BigInt(finished) / 10_000n - 11_644_473_600_000n) - started
+if (attempt !== String(started) || took <= 0 || took > 600_000) throw new Error(`Marca de término inesperada: ${attempt} ${finished}.`)
 
 let refused = false
 try {
@@ -52,6 +59,7 @@ if (reopened) execFileSync("taskkill", ["/F", "/T", "/IM", "dndicas-desktop.exe"
 if (reopenedOnExit) throw new Error("A atualização ao sair abriu o aplicativo.")
 await wait(3_000)
 await uninstall(folder, executable)
+await until(() => !existsSync(mark), "A desinstalação deixou a marca de término.")
 
 mkdirSync("desktop-report", { recursive: true })
 writeFileSync(

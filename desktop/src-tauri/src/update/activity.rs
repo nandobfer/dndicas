@@ -50,12 +50,21 @@ impl<'de> Deserialize<'de> for Hold {
 
 pub type Holds = BTreeSet<Hold>;
 
+#[derive(Debug)]
+struct Report {
+    at: u64,
+    holds: Holds,
+    frozen: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Activity {
     page: u64,
     navigation: Option<u64>,
     navigating: bool,
-    report: Option<(u64, Holds)>,
+    report: Option<Report>,
+    /// A janela foi parada: só vale o que a página disser depois de parar também.
+    freezing: bool,
     asked: u64,
     answered: u64,
 }
@@ -90,14 +99,19 @@ impl Activity {
         (!self.navigating).then_some(self.page)
     }
 
-    pub fn report(&mut self, now: u64, page: u64, probe: Option<u64>, holds: Vec<Hold>) -> Result<(), Refusal> {
+    pub fn freeze(&mut self, on: bool) {
+        self.freezing = on;
+    }
+
+    /// `frozen`: a página confirma que está parada. Um site que não conhece o bloqueio nunca confirma.
+    pub fn report(&mut self, now: u64, page: u64, probe: Option<u64>, frozen: bool, holds: Vec<Hold>) -> Result<(), Refusal> {
         if holds.len() > MAX_HOLDS {
             return Err(Refusal::Invalid);
         }
         if self.page() != Some(page) {
             return Err(Refusal::Stale);
         }
-        self.report = Some((now, holds.into_iter().collect()));
+        self.report = Some(Report { at: now, holds: holds.into_iter().collect(), frozen });
         if probe == Some(self.asked) {
             self.answered = self.asked;
         }
@@ -117,7 +131,8 @@ impl Activity {
     pub fn holds(&self, now: u64) -> Holds {
         match &self.report {
             _ if self.navigating => Holds::from([Hold::Navigating]),
-            Some((at, holds)) if now.saturating_sub(*at) < FRESH_MS => holds.clone(),
+            Some(Report { frozen: false, .. }) if self.freezing => Holds::from([Hold::Unknown]),
+            Some(Report { at, holds, .. }) if now.saturating_sub(*at) < FRESH_MS => holds.clone(),
             _ => Holds::from([Hold::Unknown]),
         }
     }

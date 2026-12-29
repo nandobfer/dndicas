@@ -17,7 +17,7 @@ use activity::{download_holds, exit_holds, Hold, Holds};
 use channel::Distribution;
 use diagnostics::{Failure, UpdateReport};
 use manifest::{Release, Verdict};
-use persistence::{Attempt, Ending, Outcome, Saved};
+use persistence::{installed_in, Attempt, Ending, Outcome, Saved};
 use schedule::Schedule;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,7 +112,8 @@ pub struct Updates {
 }
 
 impl Updates {
-    pub fn new(distribution: Option<Distribution>, installed: &Version, mut saved: Saved, seed: u64, wall: u64) -> Self {
+    /// `mark`: o que o último instalador deixou ao terminar, ou vazio.
+    pub fn new(distribution: Option<Distribution>, installed: &Version, mut saved: Saved, seed: u64, mark: &str) -> Self {
         let mut report = UpdateReport::default();
         let started = saved.attempt.as_ref().and_then(|attempt| attempt.started);
         if let Some(ending) = saved.resolve(installed) {
@@ -121,8 +122,7 @@ impl Updates {
             match ending {
                 Ending::Confirmed => {
                     report.installs_confirmed = 1;
-                    // Relógio acertado para trás no meio: sem medida.
-                    report.install_ms = started.and_then(|started| wall.checked_sub(started));
+                    report.install_ms = started.and_then(|started| installed_in(mark, started));
                 }
                 Ending::NotCompleted => report.failed(Failure::Unconfirmed),
             }
@@ -214,6 +214,10 @@ impl Updates {
             return Ok(());
         }
         self.schedule.manual(now).then_some(()).ok_or(Refusal::TooMany)
+    }
+
+    pub fn checking(&self) -> bool {
+        self.checking.is_some()
     }
 
     pub fn checked(&mut self, attempt: u64, result: Result<Verdict, Failure>, now: u64, wall: u64) {
@@ -334,6 +338,7 @@ impl Updates {
         Ok(release)
     }
 
+    /// Fim da saída: só aqui outra pode começar.
     fn stay(&mut self, held: bool) {
         self.installing = false;
         self.report.deferrals += u32::from(held);
@@ -344,10 +349,10 @@ impl Updates {
         self.installing && self.ready && self.release.as_ref() == Some(release)
     }
 
-    fn attempt(&mut self, release: &Release, started: Option<u64>) -> bool {
+    fn attempt(&mut self, release: &Release, started: u64) -> bool {
         let offered = self.offered(release);
         if offered {
-            let attempt = Attempt { version: release.version.clone(), notes: release.notes.clone(), started };
+            let attempt = Attempt { version: release.version.clone(), notes: release.notes.clone(), started: Some(started) };
             self.saved = Saved { scheduled: false, attempt: Some(attempt), outcome: None };
         }
         offered
@@ -362,14 +367,12 @@ impl Updates {
 
     /// Desiste sem erro e devolve a intenção que valia antes. `true` se havia uma tentativa registrada.
     fn give_up(&mut self, scheduled: bool) -> bool {
-        self.installing = false;
         let recorded = self.saved.attempt.take().is_some();
         self.saved.scheduled |= recorded && scheduled;
         recorded
     }
 
     fn install_failed(&mut self, failure: Failure) -> bool {
-        self.installing = false;
         self.failure = Some(failure);
         self.report.failed(failure);
         self.saved.attempt.take().is_some()

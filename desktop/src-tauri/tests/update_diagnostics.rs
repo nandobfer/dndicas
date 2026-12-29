@@ -9,10 +9,14 @@ use semver::Version;
 const STARTED: u64 = 1_767_000_000_000;
 
 fn opened(installed: &str, saved: Saved) -> Updates {
-    opened_at(installed, saved, STARTED + 95_000)
+    opened_with(installed, saved, &mark(STARTED, STARTED + 95_000))
 }
-fn opened_at(installed: &str, saved: Saved, wall: u64) -> Updates {
-    Updates::new(None, &Version::parse(installed).unwrap(), saved, 1, wall)
+fn opened_with(installed: &str, saved: Saved, mark: &str) -> Updates {
+    Updates::new(None, &Version::parse(installed).unwrap(), saved, 1, mark)
+}
+/// Como `installer.nsh` grava.
+fn mark(started: u64, finished: u64) -> String {
+    format!("{started} {}", (finished + 11_644_473_600_000) * 10_000)
 }
 fn pending() -> Saved {
     Saved {
@@ -38,17 +42,22 @@ fn a_instalacao_so_conta_como_confirmada_na_abertura_seguinte_e_uma_vez() {
 }
 
 #[test]
-fn a_duracao_vai_do_pedido_a_abertura_que_confirmou() {
+fn a_duracao_vai_do_aceite_ao_fim_do_instalador() {
     let measured = |updates: Updates| updates.status(None, &Holds::new()).report.install_ms;
     let first = opened("0.2.1", pending());
     let saved = first.saved().clone();
     assert_eq!(measured(first), Some(95_000));
     assert_eq!(measured(opened("0.2.1", saved)), None, "não se repete na abertura seguinte");
     assert_eq!(measured(opened("0.2.0", pending())), None, "não concluída");
-    assert_eq!(measured(opened_at("0.2.1", pending(), STARTED - 1)), None, "relógio acertado para trás");
-    let mut on_exit = pending();
-    on_exit.attempt.as_mut().unwrap().started = None;
-    assert_eq!(measured(opened("0.2.1", on_exit)), None);
+    for (mark, reason) in [
+        (mark(STARTED, STARTED - 1), "relógio acertado para trás"),
+        (mark(STARTED - 1, STARTED + 1), "marca de outra tentativa"),
+        (String::new(), "sem marca"),
+        (format!("{STARTED} x"), "marca ilegível"),
+        (format!("{STARTED} 1"), "término antes de 1970"),
+    ] {
+        assert_eq!(measured(opened_with("0.2.1", pending(), &mark)), None, "{reason}");
+    }
 }
 
 #[test]

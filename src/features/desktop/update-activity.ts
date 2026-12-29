@@ -69,6 +69,9 @@ export function freezePage(): () => void {
     }
 }
 
+/** O bloqueio está mesmo aplicado: é o que o aplicativo exige antes de instalar. */
+export const isPageFrozen = () => document.documentElement.hasAttribute("inert")
+
 /** Lido na hora: a mesa vem do endereço atual, não do que alguém lembrou de registrar. */
 export function currentHolds(): UpdateHold[] {
     const { pathname, search } = window.location

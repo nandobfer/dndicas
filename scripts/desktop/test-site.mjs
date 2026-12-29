@@ -4,7 +4,7 @@ import { basename } from "node:path"
 
 /**
  * Site e servidor de atualizações de mentira para `verify-app-update.mjs`. A página faz o papel do Dndicas: informa que não há
- * nada aberto, conta o que o aplicativo respondeu e repassa os pedidos do teste.
+ * nada aberto, para quando o aplicativo pede, conta o que o aplicativo respondeu e repassa os pedidos do teste.
  */
 
 const REPORT = "/__teste/estado"
@@ -13,15 +13,19 @@ function page(report) {
     const call = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args)
     const tell = async (probe) => {
         const { page } = await call("desktop_update_status")
-        if (page !== null) await call("desktop_update_activity", { page, probe, holds: [] })
+        if (page !== null) await call("desktop_update_activity", { page, probe, holds: [], frozen: document.documentElement.hasAttribute("inert") })
     }
+    // `false`: um site que responde à pergunta, mas não conhece o bloqueio.
+    let freezes = true
+    window.addEventListener("dndicas-desktop-freeze", (event) => freezes && document.documentElement.toggleAttribute("inert", event.detail === true))
     window.addEventListener("dndicas-desktop-activity", (event) => void tell(event.detail).catch(() => undefined))
     const turn = async () => {
         await tell(null).catch(() => undefined)
         try {
             const [{ version }, status] = [await call("desktop_info"), await call("desktop_update_status")]
             const { action } = await (await fetch(report, { method: "POST", body: JSON.stringify({ version, status }) })).json()
-            if (action === "install") await call("desktop_update_request", { request: "install-now" })
+            if (action?.startsWith("install")) freezes = action === "install"
+            if (action?.startsWith("install")) await call("desktop_update_request", { request: "install-now" })
             if (action === "acknowledge") await call("desktop_update_acknowledge")
         } catch (error) {
             await fetch(report, { method: "POST", body: JSON.stringify({ error: JSON.stringify(error) ?? String(error) }) }).catch(() => undefined)

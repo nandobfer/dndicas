@@ -17,7 +17,7 @@ const MAX_BYTES: u64 = 256 * 1024;
 pub struct Attempt {
     pub version: Version,
     pub notes: String,
-    /// Início, em milissegundos desde 1970. Ausente quando o aplicativo não reabre sozinho.
+    /// Início, em milissegundos desde 1970. O instalador o repete na marca que deixa ao terminar.
     #[serde(default)]
     pub started: Option<u64>,
 }
@@ -56,6 +56,19 @@ impl Saved {
         });
         Some(ending)
     }
+}
+
+/// Duração pela marca do instalador (`installer.nsh`): o início que ele recebeu e o término, em `FILETIME`. Marca de outra
+/// tentativa, ou relógio acertado para trás no meio: sem medida.
+pub fn installed_in(mark: &str, started: u64) -> Option<u64> {
+    /// De 1601, origem do `FILETIME`, até 1970.
+    const EPOCH_MS: u64 = 11_644_473_600_000;
+    let (attempt, finished) = mark.trim().split_once(' ')?;
+    if attempt.parse() != Ok(started) {
+        return None;
+    }
+    let finished: u64 = finished.parse().ok()?;
+    (finished / 10_000).checked_sub(EPOCH_MS)?.checked_sub(started)
 }
 
 #[derive(Debug)]

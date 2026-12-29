@@ -94,7 +94,7 @@ const update = (command: string, args?: Record<string, unknown>) => call("deskto
 /** `null`: resposta fora do contrato. */
 export const readUpdateStatus = async (): Promise<UpdateStatus | null> => updateStatusSchema.safeParse(await update("status")).data ?? null
 export const checkUpdate = () => update("check")
-export const reportActivity = (page: number, holds: UpdateHold[], probe: number | null) => update("activity", { page, holds, probe })
+export const reportActivity = (page: number, holds: UpdateHold[], probe: number | null, frozen: boolean) => update("activity", { page, holds, probe, frozen })
 export const requestUpdate = (request: UpdateRequest) => update("request", { request })
 export const cancelUpdateSchedule = () => update("cancel_schedule")
 export const acknowledgeUpdate = () => update("acknowledge")

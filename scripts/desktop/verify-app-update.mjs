@@ -12,6 +12,8 @@ import { assertInstalled, runInstaller, uninstall, until } from "./windows.mjs"
  * Atualiza pelo próprio aplicativo: ele acha a versão, baixa, confere, pergunta, chama o instalador e confirma ao reabrir.
  * O site e o endereço de atualização são de mentira, nesta máquina: por isso mexe no arquivo de hosts e nos certificados
  * confiáveis, e só roda na máquina descartável do GitHub Actions.
+ * Antes, com um site que não confirma o bloqueio da página, exige que nada seja instalado. Roda depois de `verify-update.mjs`,
+ * que diz se esta máquina deixa o instalador reabrir o aplicativo.
  * Uso: node scripts/desktop/verify-app-update.mjs <instalador anterior> <pasta gerada por manifest.mjs>
  */
 if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") throw new Error("Esta verificação roda só no Windows do GitHub Actions.")
@@ -70,6 +72,17 @@ for ($turn = 0; $turn -lt 120; $turn++) {
 exit 1`
 const press = () => promisify(execFile)("powershell", ["-NoProfile", "-Command", PRESS], { env: { ...process.env, DIALOG_TITLE: TITLE, DIALOG_BUTTON: String(PROCEED) } })
 
+/** Linha de comando do instalador que o atualizador abriu, ou vazia. */
+const WATCH = `
+for ($turn = 0; $turn -lt 600; $turn++) {
+    $found = Get-CimInstance Win32_Process -Filter "Name LIKE '%-installer.exe'" | Select-Object -First 1
+    if ($found.CommandLine) { $found.CommandLine; exit 0 }
+    Start-Sleep -Milliseconds 100
+}`
+const watch = () => promisify(execFile)("powershell", ["-NoProfile", "-Command", WATCH]).then(({ stdout }) => stdout.trim(), () => "")
+
+/** O mesmo instalador, chamado direto com `/R`, reabriu o aplicativo nesta máquina. */
+const reopens = JSON.parse(readFileSync("desktop-report/atualizacao.json", "utf8")).reabertura === "observada"
 let reopened = false
 let installMs = null
 try {
@@ -79,12 +92,22 @@ try {
     await until(() => last()?.version === version && last().status?.phase === "ready", "O aplicativo não baixou a atualização.").catch((error) => check(false, error.message))
     check(last().status.release.version === next, "A versão oferecida não é a seguinte.")
 
+    const { deferrals } = last().status.report
+    lab.ask("install-sem-bloqueio")
+    await press()
+    await until(() => last().status?.phase === "ready" && last().status.report.deferrals > deferrals, "").catch(() => check(false, "O bloqueio não confirmado não adiou a instalação."))
+    check(last().version === version && last().status.report.installsRequested === 0, "Instalou sem a página confirmar que parou.")
+
+    const command = watch()
     lab.ask("install")
     await press()
     // O instalador só roda depois que este processo termina, e reabre o aplicativo.
     reopened = await until(() => from(next), "").then(() => true, () => false)
     if (!reopened) {
-        // Runner sem a sessão de usuário que o instalador usa para reabrir: a abertura seguinte é feita aqui.
+        check(!reopens, "Atualizar agora não reabriu o aplicativo.")
+        // Exceção: nem chamado direto o instalador reabre nesta máquina. Confere que a reabertura foi pedida e abre daqui.
+        const asked = await command
+        check(/ \/UPDATE( |$)/.test(asked) && / \/R( |$)/.test(asked), `Atualizar agora não pediu a reabertura ao instalador: ${asked || "não observado"}.`)
         await close()
         open()
         await until(() => from(next), "").catch(() => check(false, "A versão nova não abriu."))
@@ -113,6 +136,6 @@ try {
 mkdirSync("desktop-report", { recursive: true })
 writeFileSync(
     "desktop-report/atualizacao-pelo-aplicativo.json",
-    `${JSON.stringify({ de: version, para: next, commit: process.env.GITHUB_SHA ?? null, reabertura: reopened ? "pelo instalador" : "pelo teste: não observada no runner", confirmacao: "uma vez", duracaoMs: installMs }, null, 4)}\n`,
+    `${JSON.stringify({ de: version, para: next, commit: process.env.GITHUB_SHA ?? null, reabertura: reopened ? "pelo instalador" : "pedida ao instalador; esta máquina não a permite", confirmacao: "uma vez", duracaoMs: installMs }, null, 4)}\n`,
 )
 console.log(`Atualização pelo aplicativo verificada: ${version} -> ${next}`)

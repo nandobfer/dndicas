@@ -48,10 +48,10 @@ it("instalação sem a capacidade segue sem central e sem chamadas", async () =>
 it("informa só categorias e responde à pergunta final com o estado do momento", async () => {
     window.history.replaceState(null, "", "/campanhas/6ae2827b3a8b66d141966500?mesa=1")
     const { invoke } = await open({}, {}, false)
-    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual({ page: 7, holds: ["table"], probe: null }))
+    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual({ page: 7, holds: ["table"], probe: null, frozen: false }))
     window.history.replaceState(null, "", "/")
     window.dispatchEvent(new CustomEvent("dndicas-desktop-activity", { detail: 4 }))
-    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual({ page: 7, holds: [], probe: 4 }))
+    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual({ page: 7, holds: [], probe: 4, frozen: false }))
 })
 
 it("recusa por página antiga consulta o número atual e repete", async () => {
@@ -68,7 +68,7 @@ it("recusa por página antiga consulta o número atual e repete", async () => {
     }, false)
     await waitFor(() => expect(calls(invoke, "activity").length).toBe(1))
     window.dispatchEvent(new CustomEvent("dndicas-desktop-activity", { detail: 5 }))
-    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual({ page: 8, holds: [], probe: 5 }))
+    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual({ page: 8, holds: [], probe: 5, frozen: false }))
 })
 
 it("pronta: mostra novidades sem HTML nem links e pede a instalação sem dados", async () => {
@@ -134,9 +134,11 @@ it("com a janela parada, a página não aceita ações e o texto em digitação 
     expect(document.documentElement.hasAttribute("inert")).toBe(true)
     expect(document.activeElement).not.toBe(area)
     window.dispatchEvent(new CustomEvent("dndicas-desktop-activity", { detail: 9 }))
-    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual({ page: 7, holds: ["editing"], probe: 9 }))
+    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual({ page: 7, holds: ["editing"], probe: 9, frozen: true }))
     freeze(false)
     expect(document.documentElement.hasAttribute("inert")).toBe(false)
+    window.dispatchEvent(new CustomEvent("dndicas-desktop-activity", { detail: 10 }))
+    await waitFor(() => expect(calls(invoke, "activity")).toContainEqual(expect.objectContaining({ probe: 10, frozen: false })))
     expect(document.activeElement).toBe(area)
     area.remove()
 })

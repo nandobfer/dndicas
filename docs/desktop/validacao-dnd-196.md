@@ -11,8 +11,8 @@
 
 Duas versões de teste, assinatura, recusas e a atualização de uma para a outra, em duas etapas:
 
-- `verify-update.mjs`: só o instalador, com os argumentos do atualizador, e a recusa da volta.
-- `verify-app-update.mjs`: o aplicativo instalado acha a versão, baixa, confere, faz a pergunta nativa (respondida pelo teste), chama o instalador e, na versão nova, confirma uma única vez e mede a duração. O site é uma página de teste e a rede é a da própria máquina. **Ainda não foi executado.**
+- `verify-update.mjs`: só o instalador, com os argumentos do atualizador, a marca de término e a recusa da volta. Registra se a máquina deixa o instalador reabrir o aplicativo.
+- `verify-app-update.mjs`: o aplicativo instalado acha a versão, baixa, confere, faz a pergunta nativa (respondida pelo teste), chama o instalador e, na versão nova, confirma uma única vez e mede a duração. Antes, um site que não confirma o bloqueio precisa adiar a instalação. A reabertura automática é exigida se o passo anterior a observou; se não, o teste confere que `/R` foi pedido ao instalador e abre o aplicativo ele mesmo. O site é uma página de teste e a rede é a da própria máquina. **Ainda não foi executado.**
 
 ## Roteiro no Windows
 

@@ -582,10 +582,11 @@ fn desktop_update_activity(
     shell: State<'_, Shell>,
     page: u64,
     probe: Option<u64>,
+    frozen: Option<bool>,
     holds: Vec<Hold>,
 ) -> Result<(), Refusal> {
     check(&window, &shell, Caller::Site)?;
-    shell.updater.report(page, probe, holds)
+    shell.updater.report(page, probe, frozen.unwrap_or(false), holds)
 }
 
 #[tauri::command(async)]

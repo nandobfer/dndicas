@@ -60,6 +60,22 @@ describe("atualização pelo próprio aplicativo (DND-196)", () => {
         expect(readFileSync("desktop/src-tauri/build.rs", "utf8")).toContain(`DEFAULT_URL: &str = "${/\|\| "(https:[^"]+)"/.exec(script)![1]}"`)
     })
 
+    it("sem reabertura automática só passa na máquina que não a permite, e com o pedido conferido", () => {
+        const fallback = script.slice(script.indexOf("if (!reopened) {"), script.indexOf("assertInstalled(executable, {"))
+        const order = ["check(!reopens", "\\/R( |$)", "open()"].map((text) => fallback.indexOf(text))
+        expect(order).toEqual([...order].sort((a, b) => a - b))
+        expect(order[0]).toBeGreaterThan(0)
+        expect(rust).toContain("restart_after_install(mode == Mode::Now)")
+    })
+
+    it("o instalador marca o término com os nomes que o aplicativo lê", () => {
+        const hooks = readFileSync(`desktop/src-tauri/${tauri.bundle.windows.nsis.installerHooks}`, "utf8")
+        const [file, argument] = ["MARK_FILE", "MARK_ARGUMENT"].map((name) => new RegExp(`${name}: &str = "(.+)"`).exec(rust)![1])
+        expect(hooks).toContain(`FileOpen $2 "$INSTDIR\\${file}" w`)
+        expect(hooks).toContain(`Delete "$INSTDIR\\${file}"`)
+        expect(hooks).toContain(`"${argument}"`)
+    })
+
     it("a página de mentira usa só os comandos do contrato", () => {
         const commands = readFileSync("scripts/desktop/test-site.mjs", "utf8").match(/"desktop_\w+"/g)!
         const declared = readFileSync("desktop/src-tauri/build.rs", "utf8")

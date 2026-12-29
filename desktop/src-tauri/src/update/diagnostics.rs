@@ -46,7 +46,7 @@ pub struct UpdateReport {
     /// Duração da última verificação e do último download concluídos.
     pub check_ms: Option<u64>,
     pub download_ms: Option<u64>,
-    /// De **Atualizar agora** até a versão nova abrir. Só na abertura que confirmou.
+    /// Do aceite ao fim do instalador, sem o tempo fechado. Só na abertura que confirmou.
     pub install_ms: Option<u64>,
     /// Respostas que chegaram depois de a tentativa ter sido substituída.
     pub lost: u32,

@@ -41,20 +41,26 @@ pub enum Leaving {
     Handed,
 }
 
+/// Passos de espera por uma verificação em andamento: mais que o prazo dela.
+const CHECK_STEPS: u32 = 350;
+
 /// O que depende do sistema.
 pub trait Port {
-    /// Pergunta à página o que está em andamento agora.
+    /// Pergunta à página o que está em andamento agora. Com a janela parada, só vale se a página confirmar que parou.
     fn activity(&mut self) -> Holds;
     /// O que já se sabe, sem perguntar: inclui o que a página avisou depois da última resposta.
     fn known(&mut self) -> Holds;
     fn ask(&mut self, question: Question, release: &Release) -> Answer;
     /// Impede, ou volta a permitir, ações e navegações na janela. `false`: não foi possível.
     fn freeze(&mut self, on: bool) -> bool;
+    /// Espera 100 ms.
+    fn pause(&mut self);
     /// Milissegundos desde 1970.
     fn clock(&mut self) -> u64;
     /// `latest` é lido só na vez desta gravação.
     fn save(&mut self, latest: &dyn Fn() -> Saved) -> bool;
-    fn install(&mut self, release: &Release, mode: Mode) -> Result<(), Failure>;
+    /// `started` identifica a tentativa na marca que o instalador deixa.
+    fn install(&mut self, release: &Release, mode: Mode, started: u64) -> Result<(), Failure>;
 }
 
 enum Stop {
@@ -70,8 +76,9 @@ pub fn leave(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port) -> Resu
     let release = state().begin()?;
     let scheduled = state().saved().scheduled;
     if !exit_holds(&port.activity()).is_empty() {
+        let leaving = busy(mode, port, &release);
         state().stay(true);
-        return Ok(busy(mode, port, &release));
+        return Ok(leaving);
     }
     match port.ask(Question::Install(mode), &release) {
         Answer::Proceed => {}
@@ -90,25 +97,32 @@ pub fn leave(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port) -> Resu
     if recorded {
         port.save(&|| state().saved().clone());
     }
-    Ok(match (stop, mode) {
-        (Stop::Busy, _) => {
-            state().stay(true);
-            busy(mode, port, &release)
-        }
+    let leaving = match (&stop, mode) {
+        (Stop::Busy, _) => busy(mode, port, &release),
         // A pessoa já estava saindo, e não há mais o que instalar.
         (Stop::Withdrawn, Mode::OnExit) => Leaving::WithoutUpdating,
         _ => Leaving::Stay,
-    })
+    };
+    state().stay(matches!(stop, Stop::Busy));
+    Ok(leaving)
 }
 
 /// Do aceite ao instalador, com a janela parada: nada novo começa entre a última resposta e o fim do processo.
 fn hand_over(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port, release: &Release) -> Result<(), Stop> {
     let state = || updates.lock().unwrap_or_else(PoisonError::into_inner);
+    // Nenhuma verificação começa durante a saída: terminada a que estava em curso, nada mais retira a oferta.
+    let mut steps = 0;
+    while state().checking() {
+        if steps == CHECK_STEPS {
+            return Err(Stop::Failed(Failure::Timeout));
+        }
+        steps += 1;
+        port.pause();
+    }
     if !port.freeze(true) || !exit_holds(&port.activity()).is_empty() {
         return Err(Stop::Busy);
     }
-    // Ao sair, a próxima abertura depende da pessoa: o intervalo não mediria a instalação.
-    let started = (mode == Mode::Now).then(|| port.clock());
+    let started = port.clock();
     if !state().attempt(release, started) {
         return Err(Stop::Withdrawn);
     }
@@ -123,7 +137,7 @@ fn hand_over(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port, release
     if !state().hand(release) {
         return Err(Stop::Withdrawn);
     }
-    port.install(release, mode).map_err(Stop::Failed)
+    port.install(release, mode, started).map_err(Stop::Failed)
 }
 
 fn busy(mode: Mode, port: &mut impl Port, release: &Release) -> Leaving {

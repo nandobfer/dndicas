@@ -30,7 +30,7 @@ fn free() -> Holds {
 fn lab(saved: Saved) -> Lab {
     let signer = Signer::new();
     let distribution = signer.distribution("estavel");
-    Lab { updates: Updates::new(Some(distribution.clone()), &version("0.2.0"), saved, 1, 0), distribution, signer }
+    Lab { updates: Updates::new(Some(distribution.clone()), &version("0.2.0"), saved, 1, ""), distribution, signer }
 }
 impl Lab {
     fn verdict(&self, text: &str) -> Result<Verdict, Failure> {
@@ -91,7 +91,7 @@ fn da_verificacao_ao_pacote_pronto() {
 
 #[test]
 fn sem_distribuicao_nada_acontece() {
-    let mut updates = Updates::new(None, &version("0.2.0"), Saved::default(), 1, 0);
+    let mut updates = Updates::new(None, &version("0.2.0"), Saved::default(), 1, "");
     assert_eq!(updates.tick(0, &free()), Command::None);
     assert_eq!(updates.check_now(0), Err(Refusal::Failed));
     assert_eq!(updates.status(None, &free()).phase, Phase::Unavailable);
@@ -277,6 +277,9 @@ struct Fake<'a> {
     installed: Vec<Mode>,
     while_asking: Meanwhile<'a>,
     while_saving: Meanwhile<'a>,
+    while_waiting: Meanwhile<'a>,
+    waited: u32,
+    while_installing: Meanwhile<'a>,
 }
 impl Fake<'_> {
     fn new(activity: Vec<Holds>, answers: Vec<Answer>) -> Self {
@@ -294,6 +297,9 @@ impl Fake<'_> {
             installed: vec![],
             while_asking: Box::new(|| {}),
             while_saving: Box::new(|| {}),
+            while_waiting: Box::new(|| {}),
+            waited: 0,
+            while_installing: Box::new(|| {}),
         }
     }
 }
@@ -315,6 +321,11 @@ impl Port for Fake<'_> {
         self.froze += usize::from(on);
         self.freezable
     }
+    fn pause(&mut self) {
+        assert!(!self.frozen, "a janela só para depois da espera");
+        self.waited += 1;
+        (self.while_waiting)();
+    }
     fn clock(&mut self) -> u64 {
         5_000
     }
@@ -323,7 +334,9 @@ impl Port for Fake<'_> {
         (self.while_saving)();
         self.writable
     }
-    fn install(&mut self, _: &Release, mode: Mode) -> Result<(), Failure> {
+    fn install(&mut self, _: &Release, mode: Mode, started: u64) -> Result<(), Failure> {
+        assert_eq!(self.saves.last().unwrap().attempt.as_ref().unwrap().started, Some(started));
+        (self.while_installing)();
         assert!(self.frozen, "o instalador só abre com a janela parada");
         self.installed.push(mode);
         self.installer
@@ -421,14 +434,76 @@ fn oferta_retirada_ou_trocada_durante_a_saida_nao_e_instalada() {
                 if asking {
                     port.while_asking = meanwhile;
                 } else {
-                    port.while_saving = meanwhile;
+                    port.while_waiting = meanwhile;
                 }
                 assert_eq!(leave(&updates, mode, &mut port), Ok(leaving), "{offer} {mode:?} {asking}");
                 assert!(port.installed.is_empty() && !port.frozen);
-                assert!(port.saves.last().is_none_or(|saved| saved.attempt.is_none()));
+                assert!(port.saves.is_empty());
                 assert_eq!(updates.lock().unwrap().ready(), None);
             }
         }
+    }
+}
+
+/// Entre a última conferência e o instalador não pode haver verificação em curso nem começar outra.
+#[test]
+fn nada_retira_a_oferta_depois_da_ultima_conferencia() {
+    let mut lab = lab(Saved::default());
+    let offer = lab.verdict("0.2.1");
+    let first = lab.check(0, &free());
+    lab.updates.checked(first, offer.clone(), 40, 1);
+    let attempt = lab.download(50, &free());
+    lab.updates.downloaded(attempt, Ok(()), 90);
+    let check = lab.check(7 * HOUR, &free());
+    let updates = Mutex::new(lab.updates);
+    let mut offer = Some(offer);
+    let mut port = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
+    port.while_waiting = Box::new(|| {
+        if let Some(offer) = offer.take() {
+            updates.lock().unwrap().checked(check, offer, 7 * HOUR + 1, 1);
+        }
+    });
+    port.while_installing = Box::new(|| {
+        let mut updates = updates.lock().unwrap();
+        assert!(!updates.checking());
+        updates.check_now(30 * HOUR).unwrap();
+        assert_eq!(updates.tick(30 * HOUR, &free()), Command::None);
+        assert_eq!(updates.ready(), Some(&version("0.2.1")));
+    });
+    assert_eq!(leave(&updates, Mode::Now, &mut port), Ok(Leaving::Handed));
+    assert_eq!((port.waited, port.installed.len()), (1, 1));
+}
+
+#[test]
+fn verificacao_que_nao_termina_impede_sem_parar_a_janela() {
+    let (updates, _) = withdrawing(Saved::default(), "0.2.0");
+    let updates = Mutex::new(updates);
+    let mut port = Fake::new(vec![free()], vec![Answer::Proceed]);
+    assert_eq!(leave(&updates, Mode::Now, &mut port), Ok(Leaving::Stay));
+    assert!(port.installed.is_empty() && port.saves.is_empty() && port.froze == 0);
+    assert_eq!(updates.lock().unwrap().status(None, &free()).failure, Some(Failure::Timeout));
+}
+
+#[test]
+fn outro_pedido_so_comeca_depois_de_desfeita_a_tentativa_anterior() {
+    for fails in [false, true] {
+        let updates = Mutex::new(lab(Saved::default()).ready());
+        let mut refused = 0;
+        let mut port = Fake::new(vec![free(), free()], vec![Answer::Proceed, Answer::Stay]);
+        if fails {
+            port.installer = Err(Failure::Installer);
+        } else {
+            port.known = Holds::from([Hold::Call]);
+        }
+        port.while_saving = Box::new(|| {
+            assert_eq!(leave(&updates, Mode::Now, &mut Fake::new(vec![], vec![])), Err(Refusal::Stale));
+            refused += 1;
+        });
+        assert_eq!(leave(&updates, Mode::OnExit, &mut port), Ok(Leaving::Stay));
+        drop(port);
+        assert_eq!(refused, 2, "no registro e no desfazimento");
+        let mut next = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
+        assert_eq!(leave(&updates, Mode::Now, &mut next), Ok(Leaving::Handed));
     }
 }
 
