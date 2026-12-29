@@ -11,7 +11,9 @@ import { TableContext, TableSession, UnconfirmedOperation } from "@/features/cam
 import { CommandRefused, CONFIRM_WITHIN } from "@/features/campaigns/table/realtime/errors"
 import { api } from "@/lib/api"
 import { newShape } from "@/features/campaigns/drawings/geometry"
-import { newToken } from "@/features/campaigns/tokens/schema"
+import { newToken, type Board } from "@/features/campaigns/tokens/schema"
+import { fragments } from "@/features/campaigns/vision/reconciliation"
+import type { DrawingBoard } from "@/features/campaigns/hooks/useCampaignDrawings"
 import { drawingRef, tokenRef } from "@/features/campaigns/table/editor/selection"
 import type { Campaign } from "@/features/campaigns/types"
 import { expect, it, vi } from "vitest"
@@ -35,6 +37,7 @@ it.each(["draw", "text", "note"] as const)("oferece um único encaixe em %s", (m
     expect(screen.getAllByText("Arestas")).toHaveLength(1)
 })
 
+type Message = Parameters<TableSession["receive"]>[0]
 function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTableEditor>[8]["doors"]>) {
     const client = new QueryClient(),
         canvas = document.createElement("canvas")
@@ -280,7 +283,7 @@ it("a seleção mista só conta como confirmada quando as duas revisões chegam"
     rerender()
     await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 1, uncertain: 0 }))
 })
-it.each(["Ver como", "nova admissão"])("alvo que some por %s não confirma a seleção mista", async (cause) => {
+it.each(["Ver como", "nova conexão"])("alvo que some por %s não confirma a seleção mista", async (cause) => {
     const { result, room, token, lot, drop, outcomes, rerender } = setupEditor()
     drop()
     await waitFor(() => expect(result.current.working).toBe(true))
@@ -289,16 +292,42 @@ it.each(["Ver como", "nova admissão"])("alvo que some por %s não confirma a se
     rerender()
     await act(async () => {})
     expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 0 })
-    if (cause === "Ver como") room.observing = "outro"
-    else room.admission++
-    Object.assign(lot, { drawings: [], sequence: 5 })
+    const { admission } = room
+    if (cause === "Ver como") {
+        room.campaign.me.role = "owner"
+        room.observe("outro")
+    } else room.disconnect()
+    // O primeiro lote chega, e é desenhado, antes do roster.
+    const board = { version: 1, revision: 5, sequence: 5, conflicts: [], items: [token], vision: { as: room.observing } } as unknown as Board
+    for (const part of fragments({ replace: true, board, document: "AAA=", revision: 5 }, 1)) room.receive(part as unknown as Message)
+    const read = <T,>(key: readonly unknown[]) => room.client.getQueryData<T>(key)!
+    const drawings = read<DrawingBoard>(room.drawingKey)
+    expect([room.admission, read<Board>(room.key).items.length, drawings.items, drawings.sequence]).toEqual([admission, 1, [], 5])
+    Object.assign(lot, { drawings: drawings.items, sequence: drawings.sequence })
     rerender()
     await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 }))
-    // De volta à própria visão, o desfecho já dado não muda.
-    room.observing = undefined
+    // Nem o roster nem a volta à própria visão mudam o desfecho já dado.
+    if (cause === "Ver como") room.observe(undefined)
+    else room.receive({ type: "roster", members: [], diceSince: 0 } as unknown as Message)
     rerender()
     await act(async () => {})
     expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 })
+})
+it("ir e voltar do Ver como antes do ACK não confirma pelo quadro da outra pessoa", async () => {
+    const { room, command, token, lot, drop, outcomes, rerender } = setupEditor()
+    const ack = Promise.withResolvers<{ revision: number; synced: boolean }>()
+    command.mockReturnValueOnce(ack.promise)
+    drop()
+    room.campaign.me.role = "owner"
+    room.observe("outro")
+    token.revision = 2
+    Object.assign(lot, { drawings: [], sequence: 2 })
+    rerender()
+    // O quadro da própria visão ainda não voltou.
+    room.observe(undefined)
+    rerender()
+    await act(async () => ack.resolve({ revision: 2, synced: true }))
+    await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 }))
 })
 it("alvo ausente espera o quadro que inclui o comando", async () => {
     const { token, lot, drop, outcomes, rerender } = setupEditor()

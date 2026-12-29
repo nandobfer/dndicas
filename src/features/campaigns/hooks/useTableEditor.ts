@@ -81,7 +81,7 @@ export function useTableEditor(
         [preview, show] = useState<Drawing[]>([])
     const [held, hold] = useState<Group>()
     /** Movimento enviado que ainda não teve desfecho na medição. Sobrevive à projeção, que some antes se a pessoa perde o controle. */
-    const [sent, follow] = useState<{ cmd: Group; view: string }>()
+    const [sent, follow] = useState<{ cmd: Group; view?: number }>()
     const settle = useMeasureEngine()?.movementUsage.settle
     const invalid = held && ((held.stamp && held.stamp !== actions.stamp) || held.targets.some(r =>
         r.type === "token" && !items.some(t => t.id === r.id && t.canMove)))
@@ -91,8 +91,8 @@ export function useTableEditor(
         [paste, copy] = useState<ReturnType<typeof copySelection>>()
     const { owner, selection, select } = tools
     const room = useRoom(),
-        /** Admissão e perspectiva dos quadros que chegam agora. */
-        view = [room?.admission, room?.observing].join(":")
+        /** Conexão e perspectiva dos quadros que chegam agora. Muda já na queda: `admission` só muda no roster, depois do primeiro lote. */
+        view = room?.presentation
     useEffect(() => {
         copy(undefined)
         setMenu(undefined)
@@ -132,7 +132,7 @@ export function useTableEditor(
         if (held && !waiting) hold(undefined)
     }, [held, waiting])
     // O comando gravado só vale como confirmado quando o quadro oficial traz todas as revisões novas. Alvo ausente não prova nada, a não
-    // ser num quadro que já inclui o comando (a sequência do andar vem no ACK e em cada lote), na mesma admissão e perspectiva do envio.
+    // ser num quadro que já inclui o comando (a sequência do andar vem no ACK e em cada lote), na mesma conexão e perspectiva do envio.
     const answered = !!sent && mutation.isSuccess && mutation.variables === sent.cmd,
         shown = sent?.cmd.targets.map((r) => (r.type === "token" ? items : drawings.items).find((i) => i.id === r.id)?.revision) ?? [],
         stale = shown.some((revision, i) => revision === sent!.cmd.targets[i].revision),
