@@ -1,14 +1,13 @@
 import sharp from "sharp"
 import { Parts } from "../models/exploration"
-import { contains, emptyMask, merge } from "../exploration/mask"
+import { emptyMask } from "../exploration/mask"
 import type { Ambient } from "../vision/schema"
+import { officialFog } from "./engine/fog"
 import { unpack, type memoryFor } from "./exploration"
 type Memory = Awaited<ReturnType<typeof memoryFor>>
 /** Pontos lembrados de um bloco. O navegador escurece o próprio mapa nesses pontos. */
-export function memoryMask(bits: Buffer, width: number, height: number) {
-    const data = Buffer.alloc(width * height * 4)
-    for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) if (contains(bits, j * 256 + i)) data[(j * width + i) * 4 + 3] = 255
-    return sharp(data, { raw: { width, height, channels: 4 } })
+export function memoryMask(bits: Uint8Array, width: number, height: number) {
+    return sharp(officialFog.alpha(bits, width, height), { raw: { width, height, channels: 4 } })
 }
 const encoded = new Map<string, string>()
 export async function remembered(memory: Memory, ambient: Ambient, keys: string[], scale: number) {
@@ -28,11 +27,11 @@ export async function remembered(memory: Memory, ambient: Ambient, keys: string[
             result[key] = cached
             continue
         }
-        const bits = emptyMask(),
-            width = Math.min(256, memory.asset.width - x),
+        let bits = emptyMask()
+        const width = Math.min(256, memory.asset.width - x),
             height = Math.min(256, memory.asset.height - y)
-        if (ambient.manualFog) merge(bits, unpack(row.manual))
-        if (ambient.persistent) merge(bits, unpack(row.automatic))
+        if (ambient.manualFog) bits = officialFog.merge(bits, unpack(row.manual)).tile
+        if (ambient.persistent) bits = officialFog.merge(bits, unpack(row.automatic)).tile
         const tile = memoryMask(bits, width, height)
         if (scale > 1)
             tile.resize(Math.ceil(width / scale), Math.ceil(height / scale), {

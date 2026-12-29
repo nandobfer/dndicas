@@ -3,7 +3,7 @@ import type { Grid } from "../maps/schema"
 import type { Token, View } from "../tokens/schema"
 import { Tokens } from "../models/tokens"
 import { daylight, normal } from "../vision/schema"
-import { eligible, lightField, observerField, perceive, perception } from "../vision/perception"
+import { eligible, lampOf, lightField, observerField, perceive, perception, watcherOf } from "../vision/perception"
 import { spatialIndex } from "../barriers/collision"
 import { tokenAccess } from "./token-access"
 import { readBarrierGeometry, type Scope } from "./barrier-scenes"
@@ -155,6 +155,18 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
                 ).map(({ id, revision, position }) => ({ id, revision, position })),
             /** Luzes e observadores para o navegador do destinatário. `keyOf` troca o id por um código opaco. */
             scene: (keyOf: (id: string) => string) => sceneView(sources, ambient, v.ids, (id) => observes(byId.get(id)!), keyOf),
+            /** Paredes, observadores e luzes oficiais em números, para o motor que calcula a exploração. */
+            geometry: () => {
+                const unit = grid.size / grid.distance
+                return {
+                    segments,
+                    watchers: sources.filter(observes).map((t) => watcherOf(t, unit)),
+                    lamps: sources.flatMap((t) => {
+                        const lamp = litLamp(t)
+                        return lamp ? [lampOf(t, lamp, unit)] : []
+                    }),
+                }
+            },
             walls: () => (encoded ??= encodeWalls(segments)),
             /** Beiradas de vazio: o navegador do jogador para o token nelas, sem escurecer o outro lado. */
             voids: () => (edges ??= encodeWalls(resolveVoidSegments(graph))),

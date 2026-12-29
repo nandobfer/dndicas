@@ -7,10 +7,12 @@
 use std::cell::RefCell;
 
 mod collision;
+mod fog;
 mod light;
 mod movement;
 mod sight;
 pub use collision::*;
+pub use fog::*;
 pub use light::*;
 pub use movement::*;
 pub use sight::*;
@@ -19,8 +21,8 @@ use meridiano_core::map::{Plan, View, MAX_REGIONS};
 use meridiano_core::{Diagonal, Grid, Point, Rotation, Scale, Snap, Trail, MAX_POINTS};
 
 pub const ABI: u32 = 1;
-/// Versão de cada capacidade, na ordem dos códigos: 0 é `grid`, 1 é `measurement`, 2 é `collision`, 3 é `map`, 4 é `movement`, 5 é `light`, 6 é `sight`. Zero quer dizer ausente.
-const CAPABILITIES: [u32; 7] = [1, 1, 1, 1, 1, 1, 1];
+/// Versão de cada capacidade, na ordem dos códigos: 0 é `grid`, 1 é `measurement`, 2 é `collision`, 3 é `map`, 4 é `movement`, 5 é `light`, 6 é `sight`, 7 é `fog`. Zero quer dizer ausente.
+const CAPABILITIES: [u32; 8] = [1, 1, 1, 1, 1, 1, 1, 1];
 
 /// Entrada: pares `x, y` a partir do início. Saída de `meridiano_measure_path`: total em `OUT` e um valor por trecho em seguida.
 pub const OUT: usize = MAX_POINTS * 2;

@@ -53,3 +53,27 @@ it("mesmo fragmento em duas transações, reinício e rejeição de uma intenç�
     expect((await Memories.findOne())?.generation).toBe(1)
     expect(await Parts.countDocuments()).toBe(0)
 })
+
+it("repetir não grava, revelar só mexe na camada manual e ocultar limpa as duas", async () => {
+    const id = { campaignId: "c2", sceneId: "s2", assetId: "image", memberId: "a" },
+        save = (action: "discover" | "reveal" | "hide", ...points: number[]) =>
+            mongoose.connection.transaction(async (s) => {
+                const bits = emptyMask()
+                for (const n of points) mark(bits, n)
+                await applyMasks(id, action, new Map([["0:0", bits]]), s)
+            }),
+        memory = () => Memories.findOne({ campaignId: "c2" }).lean(),
+        layers = async () => {
+            const part = (await Parts.findOne({ explorationId: (await memory())!._id }))!
+            return [part.automatic, part.manual].map((data) => [1, 2, 3].filter((n) => contains(unpack(data), n)))
+        }
+    await save("discover", 1, 2)
+    const { revision } = (await memory())!
+    await save("discover", 1, 2)
+    await save("discover", 2)
+    expect((await memory())!.revision).toBe(revision)
+    await save("reveal", 2, 3)
+    expect(await layers()).toEqual([[1, 2], [2, 3]])
+    await save("hide", 2)
+    expect(await layers()).toEqual([[1], [3]])
+})

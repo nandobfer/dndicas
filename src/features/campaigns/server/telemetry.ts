@@ -176,7 +176,7 @@ export const measureCampaign = <T>(operation: CampaignOperation, run: () => Prom
  * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha. Desligada, `false`.
  * `unsure`: o que responder quando o banco não confirma, para o sinal que prefere perder um desfecho a repeti-lo.
  */
-export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "pace-adapt" | "pace-stale" | "time-refused" | "time-error" | "time-cancelled" | "encounter" | "pregen-approve" | "timing" | "move-blocked", campaignId: string, operation: string, unsure = true): Promise<boolean> {
+export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "pace-adapt" | "pace-stale" | "time-refused" | "time-error" | "time-cancelled" | "encounter" | "pregen-approve" | "timing" | "move-blocked" | "explore", campaignId: string, operation: string, unsure = true): Promise<boolean> {
     if (!measuring()) return false
     if (mongoose.connection.readyState !== 1) return unsure
     const _id = `${scope}:${campaignId}:${operation}`.toLowerCase()

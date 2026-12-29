@@ -844,6 +844,30 @@ it("recusa encurtar a soltura bloqueada para uma amostra fora dos limites do sch
     expect((await response.json()).code).toBe(MOVE_BLOCKED)
     expect((await read()).items[0].position).toEqual(point)
 })
+it("a edição da névoa recusada conta uma vez em table.explore, mesmo reenviada (DND-201)", async () => {
+    await call(add())
+    collect()
+    const writes = vi.spyOn(countedOutcomes(), "updateOne"),
+        total = () => Object.values(outcomes("table.explore")).reduce((a, n) => a + n, 0),
+        counted = async () => {
+            await Promise.allSettled(writes.mock.results.map((r) => r.value))
+            await new Promise(setImmediate)
+            return total() - start
+        },
+        start = total()
+    // A névoa manual está desligada nesta cena.
+    const cmd = { action: "reveal", target: "shared", stamp: "antigo", revision: 0, shape: { kind: "brush", radius: 5, points: [{ x: 3, y: 3 }] } }
+    try {
+        const operation = crypto.randomUUID()
+        for (let i = 0; i < 3; i++) expect((await publishEdit("exploration", cmd, operation)).status).toBe(409)
+        expect(await counted()).toBe(1)
+        expect((await publishEdit("exploration", cmd)).status).toBe(409)
+        expect(await counted()).toBe(2)
+    } finally {
+        writes.mockRestore()
+        telemetry.configure({ enabled: false })
+    }
+})
 it("a mesma recusa reenviada conta uma vez em table.move, e o conflito de carimbo continua à parte (DND-191)", async () => {
     await call(add())
     await publishEdit("barriers", { action: "replace", stamp: "", graph: corridor() })

@@ -477,7 +477,7 @@ function Session({
             () => positions?.current?.() ?? [],
             room,
             engine?.light,
-            { sight: engine?.sight, gesturing: () => !!positions?.current?.gesturing?.() },
+            { sight: engine?.sight, fog: engine?.fog, gesturing: () => !!positions?.current?.gesturing?.() },
         ))
         return () => {
             current.destroy()
@@ -562,7 +562,7 @@ function Session({
         light((now) => (open ? which : now === which ? undefined : now))
     const wallButton = owner && data?.barriers?.graph && (
         <>
-            {room && control && <FogTools mode={tools.mode} available={!editingWalls} host={panels} open={lighting === "fog"} show={showLighting("fog")} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} />}
+            {room && control && <FogTools mode={tools.mode} available={!editingWalls} host={panels} open={lighting === "fog"} show={showLighting("fog")} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} fog={engine?.fog} />}
             <VisionTools
                 host={panels}
                 open={lighting === "vision"}

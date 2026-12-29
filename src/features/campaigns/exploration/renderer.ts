@@ -1,5 +1,7 @@
+import { isAxiosError } from "axios"
 import { api } from "@/lib/api"
 import type { Manifest } from "./schema"
+import type { FogScene } from "../engine/fog"
 import type { Handle, Track } from "../engine/resources"
 import type { Frame } from "../maps/renderer"
 import type { TableSession } from "../table/realtime/session"
@@ -26,15 +28,27 @@ const UPGRADES = 4
 const COARSEST = 4
 /** Parte do orçamento que as lembranças da tela procuram ocupar: o resto fica para as regiões do mapa. */
 const SHARE = 0.5
-type Part = { img: HTMLCanvasElement; revision: number; scale: number; /** Máscara guardada enquanto o bloco veio da miniatura do mapa. */ mask?: HTMLImageElement }
+type Part = { img: HTMLCanvasElement; revision: number; scale: number; /** De `FogScene.origin`: o bloco sai se o motor que o compôs falhar. */ origin?: number; /** Máscara guardada enquanto o bloco veio da miniatura do mapa. */ mask?: HTMLImageElement }
+/** O servidor respondeu que não: o acesso, a publicação ou o escopo mudou. Queda, prazo e 5xx não dizem nada sobre o acesso. */
+const denied = (error: unknown) => {
+    const status = isAxiosError(error) ? (error.response?.status ?? 0) : 0
+    return error instanceof Expired || (status >= 400 && status < 500 && status !== 408 && status !== 429)
+}
+/** O manifesto vigente é de outro escopo. */
+class Expired extends Error {}
+/** Recusas seguidas até cobrir o que foi lembrado e até pedir uma nova sincronização da mesa. */
+const COVER_AFTER = 2
+const RESYNC_AFTER = 3
 /** `still`: imagem estática do mapa, escurecida aqui nos pontos que o servidor informa. */
-export function memoryLayer(room: TableSession, paint: () => void, map: Dimensions, still: () => MapSource | undefined, track?: Track) {
+export function memoryLayer(room: TableSession, paint: () => void, map: Dimensions, still: () => MapSource | undefined, track?: Track, fog?: FogScene) {
     let state: Manifest | undefined,
         as: string | undefined,
         abort = new AbortController(),
         busy = false,
         retry: ReturnType<typeof setTimeout> | undefined,
-        retries = 0
+        retries = 0,
+        /** Recusas seguidas do servidor. */
+        refusals = 0
     const images = new Map<string, Part>()
     /** Lugar de cada bloco no orçamento, desde antes do pedido. Sem ele, o bloco não é pedido nem guardado: fica coberto. */
     const places = new Map<string, Handle>()
@@ -72,6 +86,12 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         pending.set(key, cost)
         return true
     }
+    /** Compõe pelo motor da mesa, se houver, e guarda quem respondeu. */
+    function compose(source: MapSource, key: string, mask: HTMLImageElement, refining = false) {
+        const [x, y] = key.split(":").map(Number),
+            img = remember(source, map, x, y, mask, fog && ((pixels, bits) => fog.darken(pixels, bits, refining)))
+        return { img, origin: fog?.origin }
+    }
     function drop(key: string) {
         images.delete(key)
         places.get(key)?.release()
@@ -93,17 +113,28 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         busy = false
         clearTimeout(retry)
         retry = undefined
-        retries = 0
+        retries = refusals = 0
         for (const key of [...images.keys(), ...places.keys()]) drop(key)
         state = undefined
     }
     async function load(manifest: Manifest, keys: string[], scale: number) {
-        const { signal } = abort
+        const { signal } = abort,
+            { presentation } = room,
+            /** O pedido ainda é desta apresentação da mesa. */
+            stands = () => !signal.aborted && room.presentation === presentation,
+            url = `${room.base}/exploration`,
+            headers = { "X-Scene": room.sceneId }
         busy = true
         try {
+            if (refusals) {
+                // Uma mudança legítima no meio da leitura também é recusada: só o manifesto vigente diz se o escopo ainda vale.
+                const { data } = await api.get(url, { signal, headers, params: { as, version: room.version } })
+                if ((data.data as Manifest).scope !== manifest.scope) throw new Expired()
+            }
             const data: Record<string, string> = (
-                await api.get(`${room.base}/exploration`, {
+                await api.get(url, {
                     signal,
+                    headers,
                     params: { as, version: room.version, scope: manifest.scope, keys: keys.join(","), scale },
                 })
             ).data.data
@@ -113,18 +144,22 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
                     img.src = "data:image/webp;base64," + data[key]
                     await img.decode()
                     const source = still()
-                    if (!source || signal.aborted || state?.parts[key] !== manifest.parts[key]) return
+                    if (!source || !stands() || state?.parts[key] !== manifest.parts[key]) return
                     // Cedeu o lugar enquanto era pedido.
                     if (track && !places.has(key)) return
-                    const [x, y] = key.split(":").map(Number)
-                    const part: Part = { img: remember(source, map, x, y, img), revision: manifest.parts[key], scale, ...(isDetailed(source) ? {} : { mask: img }) }
+                    const part: Part = { ...compose(source, key, img), revision: manifest.parts[key], scale, ...(isDetailed(source) ? {} : { mask: img }) }
                     if (places.get(key)?.resize(weigh(part)) === false) return
                     images.set(key, part)
                 }),
             )
-            if (!signal.aborted) retries = 0
-        } catch {
+            if (!signal.aborted) retries = refusals = 0
+        } catch (error) {
             if (!signal.aborted) {
+                refusals = denied(error) ? refusals + 1 : refusals
+                if (refusals >= COVER_AFTER) for (const key of [...images.keys()]) drop(key)
+                if (refusals === RESYNC_AFTER) room.resync?.()
+                // Pedir a sincronização pode ter desmontado esta camada.
+                if (signal.aborted) return
                 const delay = ++retries <= 3 ? 300 * retries : 10000
                 retry = setTimeout(() => {
                     if (signal.aborted) return
@@ -158,9 +193,14 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         if (!source || !isDetailed(source)) return
         const old = keys.filter((key) => images.get(key)?.mask)
         for (const key of old.slice(0, UPGRADES)) {
-            const part = images.get(key)!,
-                [x, y] = key.split(":").map(Number)
-            part.img = remember(source, map, x, y, part.mask!)
+            const part = images.get(key)!
+            try {
+                Object.assign(part, compose(source, key, part.mask!, true))
+            } catch {
+                // Nem o clássico respondeu: o bloco fica coberto e volta a ser pedido.
+                drop(key)
+                continue
+            }
             part.mask = undefined
             places.get(key)?.resize(Math.max(weigh(part), pending.get(key) ?? 0))
         }
@@ -174,6 +214,8 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         }
         const near = state && region(frame, state.parts)
         if (near && room.ready && !room.switching) upgrade(near.keys)
+        // O motor falhou depois de compor estes: nada do que ele pintou fica na tela.
+        if (fog) for (const [key, { origin }] of [...images]) if (origin !== undefined && !fog.holds(origin)) drop(key)
         for (const [key, img] of painted ?? [])
             if (images.get(key)?.img !== img) {
                 ctx.fillStyle = VEIL
@@ -220,5 +262,14 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
             if (batch.length) return void load(manifest, batch, at)
         }
     }
-    return { reset, update, draw }
+    return {
+        reset,
+        update,
+        draw,
+        /** Fim da camada. */
+        destroy() {
+            reset()
+            fog?.release()
+        },
+    }
 }

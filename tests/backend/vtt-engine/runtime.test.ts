@@ -20,7 +20,7 @@ const reasonOf = (run: () => unknown) => {
 describe("adaptador do binário", () => {
     it("devolve os resultados dos vetores e a versão do núcleo", () => {
         const core = createWasmCore(fakeExports())
-        expect([core.kind, core.version, core.memory()]).toEqual(["rust", "1.2.3", 131072])
+        expect([core.kind, core.version, core.memory()]).toEqual(["rust", "1.2.3", 655360])
         for (const { grid, points, paths } of vectors.cases) {
             for (const p of points) expect(core.grid.toGrid(grid, p.world).x).toBeCloseTo(p.grid.x, 4)
             for (const p of paths) expect(core.measurement.path(grid, p.points).segments).toHaveLength(p.segments.length)
@@ -130,7 +130,7 @@ describe("escolha do motor", () => {
     let runtime: EngineRuntime
     beforeEach(() => {
         vi.clearAllMocks()
-        preference = { grid: "auto", measurement: "auto", collision: "auto", map: "auto", movement: "auto", light: "auto", sight: "auto" }
+        preference = { grid: "auto", measurement: "auto", collision: "auto", map: "auto", movement: "auto", light: "auto", sight: "auto", fog: "auto" }
         loads = []
         runtime = new EngineRuntime({
             classic: classicCore,
@@ -161,7 +161,7 @@ describe("escolha do motor", () => {
     })
     it("com tudo em Clássico, e no que só é exibido, nada é baixado", () => {
         runtime.use("measurement", cell, true)
-        preference = { grid: "classic", measurement: "classic", collision: "classic", map: "classic", movement: "classic", light: "classic", sight: "classic" }
+        preference = { grid: "classic", measurement: "classic", collision: "classic", map: "classic", movement: "classic", light: "classic", sight: "classic", fog: "classic" }
         runtime.begin()
         runtime.use("grid", cell)
         expect(loads).toHaveLength(0)
@@ -198,7 +198,7 @@ describe("escolha do motor", () => {
         expect(runtime.snapshot()).toMatchObject({ grid: { phase: "ready", effective: "rust" }, map: { phase: "failed", reason: "result", effective: "classic" } })
     })
     it("o gesto só carrega e só prende as capacidades que usa", async () => {
-        preference = { grid: "classic", measurement: "classic", collision: "auto", map: "auto", movement: "auto", light: "auto", sight: "auto" }
+        preference = { grid: "classic", measurement: "classic", collision: "auto", map: "auto", movement: "auto", light: "auto", sight: "auto", fog: "auto" }
         runtime.begin(["grid", "measurement"])
         runtime.begin(["collision"], true)
         expect(loads).toHaveLength(0)
@@ -221,7 +221,7 @@ describe("escolha do motor", () => {
         const first = runtime.request()
         loads[0].reject(new EngineFailure("network"))
         await first
-        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement", "collision", "map", "movement", "light", "sight"], loading: true, fallback: false }]])
+        expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid", "measurement", "collision", "map", "movement", "light", "sight", "fog"], loading: true, fallback: false }]])
         runtime.begin()
         runtime.use("grid", cell)
         runtime.end()
@@ -244,7 +244,7 @@ describe("escolha do motor", () => {
         expect(runtime.memory()).toBeNull()
         expect(runtime.snapshot()).toMatchObject({ version: null, grid: { phase: "idle" } })
         await ready()
-        expect(runtime.memory()).toBe(131072)
+        expect(runtime.memory()).toBe(655360)
         runtime.dispose()
         expect(runtime.memory()).toBeNull()
     })

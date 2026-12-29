@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { AnimatePresence } from "framer-motion"
-import { Activity, Cpu, Eye, Lightbulb, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lucide-react"
+import { Activity, CloudFog, Cpu, Eye, Lightbulb, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { DesktopDiagnostics } from "@/features/desktop/components/DesktopDiagnostics"
@@ -9,6 +9,7 @@ import { bands, mixes, type Band, type FrameReport, type Mix, type PassageCosts,
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
+import type { FogReport } from "../../engine/fog-telemetry"
 import { lampBands, type LampBand, type LightReport, type Slow } from "../../engine/light-telemetry"
 import { sightModes, type SightMode, type SightReport } from "../../engine/sight-telemetry"
 import { mapModes, mapOrigins, mapUsage, type MapMode, type MapOrigin, type MapUsageReport } from "../../engine/map-telemetry"
@@ -17,7 +18,7 @@ import type { Level } from "../../engine/resource-budget"
 import type { CheckedReport, MovementReport, MoveOutcome } from "../../engine/telemetry"
 import { TableWindow, WindowError, WindowSection } from "../window"
 
-const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens", map: "Mapas e imagens", movement: "Movimentação de tokens", light: "Iluminação e sombras", sight: "Visão do jogador" }
+const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens", map: "Mapas e imagens", movement: "Movimentação de tokens", light: "Iluminação e sombras", sight: "Visão do jogador", fog: "Névoa de guerra" }
 /** Em que momento o recurso trabalha: é quando a troca passa a valer. */
 const moments: Record<Capability, { next: string; first: string }> = {
     grid: { next: "da próxima medição", first: "na primeira medição" },
@@ -27,6 +28,7 @@ const moments: Record<Capability, { next: string; first: string }> = {
     movement: { next: "do próximo arraste", first: "no primeiro arraste de token" },
     light: { next: "da próxima mudança de luz", first: "na primeira luz acesa no mapa do mestre" },
     sight: { next: "da próxima mudança na visão", first: "ao abrir o mapa como jogador ou em Ver como" },
+    fog: { next: "da próxima lembrança composta", first: "ao mostrar a primeira área lembrada" },
 }
 const sizes: Record<Band, string> = {
     none: "Sem obstáculos",
@@ -355,6 +357,39 @@ function Sights({ report, checks }: { report: SightReport; checks: CheckedReport
     )
 }
 
+/** Lembranças: custo por bloco composto. Câmera e repintura não compõem nada. */
+function Fog({ report, checks }: { report: FogReport; checks: CheckedReport }) {
+    const used = (["classic", "rust"] as const).filter((kind) => report[kind].blocks)
+    return (
+        <WindowSection title="Névoa de guerra" Icon={CloudFog}>
+            {!used.length && <p className="text-xs text-muted-foreground">Mostre uma área já explorada, fora da visão atual, para iniciar a amostra.</p>}
+            {used.map((kind) => {
+                const { blocks, refined, windows } = report[kind]
+                return (
+                    <div key={kind} className="space-y-1" data-engine-fog={kind}>
+                        <p className="font-medium">{engines[kind]}</p>
+                        <Facts
+                            rows={[
+                                ["Blocos compostos", count(blocks!.count)],
+                                ["Por bloco (mediana · p95 · pior)", three(blocks!)],
+                                ["Refeitos com o mapa original", count(refined)],
+                                ["Períodos de uso", count(windows)],
+                            ]}
+                        />
+                    </div>
+                )
+            })}
+            <Facts
+                rows={[
+                    ["Blocos conferidos com o clássico · divergências", `${count(checks.compared)} · ${count(checks.diverged)}`],
+                    ["Falhas na névoa · retornos ao clássico", `${count(checks.failures)} · ${count(checks.fallbacks)}`],
+                    ["Composições sem medida", count(report.dropped)],
+                ]}
+            />
+        </WindowSection>
+    )
+}
+
 const levels: Record<Level, string> = { 0: "Normal", 1: "Reduzida", 2: "Mínima" }
 const reasons: Record<DropReason, string> = { space: "por espaço", pressure: "por falta de memória", ended: "no fim do uso" }
 const areas: Record<SceneSize, string> = { small: "Cena pequena", medium: "Cena média", large: "Cena grande" }
@@ -398,7 +433,7 @@ function Held({ report }: { report: MemoryReport }) {
 }
 
 function Diagnostics({ engine }: { engine: TableEngine }) {
-    const { runtime, diagnostics, usage, collisionUsage, movementUsage, lightUsage, lightChecks, sightUsage, sightChecks } = engine
+    const { runtime, diagnostics, usage, collisionUsage, movementUsage, lightUsage, lightChecks, sightUsage, sightChecks, fogUsage, fogChecks } = engine
     const chosen = useEnginePreferences(),
         state = useSyncExternalStore(runtime.subscribe, runtime.snapshot, runtime.snapshot),
         report = useSyncExternalStore(diagnostics.subscribe, diagnostics.snapshot, diagnostics.snapshot),
@@ -409,6 +444,8 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
         checked = useSyncExternalStore(lightChecks.subscribe, lightChecks.snapshot, lightChecks.snapshot),
         seen = useSyncExternalStore(sightUsage.subscribe, sightUsage.snapshot, sightUsage.snapshot),
         verified = useSyncExternalStore(sightChecks.subscribe, sightChecks.snapshot, sightChecks.snapshot),
+        remembered = useSyncExternalStore(fogUsage.subscribe, fogUsage.snapshot, fogUsage.snapshot),
+        matched = useSyncExternalStore(fogChecks.subscribe, fogChecks.snapshot, fogChecks.snapshot),
         held = useSyncExternalStore(engine.resources.usage.subscribe, engine.resources.usage.snapshot, engine.resources.usage.snapshot),
         opened = useSyncExternalStore(mapUsage.subscribe, mapUsage.snapshot, mapUsage.snapshot)
     const measured = mixes.some((mix) => report.frames[mix].draws),
@@ -450,6 +487,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
             </WindowSection>
             <Lighting report={lighting} checks={checked} />
             <Sights report={seen} checks={verified} />
+            <Fog report={remembered} checks={matched} />
             <Maps usage={opened} />
             <WindowSection
                 title="Comparação"

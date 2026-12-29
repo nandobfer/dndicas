@@ -26,6 +26,7 @@ beforeEach(() => {
     setEnginePreference("map", "auto")
     setEnginePreference("light", "auto")
     setEnginePreference("sight", "auto")
+    setEnginePreference("fog", "auto")
     mapUsage.clear()
     setEnginePreference("movement", "auto")
     load.mockReset().mockImplementation(async () => createWasmCore(fakeExports()))
@@ -45,7 +46,7 @@ async function open() {
     fireEvent.click(opener)
     return { opener, dialog: await screen.findByRole("dialog", { name: "Diagnóstico" }) }
 }
-const resource = (name: "grid" | "measurement" | "collision" | "map" | "movement" | "light" | "sight") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
+const resource = (name: "grid" | "measurement" | "collision" | "map" | "movement" | "light" | "sight" | "fog") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
 const text = () => document.body.textContent
 const measure = () =>
     act(() => {
@@ -73,7 +74,7 @@ it("cada recurso tem a própria preferência, guardada no aparelho e separada do
     await waitFor(() => expect(text()).toContain("Meridiano 1.2.3"))
     expect(resource("grid").getByText("Clássico (TypeScript)")).toBeTruthy()
     fireEvent.click(resource("measurement").getByText("Clássico"))
-    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto", map: "auto", movement: "auto", light: "auto", sight: "auto" })
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto", map: "auto", movement: "auto", light: "auto", sight: "auto", fog: "auto" })
     measure()
     expect(resource("grid").getByText("Rust (WASM)")).toBeTruthy()
     expect(resource("measurement").getByText("Clássico (TypeScript)")).toBeTruthy()
@@ -97,7 +98,7 @@ it("mostra a amostra, as medições e a memória; Zerar volta ao começo", async
     await waitFor(() => expect(document.querySelector('[data-engine-frames="rust"]')?.textContent).toContain("1 quadros"))
     expect(document.querySelector('[data-engine-operations="grid-rust"]')).toBeTruthy()
     expect(text()).toContain("1 de 1 concluídas")
-    expect(text()).toContain("0,1 MB (0,1 MB)")
+    expect(text()).toContain("0,6 MB (0,6 MB)")
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(text()).toContain("Nenhuma medição realizada."))
     expect(text()).toContain("0 de 0 concluídas")
@@ -232,7 +233,7 @@ it("a memória acompanha o núcleo com a janela aberta, sem nenhuma medição", 
     await open()
     expect(text()).toContain("Motor não carregado")
     fireEvent.click(screen.getByRole("button", { name: "Carregar o motor Rust agora" }))
-    await waitFor(() => expect(text()).toContain("0,1 MB (0,1 MB)"))
+    await waitFor(() => expect(text()).toContain("0,6 MB (0,6 MB)"))
     expect(text()).not.toContain("Motor não carregado")
     expect(text()).toContain("Nenhuma medição realizada.")
     // Nova tentativa solta o núcleo anterior enquanto o outro não chega.
@@ -355,6 +356,32 @@ it("mostra a visão: escolha própria, tipo de visão, custo por motor e falha c
     await waitFor(() => expect(resource("sight").getByText(/Motor Rust disponível/)).toBeTruthy())
     fireEvent.click(resource("sight").getByText("Clássico"))
     expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toMatchObject({ sight: "classic", light: "auto" })
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(rows("rust")).toBe(""))
+    scene.release()
+})
+it("mostra a névoa: escolha própria, custo por motor e falha que não derruba a visão", async () => {
+    let broken = false
+    const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>
+    load.mockImplementation(async () => createWasmCore({ ...base, meridiano_fog_darken: (...n: number[]) => (broken ? 0 : base.meridiano_fog_darken(...n)) } as never))
+    await open()
+    expect(resource("fog").getByText("O motor Rust carrega ao mostrar a primeira área lembrada.")).toBeTruthy()
+    const scene = engine.fog.open(),
+        block = () => act(() => void scene.darken(new Uint8ClampedArray(16), new Uint8ClampedArray(16).fill(255), false))
+    const rows = (kind: string) => document.querySelector(`[data-engine-fog="${kind}"]`)?.textContent ?? "",
+        row = (label: string) => screen.getByText(label).nextElementSibling?.textContent
+    block()
+    await waitFor(() => expect(resource("fog").getByText(/A troca vale a partir da próxima lembrança composta\./)).toBeTruthy())
+    block()
+    await waitFor(() => expect(rows("rust")).toContain("Blocos compostos1"))
+    expect(rows("classic")).toContain("Blocos compostos1")
+    broken = true
+    block()
+    expect(resource("fog").getByText(/O motor Rust devolveu uma resposta inválida\./)).toBeTruthy()
+    expect(resource("sight").queryByRole("button", { name: /Tentar novamente/ })).toBeNull()
+    expect(row("Falhas na névoa · retornos ao clássico")).toBe("1 · 1")
+    fireEvent.click(resource("fog").getByText("Clássico"))
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toMatchObject({ fog: "classic", sight: "auto" })
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(rows("rust")).toBe(""))
     scene.release()

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/meridiano-core", "crates/meridiano-wasm"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.89"
 publish = false
@@ -14,3 +14,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# A interface só copia números e chama o núcleo: compilada para tamanho, ela deixa espaço para os recursos no limite de 64 KiB.
+[profile.release.package.meridiano-wasm]
+opt-level = "s"
