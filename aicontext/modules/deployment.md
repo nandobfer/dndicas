@@ -1,10 +1,14 @@
 # Produção: GitHub Actions e Docker Hub
 
 Em `.github/workflows/ci-cd.yml`, somente o push na `main` publica. `Build image` roda em paralelo
-com os quatro shards do Vitest e o TypeScript e envia `nandoburgos/dndicas:<sha do commit>` ao
-Docker Hub; essa tag não é usada pelo servidor. `Deploy production` espera os shards, o TypeScript
-e o build verdes, recebe o digest do build, recusa revisões superadas da `main` e usa o grupo
+com os quatro shards do Vitest, o TypeScript e o motor em Rust e envia `nandoburgos/dndicas:<sha do commit>` ao
+Docker Hub; essa tag não é usada pelo servidor. `Deploy production` espera os shards, o TypeScript,
+o motor e o build verdes, recebe o digest do build, recusa revisões superadas da `main` e usa o grupo
 `deploy-production` para serializar a troca do container.
+
+O job **Motor da mesa (Rust)** testa o núcleo nativo, compila o WASM e confere o binário real; o artefato `meridiano-wasm` fica 7 dias
+no workflow. A imagem compila o próprio binário, no estágio `engine` do `Dockerfile`, e o estágio final não leva Rust
+([motor da mesa](vtt-engine.md)). A proteção da `main` deve exigir esse check.
 
 O job TypeScript roda `next typegen` antes do `tsc --noEmit`: sem os tipos gerados em `.next/types`, o `tsc` não confere os
 handlers contra o caminho da rota, e o PR passa verde com um erro que só derruba o `next build` da `main`. Para reproduzir

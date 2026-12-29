@@ -23,6 +23,7 @@ const sizes = {
     call: { width: "min(440px,92vw)", height: "min(640px,80dvh)" },
     recording: { width: "min(420px,92vw)", height: "min(360px,82dvh)" },
     sessions: { width: "min(480px,92vw)", height: "min(560px,82dvh)" },
+    diagnostics: { width: "min(460px,92vw)", height: "min(620px,82dvh)" },
     confirm: { width: "min(420px,92vw)", height: "min(280px,82dvh)" },
 }
 

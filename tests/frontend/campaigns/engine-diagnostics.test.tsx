@@ -1,0 +1,96 @@
+/** @vitest-environment happy-dom */
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { renderWithQueryClient } from "../test-utils"
+import { WindowProvider } from "@/core/context/window-context"
+import { EngineDiagnosticsButton } from "@/features/campaigns/components/table/EngineDiagnostics"
+import { TableEngine } from "@/features/campaigns/engine/measurement"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { EngineFailure, type EngineCore } from "@/features/vtt-engine/contracts"
+import { setEnginePreference } from "@/features/vtt-engine/preferences"
+import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
+import { fakeExports } from "../../backend/vtt-engine/fake-wasm"
+
+const load = vi.fn<() => Promise<EngineCore>>()
+let engine: TableEngine, leave: () => void
+beforeEach(() => {
+    localStorage.clear()
+    setEnginePreference("grid", "auto")
+    setEnginePreference("measurement", "auto")
+    load.mockReset().mockImplementation(async () => createWasmCore(fakeExports()))
+    engine = new TableEngine(load)
+    leave = engine.enter()
+})
+afterEach(() => leave())
+
+async function open() {
+    renderWithQueryClient(
+        <WindowProvider>
+            <EngineDiagnosticsButton engine={engine} />
+        </WindowProvider>,
+    )
+    const opener = screen.getByRole("button", { name: "Diagnóstico" })
+    opener.focus()
+    fireEvent.click(opener)
+    return { opener, dialog: await screen.findByRole("dialog", { name: "Diagnóstico" }) }
+}
+const resource = (name: "grid" | "measurement") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
+const text = () => document.body.textContent
+const measure = () =>
+    act(() => {
+        engine.begin("ruler")
+        engine.aim(initialGrid, { x: 90, y: 10 }, "center", 1)
+        engine.live(initialGrid, [{ x: 0, y: 0 }, { x: 140, y: 0 }])
+        engine.diagnostics.frame(4)
+        engine.end(true)
+    })
+
+it("abrir não carrega nada e mostra os estados vazios", async () => {
+    await open()
+    expect(load).not.toHaveBeenCalled()
+    for (const message of ["Movimente a régua para iniciar a amostra.", "Nenhuma medição realizada.", "Memória indisponível neste navegador.", "Motor não carregado"])
+        expect(text()).toContain(message)
+    expect(resource("grid").getByText("Nenhuma operação ainda")).toBeTruthy()
+})
+it("cada recurso tem a própria preferência, guardada no aparelho e separada do motor em uso", async () => {
+    await open()
+    measure()
+    await waitFor(() => expect(text()).toContain("Meridiano 1.2.3"))
+    expect(resource("grid").getByText("Clássico (TypeScript)")).toBeTruthy()
+    fireEvent.click(resource("measurement").getByText("Clássico"))
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic" })
+    measure()
+    expect(resource("grid").getByText("Rust (WASM)")).toBeTruthy()
+    expect(resource("measurement").getByText("Clássico (TypeScript)")).toBeTruthy()
+    expect(resource("measurement").getByRole("status").textContent).toBe("O motor Rust não é usado neste recurso.")
+})
+it("escolher Rust carrega na hora; a falha é explicada e só tenta de novo a pedido", async () => {
+    load.mockRejectedValueOnce(new EngineFailure("network"))
+    await open()
+    fireEvent.click(resource("measurement").getByText("Rust"))
+    await waitFor(() => expect(resource("measurement").getByText(/Não foi possível carregar o motor Rust\. Usando o motor clássico temporariamente\./)).toBeTruthy())
+    measure()
+    expect(load).toHaveBeenCalledTimes(1)
+    fireEvent.click(resource("measurement").getByRole("button", { name: /Tentar novamente/ }))
+    await waitFor(() => expect(resource("measurement").getByText(/Motor Rust disponível/)).toBeTruthy())
+    expect(load).toHaveBeenCalledTimes(2)
+})
+it("mostra a amostra, as medições e a memória; Zerar volta ao começo", async () => {
+    await engine.runtime.request()
+    await open()
+    measure()
+    await waitFor(() => expect(document.querySelector('[data-engine-frames="rust"]')?.textContent).toContain("1 quadros"))
+    expect(document.querySelector('[data-engine-operations="grid-rust"]')).toBeTruthy()
+    expect(text()).toContain("1 de 1 concluídas")
+    expect(text()).toContain("0,1 MB (0,1 MB)")
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(text()).toContain("Nenhuma medição realizada."))
+    expect(text()).toContain("0 de 0 concluídas")
+})
+it("Esc fecha e devolve o foco ao botão", async () => {
+    const { opener, dialog } = await open()
+    dialog.focus()
+    fireEvent.keyDown(dialog, { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Diagnóstico" })).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(opener))
+})

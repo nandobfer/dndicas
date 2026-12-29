@@ -28,8 +28,10 @@ import { TableDock } from "./TableDock"
 import { TableHeader } from "./TableHeader"
 import { TableParticipants } from "./TableParticipants"
 import { TableQuality } from "./TableQuality"
+import { EngineDiagnosticsButton } from "./EngineDiagnostics"
 import { usePreparationStay } from "../../hooks/usePreparationTelemetry"
 import { useTableTelemetry } from "../../hooks/useTableTelemetry"
+import { MeasureEngineContext, useTableEngine } from "../../hooks/useTableEngine"
 import type { ToolMemory } from "../../hooks/useTableTools"
 import type { TableSignals } from "../../table/telemetry"
 import { useCampaignFloors } from "../../hooks/useCampaignFloors"
@@ -97,7 +99,8 @@ export default function CampaignTable({
         floors.visit(at.id, { onError: () => (following.current = undefined) })
     }
     const { compact, side } = useTableShell()
-    const toolMemory = useRef<ToolMemory>(null)
+    const toolMemory = useRef<ToolMemory>(null),
+        engine = useTableEngine()
     const reconnecting = disconnected || (!!room && !room.ready)
     return (
         // O mapa vai de borda a borda. Só os controles sobre ele recuam, pelas variáveis `--table-*` do `globals.css`.
@@ -150,6 +153,7 @@ export default function CampaignTable({
                 </div>
                 <div id="campaign-map-controls" className="empty:hidden" />
                 <TableQuality />
+                <EngineDiagnosticsButton engine={engine} />
             </TableHeader>
             <TableCallOverlay onTight={setTight} />
             {!tight && <FloorRequests campaign={campaign} floors={floors} />}
@@ -168,17 +172,19 @@ export default function CampaignTable({
             )}
             {scene ? (
                 <TableContext.Provider value={room}>
-                    <TokenWorkspace
-                        key={`${scene.id}:${scene.imageRevision}`}
-                        map={scene}
-                        campaign={campaign}
-                        publication={table.data?.version}
-                        paused={disconnected}
-                        floors={floors}
-                        observe={observe}
-                        usable={usable}
-                        toolMemory={toolMemory}
-                    />
+                    <MeasureEngineContext.Provider value={engine}>
+                        <TokenWorkspace
+                            key={`${scene.id}:${scene.imageRevision}`}
+                            map={scene}
+                            campaign={campaign}
+                            publication={table.data?.version}
+                            paused={disconnected}
+                            floors={floors}
+                            observe={observe}
+                            usable={usable}
+                            toolMemory={toolMemory}
+                        />
+                    </MeasureEngineContext.Provider>
                 </TableContext.Provider>
             ) : (
                 <div className="relative grid min-h-0 flex-1 place-content-center justify-items-center gap-3 overflow-y-auto bg-black/15 pb-[calc(var(--table-bottom)_+_1rem)] pl-[calc(var(--table-left)_+_1rem)] pr-[calc(var(--table-right)_+_1rem)] pt-[calc(var(--table-top)_+_1rem)] text-center">

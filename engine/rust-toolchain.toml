@@ -1,0 +1,5 @@
+# O alvo WASM fica de fora de propósito: com ele aqui, o rustup o instalaria sozinho na máquina de quem só roda os testes nativos.
+# O CI e o Dockerfile o acrescentam de forma explícita. A versão se repete na imagem e no alvo baixado pelo Dockerfile.
+[toolchain]
+channel = "1.98.0"
+profile = "minimal"

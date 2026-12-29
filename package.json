@@ -21,6 +21,8 @@
         "search-cli": "tsx scripts/search-cli.ts",
         "dice-override-cli": "tsx scripts/dice-override-cli.ts",
         "query-db": "tsx scripts/query-db.ts",
+        "engine:build": "node scripts/engine/build-wasm.mjs",
+        "engine:vectors": "tsx scripts/engine/build-vectors.ts",
         "sound:import": "tsx scripts/import-sound-library.ts"
     },
     "dependencies": {

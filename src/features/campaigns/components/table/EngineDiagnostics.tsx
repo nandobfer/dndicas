@@ -1,0 +1,239 @@
+import { useState, useSyncExternalStore, type ReactNode } from "react"
+import { AnimatePresence } from "framer-motion"
+import { Activity, Cpu, MemoryStick, RotateCcw, Scale } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
+import { OptionTabs } from "@/components/ui/opex/option-tabs"
+import { capabilities, ENGINE_ABI, type Capability, type EngineKind, type FailureReason, type Preference } from "@/features/vtt-engine/contracts"
+import { mixes, type FrameReport, type Mix, type Stats } from "@/features/vtt-engine/diagnostics"
+import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
+import type { CapabilityState } from "@/features/vtt-engine/runtime"
+import type { TableEngine } from "../../engine/measurement"
+import { TableWindow, WindowError, WindowSection } from "../window"
+
+const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória" }
+const engines: Record<EngineKind, string> = { classic: "Clássico (TypeScript)", rust: "Rust (WASM)" }
+const mixLabels: Record<Mix, string> = { ...engines, mixed: "Um motor em cada recurso" }
+const options = [
+    { value: "auto", label: "Automático" },
+    { value: "classic", label: "Clássico", title: engines.classic },
+    { value: "rust", label: "Rust", title: engines.rust },
+] as const satisfies readonly { value: Preference; label: string; title?: string }[]
+const failures: Record<FailureReason, string> = {
+    unsupported: "Este navegador não executa o motor Rust.",
+    network: "Não foi possível carregar o motor Rust.",
+    timeout: "O motor Rust demorou demais para carregar.",
+    artifact: "O motor Rust desta versão não está disponível.",
+    version: "O motor Rust é de outra versão da mesa. Recarregue a página se continuar.",
+    capability: "Esta capacidade não está disponível nesta versão.",
+    execution: "O motor Rust parou de responder.",
+    result: "O motor Rust devolveu uma resposta inválida.",
+}
+
+const number = (value: number, digits: number) => value.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits })
+const ms = (value: number) => `${number(value, value < 1 ? 3 : 1)} ms`
+const mib = (value: number) => `${number(value / 1024 / 1024, 1)} MB`
+const three = (stats: Stats) => `${ms(stats.median)} · ${ms(stats.p95)} · ${ms(stats.worst)}`
+
+function Facts({ rows }: { rows: [string, ReactNode][] }) {
+    return (
+        <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs">
+            {rows.map(([label, value]) => (
+                <div key={label} className="contents">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="text-right tabular-nums">{value}</dd>
+                </div>
+            ))}
+        </dl>
+    )
+}
+
+function Resource({
+    capability,
+    state,
+    preference,
+    load,
+    retry,
+}: {
+    capability: Capability
+    state: CapabilityState
+    preference: Preference
+    load: () => void
+    retry: () => void
+}) {
+    const wants = preference !== "classic"
+    return (
+        <div className="space-y-2" data-engine-resource={capability}>
+            <p className="font-medium">{resources[capability]}</p>
+            <OptionTabs
+                size="xs"
+                aria-label={`Motor de ${resources[capability].toLowerCase()}`}
+                options={options}
+                value={preference}
+                onChange={(value) => {
+                    setEnginePreference(capability, value)
+                    if (value === "rust" && state.phase === "idle") load()
+                }}
+            />
+            <Facts rows={[["Em uso", state.effective ? engines[state.effective] : "Nenhuma operação ainda"]]} />
+            {wants && state.phase === "failed" ? (
+                <WindowError retry={retry}>
+                    {failures[state.reason ?? "execution"]} Usando o motor clássico temporariamente.
+                </WindowError>
+            ) : (
+                <p role="status" className="text-xs text-muted-foreground">
+                    {!wants
+                        ? "O motor Rust não é usado neste recurso."
+                        : state.phase === "loading"
+                          ? "Carregando o motor Rust…"
+                          : state.phase === "ready"
+                            ? "Motor Rust disponível. A troca vale a partir da próxima medição."
+                            : "O motor Rust carrega na primeira medição."}
+                </p>
+            )}
+        </div>
+    )
+}
+
+function Performance({ mix, frames }: { mix: Mix; frames: FrameReport }) {
+    const { fps, intervals, draws, over60, over30, pauses, longestPause } = frames
+    if (!draws) return null
+    return (
+        <div className="space-y-1" data-engine-frames={mix}>
+            <p className="font-medium">{mixLabels[mix]}</p>
+            <Facts
+                rows={[
+                    ["Quadros por segundo em movimento", fps === null ? "—" : number(fps, 1)],
+                    ["Entre quadros (mediana · p95 · pior)", intervals ? three(intervals) : "—"],
+                    ["Desenho (mediana · p95 · pior)", three(draws)],
+                    ["Acima de 16,67 ms · 33,33 ms", `${over60} · ${over30}`],
+                    ["Pausas acima de 100 ms", longestPause === null ? "0" : `${pauses} (maior: ${ms(longestPause)})`],
+                    ["Amostra", `${draws.count} quadros em ${number((intervals?.total ?? 0) / 1000, 1)} s`],
+                ]}
+            />
+        </div>
+    )
+}
+
+function Diagnostics({ engine }: { engine: TableEngine }) {
+    const { runtime, diagnostics, usage } = engine
+    const chosen = useEnginePreferences(),
+        state = useSyncExternalStore(runtime.subscribe, runtime.snapshot, runtime.snapshot),
+        report = useSyncExternalStore(diagnostics.subscribe, diagnostics.snapshot, diagnostics.snapshot),
+        used = useSyncExternalStore(usage.subscribe, usage.snapshot, usage.snapshot)
+    const measured = mixes.some((mix) => report.frames[mix].draws),
+        { heap, heapLimit, heapPeak, wasm, wasmPeak } = report.memory
+    const operations = capabilities.flatMap((capability) =>
+        (["classic", "rust"] as const).flatMap((kind) => {
+            const stats = report.operations[capability][kind]
+            return stats ? [{ capability, kind, stats }] : []
+        }),
+    )
+    return (
+        <>
+            <WindowSection
+                title="Motor da mesa"
+                Icon={Cpu}
+                aside={<span className="text-xs text-muted-foreground">{state.version ? `Meridiano ${state.version} · contrato ${ENGINE_ABI}` : `Contrato ${ENGINE_ABI}`}</span>}
+            >
+                {capabilities.map((capability) => (
+                    <Resource key={capability} capability={capability} state={state[capability]} preference={chosen[capability]} load={() => void runtime.request()} retry={() => void runtime.retry()} />
+                ))}
+                {state.grid.phase === "idle" && (chosen.grid !== "classic" || chosen.measurement !== "classic") && (
+                    <Button size="sm" variant="outline" onClick={() => void runtime.request()}>
+                        Carregar o motor Rust agora
+                    </Button>
+                )}
+            </WindowSection>
+            <WindowSection
+                title="Desempenho"
+                Icon={Activity}
+                aside={
+                    <span className="text-xs text-muted-foreground">{report.moving ? "Medindo…" : measured ? "Em repouso." : null}</span>
+                }
+            >
+                {!measured && <p className="text-xs text-muted-foreground">Movimente a régua para iniciar a amostra.</p>}
+                {mixes.map((mix) => (
+                    <Performance key={mix} mix={mix} frames={report.frames[mix]} />
+                ))}
+            </WindowSection>
+            <WindowSection
+                title="Comparação"
+                Icon={Scale}
+                aside={
+                    <Button size="sm" variant="ghost" onClick={engine.clear}>
+                        <RotateCcw />
+                        Zerar amostra
+                    </Button>
+                }
+            >
+                {operations.length ? (
+                    operations.map(({ capability, kind, stats }) => (
+                        <div key={`${capability}-${kind}`} className="space-y-1" data-engine-operations={`${capability}-${kind}`}>
+                            <p className="font-medium">
+                                {resources[capability]} · {engines[kind]}
+                            </p>
+                            <Facts
+                                rows={[
+                                    ["Média por operação", ms(stats.total / stats.count)],
+                                    ["Mediana · p95 · pior", three(stats)],
+                                    ["Operações", stats.count.toLocaleString("pt-BR")],
+                                ]}
+                            />
+                        </div>
+                    ))
+                ) : (
+                    <p className="text-xs text-muted-foreground">Nenhuma medição realizada.</p>
+                )}
+                <Facts
+                    rows={[
+                        ...(["classic", "rust"] as const).map((kind): [string, string] => [
+                            `Medições · ${engines[kind]}`,
+                            `${used[kind].finished} de ${used[kind].started} concluídas`,
+                        ]),
+                        ["Falhas do motor Rust · voltas ao clássico", `${used.failures} · ${used.fallbacks}`],
+                    ]}
+                />
+            </WindowSection>
+            <WindowSection title="Memória" Icon={MemoryStick}>
+                <Facts
+                    rows={[
+                        ["JavaScript em uso (pico)", heap === null ? "Memória indisponível neste navegador." : `${mib(heap)} (${mib(heapPeak ?? heap)})`],
+                        ...(heapLimit === null ? [] : [["Limite do JavaScript", mib(heapLimit)] as [string, string]]),
+                        ["Reservada pelo motor Rust (pico)", wasm === null ? "Motor não carregado" : `${mib(wasm)} (${mib(wasmPeak ?? wasm)})`],
+                    ]}
+                />
+                <p className="text-xs text-muted-foreground">Nenhum destes valores é a memória total do navegador ou do aparelho.</p>
+            </WindowSection>
+        </>
+    )
+}
+
+/** Motor e desempenho neste aparelho. Não muda resultados nem o que cada pessoa pode ver. */
+export function EngineDiagnosticsButton({ engine }: { engine: TableEngine }) {
+    const [open, setOpen] = useState(false),
+        [attention, call] = useState(0)
+    return (
+        <>
+            <Button
+                size="sm"
+                variant="ghost"
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                onClick={() => {
+                    setOpen(true)
+                    call((count) => count + 1)
+                }}
+            >
+                <Activity />
+                Diagnóstico
+            </Button>
+            <AnimatePresence>
+                {open && (
+                    <TableWindow key="diagnostics" title="Diagnóstico" size="diagnostics" attention={attention} close={() => setOpen(false)}>
+                        <Diagnostics engine={engine} />
+                    </TableWindow>
+                )}
+            </AnimatePresence>
+        </>
+    )
+}
