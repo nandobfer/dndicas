@@ -77,8 +77,7 @@ enum Stop {
 /// Uma saída por vez: o segundo pedido é recusado enquanto o primeiro não termina.
 pub fn leave(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port) -> Result<Leaving, Refusal> {
     let state = || updates.lock().unwrap_or_else(PoisonError::into_inner);
-    let release = state().begin()?;
-    let scheduled = state().saved().scheduled;
+    let release = state().begin(mode)?;
     if !exit_holds(&port.activity()).is_empty() {
         let leaving = busy(mode, port, &release);
         state().stay(true);
@@ -96,7 +95,7 @@ pub fn leave(updates: &Mutex<Updates>, mode: Mode, port: &mut impl Port) -> Resu
     port.freeze(false);
     let recorded = match stop {
         Stop::Failed(failure) => state().install_failed(failure),
-        Stop::Busy | Stop::Withdrawn | Stop::Cancelled => state().give_up(scheduled),
+        Stop::Busy | Stop::Withdrawn | Stop::Cancelled => state().give_up(),
     };
     if recorded {
         port.save(&|| state().saved().clone());

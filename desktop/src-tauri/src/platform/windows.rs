@@ -113,6 +113,7 @@ pub fn run() {
             desktop_update_activity,
             desktop_update_request,
             desktop_update_cancel_schedule,
+            desktop_update_cancel_exit,
             desktop_update_acknowledge
         ])
         .setup(move |app| Ok(setup(app, since)?))
@@ -602,6 +603,12 @@ fn desktop_update_request(window: WebviewWindow, shell: State<'_, Shell>, reques
 fn desktop_update_cancel_schedule(window: WebviewWindow, shell: State<'_, Shell>) -> Result<(), Refusal> {
     check(&window, &shell, Caller::Site)?;
     shell.updater.cancel_schedule()
+}
+
+#[tauri::command(async)]
+fn desktop_update_cancel_exit(window: WebviewWindow, shell: State<'_, Shell>, exit: u64) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    shell.updater.cancel_exit(exit)
 }
 
 #[tauri::command(async)]

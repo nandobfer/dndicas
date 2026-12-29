@@ -10,7 +10,7 @@ export const report = {
 }
 
 export const updateStatus = {
-    page: 7, phase: "current", release: null as { version: string; published: string; notes: string } | null, progress: null as { received: number; total: number } | null, holds: [] as string[],
+    page: 7, phase: "current", awaitingCheck: null as number | null, release: null as { version: string; published: string; notes: string } | null, progress: null as { received: number; total: number } | null, holds: [] as string[],
     checkedAt: 1_767_000_000_000, failure: null as string | null, outcome: null as { ending: string; version: string; notes: string } | null,
     report: { checks: 2, detected: 1, downloadsStarted: 1, downloadsCompleted: 1, installsRequested: 0, installsConfirmed: 0, deferrals: 3, failures: { network: 1, signature: 1 }, checkMs: 400, downloadMs: 9_000, installMs: 95_000 as number | null, lost: 0 },
 }

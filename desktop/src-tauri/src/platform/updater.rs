@@ -165,6 +165,10 @@ impl Updater {
         self.persist()
     }
 
+    pub fn cancel_exit(&self, exit: u64) -> Result<(), Refusal> {
+        lock(&self.updates).cancel_exit(exit)
+    }
+
     pub fn acknowledge(&self) -> Result<(), Refusal> {
         lock(&self.updates).acknowledge();
         self.persist()

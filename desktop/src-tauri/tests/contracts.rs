@@ -3,7 +3,7 @@ use dndicas_desktop::scope::AppScope;
 use dndicas_desktop::update::{channel::Channel, Request};
 use url::Url;
 
-const COMMANDS: [&str; 13] = [
+const COMMANDS: [&str; 14] = [
     "desktop_retry",
     "desktop_info",
     "desktop_external_auth",
@@ -16,6 +16,7 @@ const COMMANDS: [&str; 13] = [
     "desktop_update_activity",
     "desktop_update_request",
     "desktop_update_cancel_schedule",
+    "desktop_update_cancel_exit",
     "desktop_update_acknowledge",
 ];
 

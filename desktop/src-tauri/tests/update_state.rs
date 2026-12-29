@@ -505,11 +505,22 @@ fn cancelar_durante_a_espera_nao_instala_quando_a_verificacao_termina() {
             let mut port = Fake::new(vec![free()], vec![Answer::Proceed]);
             port.while_waiting = Box::new(|| {
                 let mut updates = updates.lock().unwrap();
-                assert_eq!(updates.status(None, &free()).phase, Phase::AwaitingCheck);
+                let status = updates.status(Some(7), &free());
+                assert_eq!(status.phase, Phase::Installing);
+                let exit = status.awaiting_check.unwrap();
+                // O mesmo formato que `tests/backend/desktop/update-contract.test.ts` lê com o contrato anterior.
+                let fixture: serde_json::Value = serde_json::from_str(include_str!("fixtures/awaiting-check.json")).unwrap();
+                let keys = |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+                let sent = serde_json::to_value(&status).unwrap();
+                assert_eq!(
+                    (keys(&sent), &sent["phase"], keys(&sent["report"])),
+                    (keys(&fixture), &fixture["phase"], keys(&fixture["report"]))
+                );
                 if closing {
                     assert!(updates.cancel_waiting());
                 } else {
-                    updates.cancel_schedule();
+                    assert_eq!(updates.cancel_exit(exit + 1), Err(Refusal::Stale));
+                    assert_eq!(updates.cancel_exit(exit), Ok(()));
                 }
             });
             assert_eq!(leave(&updates, mode, &mut port), Ok(Leaving::Stay));
@@ -533,11 +544,60 @@ fn cancelar_ate_a_entrega_desfaz_a_tentativa() {
     ready.request(Request::InstallOnExit).unwrap();
     let updates = Mutex::new(ready);
     let mut port = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
-    port.while_saving = Box::new(|| updates.lock().unwrap().cancel_schedule());
+    port.while_saving = Box::new(|| {
+        let mut updates = updates.lock().unwrap();
+        let _ = (0..100).find(|exit| updates.cancel_exit(*exit).is_ok());
+    });
     assert_eq!(leave(&updates, Mode::OnExit, &mut port), Ok(Leaving::Stay));
     assert!(port.installed.is_empty() && !port.frozen);
     let last = port.saves.last().unwrap();
     assert_eq!((&last.attempt, last.scheduled), (&None, true));
+}
+
+/// A central ainda mostra a espera de uma saída que o aplicativo já encerrou.
+#[test]
+fn cancelar_uma_saida_ja_encerrada_preserva_o_agendamento() {
+    let mut lab = lab(Saved::default());
+    let offer = lab.verdict("0.2.1");
+    let first = lab.check(0, &free());
+    lab.updates.checked(first, offer.clone(), 40, 1);
+    let attempt = lab.download(50, &free());
+    lab.updates.downloaded(attempt, Ok(()), 90);
+    lab.updates.request(Request::InstallOnExit).unwrap();
+    let check = lab.check(7 * HOUR, &free());
+    let updates = Mutex::new(lab.updates);
+    let mut shown = None;
+    let mut port = Fake::new(vec![free(), Holds::from([Hold::Call])], vec![Answer::Proceed]);
+    port.while_waiting = Box::new(|| {
+        let mut updates = updates.lock().unwrap();
+        shown = updates.status(None, &free()).awaiting_check;
+        updates.checked(check, offer.clone(), 7 * HOUR + 1, 1);
+    });
+    assert_eq!(leave(&updates, Mode::Now, &mut port), Ok(Leaving::Stay));
+    drop(port);
+    let exit = shown.unwrap();
+    assert_eq!(updates.lock().unwrap().cancel_exit(exit), Err(Refusal::Stale));
+    let status = updates.lock().unwrap().status(None, &free());
+    assert_eq!((status.phase, status.awaiting_check), (Phase::Scheduled, None));
+
+    // Nem alcança a saída seguinte.
+    let mut next = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
+    next.while_asking = Box::new(|| assert_eq!(updates.lock().unwrap().cancel_exit(exit), Err(Refusal::Stale)));
+    assert_eq!(leave(&updates, Mode::Now, &mut next), Ok(Leaving::Handed));
+}
+
+#[test]
+fn tirar_o_agendamento_durante_a_saida_vale_mesmo_com_a_tentativa_registrada() {
+    for (mode, ending) in [(Mode::OnExit, Leaving::Stay), (Mode::Now, Leaving::Handed)] {
+        let mut ready = lab(Saved::default()).ready();
+        ready.request(Request::InstallOnExit).unwrap();
+        let updates = Mutex::new(ready);
+        let mut port = Fake::new(vec![free(), free()], vec![Answer::Proceed]);
+        port.while_saving = Box::new(|| updates.lock().unwrap().cancel_schedule());
+        assert_eq!(leave(&updates, mode, &mut port), Ok(ending));
+        drop(port);
+        assert!(!updates.lock().unwrap().saved().scheduled);
+    }
 }
 
 #[test]

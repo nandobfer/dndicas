@@ -16,6 +16,7 @@ use crate::contracts::Refusal;
 use activity::{download_holds, exit_holds, Hold, Holds};
 use channel::Distribution;
 use diagnostics::{Failure, UpdateReport};
+use install::Mode;
 use manifest::{Release, Verdict};
 use persistence::{installed_in, Attempt, Ending, Measure, Outcome, Saved};
 use schedule::Schedule;
@@ -54,8 +55,6 @@ pub enum Phase {
     Ready,
     InstallHeld,
     Scheduled,
-    /// A pessoa aceitou, e falta terminar a verificação em curso.
-    AwaitingCheck,
     Installing,
     Failed,
 }
@@ -79,6 +78,9 @@ pub struct Status {
     /// Número da página, exigido ao informar atividades. Nulo durante uma navegação.
     pub page: Option<u64>,
     pub phase: Phase,
+    /// Saída aceita que ainda espera uma verificação, pelo número que [`Updates::cancel_exit`] pede.
+    /// Fica fora de `phase` porque um site anterior recusa a resposta inteira se vier uma fase que ele não conhece.
+    pub awaiting_check: Option<u64>,
     pub release: Option<ReleaseInfo>,
     pub progress: Option<Progress>,
     pub holds: Holds,
@@ -109,6 +111,10 @@ pub struct Updates {
     installing: bool,
     /// A saída espera a verificação em curso.
     awaiting: bool,
+    /// Número e modo da última saída, e se havia a intenção de atualizar ao sair quando ela começou.
+    exit: u64,
+    leaving: Option<Mode>,
+    intent: bool,
     /// A pessoa desistiu da saída em andamento.
     cancelled: bool,
     insisted: bool,
@@ -145,6 +151,9 @@ impl Updates {
             ready: false,
             installing: false,
             awaiting: false,
+            exit: 0,
+            leaving: None,
+            intent: false,
             cancelled: false,
             insisted: false,
             held: false,
@@ -353,13 +362,20 @@ impl Updates {
         Ok(())
     }
 
-    /// Com uma saída em andamento, desiste só dela, até a entrega ao instalador: a intenção de atualizar ao sair continua.
+    /// Tira a intenção de atualizar ao sair. Se a saída em andamento veio dela, desiste dessa saída também.
     pub fn cancel_schedule(&mut self) {
-        if self.installing {
-            self.cancelled = true;
-        } else {
-            self.saved.scheduled = false;
+        self.saved.scheduled = false;
+        self.intent = false;
+        self.cancelled |= self.installing && self.leaving == Some(Mode::OnExit);
+    }
+
+    /// Desiste só da saída `exit`, até a entrega ao instalador. A intenção de atualizar ao sair continua.
+    pub fn cancel_exit(&mut self, exit: u64) -> Result<(), Refusal> {
+        if !self.installing || exit != self.exit {
+            return Err(Refusal::Stale);
         }
+        self.cancelled = true;
+        Ok(())
     }
 
     /// Fechar a janela durante a espera também desiste. `false`: não havia espera.
@@ -372,10 +388,13 @@ impl Updates {
         self.saved.outcome = None;
     }
 
-    fn begin(&mut self) -> Result<Release, Refusal> {
+    fn begin(&mut self, mode: Mode) -> Result<Release, Refusal> {
         let release = self.release.clone().filter(|_| self.ready && !self.installing).ok_or(Refusal::Stale)?;
         self.installing = true;
         self.cancelled = false;
+        self.exit = self.next();
+        self.leaving = Some(mode);
+        self.intent = self.saved.scheduled;
         self.failure = None;
         Ok(release)
     }
@@ -409,9 +428,9 @@ impl Updates {
     }
 
     /// Desiste sem erro e devolve a intenção que valia antes. `true` se havia uma tentativa registrada.
-    fn give_up(&mut self, scheduled: bool) -> bool {
+    fn give_up(&mut self) -> bool {
         let recorded = self.saved.attempt.take().is_some();
-        self.saved.scheduled |= recorded && scheduled;
+        self.saved.scheduled |= recorded && self.intent;
         recorded
     }
 
@@ -425,8 +444,6 @@ impl Updates {
         let waiting = if self.ready { exit_holds(holds) } else { download_holds(holds, self.insisted) };
         let phase = if self.distribution.is_none() {
             Phase::Unavailable
-        } else if self.awaiting {
-            Phase::AwaitingCheck
         } else if self.installing {
             Phase::Installing
         } else if self.ready {
@@ -459,6 +476,7 @@ impl Updates {
         Status {
             page,
             phase,
+            awaiting_check: self.awaiting.then_some(self.exit),
             release: self.release.as_ref().map(|release| ReleaseInfo {
                 version: release.version.to_string(),
                 published: release.published.clone(),

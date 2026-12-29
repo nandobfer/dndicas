@@ -97,4 +97,6 @@ export const checkUpdate = () => update("check")
 export const reportActivity = (page: number, holds: UpdateHold[], probe: number | null, frozen: boolean) => update("activity", { page, holds, probe, frozen })
 export const requestUpdate = (request: UpdateRequest) => update("request", { request })
 export const cancelUpdateSchedule = () => update("cancel_schedule")
+/** Desiste só da saída `exit`; recusado se ela já terminou. */
+export const cancelUpdateExit = (exit: number) => update("cancel_exit", { exit })
 export const acknowledgeUpdate = () => update("acknowledge")

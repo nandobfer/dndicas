@@ -4,7 +4,8 @@ import { z } from "zod"
 export type UpdateHold = "table" | "call" | "recording" | "preparation" | "map" | "sheet" | "journal" | "play-queue" | "uploads" | "editing"
 export type UpdateRequest = "install-now" | "install-on-exit" | "download"
 
-export const UPDATE_PHASES = ["unavailable", "idle", "checking", "current", "available", "download-held", "downloading", "verifying", "ready", "install-held", "scheduled", "awaiting-check", "installing", "failed"] as const
+/** Uma fase nova faz os sites já publicados recusarem a resposta inteira: o que for novo entra em campo opcional. */
+export const UPDATE_PHASES = ["unavailable", "idle", "checking", "current", "available", "download-held", "downloading", "verifying", "ready", "install-held", "scheduled", "installing", "failed"] as const
 export type UpdatePhase = (typeof UPDATE_PHASES)[number]
 
 const count = z.number().int().nonnegative()
@@ -13,6 +14,8 @@ const notes = z.string().max(20_000)
 export const updateStatusSchema = z.object({
     page: count.nullable(),
     phase: z.enum(UPDATE_PHASES),
+    /** Em `installing`: número da saída que ainda espera uma verificação e pode ser cancelada. */
+    awaitingCheck: count.nullish(),
     release: z.object({ version, published: z.string().max(40), notes }).nullable(),
     progress: z.object({ received: count, total: count }).nullable(),
     holds: z.array(z.string().max(40)).max(40),

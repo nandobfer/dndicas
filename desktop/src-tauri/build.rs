@@ -43,6 +43,7 @@ fn main() {
         "desktop_update_activity",
         "desktop_update_request",
         "desktop_update_cancel_schedule",
+        "desktop_update_cancel_exit",
         "desktop_update_acknowledge",
     ])))
     .expect("configuração do Tauri inválida");

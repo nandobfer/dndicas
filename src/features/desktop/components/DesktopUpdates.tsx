@@ -7,7 +7,7 @@ import { toast } from "sonner"
 import { Button } from "@/core/ui/button"
 import { Progress } from "@/core/ui/progress"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
-import { acknowledgeUpdate, cancelUpdateSchedule, checkUpdate, connectDesktop, hasCapability, isDesktop, requestUpdate, useDesktop } from "../runtime"
+import { acknowledgeUpdate, cancelUpdateExit, cancelUpdateSchedule, checkUpdate, connectDesktop, hasCapability, isDesktop, requestUpdate, useDesktop } from "../runtime"
 import { currentHolds, useUpdateHold } from "../update-activity"
 import { CHANNEL_LABELS, failureLabel, holdLabel, type UpdatePhase, type UpdateStatus } from "../update-contract"
 import { refreshUpdates, showUpdates, startUpdates, useDesktopUpdates } from "../updates"
@@ -27,11 +27,10 @@ const TITLES: Record<UpdatePhase, string> = {
     ready: "Atualização pronta",
     "install-held": "Atualização pronta, esperando você terminar",
     scheduled: "A atualização será instalada ao sair",
-    "awaiting-check": "Esperando a verificação terminar para instalar",
     installing: "Abrindo o instalador...",
     failed: "Não foi possível atualizar",
 }
-const BUSY: UpdatePhase[] = ["checking", "verifying", "awaiting-check", "installing"]
+const BUSY: UpdatePhase[] = ["checking", "verifying", "installing"]
 /** Fases com uma operação em curso, em que o pedido não teria efeito. */
 const UNCHECKABLE: UpdatePhase[] = [...BUSY, "downloading"]
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`
@@ -49,6 +48,7 @@ export function UpdatePanel({ status, outcome }: { status: UpdateStatus; outcome
     const [busy, setBusy] = useState(false)
     const { phase, release, progress, holds } = status
     const scheduled = phase === "scheduled"
+    const waiting = phase === "installing" ? (status.awaitingCheck ?? null) : null
     async function run(action: () => Promise<unknown>) {
         setBusy(true)
         try {
@@ -71,9 +71,9 @@ export function UpdatePanel({ status, outcome }: { status: UpdateStatus; outcome
             <section className="space-y-3 rounded-lg border border-white/10 bg-white/5 p-3">
                 <div className="flex items-center gap-2" role="status">
                     <PhaseIcon phase={phase} />
-                    <p className="font-medium">{TITLES[phase]}</p>
+                    <p className="font-medium">{waiting === null ? TITLES[phase] : "Esperando a verificação terminar para instalar"}</p>
                 </div>
-                {phase === "awaiting-check" && <p className="text-sm text-white/70">Você ainda pode desistir: cancele aqui ou feche a janela.</p>}
+                {waiting !== null && <p className="text-sm text-white/70">Você ainda pode desistir: cancele aqui ou feche a janela.</p>}
                 {status.failure && <p className="text-sm text-amber-300">{failureLabel(status.failure)}</p>}
                 {progress && phase === "downloading" && (
                     <div className="space-y-1">
@@ -102,12 +102,12 @@ export function UpdatePanel({ status, outcome }: { status: UpdateStatus; outcome
                     </div>
                 )}
             </section>
-            {phase === "awaiting-check" && (
-                <Button variant="outline" disabled={busy} onClick={() => void run(cancelUpdateSchedule)}>
+            {waiting !== null && (
+                <Button variant="outline" disabled={busy} onClick={() => void run(() => cancelUpdateExit(waiting))}>
                     Cancelar atualização
                 </Button>
             )}
-            {phase !== "unavailable" && phase !== "installing" && phase !== "awaiting-check" && (
+            {phase !== "unavailable" && phase !== "installing" && (
                 <div className="flex flex-wrap items-center gap-2">
                     {(phase === "ready" || phase === "install-held" || scheduled) && (
                         <Button disabled={busy || holds.length > 0} onClick={() => void run(() => requestUpdate("install-now"))}>
