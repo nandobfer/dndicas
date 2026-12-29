@@ -129,6 +129,8 @@ const move = (patch: object) => ({ type: "frame", member: "p", session: "g", seq
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 })
+    // Parado, o relógio não corta a conferência dos desenhos numa máquina lenta.
+    vi.spyOn(performance, "now").mockReturnValue(0)
     vi.stubGlobal("ImageData", class {})
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((() => blank()) as never)
     vi.mocked(renderer.drawToken).mockImplementation(() => {})

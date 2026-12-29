@@ -38,19 +38,27 @@ function* glance(points: Point[]) {
     yield points[last]
 }
 type Target = Shape | Exclude<Visual, { at: Point }>
-type Entry = { paths: Point[][]; rect: Rect; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; key?: string; visible: boolean; rest?: Iterator<Point | null> }
-/** Tempo por quadro para as conferências completas, em ms. */
-const SPAN = 1.5
+type Entry = { paths: Point[][]; rect: Rect; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; key?: string; visible: boolean; rest?: Iterator<undefined, boolean> }
+/** Tempo por quadro para todas as conferências, em ms, e passos (uma parede ou um ponto) entre duas leituras do relógio. */
+const SPAN = 1.5,
+    STRIDE = 8
 /**
- * A regra da sala refeita a cada quadro, sem parar o desenho: o traço todo em área livre é aprovado de uma vez, um olhar
- * esparso descarta barato o que saiu da visão, e a conferência completa continua de onde parou, com tempo contado. Enquanto ela não termina, o traço fica oculto: a aprovação anterior era de outra visão.
+ * A regra da sala refeita a cada quadro, sem parar o desenho, em três etapas com tempo contado: o traço todo em área livre é aprovado de uma vez, um olhar
+ * esparso descarta barato o que saiu da visão, e a conferência completa decide o resto. No quadro seguinte, continua de onde parou. Enquanto ela não termina, o traço fica oculto: a aprovação anterior era de outra visão.
  */
-export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Point) => boolean, covers: (rect: Rect) => boolean = () => false) {
-    const known = new WeakMap<Target, Entry>()
+export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Point) => boolean, covers?: (rect: Rect) => Generator<undefined, boolean>) {
+    let known = new WeakMap<Target, Entry>()
     let left = SPAN,
         unsettled = false
-    function* all(paths: Point[][]) {
-        for (const points of paths) yield* samples(points)
+    function* check({ paths, rect }: Entry): Generator<undefined, boolean> {
+        if (covers && (yield* covers(rect))) return true
+        for (const look of [glance, samples])
+            for (const points of paths)
+                for (const p of look(points)) {
+                    if (!p || !sees(p)) return false
+                    yield
+                }
+        return true
     }
     const open = (target: Target): Entry => {
         const shape = "shape" in target ? target.shape : "rotation" in target ? target : undefined,
@@ -71,6 +79,8 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             left = SPAN
             unsettled = false
         },
+        /** Esquece tudo: uma conferência parada no meio guarda a geometria da visão. */
+        clear: () => void (known = new WeakMap()),
         /** Alguma conferência ficou para o próximo quadro. */
         pending: () => unsettled,
         shows(target: Target) {
@@ -86,19 +96,17 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
                 own.key = key
                 own.rest = undefined
                 if (!key || own.long) return settle(false)
-                if (covers(own.rect)) return settle(true)
-                for (const points of own.paths) for (const p of glance(points)) if (!sees(p)) return settle(false)
-                own.rest = all(own.paths)
+                own.rest = check(own)
             }
             if (!own.rest) return own.visible
             const began = performance.now()
             let spent = 0
             while (spent < left) {
-                for (let i = 0; i < 32; i++) {
-                    const { value: p, done } = own.rest.next()
-                    if (done || !p || !sees(p)) {
+                for (let i = 0; i < STRIDE; i++) {
+                    const { value, done } = own.rest.next()
+                    if (done) {
                         left -= performance.now() - began
-                        return settle(!!done)
+                        return settle(value)
                     }
                 }
                 spent = performance.now() - began

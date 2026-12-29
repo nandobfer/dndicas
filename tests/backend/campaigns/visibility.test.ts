@@ -17,6 +17,11 @@ const shapes: Shape[] = [
     { ...newShape("rect", [{ x: 80, y: 80 }, { x: 120, y: 120 }])!, fill: true },
     newShape("text", [{ x: 100, y: 100 }]) ?? line(100, 101),
 ]
+const drain = (steps: Generator<undefined, boolean>) => {
+    let step = steps.next()
+    while (!step.done) step = steps.next()
+    return step.value
+}
 const settle = (own: ReturnType<typeof revealer>, shape: Shape) => {
     let shown: boolean
     do {
@@ -41,7 +46,7 @@ it.each(scenes)("a aprovação de uma vez nunca contradiz a conferência ponto a
     for (let x = 0; x < 400; x += 13)
         for (let y = 0; y < 200; y += 11)
             for (const [w, h] of [[2, 2], [30, 4], [25, 40]] as const) {
-                if (!view.covers([x, y, w, h])) continue
+                if (!drain(view.covers([x, y, w, h]))) continue
                 for (let i = 0; i <= w; i++) for (let j = 0; j <= h; j++) expect(view.sees({ x: x + i, y: y + j }), `${x},${y} ${w}x${h} +${i},${j}`).toBe(true)
             }
 })
@@ -50,10 +55,70 @@ it("um traço longo em área livre aparece no primeiro quadro, e uma parede fina
         eye = { ...items[0], responsible: "j", rotation: 0, position: { x: 100, y: 100 }, sight: { ...normal, range: 200, dark: 200 } },
         free = perception([eye], [], grid, ambient, "j"),
         wall = perception([eye], [{ a: { x: 200, y: 99.9 }, b: { x: 200, y: 100.1 } }], grid, ambient, "j")
-    expect([free.covers([90, 98, 300, 4]), wall.covers([90, 98, 300, 4])]).toEqual([true, false])
+    expect([drain(free.covers([90, 98, 300, 4])), drain(wall.covers([90, 98, 300, 4]))]).toEqual([true, false])
     const own = revealer(grid, () => "a", free.sees, free.covers)
     own.begin()
     expect([own.shows(line(90, 390)), own.pending()]).toEqual([true, false])
+})
+it("a aprovação de uma vez divide o tempo do quadro entre os traços e continua de onde parou, com o traço oculto", () => {
+    let clock = 0
+    vi.spyOn(performance, "now").mockImplementation(() => (clock += 1))
+    const { items, ambient } = scenes[0],
+        eye = { ...items[0], responsible: "j", rotation: 0, position: { x: 100, y: 100 }, sight: { ...normal, range: 200, dark: 200 } },
+        // Todas ao alcance e nenhuma no caminho: a varredura vai até o fim.
+        walls = Array.from({ length: 200 }, (_, i) => ({ a: { x: i, y: 180 }, b: { x: i, y: 190 } })),
+        view = perception([eye], walls, grid, ambient, "j"),
+        keys = { now: "a" }
+    let work = 0
+    const sees = vi.fn(view.sees),
+        own = revealer(grid, () => keys.now, sees, function* (rect) {
+            const steps = view.covers(rect)
+            for (let step = steps.next(); ; step = steps.next()) {
+                work++
+                if (step.done) return step.value
+                yield
+            }
+        }),
+        many = Array.from({ length: 30 }, () => line(90, 390))
+    const frame = () => {
+        work = 0
+        own.begin()
+        return many.map((shape) => own.shows(shape))
+    }
+    // Com o observador em movimento, trinta traços custam por quadro menos que a varredura de um só.
+    for (let i = 0; i < 5; i++) {
+        keys.now = `m${i}`
+        expect(frame()).not.toContain(true)
+        expect([own.pending(), work > 0, work < walls.length / 4]).toEqual([true, true, true])
+    }
+    let total = 0
+    do {
+        frame()
+        total += work
+    } while (own.pending())
+    expect(frame()).not.toContain(false)
+    // Retomou em vez de recomeçar, e a área livre dispensou os pontos.
+    expect([total < many.length * (walls.length + 5), sees.mock.calls.length]).toEqual([true, 0])
+    vi.restoreAllMocks()
+})
+it("esquecer solta a conferência parada no meio, que recomeça com a visão atual", () => {
+    let clock = 0
+    vi.spyOn(performance, "now").mockImplementation(() => (clock += 1))
+    const covers = vi.fn(function* (): Generator<undefined, boolean> {
+            for (let i = 0; i < 100; i++) yield
+            return true
+        }),
+        own = revealer(grid, () => "a", () => true, covers),
+        shape = line(90, 390)
+    for (let i = 0; i < 2; i++) {
+        own.begin()
+        expect(own.shows(shape)).toBe(false)
+    }
+    expect(covers).toHaveBeenCalledTimes(1)
+    own.clear()
+    own.begin()
+    expect([own.shows(shape), covers.mock.calls.length]).toEqual([false, 2])
+    vi.restoreAllMocks()
 })
 it("a conferência longa atravessa quadros com o traço oculto, e o que mudou longe não a refaz", () => {
     let clock = 0,

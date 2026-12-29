@@ -118,7 +118,7 @@ A capacidade `sight` responde, por recorte, o que os observadores alcançam e a 
 - **Conferência**: como na luz do mestre, um trecho por segundo, na máscara e nos canais. Na divergência, tudo o que o Rust pintou é refeito no mesmo quadro (`era`).
 - **Falha**: qualquer uma (exceção, resposta recusada ou divergência) troca `era`, e os blocos já pintados pelo Rust são refeitos no clássico no mesmo quadro.
 - **Repouso**: `rest` solta os Canvas, a geometria e os buffers da visão no motor. O quadro seguinte refaz tudo com a mesma cena.
-- `classicSight` serve a quem monta a visão fora da mesa.
+- `classicSight` serve a quem monta a visão fora da mesa. No repouso, também solta as paredes preparadas.
 
 ## Memória e ciclo de vida (DND-200)
 

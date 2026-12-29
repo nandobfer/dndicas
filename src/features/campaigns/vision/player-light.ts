@@ -176,6 +176,7 @@ export function playerLight({ grid, width, height, items, moved, track, sight: e
     const revealed = revealer(grid, reach, (p) => percept().sees(p), (rect) => percept().covers(rect))
     function clear() {
         surface.release()
+        revealed.clear()
         fields.clear()
         drawn.clear()
         eyes = active = []

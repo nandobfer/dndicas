@@ -73,7 +73,7 @@ afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
 })
-function mount(items: View[], first: Vision, gesturing?: () => boolean) {
+function mount(items: View[], first: Vision, gesturing?: () => boolean, sight: TableEngine["sight"] | null = engine.sight) {
     const layers = new Map<string, (ctx: CanvasRenderingContext2D, frame: Frame) => void>(),
         invalidate = vi.fn(),
         drawn = new Set<() => void>(),
@@ -88,7 +88,7 @@ function mount(items: View[], first: Vision, gesturing?: () => boolean) {
         source: () => map,
         still: () => map,
     } as unknown as Control
-    const vision = mountVision(control, undefined, grid, 512, 256, () => items, null, engine.light, { sight: engine.sight, gesturing })
+    const vision = mountVision(control, undefined, grid, 512, 256, () => items, null, engine.light, { sight: sight ?? undefined, gesturing })
     vision.update(first)
     /** Pinta um quadro e devolve os recortes de luz novos. */
     const frame = (ground = false) => {
@@ -258,6 +258,18 @@ it("no repouso solta também a visão preparada no motor, e a volta sai igual", 
     expect(freed).toBeGreaterThan(0)
     expect(lit(mesa.frame())).toBe(first)
     expect(engine.runtime.snapshot().sight).toMatchObject({ phase: "ready", effective: "rust" })
+})
+it("sem motor a escolher, o repouso solta as paredes preparadas, e só o próximo recorte as refaz", () => {
+    const prepare = vi.spyOn(classicCore.sight, "prepare"),
+        mesa = mount([hero(100)], seen([eye(100, "hero", 40)], [[180, 0, 180, 256]]), undefined, null),
+        first = lit(mesa.frame())
+    mesa.settle()
+    expect(prepare).toHaveBeenCalledTimes(1)
+    mesa.rest.forEach((callback) => callback())
+    expect(prepare).toHaveBeenCalledTimes(1)
+    expect(lit(mesa.frame())).toBe(first)
+    expect(prepare).toHaveBeenCalledTimes(2)
+    expect(prepare.mock.calls[1]).toEqual(prepare.mock.calls[0])
 })
 it("devolve a memória gráfica quando pedem e solta tudo ao sair", () => {
     const mesa = mount([hero(100)], seen([eye(100)]))

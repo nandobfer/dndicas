@@ -33,13 +33,18 @@ export interface SightScene {
 
 /** Direto no TypeScript: fora da mesa não há motor a escolher. */
 export function classicSight(): SightScene {
-    let field = classicCore.sight.prepare([])
+    let segments: Segment[] = [],
+        field: SightField | undefined
+    const drop = () => void (field = undefined)
     return {
         era: 0,
-        walls: (segments) => void (field = classicCore.sight.prepare(segments)),
-        area: (...args) => field.area(...args),
-        rest: () => field.release(),
-        release() {},
+        walls(next) {
+            segments = next
+            drop()
+        },
+        area: (...args) => (field ??= classicCore.sight.prepare(segments)).area(...args),
+        rest: drop,
+        release: drop,
     }
 }
 

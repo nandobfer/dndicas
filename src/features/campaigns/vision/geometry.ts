@@ -152,8 +152,10 @@ const slack = 0.01
 /**
  * O campo alcança o recorte inteiro, até `reach`, sem parede no caminho. Só afirma o que é certo: `false` pede a conferência ponto a ponto.
  * Vale porque a origem e os cantos formam um polígono convexo, e todo raio até o recorte passa dentro dele.
+ * Para a cada parede, para quem chama poder continuar no quadro seguinte.
  */
-export function spans(f: Pick<ReturnType<typeof field>, "origin" | "direction" | "angle" | "segments">, [left, top, width, height]: readonly [number, number, number, number], reach: number) {
+export function* spans(f: Pick<ReturnType<typeof field>, "origin" | "direction" | "angle" | "segments">, [left, top, width, height]: readonly [number, number, number, number], reach: number): Generator<undefined, boolean> {
+    yield
     const { origin: o } = f,
         corners = [left, left + width].flatMap((x) => [top, top + height].map((y): Point => ({ x, y }))),
         cos = Math.cos(f.direction * rad),
@@ -177,7 +179,11 @@ export function spans(f: Pick<ReturnType<typeof field>, "origin" | "direction" |
                 to = (b.x * x + b.y * y) / size
             return Math.min(from, to) > Math.max(...all) + slack || Math.max(from, to) < Math.min(...all) - slack
         }
-    return f.segments().every(({ a, b }) => axes.some((axis) => apart(a, b, axis)) || apart(a, b, { x: a.y - b.y, y: b.x - a.x }))
+    for (const { a, b } of f.segments()) {
+        if (!axes.some((axis) => apart(a, b, axis)) && !apart(a, b, { x: a.y - b.y, y: b.x - a.x })) return false
+        yield
+    }
+    return true
 }
 /** Pixel inteiro amostrado pela posição reduzida `index` (o último fica dentro do recorte). */
 export function sample(index: number, step: number, size: number) {
