@@ -79,7 +79,7 @@ describe("atualização pelo próprio aplicativo (DND-196)", () => {
     it("a página de mentira usa só os comandos do contrato", () => {
         const commands = readFileSync("scripts/desktop/test-site.mjs", "utf8").match(/"desktop_\w+"/g)!
         const declared = readFileSync("desktop/src-tauri/build.rs", "utf8")
-        expect(new Set(commands).size).toBe(9)
+        expect(new Set(commands).size).toBe(15)
         for (const command of commands) expect(declared).toContain(command)
     })
 })
@@ -92,6 +92,23 @@ describe("janelas auxiliares no Windows (DND-198)", () => {
         expect(script.indexOf('lab.ask("windows")')).toBeLessThan(script.indexOf("await uninstall("))
         expect(readFileSync("scripts/desktop/test-site.mjs", "utf8")).toContain('const SURFACE = "/desktop/janela"')
         expect(readFileSync("desktop/src-tauri/src/scope.rs", "utf8")).toContain("desktop/janela")
+    })
+})
+
+describe("cache de mapas no Windows (DND-202)", () => {
+    it("o aplicativo instalado guarda cifrado, relê depois de reabrir e recusa o que não vale", () => {
+        const script = readFileSync("scripts/desktop/verify-app-update.mjs", "utf8")
+        const order = ['store("cache",', "await close()\n    const files = storedFiles()", "em claro", 'store("cache-again",', "await uninstall("].map((text) => script.indexOf(text))
+        expect(order).toEqual([...order].sort((a, b) => a - b))
+        expect(order[0]).toBeGreaterThan(0)
+        expect(script).toContain("kept: true, refused: true, late: true, forgotten: true, files: 0, pending: 0")
+        expect(readFileSync("desktop/src-tauri/src/cache/mod.rs", "utf8")).toContain('ROOT: &str = "mapas"')
+        expect(readFileSync("desktop/src-tauri/src/platform/windows.rs", "utf8")).toContain("app_local_data_dir()")
+    })
+    it("mudar o planejamento compartilhado também confere o aplicativo", () => {
+        expect(cargo).toMatch(/meridiano-core = \{ path = "[^"]*engine\/crates\/meridiano-core"/)
+        expect(workflow).toContain('- "engine/crates/meridiano-core/**"')
+        expect(step("Testar as políticas nativas")).toContain("cargo test --locked")
     })
 })
 
@@ -113,7 +130,7 @@ describe("conferência do instalador", () => {
     })
 
     it("a configuração padrão é a de teste, com atualização assinada e sem volta de versão", () => {
-        const expected = { channel: "teste", version: "0.3.0", product: "Dndicas Desktop Teste", executable: "dndicas-desktop.exe", installer: "Dndicas Desktop Teste_0.3.0_x64-setup.exe" }
+        const expected = { channel: "teste", version: "0.4.0", product: "Dndicas Desktop Teste", executable: "dndicas-desktop.exe", installer: "Dndicas Desktop Teste_0.4.0_x64-setup.exe" }
         expect(expectedInstall(tauri, cargo)).toEqual(expected)
         expect(expectedInstall(tauri, cargo, tauriOverlay("beta", "0.3.0-beta.1"))).toMatchObject({ channel: "beta", version: "0.3.0-beta.1", installer: "Dndicas Desktop Beta_0.3.0-beta.1_x64-setup.exe" })
         expect(() => expectedInstall({ ...tauri, version: "9.9.9" }, cargo)).toThrow(/diverge/)
