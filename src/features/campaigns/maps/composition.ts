@@ -15,8 +15,8 @@ export interface ComposeScene {
     holds(planner: object): boolean
     /** `null`: refaça tudo. */
     plan(before: ComposeView, now: ComposeView, dirty: readonly ComposeRect[]): ComposePlan | null
-    /** O quadro terminou. `ms` é o desenho e `waited`, do pedido ao fim. */
-    done(ms: number, waited: number, surfaces: readonly Composed[]): void
+    /** O quadro terminou. `ms` é o desenho e `waited`, do pedido ao fim. `askedAt`: quando ele foi pedido, em `performance.now()`. */
+    done(ms: number, waited: number, surfaces: readonly Composed[], askedAt: number): void
     /** O gesto em curso foi interrompido. */
     interrupt(): void
     close(): void

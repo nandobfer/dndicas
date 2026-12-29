@@ -216,4 +216,140 @@ describe("superfície de dados", () => {
         await vi.waitFor(() => expect(events.settled).toHaveBeenCalledTimes(1))
         surface.dispose()
     })
+
+    describe("motor sob demanda", () => {
+        const idleMs = 1000
+        function lazy(acquire?: () => Promise<Lease>) {
+            const shadows = { enableShadows: vi.fn(), disableShadows: vi.fn() },
+                events = { table: true, idleMs, error: vi.fn(), settled: vi.fn(), removed: vi.fn(), held: vi.fn() },
+                release = vi.fn(),
+                pending: (() => void)[] = [],
+                diceList: { getFaceValue: () => { value: number } }[] = [],
+                applyColorSet = vi.fn(),
+                box: Runtime = {
+                    ...shadows, diceList, initialize: async () => {}, detachFromGroups: vi.fn(), clearDice: () => { diceList.length = 0 },
+                    DiceFactory: { colordata: { name: "base" }, applyColorSet },
+                    removeDie(die) { diceList.splice(diceList.findIndex(item => item === die), 1) },
+                    roll(notation, options) {
+                        diceList.push({ getFaceValue: () => ({ value: parseInt(notation.split("@")[1]) }) })
+                        ;(options as { onSpawned(): void }).onSpawned()
+                        return new Promise<void>(resolve => pending.push(resolve))
+                    },
+                },
+                get = vi.fn(acquire ?? (async () => ({ box, release })))
+            return { surface: mountDiceSurface(document.createElement("div"), "lambersond", get, events), get, events, release, pending, diceList, applyColorSet, ...shadows }
+        }
+        const flush = () => vi.advanceTimersByTimeAsync(0)
+
+        it("só pega o motor na primeira rolagem e o devolve limpo depois do repouso", async () => {
+            vi.useFakeTimers()
+            const { surface, get, events, release, pending, applyColorSet } = lazy()
+            await vi.advanceTimersByTimeAsync(idleMs * 5)
+            expect(get).not.toHaveBeenCalled()
+            surface.roll(blue, { dwellMs: 100 })
+            await flush()
+            pending[0]()
+            await vi.advanceTimersByTimeAsync(100)
+            expect(events.removed).toHaveBeenCalledWith("blue")
+            // Uma rolagem em sequência aproveita o mesmo motor.
+            await vi.advanceTimersByTimeAsync(idleMs - 1)
+            surface.roll(red, { dwellMs: 100 })
+            await flush()
+            pending[1]()
+            await vi.advanceTimersByTimeAsync(100 + idleMs)
+            expect(get).toHaveBeenCalledOnce()
+            expect(release).toHaveBeenCalledExactlyOnceWith(false)
+            expect(applyColorSet).toHaveBeenLastCalledWith({ name: "base" })
+            expect(events.held).toHaveBeenLastCalledWith(0)
+            expect(vi.getTimerCount()).toBe(0)
+            surface.roll(result("green", 8))
+            expect(get).toHaveBeenCalledTimes(2)
+            surface.dispose()
+        })
+        it("o econômico tira as sombras sem mexer no que está no ar, e o motor volta com elas", async () => {
+            vi.useFakeTimers()
+            const { surface, pending, release, enableShadows, disableShadows } = lazy()
+            surface.roll(blue, { dwellMs: 100 })
+            await flush()
+            surface.roll(red, { dwellMs: 100, economic: true })
+            await flush()
+            expect(disableShadows).not.toHaveBeenCalled()
+            pending.forEach(done => done())
+            await flush()
+            surface.roll(result("green", 8), { dwellMs: 100, economic: true })
+            await flush()
+            expect(disableShadows).toHaveBeenCalledOnce()
+            pending[2]()
+            await vi.advanceTimersByTimeAsync(100 + idleMs)
+            expect(enableShadows).toHaveBeenCalledOnce()
+            expect(release).toHaveBeenCalledWith(false)
+            surface.dispose()
+        })
+        it("sem memória, descarta o motor parado e poupa o que está no ar", async () => {
+            vi.useFakeTimers()
+            const { surface, pending, release, events } = lazy()
+            surface.roll(blue, { dwellMs: 5000 })
+            await flush()
+            expect(surface.rest()).toBe(false)
+            pending[0]()
+            await flush()
+            expect(surface.rest()).toBe(true)
+            expect(surface.rest()).toBe(false)
+            expect(release).toHaveBeenCalledExactlyOnceWith(true)
+            expect(events.removed).toHaveBeenCalledWith("blue")
+            expect(events.settled).toHaveBeenCalledOnce()
+            surface.dispose()
+        })
+        it("concluir revela tudo uma vez e ignora o fim tardio da animação", async () => {
+            vi.useFakeTimers()
+            const { surface, pending, release, events, diceList } = lazy()
+            surface.roll(blue, { dwellMs: 100 })
+            surface.roll(red, { dwellMs: 100 })
+            await flush()
+            surface.conclude()
+            expect(events.settled.mock.calls.map(([roll, , faces]) => [roll.rollId, faces])).toEqual([["blue", undefined], ["red", undefined]])
+            expect(diceList).toHaveLength(0)
+            pending.forEach(done => done())
+            await vi.advanceTimersByTimeAsync(VISUAL_TIMEOUT_MS)
+            expect(events.settled).toHaveBeenCalledTimes(2)
+            expect(events.error).not.toHaveBeenCalled()
+            expect(release).toHaveBeenCalledExactlyOnceWith(true)
+            surface.dispose()
+        })
+        it("com o motor a caminho, avisa os dados só quando aparecem", async () => {
+            vi.useFakeTimers()
+            let arrive!: (lease: Lease) => void
+            const { surface, events, pending } = lazy(() => new Promise(resolve => (arrive = resolve))),
+                appeared = vi.fn(),
+                diceList: { getFaceValue: () => { value: number } }[] = []
+            Object.assign(events, { appeared })
+            surface.roll(blue)
+            await vi.advanceTimersByTimeAsync(3000)
+            expect(appeared).not.toHaveBeenCalled()
+            arrive({ release: vi.fn(), box: { diceList, initialize: async () => {}, detachFromGroups: vi.fn(), roll: (_, options) => {
+                diceList.push({ getFaceValue: () => ({ value: 7 }) })
+                ;(options as { onSpawned(): void }).onSpawned()
+                return new Promise<void>(resolve => pending.push(resolve))
+            } } })
+            await flush()
+            expect(appeared).toHaveBeenCalledExactlyOnceWith("blue")
+            surface.dispose()
+        })
+        it("concluir com o motor a caminho descarta o que chegar depois", async () => {
+            vi.useFakeTimers()
+            let arrive!: (lease: Lease) => void
+            const { surface, events } = lazy(() => new Promise(resolve => (arrive = resolve))),
+                release = vi.fn(),
+                roll = vi.fn()
+            surface.roll(blue, { dwellMs: 100 })
+            expect(surface.rest()).toBe(false)
+            surface.conclude()
+            expect(events.settled).toHaveBeenCalledOnce()
+            arrive({ release, box: { initialize: async () => {}, roll } })
+            await flush()
+            expect(release).toHaveBeenCalledExactlyOnceWith(true)
+            expect(roll).not.toHaveBeenCalled()
+            surface.dispose()
+        })
+    })
 })

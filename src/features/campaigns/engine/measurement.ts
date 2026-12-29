@@ -12,6 +12,8 @@ import { classicCore } from "./classic"
 import { TableCollision } from "./collision"
 import { TableCompose } from "./compose"
 import { ComposeUsage } from "./compose-telemetry"
+import { DiceEffects } from "./dice-effects"
+import { DiceUsage } from "./dice-telemetry"
 import { TableFog } from "./fog"
 import { FogUsage } from "./fog-telemetry"
 import { TableLight } from "./light"
@@ -60,6 +62,9 @@ export class TableEngine {
     readonly composeUsage = new ComposeUsage()
     /** Composição da mesa publicada. A Preparação desenha sempre inteiro. */
     readonly compose: TableCompose
+    readonly diceUsage = new DiceUsage()
+    /** Efeito dos dados, pela fluidez da composição. */
+    readonly dice = new DiceEffects(this.diceUsage)
     readonly movementUsage = new MovementUsage()
     readonly collision: TableCollision
     readonly movement: TableMovement
@@ -107,7 +112,7 @@ export class TableEngine {
         this.light = new TableLight(this.runtime, this.lightUsage, this.lightChecks)
         this.sight = new TableSight(this.runtime, this.sightUsage, this.sightChecks)
         this.fog = new TableFog(this.runtime, this.fogUsage, this.fogChecks)
-        this.compose = new TableCompose(this.runtime, this.composeUsage, this.composeChecks)
+        this.compose = new TableCompose(this.runtime, this.composeUsage, this.composeChecks, this.dice)
         this.maps = new MapEngine(this.runtime)
         this.resources = this.maps.resources
         this.movement = new TableMovement(this.runtime, () => this.diagnostics, this.movementUsage)
@@ -130,6 +135,7 @@ export class TableEngine {
             this.end()
             this.collision.release()
             this.movement.release()
+            this.dice.reset()
             this.resources.leave()
             leave()
             this.runtime.dispose()
@@ -258,6 +264,7 @@ export class TableEngine {
         this.fogUsage.clear()
         this.composeChecks.clear()
         this.composeUsage.clear()
+        this.diceUsage.clear()
         mapUsage.clear()
         this.movementUsage.clear()
         this.resources.usage.clear()

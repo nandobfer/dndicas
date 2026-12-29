@@ -86,14 +86,14 @@ export class ComposeUsage {
         this.end()
         this.feed.changed()
     }
-    /** `ms`: o desenho, sem a conferência com o clássico. `waited`: do pedido do quadro ao fim dele. */
-    composed(kind: EngineKind, ms: number, waited: number, surfaces: readonly Composed[]) {
+    /** `ms`: o desenho, sem a conferência com o clássico. `waited`: do pedido do quadro ao fim dele. Devolve se o quadro vale como amostra. */
+    composed(kind: EngineKind, ms: number, waited: number, surfaces: readonly Composed[]): boolean {
         try {
             const now = performance.now()
             if (document.hidden || now - waited < this.shownAt) {
                 this.dropped++
                 this.feed.changed()
-                return
+                return false
             }
             const own = this.data[kind]
             if (this.open) this.open.at = now
@@ -111,8 +111,10 @@ export class ComposeUsage {
                 own.reused += reused
             }
             this.feed.changed()
+            return true
         } catch {
             this.dropped++
+            return false
         }
     }
 }

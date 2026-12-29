@@ -401,3 +401,21 @@ it("Composição da mesa: vazia no começo, por motor depois, e Zerar limpa", as
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(document.querySelector('[data-engine-compose="rust"]')).toBeNull())
 })
+it("Dados e efeitos: vazio no começo, conclusões e custo depois, e Zerar limpa", async () => {
+    await open()
+    expect(text()).toContain("Role dados enquanto move o mapa para iniciar a amostra.")
+    const facts = () => document.querySelector("[data-engine-dice]")?.textContent,
+        costs = () => document.querySelector('[data-engine-dice-frames="rust-partial"]')?.textContent
+    act(() => {
+        engine.diceUsage.begin()("animated")
+        engine.diceUsage.begin()("failure")
+        engine.dice.frame({ kind: "rust", ms: 2, waited: 17, askedAt: performance.now() - 17, moved: true, full: false })
+    })
+    await waitFor(() => expect(facts()).toContain("Resultados recebidos2"))
+    expect(facts()).toContain("Em 3D até o fim1")
+    expect(facts()).toContain("Só o total: falha no 3D1")
+    expect(costs()).toContain("Amostra insuficiente")
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(facts()).toContain("Resultados recebidos0"))
+    expect(costs()).toBeUndefined()
+})

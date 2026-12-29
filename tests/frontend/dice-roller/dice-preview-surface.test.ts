@@ -68,11 +68,22 @@ it("descarta contexto perdido e cancela quadros", () => {
     expect(pool.releaseSharedDiceBox).toHaveBeenCalledWith(lease, true)
     cancel.mockRestore()
 })
-it("devolve motor que chegou depois da desmontagem", async () => {
+it.each([false, true])("motor que chega depois da saída é descartado só por falta de memória (%s)", async (invalid) => {
     const { host, lease } = setup()
     pool.acquireWarmDiceBox.mockReturnValue(null)
     pool.getSharedDiceBox.mockResolvedValue(lease)
-    mountPreview(host, vi.fn()).dispose()
+    mountPreview(host, vi.fn()).dispose(invalid)
     await Promise.resolve()
-    expect(pool.releaseSharedDiceBox).toHaveBeenCalledWith(lease)
+    expect(pool.releaseSharedDiceBox).toHaveBeenCalledExactlyOnceWith(lease, invalid)
+})
+it("informa a memória do Canvas enquanto o tem e, sem memória, descarta o motor", () => {
+    const { host, lease, models } = setup(),
+        held = vi.fn(),
+        surface = mountPreview(host, vi.fn(), held)
+    surface.update(models, "#ffffff", true)
+    expect(held).toHaveBeenLastCalledWith(4 * 800 * 400)
+    surface.dispose(true)
+    surface.dispose()
+    expect(held).toHaveBeenLastCalledWith(0)
+    expect(pool.releaseSharedDiceBox).toHaveBeenCalledExactlyOnceWith(lease, true)
 })

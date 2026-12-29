@@ -280,8 +280,9 @@ export function createRenderer(canvas: HTMLCanvasElement, { back, veiled, compos
                         damages.front.asked,
                     ),
                 )
-                const ended = performance.now()
-                scene?.done(ended - began, ended - (asked ?? began), composed)
+                const ended = performance.now(),
+                    askedAt = asked ?? began
+                scene?.done(ended - began, ended - askedAt, composed, askedAt)
             } catch (error) {
                 reset()
                 throw error

@@ -11,10 +11,11 @@ type PreviewBox = Runtime & {
 type Item = { mesh: Model; current: Transform; from: Transform; to: Transform; exit: boolean }
 
 // Os modelos ficam apenas na cena gráfica. Nunca entram em diceList ou no mundo físico.
-export function mountPreview(host: HTMLElement, status: (state: "ready" | "failed") => void) {
+export function mountPreview(host: HTMLElement, status: (state: "ready" | "failed") => void, held?: (bytes: number) => void) {
     let lease: SharedDiceBox | undefined, box: PreviewBox | undefined, visual: ReturnType<typeof adapter> | undefined
     let frame = 0,
         disposed = false,
+        discard = false,
         color = "",
         targets: Target[] = [],
         reduced = false
@@ -25,6 +26,8 @@ export function mountPreview(host: HTMLElement, status: (state: "ready" | "faile
         item.mesh.material.forEach((m) => m.dispose())
     }
     function dispose(invalid = false) {
+        // Vale também para o motor que ainda vai chegar.
+        discard ||= invalid
         if (disposed) return
         disposed = true
         cancelAnimationFrame(frame)
@@ -37,6 +40,7 @@ export function mountPreview(host: HTMLElement, status: (state: "ready" | "faile
             invalid = true
         } finally {
             if (lease) releaseSharedDiceBox(lease, invalid)
+            held?.(0)
         }
     }
     function fail() {
@@ -55,6 +59,7 @@ export function mountPreview(host: HTMLElement, status: (state: "ready" | "faile
             h = host.clientHeight
         if (!w || !h) return
         visual?.resize(w, h)
+        held?.(4 * w * h)
         const theme = resolveDiceAppearance(color)
         b.DiceFactory.applyColorSet({ ...theme, texture: { name: "none", material: "glass" } })
         for (const item of items.values()) {
@@ -107,7 +112,7 @@ export function mountPreview(host: HTMLElement, status: (state: "ready" | "faile
         // A prévia retorna ao pool ao limpar. Repor a reserva em cada clique
         // descartaria o motor aquecido e baixaria o pacote de sons novamente.
         const next = acquireWarmDiceBox(false) ?? (await getSharedDiceBox(false))
-        if (disposed) return releaseSharedDiceBox(next)
+        if (disposed) return releaseSharedDiceBox(next, discard)
         clearTimeout(timeout)
         lease = next
         box = next.box as PreviewBox
@@ -119,6 +124,7 @@ export function mountPreview(host: HTMLElement, status: (state: "ready" | "faile
     }
     void acquire().catch(fail)
     return {
+        /** `invalid`: descarta o motor em vez de devolvê-lo ao pool. */
         dispose,
         update(next: Target[], primary: string, instant: boolean) {
             if (disposed) return

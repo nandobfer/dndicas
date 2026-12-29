@@ -107,6 +107,7 @@ Fonte: `src/features/dice-roller/dice-box-loader.ts`.
   3. um motor criado **na hora**, sem esperar o idle.
 - **`releaseSharedDiceBox()`:** limpa os dados, devolve o container ao `body` fora da tela e põe o motor de volta no pool. Liberar duas vezes não o duplica. Acima do teto, o motor é descartado (`renderer.dispose`/`forceContextLoss` quando existem, mais `container.remove()`) para não acumular contextos WebGL.
 - **Palco:** `useDiceSurface` adquire e redimensiona o motor quente em `useLayoutEffect`, antes da primeira pintura. Sem motor quente, usa `getSharedDiceBox()` assíncrono. Motores ocupados ao desmontar ou com contexto perdido são descartados.
+- **Superfície sob demanda (DND-205):** `mountSharedSurface` aceita `idleMs`: pega o motor na primeira rolagem e o devolve depois desse tempo vazio. `rest()` descarta o motor parado, `conclude()` revela tudo o que está no ar, e `roll(..., { economic: true })` tira as sombras. O motor volta ao pool com sombras e cores originais. Só a [mesa](campaign-dice.md) usa isso; sem as opções, FAB, Maddox, Owlbear e laboratório seguem como antes.
 - **Quando o "..." (`dice-loading-ellipsis`) ainda aparece:**
   - enquanto o painel espera a resposta do servidor (`awaitingResult`; mantido por decisão do DND-61, cobre a latência da requisição);
   - quando o usuário rola antes de o preload do boot terminar;

@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { useEffect } from "react"
 import { it, expect, vi, beforeEach, afterEach } from "vitest"
 import { act, render, fireEvent, screen, cleanup, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -324,4 +325,32 @@ it("aguarda nova admissão e reenvia automaticamente o mesmo UUID após queda an
     })
     expect(screen.queryByText(/Aguardando confirmação/)).toBeNull()
     expect(surface.roll).toHaveBeenCalledOnce()
+})
+
+it("resultado posto na mesa antes do evento ao vivo é apresentado uma vez, e o que não cabe mostra o total na hora", () => {
+    const mesa: { dice?: ReturnType<typeof useCampaignDice> } = {},
+        client = new QueryClient()
+    room = new TableSession(c, "s", 1, client, vi.fn())
+    room.ready = true
+    function Mesa() {
+        const dice = useCampaignDice(c, room)
+        useEffect(() => void Object.assign(mesa, { dice }))
+        return (
+            <DiceContext.Provider value={dice}>
+                <TableDiceOverlay />
+            </DiceContext.Provider>
+        )
+    }
+    render(<QueryClientProvider client={client}><Mesa /></QueryClientProvider>)
+    const rows = Array.from({ length: 5 }, (_, i) => entry(i + 1)),
+        [first] = rows
+    act(() => void mesa.dice!.present(first))
+    act(() => rows.forEach((row) => room.receive({ type: "dice-result", entry: row })))
+    act(() => room.receive({ type: "dice-result", entry: first }))
+    expect(surface.roll).toHaveBeenCalledTimes(4)
+    expect(document.querySelectorAll("[data-launch]")).toHaveLength(5)
+    expect(screen.getAllByText("Rolando…")).toHaveLength(4)
+    const over = document.querySelector(`[data-launch="${rows[4].result.rollId}"]`)!
+    expect(over.querySelector("b")).toHaveTextContent(String(rows[4].result.total))
+    expect(screen.getAllByText("Vantagem")).toHaveLength(5)
 })

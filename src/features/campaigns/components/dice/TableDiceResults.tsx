@@ -2,16 +2,17 @@ import { ChevronDown, ChevronUp } from "lucide-react"
 import { useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { Button } from "@/components/ui/opex/button"
 import type { Roll } from "../../dice/schema"
+import type { DiceLevel } from "../../engine/dice-effects"
 import { TableDiceResultCard } from "./TableDiceResultCard"
 
-type Props = { stage: RefObject<HTMLElement | null>; rows: Roll[]; rolling: string[]; reduced: boolean; secrecy?: (entry: Roll) => string | undefined }
+type Props = { stage: RefObject<HTMLElement | null>; rows: Roll[]; rolling: string[]; reduced: boolean; /** Nível com que cada resultado entrou. Sem registro, vale o completo. */ levels?: Readonly<Record<string, DiceLevel>>; secrecy?: (entry: Roll) => string | undefined }
 
 function containsPoint(element: Element, { clientX, clientY }: WheelEvent) {
     const { left, right, top, bottom } = element.getBoundingClientRect()
     return clientX >= left && clientX < right && clientY >= top && clientY < bottom
 }
 
-export function TableDiceResults({ stage, rows, rolling, reduced, secrecy }: Props) {
+export function TableDiceResults({ stage, rows, rolling, reduced, levels, secrecy }: Props) {
     const strip = useRef<HTMLDivElement>(null)
     const content = useRef<HTMLDivElement>(null)
     const [overflow, setOverflow] = useState(false)
@@ -79,6 +80,7 @@ export function TableDiceResults({ stage, rows, rolling, reduced, secrecy }: Pro
                         entry={entry}
                         rolling={rolling.includes(entry.result.rollId)}
                         reduced={reduced}
+                        level={levels?.[entry.result.rollId]}
                         secrecy={secrecy?.(entry)}
                     />
                 ))}
