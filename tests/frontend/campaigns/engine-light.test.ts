@@ -162,6 +162,30 @@ it("o ambiente novo repinta tudo, e apagar a última luz volta ao piso", () => {
     expect(frame()).toEqual([])
     expect(calls.filter((c) => c.target === "mapa").map((c) => [c.name, c.mode])).toEqual([["fillRect", "multiply"]])
 })
+it("a porta reaproveita os buffers do núcleo, e apagar a última luz os solta", async () => {
+    const base = fakeExports() as unknown as Record<string, () => void>,
+        clear = vi.fn(base.meridiano_light_clear)
+    core = createWasmCore({ ...base, meridiano_light_clear: clear } as never)
+    await engine.runtime.request()
+    const items = [token(128)],
+        { vision, frame, settle, at } = mount(graph(180), items)
+    settle()
+    clear.mockClear()
+    vision.update(undefined, graph(180, { open: true }))
+    expect(at(frame(), 200)).toBeGreaterThan(107)
+    vision.update(undefined, graph(180))
+    expect(at(frame(), 200)).toBe(107)
+    expect(engine.runtime.snapshot().light.effective).toBe("rust")
+    expect(clear).not.toHaveBeenCalled()
+    items[0] = token(128, { ...torch, enabled: false })
+    frame()
+    frame()
+    expect(clear).toHaveBeenCalledOnce()
+    items[0] = token(128)
+    expect(at(frame(), 200)).toBe(107)
+    vision.destroy()
+    expect(clear).toHaveBeenCalledTimes(2)
+})
 it("o Rust que falha no meio do quadro não deixa buraco: o bloco sai igual pelo clássico", async () => {
     await engine.runtime.request()
     const items = [token(128)],

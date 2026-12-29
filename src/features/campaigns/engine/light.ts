@@ -33,6 +33,8 @@ export interface LightScene {
     /** Muda quando os recortes já entregues deixam de valer. */
     readonly era: number
     readonly watch?: LightWatch
+    /** Nenhuma luz acesa: solta a memória da conta. A próxima luz a refaz. */
+    rest(): void
     release(): void
 }
 
@@ -43,6 +45,7 @@ export function classicLight(): LightScene {
         era: 0,
         walls: (segments) => void (field = classicCore.light.prepare(segments)),
         tile: (...args) => field.master(...args),
+        rest() {},
         release() {},
     }
 }
@@ -64,22 +67,23 @@ export class TableLight {
     open(): LightScene {
         let segments: Segment[] = [],
             era = 0
-        const fields = new Map<EngineCore, LightField>()
+        const fields = new Map<EngineCore, { field: LightField; segments: Segment[] }>()
         const on = (core: EngineCore) => {
-            let field = fields.get(core)
-            if (!field) {
+            let own = fields.get(core)
+            // Paredes novas entram no lugar das anteriores, com os mesmos buffers de trabalho. Até lá, as anteriores ficam aqui para serem soltas.
+            if (own?.segments !== segments) {
                 // Depois de uma nova tentativa o núcleo é outro: o anterior não fica preso aqui.
                 if (core !== classicCore) for (const old of fields.keys()) if (old !== classicCore) fields.delete(old)
-                fields.set(core, (field = core.light.prepare(segments)))
+                fields.set(core, (own = { field: core.light.prepare(segments), segments }))
             }
-            return field
+            return own.field
         }
         /** Solta paredes e recortes guardados no núcleo. */
         const drop = () => {
             try {
-                fields.forEach((field) => field.release())
+                fields.forEach(({ field }) => field.release())
             } catch {
-                // Um núcleo que falhou não impede a troca de paredes nem de mapa.
+                // Um núcleo que falhou não impede apagar a luz nem trocar de mapa.
             }
             fields.clear()
         }
@@ -89,11 +93,7 @@ export class TableLight {
                 return era
             },
             watch,
-            walls(next) {
-                segments = next
-                // Sem luz acesa, nenhum recorte novo tomaria o lugar do anterior.
-                drop()
-            },
+            walls: (next) => void (segments = next),
             tile: (lamps, tone, rect, step) =>
                 this.runtime.use("light", (core) => {
                     const began = performance.now(),
@@ -115,6 +115,7 @@ export class TableLight {
                     watch.region(core.kind, done - began, tile.lamps, tile.walls)
                     return tile
                 }),
+            rest: drop,
             release() {
                 watch.stop()
                 drop()

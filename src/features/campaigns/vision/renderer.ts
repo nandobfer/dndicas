@@ -103,6 +103,7 @@ function masterLight(control: Control, first: Graph, grid: Grid, width: number, 
         ctx.globalCompositeOperation = "multiply"
         if (!active.length) {
             surface.release()
+            light.rest()
             ctx.fillStyle = shadow
             if (!neutral) ctx.fillRect(0, 0, width, height)
             return

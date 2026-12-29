@@ -60,6 +60,17 @@ fn a_entrada_continua_valida_depois_de_soltar() {
 }
 
 #[test]
+fn trocar_as_paredes_mantem_os_buffers_de_saida() {
+    assert_eq!((walls(&WALL), lamps(&TORCH), dark()), (1, 1, 1));
+    let both = || (meridiano_light_master(0.0, 0.0, 256, 256, 1), meridiano_light_channels(0.0, 0.0, 256, 256, 1));
+    let before = both();
+    for shut in [&[][..], &WALL[..]] {
+        assert_eq!((walls(shut), lamps(&TORCH)), (1, 1));
+        assert_eq!(both(), before);
+    }
+}
+
+#[test]
 fn o_recorte_pequeno_depois_do_grande_nao_traz_restos() {
     assert_eq!((walls(&WALL), lamps(&TORCH), dark()), (1, 1, 1));
     let small = pixels(16.0, 46.0, 9, 7, 1).unwrap();

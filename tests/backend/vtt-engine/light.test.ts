@@ -240,7 +240,7 @@ describe("luz da mesa", () => {
         expect(engine.lightChecks.snapshot()).toMatchObject({ compared: 1, diverged: 0 })
         expect(state().effective).toBe("rust")
     })
-    it("trocar as paredes sem outro recorte já solta o que o núcleo guardava", async () => {
+    it("trocar as paredes mantém os buffers da conta; sem luz ou sem a cena, o núcleo solta tudo", async () => {
         leave()
         const clear = vi.fn()
         mount(patched("meridiano_light_clear", (real) => () => (clear(), real())))
@@ -248,10 +248,22 @@ describe("luz da mesa", () => {
         const scene = open()
         ask(scene)
         clear.mockClear()
-        // A última tocha apagou: a porta abre e a cena fecha sem nenhum bloco novo.
-        scene.walls([])
-        scene.release()
+        // A porta abre e fecha com a tocha acesa.
+        for (const walls of [[], [wall], []]) {
+            scene.walls(walls)
+            expect(ask(scene)).toEqual(classicCore.light.prepare(walls).master([lamp(10.5)], tone, rect, 1).data)
+        }
+        expect(state().effective).toBe("rust")
+        expect(clear).not.toHaveBeenCalled()
+        // A última tocha apaga: solta uma vez, e os quadros seguintes não repetem.
+        scene.rest()
+        scene.rest()
         expect(clear).toHaveBeenCalledOnce()
+        // Acesa de novo, a conta volta certa. A porta muda e a cena fecha sem nenhum recorte novo.
+        expect(ask(scene)).toEqual(classicCore.light.prepare([]).master([lamp(10.5)], tone, rect, 1).data)
+        scene.walls([wall])
+        scene.release()
+        expect(clear).toHaveBeenCalledTimes(2)
     })
     it("fechar um mapa solta a luz dele mesmo com o núcleo em falha", async () => {
         leave()

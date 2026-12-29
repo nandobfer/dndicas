@@ -70,7 +70,7 @@ O motor calcula a luz por recorte do mapa: alcance, cone e sombra de cada fonte,
 - **Mesma hora do token**: `mountVision` lê as posições desenhadas no quadro e calcula ali mesmo, sem worker. Um worker entregaria a luz atrasada.
 - **Só o que muda**: o adaptador reescreve as paredes quando a geometria muda e as fontes quando alguma muda. Trate `Lamp` como imutável: a preparação é guardada pelo objeto, no clássico, e pelos valores, no Rust. Mover uma fonte não refaz as outras.
 - **Porta, parede e ambiente** entram por `vision.update(view, graph)`, na mesma superfície. Só refazem blocos as fontes que alcançam um trecho que saiu ou entrou. Cena, andar ou perspectiva nova remonta tudo.
-- **Falha** no meio do quadro refaz o mesmo recorte no clássico, antes de pintar. O recorte do Rust é copiado para fora da memória do núcleo e recusado se algum ponto não for opaco. Trocar as paredes solta na hora o que o núcleo guardava, mesmo sem luz acesa.
+- **Falha** no meio do quadro refaz o mesmo recorte no clássico, antes de pintar. O recorte do Rust é copiado para fora da memória do núcleo e recusado se algum ponto não for opaco. Trocar as paredes mantém os buffers de trabalho do núcleo; o quadro sem nenhuma luz acesa (`rest`) e o fechamento da cena soltam tudo.
 - **Conferência**: no máximo uma vez por segundo, um trecho de até 64 × 64 pontos **do próprio recorte que vai à tela** é comparado com o clássico; a posição dele muda a cada vez. Se diferir, o clássico calcula o recorte inteiro para confirmar, porque a outra origem do trecho pode mudar um arredondamento. Na divergência vale o clássico, e tudo o que o Rust pintou é refeito (`era`).
 - `classicLight` serve a Preparação aberta fora da mesa, sem motor a escolher.
 
