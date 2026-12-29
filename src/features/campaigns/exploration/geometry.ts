@@ -1,10 +1,18 @@
+import type { FogOutline } from "@/features/vtt-engine/contracts"
 import type { FogShape } from "./schema"
 import { emptyMask, mark, size, type Masks } from "./mask"
 
+/** A forma do mestre como o motor a recebe. O retângulo é um polígono, em qualquer sentido do arraste. */
+export function outlineOf(shape: FogShape): FogOutline {
+    if (shape.kind === "brush") return { points: shape.points, radius: shape.radius }
+    if (shape.kind === "polygon") return { points: shape.points, radius: 0 }
+    const [a, b] = shape.points
+    return { points: [a, { x: a.x, y: b.y }, b, { x: b.x, y: a.y }], radius: 0 }
+}
+export const rasterShape = (shape: FogShape, width: number, height: number) => rasterOutline(outlineOf(shape), width, height)
 // Intervalos horizontais permitem preencher polígonos sem examinar cada aresta por pixel.
-export function rasterShape(shape: FogShape, width: number, height: number) {
-    const masks: Masks = new Map(),
-        p = shape.points
+export function rasterOutline({ points: p, radius: r }: FogOutline, width: number, height: number) {
+    const masks: Masks = new Map()
     function span(y: number, left: number, right: number) {
         if (y < 0 || y >= height) return
         const end = Math.min(width, Math.ceil(right - 0.5))
@@ -17,8 +25,7 @@ export function rasterShape(shape: FogShape, width: number, height: number) {
             for (; x < stop; x++) mark(bits, (y % size) * size + x - origin)
         }
     }
-    if (shape.kind === "brush") {
-        const r = shape.radius
+    if (r) {
         for (const [i, b] of p.entries()) {
             const a = p[i - 1] ?? b,
                 dx = b.x - a.x,
@@ -40,13 +47,11 @@ export function rasterShape(shape: FogShape, width: number, height: number) {
             }
         }
     } else {
-        const [a, b] = p,
-            vertices = shape.kind === "rect" ? [a, { x: a.x, y: b.y }, b, { x: b.x, y: a.y }] : p
         for (let y = 0; y < height; y++) {
             const xs: number[] = [],
                 line = y + 0.5
-            for (const [i, v] of vertices.entries()) {
-                const u = vertices.at(i - 1)!
+            for (const [i, v] of p.entries()) {
+                const u = p.at(i - 1)!
                 if (u.y > line !== v.y > line) xs.push(u.x + ((line - u.y) * (v.x - u.x)) / (v.y - u.y))
             }
             xs.sort((a, b) => a - b)

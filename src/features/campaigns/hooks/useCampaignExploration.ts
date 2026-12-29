@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { api } from "@/lib/api"
 import { memoryLayer } from "../exploration/renderer"
+import type { FogScene } from "../engine/fog"
 import { gesture } from "../exploration/interaction"
 import type { Draft } from "../table/touch"
 import type { FogShape, Manifest } from "../exploration/schema"
@@ -16,9 +17,11 @@ export type FogProps = {
     map: Preview & { name?: string }
     board: Board
     onDraft?: (draft: Draft | undefined) => void
+    /** Motor das lembranças da prévia. Sem ele, vale o TypeScript direto. */
+    fog?: { open: () => FogScene }
 }
 export function useCampaignExploration(
-    { room, control, map, board, onDraft }: FogProps,
+    { room, control, map, board, onDraft, fog }: FogProps,
     active: boolean,
     target: string,
     kind: FogShape["kind"],
@@ -62,7 +65,7 @@ export function useCampaignExploration(
     useLayoutEffect(() => {
         if (!editing || !as || as === "players") return
         const abort = new AbortController(),
-            preview = memoryLayer(room, control.invalidate, { width, height }, control.still, control.track)
+            preview = memoryLayer(room, control.invalidate, { width, height }, control.still, control.track, fog?.open())
         layer.current = preview
         void api
             .get(`${room.base}/exploration`, {
@@ -81,10 +84,10 @@ export function useCampaignExploration(
             })
         return () => {
             abort.abort()
-            preview.reset()
+            preview.destroy()
             layer.current = null
         }
-    }, [editing, room, control, as, id, revision, stamp, width, height])
+    }, [editing, room, control, as, id, revision, stamp, width, height, fog])
     useLayoutEffect(() => {
         if (!editing) return
         // O primeiro ponto fixa a revisão para que um reinício durante o gesto continue invalidando a edição.

@@ -59,6 +59,15 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         })
     const readWalls = (count: number) =>
         Array.from({ length: count }, (_, i) => ({ a: { x: lights[i * 4], y: lights[i * 4 + 1] }, b: { x: lights[i * 4 + 2], y: lights[i * 4 + 3] } }))
+    /** Espaço da névoa: o pequeno, como o da verificação de carga, divide a entrada; o grande fica depois de tudo e faz a memória crescer. */
+    const FOG_AT = 589824,
+        FOG_SMALL = 32768,
+        FOG_ROOM = 1 << 19,
+        TILE = 8192
+    let fogged = 0,
+        fogAt = FOG_SMALL
+    const fogRoom = (length: number) => new Uint8Array(memory.buffer, fogAt, length)
+    const foggy = (length: number, run: (room: Uint8Array) => number) => (length <= fogged ? run(fogRoom(length)) : 0)
     let grid = { x: 0, y: 0, size: 1, rotation: 0 },
         scale: ScaleParams | undefined,
         trail: Trail | undefined,
@@ -88,7 +97,7 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         memory,
         meridiano_abi: () => 1,
         meridiano_version: () => (1 << 16) | (2 << 8) | 3,
-        meridiano_capability: (code: number) => Number(code < 7),
+        meridiano_capability: (code: number) => Number(code < 8),
         meridiano_max_points: () => 1024,
         meridiano_buffer: () => 1024,
         meridiano_grid_set: (x: number, y: number, size: number, cos: number, sin: number) => {
@@ -230,6 +239,47 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         meridiano_sight_mask: () => seenAt,
         meridiano_sight_reached: (what: number) => beheld[what],
         meridiano_sight_clear: () => void (sight = undefined),
+        meridiano_fog_buffer: (length: number) => {
+            if (length > FOG_ROOM) return 0
+            fogAt = length <= 65536 ? FOG_SMALL : FOG_AT
+            const missing = fogAt + length - memory.buffer.byteLength
+            if (missing > 0) {
+                memory.grow(Math.ceil(missing / 65536))
+                views()
+            }
+            fogged = length
+            return fogAt
+        },
+        meridiano_fog_discover: (width: number, height: number) =>
+            foggy(TILE + width * height, (room) => (room.set(classicCore.fog.discover(room.slice(TILE), width, height)), 1)),
+        meridiano_fog_merge: (remove: number) =>
+            foggy(TILE * 2, (room) => {
+                const { tile, changed } = classicCore.fog.merge(room.slice(0, TILE), room.slice(TILE), !!remove)
+                room.set(tile)
+                return 1 + Number(changed)
+            }),
+        meridiano_fog_alpha: (width: number, height: number) =>
+            foggy(TILE + width * height * 4, (room) => (room.set(classicCore.fog.alpha(room.slice(0, TILE), width, height), TILE), 1)),
+        meridiano_fog_darken: (points: number) =>
+            foggy(points * 8, (room) => {
+                const part = (at: number) => new Uint8ClampedArray(room.slice(at, at + points * 4).buffer)
+                room.set(classicCore.fog.darken(part(0), part(points * 4)))
+                return 1
+            }),
+        meridiano_fog_shape: (count: number, radius: number, width: number, height: number, top: number) => {
+            const bytes = Math.ceil(width / 256) * TILE
+            return foggy(bytes + count * 16, (room) => {
+                const input = new DataView(memory.buffer, fogAt + bytes),
+                    points = Array.from({ length: count }, (_, i) => ({ x: input.getFloat64(i * 16, true), y: input.getFloat64(i * 16 + 8, true) }))
+                room.fill(0, 0, bytes)
+                for (const [key, tile] of classicCore.fog.shape({ points, radius }, width, height)) {
+                    const [x, y] = key.split(":").map(Number)
+                    if (y === top) room.set(tile, (x / 256) * TILE)
+                }
+                return 1
+            })
+        },
+        meridiano_fog_clear: () => void (fogged = 0),
         ...patch,
     } as unknown as WebAssembly.Exports
 }

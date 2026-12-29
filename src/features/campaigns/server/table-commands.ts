@@ -454,7 +454,12 @@ export async function commitTable(
         skip: (r) => r.repeat,
         // A recusa não grava a operação: se a resposta se perde, o mesmo pedido volta e é recusado de novo. Conta uma vez,
         // sem esperar o banco: a sala segura os quadros de todos até a recusa sair.
-        once: (error) => (error instanceof DomainError && error.code === MOVE_BLOCKED ? firstOutcome("move-blocked", campaignId, operation) : undefined),
+        once: (error) => {
+            if (!(error instanceof DomainError)) return undefined
+            if (error.code === MOVE_BLOCKED) return firstOutcome("move-blocked", campaignId, operation)
+            // Sem a confirmação do banco, a névoa perde a amostra em vez de contar o reenvio de novo.
+            return kind === "exploration" ? firstOutcome("explore", campaignId, operation, false) : undefined
+        },
     })
     countCommand(transport, result.repeat)
     if (transport === "fallback") await countRecovery({ headers, campaignId, operation }, result.repeat ? "confirmed" : "resent")

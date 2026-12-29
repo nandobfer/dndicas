@@ -1,6 +1,6 @@
 /** Contrato entre a mesa e os motores. Puro: sem React, sem navegador e sem regra de Campanhas. */
-export const capabilities = ["grid", "measurement", "collision", "map", "movement", "light", "sight"] as const
-/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. `movement`: posições de quem é arrastado, aqui ou por outra pessoa. `light`: luz e sombra das fontes sobre o mapa do mestre. `sight`: o que os observadores de um jogador alcançam, com a luz que chega ali. */
+export const capabilities = ["grid", "measurement", "collision", "map", "movement", "light", "sight", "fog"] as const
+/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. `movement`: posições de quem é arrastado, aqui ou por outra pessoa. `light`: luz e sombra das fontes sobre o mapa do mestre. `sight`: o que os observadores de um jogador alcançam, com a luz que chega ali. `fog`: máscaras do que já foi explorado e a aparência do que é lembrado. */
 export type Capability = (typeof capabilities)[number]
 /** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e a luz e a visão também mudam com portas, ambiente e movimentos alheios. */
 export const gestureCapabilities = ["grid", "measurement", "collision", "movement"] as const satisfies readonly Capability[]
@@ -8,7 +8,7 @@ export const gestureCapabilities = ["grid", "measurement", "collision", "movemen
 /** Forma da interface com o binário. Sobe junto com `ABI` em `engine/crates/meridiano-wasm/src/lib.rs`. */
 export const ENGINE_ABI = 1
 /** Versão que a aplicação espera de cada capacidade. A posição em `capabilities` é o código dela no binário. */
-export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1, movement: 1, light: 1, sight: 1 }
+export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1, movement: 1, light: 1, sight: 1, fog: 1 }
 
 export type EngineKind = "classic" | "rust"
 export const preferences = ["auto", "classic", "rust"] as const
@@ -117,6 +117,27 @@ export interface SightEngine {
     prepare(segments: Segment[]): SightField
 }
 
+/** Lado de um fragmento da exploração, em pixels do mapa, e os bytes dele: um bit por pixel, com o passo inteiro também na borda. */
+export const FOG_SIDE = 256
+export const FOG_BYTES = (FOG_SIDE * FOG_SIDE) / 8
+/** Área pintada pelo mestre. Com `radius` zero, o interior de um polígono; senão, o traço de um pincel redondo. */
+export type FogOutline = { points: readonly Point[]; radius: number }
+/** Conta sobre máscaras. Não guarda nada entre uma operação e outra, não altera as entradas e não sabe de quem é a exploração. */
+export interface FogEngine {
+    /** Fragmento com os pontos vistos de um recorte: um número por ponto, zero é oculto. */
+    discover(seen: Uint8Array, width: number, height: number): Uint8Array
+    /** Soma `delta` ao fragmento, ou o tira dele. `changed`: algum ponto mudou. */
+    merge(tile: Uint8Array, delta: Uint8Array, remove: boolean): { tile: Uint8Array; changed: boolean }
+    /** Fragmentos atingidos num mapa deste tamanho, por `x:y` do canto deles. */
+    shape(outline: FogOutline, width: number, height: number): Map<string, Uint8Array>
+    /** RGBA com os pontos do fragmento no alfa. */
+    alpha(tile: Uint8Array, width: number, height: number): Uint8ClampedArray
+    /** Lembrança em RGBA: o mapa escurecido onde o alfa de `mask` é opaco, e transparente no resto. */
+    darken(pixels: Uint8ClampedArray, mask: Uint8ClampedArray): Uint8ClampedArray
+    /** Solta o espaço de trabalho. A próxima operação o pede de novo. */
+    release(): void
+}
+
 /** Um token em cena. `key` é um número só deste aparelho; `group` zero é sem grupo; `size` em células. */
 export type Mover = { key: number; group: number; position: Point; size: { width: number; height: number } }
 /** De onde um token parte no gesto, com o tamanho que ele mostra. Pode ainda não estar confirmado, e nunca altera a cena. */
@@ -176,6 +197,7 @@ export interface EngineCore {
     readonly movement: MovementEngine
     readonly light: LightEngine
     readonly sight: SightEngine
+    readonly fog: FogEngine
     /** Por que a capacidade não pode ser usada neste núcleo, ou `null` se pode. */
     problem(capability: Capability): FailureReason | null
     /** Bytes de memória linear reservados, ou `null` se não se aplica. */

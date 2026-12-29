@@ -4,6 +4,7 @@ import type { Graph, Segment } from "../barriers/schema"
 import { projectPointToSegment, resolveSightSegments } from "../barriers/geometry"
 import type { Lamp, LightTone } from "@/features/vtt-engine/contracts"
 import { classicLight, type LightScene } from "../engine/light"
+import type { FogScene } from "../engine/fog"
 import type { SightScene } from "../engine/sight"
 import type { Shape } from "../drawings/schema"
 import type { Visual } from "../tools/schema"
@@ -142,11 +143,11 @@ function masterLight(control: Control, first: Graph, grid: Grid, width: number, 
     }
 }
 /** Luz, visão e cobertura do jogador, calculadas a cada quadro na posição em que os tokens aparecem. */
-function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => readonly View[], room: TableSession | null, { sight, gesturing }: PlayerOptions) {
+function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => readonly View[], room: TableSession | null, { sight, fog, gesturing }: PlayerOptions) {
     const engine = sight?.open(),
         watch = engine?.watch
     const light = playerLight({ grid, width, height, items, moved: () => room?.movedSources(), track: control.track, sight: engine })
-    const memory = room ? memoryLayer(room, control.invalidate, { width, height }, control.still, control.track) : undefined
+    const memory = room ? memoryLayer(room, control.invalidate, { width, height }, control.still, control.track, fog?.open()) : undefined
     /** Lembranças já pintadas na cobertura, por bloco. */
     const painted = new Map<string, HTMLCanvasElement>()
     let area: Area | undefined,
@@ -237,7 +238,7 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
             off()
             end()
             unrested?.()
-            memory?.reset()
+            memory?.destroy()
             light.release()
         },
     }
@@ -245,6 +246,8 @@ function mountPlayer(control: Control, grid: Grid, width: number, height: number
 type PlayerOptions = {
     /** Motor da visão do jogador. Sem ele, vale o TypeScript direto. */
     sight?: { open: () => SightScene }
+    /** Motor das lembranças. Sem ele, vale o TypeScript direto. */
+    fog?: { open: () => FogScene }
     /** A própria pessoa arrasta algo ou espera a confirmação. */
     gesturing?: () => boolean
 }

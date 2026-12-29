@@ -6,6 +6,7 @@ import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { checkCollision } from "./collision-vectors"
 import { checkMovement } from "./movement-vectors"
 import { checkLight } from "./light-vectors"
+import { checkFog } from "./fog-vectors"
 import { checkSight } from "./sight-vectors"
 import { checkMapVectors, checkVectors } from "./vectors"
 
@@ -35,6 +36,15 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
     it("decide a colisão exatamente como o TypeScript", () => checkCollision(core))
     it("ilumina exatamente como o TypeScript, canal por canal", () => checkLight(core))
     it("enxerga exatamente como o TypeScript, ponto por ponto", () => checkSight(core))
+    it("explora e lembra exatamente como o TypeScript, byte a byte, sem guardar memória demais", async () => {
+        const own = await load()
+        checkFog(own)
+        const square = [{ x: 0, y: 0 }, { x: 0, y: 8192 }, { x: 8192, y: 8192 }, { x: 8192, y: 0 }]
+        expect(own.fog.shape({ points: square, radius: 0 }, 8192, 8192).size).toBe(1024)
+        expect(own.memory()).toBeLessThanOrEqual(4 * 1024 * 1024)
+        expect(() => own.fog.shape({ points: [{ x: NaN, y: 1 }, { x: 1, y: 1 }, { x: 5, y: 9 }], radius: 0 }, 300, 300)).toThrow("Motor indisponível: result")
+        checkFog(own)
+    })
     it("a visão de uma mesa cheia cabe na memória, e a luz do mestre não a altera", async () => {
         const own = await load(),
             walls = Array.from({ length: 2500 }, (_, i) => ({ a: { x: i % 256, y: 40 + (i % 7) }, b: { x: (i % 256) + 3, y: 44 } })),
@@ -108,7 +118,7 @@ describe.skipIf(!existsSync(path) && !process.env.MERIDIANO_REQUIRED)("Meridiano
         expect([wall.crosses(...ends), open.crosses(...ends), wall.crosses(...ends)]).toEqual([true, false, true])
     })
     it("é pequeno e reserva pouca memória", async () => {
-        expect(bytes.length).toBeLessThan(64 * 1024)
+        expect(bytes.length).toBeLessThan(72 * 1024)
         // Instância nova: a memória não encolhe, e a dos testes acima já cresceu com o teto de paredes.
         expect((await load()).memory()).toBeLessThanOrEqual(512 * 1024)
     })

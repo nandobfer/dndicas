@@ -27,8 +27,8 @@ export function sightRaster(observers: RasterView["observers"], rect: Rect, step
         )
     return mask
 }
-/** No escuro, a visão comum só alcança o que tem luz. */
-function dim(mask: Uint8Array, channels: Float32Array, base: number) {
+/** No escuro, a visão comum só alcança o que tem luz. A regra é uma só para o desenho e a exploração, com a máscara de qualquer motor. */
+export function dim(mask: Uint8Array, channels: Float32Array, base: number) {
     if (!base) for (let i = 0; i < mask.length; i++) if (mask[i] === SEEN && !channels[i * 5 + 3]) mask[i] = HIDDEN
 }
 export function rasterVisibility(view: RasterView, rect: Rect, step = 1) {
