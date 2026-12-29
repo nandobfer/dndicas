@@ -71,3 +71,25 @@ it.each([
     expect(scene.begin(true)).toBeDefined()
     expect(scene.plan(before, now, [])).toEqual(right)
 })
+it("entrega cada quadro válido a quem acompanha a fluidez, sem a conferência, e a falha dele não chega ao desenho", async () => {
+    const { runtime, checks } = await ready(),
+        observer = { scene: vi.fn(), frame: vi.fn() },
+        scene = new TableCompose(runtime, new ComposeUsage(), checks, observer).open(),
+        part = { full: false, regions: 1, area: 10, reused: 5 }
+    expect(observer.scene).toHaveBeenCalledOnce()
+    scene.begin(true)
+    scene.done(2, 17, [part])
+    expect(observer.frame).toHaveBeenLastCalledWith({ kind: "rust", ms: 2, waited: 17, moved: true, full: false })
+    preference = "classic"
+    scene.begin(false)
+    observer.frame.mockImplementation(() => {
+        throw Error("sinal")
+    })
+    expect(() => scene.done(4, 17, [{ ...part, full: true }])).not.toThrow()
+    expect(observer.frame).toHaveBeenLastCalledWith({ kind: "classic", ms: 4, waited: 17, moved: false, full: true })
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true)
+    scene.done(4, 17, [part])
+    hidden.mockRestore()
+    expect(observer.frame).toHaveBeenCalledTimes(2)
+    scene.close()
+})

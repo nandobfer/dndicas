@@ -147,3 +147,12 @@ it("preserva a neutralidade de múltiplos dados, dados mistos, d12 e dano fixo",
     expect(screen.queryByTestId("critical-highlight")).toBeNull()
     expect(view.container.querySelector("b")).toHaveTextContent("20")
 })
+it.each(["economic", "numeric"] as const)("no nível %s, o crítico mantém selo e total sem o brilho animado", (level) => {
+    const result = rollDice({ terms: [{ dice: "d20", quantity: 1 }], mode: "normal" }, { randomInt: () => 20 }),
+        row = { sequence: 1, author: { name: "Lia", primaryColor: "#60a5fa", memberId: "m" }, result }
+    const { container } = render(<TableDiceResults stage={{ current: null }} rows={[row]} rolling={[]} reduced={false} levels={{ [result.rollId]: level }} />)
+    expect(screen.getByText(success)).toBeTruthy()
+    expect(container.querySelector("b")).toHaveTextContent("20")
+    expect(screen.queryByTestId("critical-highlight")).toBeNull()
+    expect(container.querySelector("[data-launch]")).not.toHaveClass("backdrop-blur-lg")
+})

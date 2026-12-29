@@ -32,6 +32,24 @@ Em tela compacta (DND-106), **Dados** no dock da mesa abre e fecha a mesma barra
 
 `useTableDicePreview` mede a região livre e sincroniza somente o palco local. A barra usa as máscaras mesmo sem WebGL. O palco local também pode usar essas máscaras em caso de falha. O palco oficial recebe `surface.roll` com a cor histórica, independente da câmera do mapa. `settled` libera a conta e inicia a retirada individual após 5 s. Falha de WebGL ou preferência de movimento reduzido permitem apresentação numérica direta. O histórico abre sem pausar o palco e cada total usa `DiceResultTooltip`. Veja o [ensaio visual](../../docs/campaigns/validacao-dnd-91.md).
 
+### Efeito conforme a capacidade (DND-205)
+
+A apresentação tem três níveis, só neste aparelho. O resultado, o histórico e a preferência salva não mudam.
+
+| Nível | Palco oficial | Prévia da barra | Cartão |
+|---|---|---|---|
+| Completo | 3D com sombras, até 4 lançamentos e 40 dados | Modelos animados | Brilho e desfoque |
+| Econômico | 3D sem sombras, um lançamento de até 20 dados por vez | Modelos sem transição | Selo e total, sem brilho animado nem desfoque |
+| Numérico | Total na hora, sem pedir motor | Miniaturas | Estático |
+
+- **Teto** (`hooks/useDiceEffects.ts`): Baixa e movimento reduzido dão numérico; Média, econômico; Alta, completo. Falta de memória entra pelo mesmo caminho (`limitQuality`).
+- **Fluidez** (`engine/dice-effects.ts`): usa os quadros da [composição](vtt-engine.md#composição-da-mesa-dnd-203) enquanto há dados no ar. Lentidão sustentada desce um nível; 15 s sem ela sobem um, e a espera dobra se ela voltar logo. O que está no ar termina como começou. Os limites ficam todos nesse arquivo.
+- **Sem lugar:** o lançamento inteiro mostra o total na hora. Não crie fila: o resultado já é conhecido. Modelos já revelados saem antes, e o cartão deles fica.
+- **Conclusão única** (`dice/presentation.ts`): fim da animação, prazo, falha, contexto perdido e queda para o numérico passam por `settled`, uma vez por `rollId`. Todo caminho novo deve passar por ali.
+- **Motor sob demanda:** o palco oficial pede o motor na primeira rolagem e o devolve ao pool após 5 s vazio. Sob falta de memória, os motores parados são **descartados**, e não devolvidos. A prévia cede o dela e fica em miniaturas até a próxima composição.
+
+Cobertura e roteiro: [validação](../../docs/campaigns/validacao-dnd-205.md).
+
 ### Falha do visual 3D (DND-164)
 
 Na mesa, falha só do 3D (inicialização, perda de contexto, animação rejeitada ou limite de 7,5 s) não gera aviso: `settled` chega sem faces e o cartão mostra o total oficial pelos 5 s habituais. A rolagem seguinte volta a animar. Não reintroduza mensagem a partir de `error` ou da ausência de `faces` em `TableDiceOverlay`. Erros que impedem obter o resultado (recusa, confirmação pendente ou falha de leitura) vêm de `useCampaignDice.error` e continuam na `TableDiceBar`. A prévia de composição (`TableDiceStandby`) também falha em silêncio: troca os modelos pelas miniaturas, sem texto. Ela não tenta o motor de novo enquanto o rascunho está aberto; um aviso ali ficaria ao lado dos resultados oficiais e sobreviveria a rolagens já animadas. O FAB, o Maddox e o laboratório mantêm os próprios avisos.

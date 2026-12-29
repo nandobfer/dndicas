@@ -718,7 +718,7 @@ function Session({
                 dice={
                     !draft && (
                         <>
-                            <TableDiceOverlay />
+                            <TableDiceOverlay control={control} />
                             <CheckResults />
                         </>
                     )

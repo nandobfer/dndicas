@@ -1,15 +1,17 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { AnimatePresence } from "framer-motion"
-import { Activity, CloudFog, Cpu, Eye, Layers, Lightbulb, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lucide-react"
+import { Activity, CloudFog, Cpu, Dices, Eye, Layers, Lightbulb, Map as MapIcon, MemoryStick, RotateCcw, Scale } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { DesktopDiagnostics } from "@/features/desktop/components/DesktopDiagnostics"
+import { isDesktop } from "@/features/desktop/runtime"
 import { capabilities, ENGINE_ABI, type Capability, type EngineKind, type FailureReason, type Preference } from "@/features/vtt-engine/contracts"
 import { bands, mixes, type Band, type FrameReport, type Mix, type PassageCosts, type PassageReport, type Stats } from "@/features/vtt-engine/diagnostics"
 import { setEnginePreference, useEnginePreferences } from "@/features/vtt-engine/preferences"
 import type { CapabilityState } from "@/features/vtt-engine/runtime"
 import type { TableEngine } from "../../engine/measurement"
 import type { ComposeReport } from "../../engine/compose-telemetry"
+import type { DiceOutcome, DiceReport } from "../../engine/dice-telemetry"
 import type { FogReport } from "../../engine/fog-telemetry"
 import { lampBands, type LampBand, type LightReport, type Slow } from "../../engine/light-telemetry"
 import { sightModes, type SightMode, type SightReport } from "../../engine/sight-telemetry"
@@ -428,6 +430,59 @@ function Composition({ report, checks }: { report: ComposeReport; checks: Checke
     )
 }
 
+const endings: Record<DiceOutcome, string> = {
+    animated: "Em 3D até o fim",
+    none: "Só o total: sem dados a animar",
+    preference: "Só o total: qualidade Baixa ou menos movimento",
+    capacity: "Só o total: falta de capacidade",
+    failure: "Só o total: falha no 3D",
+    interrupted: "Interrompidas pela saída da cena",
+}
+const surroundings = () => (isDesktop() ? "Aplicativo para computador" : window.matchMedia?.("(display-mode: standalone)")?.matches ? "Aplicativo instalado (PWA)" : "Navegador")
+/** Rolagens oficiais neste aparelho e o que elas custam ao mapa em movimento. */
+function Rolls({ report }: { report: DiceReport }) {
+    const { eligible, groups, dice, peakGroups, peakDice, reductions, recoveries, lost, frames } = report,
+        shown = Object.keys(endings) as DiceOutcome[]
+    return (
+        <WindowSection title="Dados e efeitos" Icon={Dices} aside={<span className="text-xs text-muted-foreground">{surroundings()}</span>}>
+            {!eligible && <p className="text-xs text-muted-foreground">Role dados enquanto move o mapa para iniciar a amostra.</p>}
+            <div data-engine-dice>
+                <Facts
+                    rows={[
+                        ["Resultados recebidos", count(eligible)],
+                        ...shown.map((outcome): [string, string] => [endings[outcome], count(report.outcomes[outcome])]),
+                        ["Lançamentos em movimento (pico)", `${count(groups)} (${count(peakGroups)})`],
+                        ["Dados em movimento (pico)", `${count(dice)} (${count(peakDice)})`],
+                        ["Reduções · recuperações de efeito", `${count(reductions)} · ${count(recoveries)}`],
+                        ...(lost ? [["Registros perdidos", count(lost)] as [string, string]] : []),
+                    ]}
+                />
+            </div>
+            {(["classic", "rust"] as const).flatMap((kind) =>
+                (["full", "partial"] as const).flatMap((extent) => {
+                    const { rolling, still, extra } = frames[kind][extent]
+                    if (!rolling && !still) return []
+                    return [
+                        <div key={`${kind}-${extent}`} className="space-y-1" data-engine-dice-frames={`${kind}-${extent}`}>
+                            <p className="font-medium">
+                                {engines[kind]} · {extent === "full" ? "quadros completos" : "quadros incrementais"}
+                            </p>
+                            <Facts
+                                rows={[
+                                    [`Com dados rolando (${count(rolling?.count ?? 0)})`, rolling ? three(rolling) : "—"],
+                                    [`Sem dados rolando (${count(still?.count ?? 0)})`, still ? three(still) : "—"],
+                                    ["Diferença estimada por quadro", extra === null ? "Amostra insuficiente" : ms(extra)],
+                                ]}
+                            />
+                        </div>,
+                    ]
+                }),
+            )}
+            <p className="text-xs text-muted-foreground">Mediana, p95 e pior tempo do pedido ao fim do quadro, com o mapa em movimento. A diferença é uma estimativa e não mede todo o trabalho da placa de vídeo.</p>
+        </WindowSection>
+    )
+}
+
 const levels: Record<Level, string> = { 0: "Normal", 1: "Reduzida", 2: "Mínima" }
 const reasons: Record<DropReason, string> = { space: "por espaço", pressure: "por falta de memória", ended: "no fim do uso" }
 const areas: Record<SceneSize, string> = { small: "Cena pequena", medium: "Cena média", large: "Cena grande" }
@@ -471,7 +526,7 @@ function Held({ report }: { report: MemoryReport }) {
 }
 
 function Diagnostics({ engine }: { engine: TableEngine }) {
-    const { runtime, diagnostics, usage, collisionUsage, movementUsage, lightUsage, lightChecks, sightUsage, sightChecks, fogUsage, fogChecks, composeUsage, composeChecks } = engine
+    const { runtime, diagnostics, usage, collisionUsage, movementUsage, lightUsage, lightChecks, sightUsage, sightChecks, fogUsage, fogChecks, composeUsage, composeChecks, diceUsage } = engine
     const chosen = useEnginePreferences(),
         state = useSyncExternalStore(runtime.subscribe, runtime.snapshot, runtime.snapshot),
         report = useSyncExternalStore(diagnostics.subscribe, diagnostics.snapshot, diagnostics.snapshot),
@@ -486,6 +541,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
         matched = useSyncExternalStore(fogChecks.subscribe, fogChecks.snapshot, fogChecks.snapshot),
         composed = useSyncExternalStore(composeUsage.subscribe, composeUsage.snapshot, composeUsage.snapshot),
         planned = useSyncExternalStore(composeChecks.subscribe, composeChecks.snapshot, composeChecks.snapshot),
+        rolled = useSyncExternalStore(diceUsage.subscribe, diceUsage.snapshot, diceUsage.snapshot),
         held = useSyncExternalStore(engine.resources.usage.subscribe, engine.resources.usage.snapshot, engine.resources.usage.snapshot),
         opened = useSyncExternalStore(mapUsage.subscribe, mapUsage.snapshot, mapUsage.snapshot)
     const measured = mixes.some((mix) => report.frames[mix].draws),
@@ -529,6 +585,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
             <Sights report={seen} checks={verified} />
             <Fog report={remembered} checks={matched} />
             <Composition report={composed} checks={planned} />
+            <Rolls report={rolled} />
             <Maps usage={opened} />
             <WindowSection
                 title="Comparação"

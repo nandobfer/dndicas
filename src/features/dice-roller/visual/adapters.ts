@@ -40,6 +40,8 @@ export interface Runtime extends DiceBox {
     remove?(ids: number[]): Promise<unknown>
     destroy?(): void
     dispose?(): void
+    enableShadows?(): void
+    disableShadows?(): void
 }
 
 export async function createBox(engine: Engine, container: HTMLElement, sounds: boolean): Promise<Runtime> {
@@ -95,6 +97,7 @@ export function adapter(engine: Engine, box: Runtime, table = false) {
     let world: { x: number; y: number } | undefined
     let bounds = ""
     let scale = 1
+    let shaded = true
     function draw() {
         box.renderer?.render(box.scene, box.camera)
         box.sceneManager?.render()
@@ -266,5 +269,12 @@ export function adapter(engine: Engine, box: Runtime, table = false) {
             return dice.map(die => Number(die.getFaceValue().value))
         })
     }
-    return { roll, clear, remove, resize, isPreparing: () => preparing > 0 }
+    /** As sombras custam uma passada a mais por quadro. O motor volta ao pool sempre com elas. */
+    function shadows(on: boolean) {
+        if (on === shaded) return
+        if (on) box.enableShadows?.()
+        else box.disableShadows?.()
+        shaded = on
+    }
+    return { roll, clear, remove, resize, shadows, isPreparing: () => preparing > 0 }
 }
