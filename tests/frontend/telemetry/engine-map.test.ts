@@ -16,12 +16,14 @@ import { fakeExports } from "../../backend/vtt-engine/fake-wasm"
 
 const big = { width: 4096, height: 3000, image: "/a", video: false }
 const load = vi.fn<() => Promise<EngineCore>>()
+const invalidate = vi.fn()
 let runtime: EngineRuntime, maps: MapEngine, now: number, hidden: boolean, decode: (() => void)[]
 const flush = () => new Promise<void>((next) => setTimeout(next))
 beforeEach(() => {
     localStorage.clear()
     setEnginePreference("map", "auto")
     mapUsage.clear()
+    invalidate.mockReset()
     now = 1000
     hidden = false
     decode = []
@@ -32,12 +34,15 @@ beforeEach(() => {
     runtime = new EngineRuntime({ classic: classicCore, load, preference: (c) => enginePreferences()[c] })
     maps = new MapEngine(runtime)
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+})
 
-function open(file = big, origin: MapOrigin = "table") {
+function open(file: typeof big & { thumbnail?: string } = big, origin: MapOrigin = "table") {
     const states: MapState[] = []
     let source!: ProgressiveSource
-    const map = maps.open(file, origin, (state, from) => (states.push(state), (source = from)), vi.fn())
+    const map = maps.open(file, origin, (state, from) => (states.push(state), (source = from)), invalidate)
     const paint = (zoom = 0.2) =>
         source.paint({ drawImage: vi.fn() } as never, { camera: { x: 0, y: 0, zoom }, grid: initialGrid, view: { width: 800, height: 600 }, map: file } as unknown as Frame)
     return { map, states, paint }
@@ -156,4 +161,114 @@ it("a falha só do mapa não entra na contagem das medições da mesa", async ()
     await engine.runtime.request()
     expect(engine.runtime.snapshot()).toMatchObject({ map: { phase: "failed" }, grid: { phase: "ready" } })
     expect(engine.usage.snapshot()).toMatchObject({ failures: 0, fallbacks: 0 })
+})
+
+/** Recortes que só terminam quando o teste mandar. */
+function holdBlocks() {
+    const settle: (() => void)[] = []
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(big.width)
+    vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(big.height)
+    vi.stubGlobal("createImageBitmap", (...args: unknown[]) => {
+        const { resizeWidth: width, resizeHeight: height } = args[5] as { resizeWidth: number; resizeHeight: number }
+        return new Promise((resolve) => settle.push(() => resolve({ width, height, close: vi.fn() })))
+    })
+    return settle
+}
+it("com a câmera parada, o Rust que fica pronto antes dos recortes assume o plano e a abertura", async () => {
+    const blocks = holdBlocks()
+    let ready!: () => void
+    load.mockImplementation(() => new Promise((resolve) => (ready = () => resolve(createWasmCore(fakeExports())))))
+    const { paint, states } = open()
+    await arrive()
+    paint()
+    const asked = blocks.length
+    expect(asked).toBeGreaterThan(0)
+    expect(runtime.snapshot().map).toMatchObject({ phase: "loading", effective: "classic" })
+    invalidate.mockClear()
+
+    ready()
+    await flush()
+    expect(invalidate).toHaveBeenCalled()
+    paint()
+    expect(runtime.snapshot().map.effective).toBe("rust")
+    // As mesmas regiões: nada é pedido de novo.
+    expect(blocks).toHaveLength(asked)
+    expect(states.at(-1)).toBe("refining")
+    blocks.forEach((settle) => settle())
+    await flush()
+    paint()
+    expect(states.at(-1)).toBe("ready")
+    expect([report("rust").completed, report("typescript").opened]).toEqual([1, 0])
+})
+it.each(["auto", "rust"] as const)("a preferência vale do começo ao fim do mapa: aberto em %s, só o próximo é clássico", async (from) => {
+    setEnginePreference("map", from)
+    await runtime.request()
+    const plan = vi.spyOn(classicCore.map, "plan")
+    const { map, paint } = open()
+    await arrive()
+    setEnginePreference("map", "classic")
+    paint(0.2)
+    paint(0.3)
+    expect(runtime.snapshot().map.effective).toBe("rust")
+    map.destroy()
+    expect(report("rust").completed).toBe(1)
+
+    plan.mockClear()
+    const again = open()
+    await arrive()
+    again.paint(0.4)
+    expect(report("direct").completed).toBe(1)
+    expect(plan).not.toHaveBeenCalled()
+})
+it("a preferência fixada não impede a volta ao TypeScript", async () => {
+    setEnginePreference("map", "rust")
+    let broken = false
+    const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>
+    load.mockImplementation(async () => createWasmCore({ ...base, meridiano_map_plan: (...n: number[]) => (broken ? 0 : base.meridiano_map_plan(...n)) } as never))
+    await runtime.request()
+    const { paint } = open()
+    await arrive()
+    setEnginePreference("map", "classic")
+    broken = true
+    paint()
+    expect(runtime.snapshot().map).toMatchObject({ phase: "failed", effective: "classic" })
+    expect(report("typescript")).toMatchObject({ completed: 1, recovered: 1 })
+})
+
+/** O original falha antes de a miniatura chegar, que libera o mapa em seguida. */
+async function interrupted() {
+    const reads: Record<string, { resolve: () => void; reject: (error: Error) => void }> = {}
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(function (this: HTMLImageElement) {
+        return new Promise<void>((resolve, reject) => (reads[this.getAttribute("src")!] = { resolve, reject }))
+    })
+    const opened = open({ ...big, thumbnail: "/mini" })
+    now += 100
+    reads["/a"].reject(new Error("rede"))
+    await flush()
+    now += 100
+    reads["/mini"].resolve()
+    await flush()
+    opened.paint()
+    return { ...opened, reads }
+}
+it("a abertura que se recupera guarda a falha e conclui uma vez só", async () => {
+    const { map, paint, states, reads } = await interrupted()
+    expect(states.at(-1)).toBe("degraded")
+    expect(report("typescript")).toMatchObject({ opened: 0, failed: 1 })
+    now += 300
+    map.retry()
+    reads["/a"].resolve()
+    await flush()
+    paint()
+    map.destroy()
+    expect(mapUsage.snapshot().table.started).toBe(1)
+    const total = (key: "opened" | "completed" | "failed" | "cancelled") => (["direct", "typescript", "rust"] as const).reduce((sum, mode) => sum + report(mode)[key], 0)
+    expect([total("opened"), total("completed"), total("failed"), total("cancelled")]).toEqual([1, 1, 1, 0])
+    const mode = report("rust").opened ? "rust" : "typescript"
+    expect(report(mode)).toMatchObject({ failed: 1, usable: { worst: 200 }, refined: { worst: 500 } })
+})
+it("fechar com a qualidade reduzida é falha, e não cancelamento, com o tempo até o mapa utilizável", async () => {
+    const { map } = await interrupted()
+    map.destroy()
+    expect(report("typescript")).toMatchObject({ opened: 1, completed: 1, failed: 1, cancelled: 0, usable: { worst: 200 }, refined: null })
 })

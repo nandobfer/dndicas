@@ -191,6 +191,16 @@ it("um mapa grande abre pela miniatura, refina no Rust e não interfere na régu
     HTMLImageElement.prototype.decode = function (this: HTMLImageElement) {
         return new Promise((resolve) => decode.set(this.getAttribute("src")!, resolve))
     }
+    // O binário e os recortes só chegam quando o teste mandar.
+    let ready!: () => void
+    vi.mocked(loadWasmCore).mockImplementation(() => new Promise((resolve) => (ready = () => resolve(createWasmCore(fakeExports())))))
+    const blocks: (() => void)[] = []
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(4000)
+    vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(3000)
+    vi.stubGlobal("createImageBitmap", (...args: unknown[]) => {
+        const { resizeWidth: width, resizeHeight: height } = args[5] as { resizeWidth: number; resizeHeight: number }
+        return new Promise((resolve) => blocks.push(() => resolve({ width, height, close: vi.fn() })))
+    })
     m.table = { data: { version: 1, activeScene: { ...scene, width: 4000, height: 3000, thumbnail: "/mini" } } }
     ;({ unmount } = render(
         <QueryClientProvider client={client}>
@@ -215,12 +225,20 @@ it("um mapa grande abre pela miniatura, refina no Rust e não interfere na régu
     expect(texts.some((text) => / m$/.test(text))).toBe(true)
     await act(async () => decode.get("/map")!())
     frame()
+    expect(screen.getByText("Refinando mapa…")).toBeTruthy()
+    // Com a câmera parada, o Rust fica pronto antes dos recortes e assume o plano.
+    await act(async () => ready())
+    frame()
+    for (let i = 0; i < 10 && blocks.length; i++) {
+        await act(async () => blocks.splice(0).forEach((settle) => settle()))
+        frame()
+    }
     expect(screen.queryByText("Refinando mapa…")).toBeNull()
     fireEvent.pointerMove(map, at(470, 390))
     frame()
     expect(texts.some((text) => / m$/.test(text))).toBe(true)
     fireEvent.pointerUp(map, at(470, 390))
     const { started, modes } = mapUsage.snapshot().table
-    expect([started, modes.typescript.completed + modes.rust.completed]).toEqual([1, 1])
+    expect([started, modes.typescript.opened, modes.rust.completed]).toEqual([1, 0, 1])
     expect(screen.getByLabelText("Mapa")).toBe(map)
 })

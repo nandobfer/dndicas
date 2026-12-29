@@ -11,7 +11,7 @@ type Pending = { resolve: () => Promise<void>; reject: () => Promise<void>; img:
 let reads: Record<string, Pending[]>, blocks: { args: unknown[]; bitmap: { width: number; height: number; close: ReturnType<typeof vi.fn> }; settle: (ok?: boolean) => Promise<void> }[]
 const flush = () => new Promise<void>((next) => setTimeout(next))
 const read = (url: string, at = -1) => reads[url]!.at(at)!
-const opening = { usable: vi.fn(), refined: vi.fn(), failed: vi.fn(), recovered: vi.fn(), buffers: vi.fn(), end: vi.fn() }
+const opening = { usable: vi.fn(), refined: vi.fn(), failed: vi.fn(), interrupted: vi.fn(), recovered: vi.fn(), buffers: vi.fn(), end: vi.fn() }
 const invalidate = vi.fn()
 
 beforeEach(() => {
@@ -45,7 +45,7 @@ function open(patch: Partial<MapFile> = {}, options: { progressive?: boolean } =
     let source!: ProgressiveSource
     const map: OpenedMap = openMap(
         { ...file, ...patch },
-        { progressive: true, plan: planRegions, opening, invalidate, budget: { bytes: 64 * 1024 * 1024, concurrency: 4 }, report: (state, from) => (states.push(state), (source = from)), ...options },
+        { progressive: true, plan: planRegions, engine: () => "classic", opening, invalidate, budget: { bytes: 64 * 1024 * 1024, concurrency: 4 }, report: (state, from) => (states.push(state), (source = from)), ...options },
     )
     /** Desenha com a câmera dada e devolve o que foi pintado: `[origem, x, y, largura, altura]` em pixels do mapa. */
     const paint = (zoom = 0.2, x = 0, y = 0) => {
@@ -187,6 +187,21 @@ it("região que o navegador não prepara volta ao desenho do original", async ()
     expect(drawn.map(({ from }) => from)).toEqual([read("/a").img])
     expect(states.at(-1)).toBe("ready")
 })
+it.each([["outro zoom", 0.45], ["o tamanho original", 1]])("falha de uma região do zoom anterior, já em %s, não desliga o refinamento", async (_, zoom) => {
+    const { paint, states } = open()
+    await read("/a-mini").resolve()
+    await read("/a").resolve()
+    paint(0.1)
+    const old = blocks.splice(0)
+    expect(old.length).toBeGreaterThan(0)
+    paint(zoom, -300, -200)
+    for (const block of old) await block.settle(false)
+    expect(opening.recovered).not.toHaveBeenCalled()
+    // Ao afastar de novo, as regiões voltam a ser preparadas.
+    await refine(() => paint(0.1))
+    expect(paint(0.1).every(({ from }) => from !== read("/a").img && from !== read("/a-mini").img)).toBe(true)
+    expect(states.at(-1)).toBe("ready")
+})
 it("sem createImageBitmap, ou com arquivo de outro tamanho, nem tenta preparar regiões", async () => {
     vi.stubGlobal("createImageBitmap", undefined)
     const { paint, states } = open()
@@ -227,6 +242,8 @@ it("original com falha antes da miniatura: ela aparece, já com o aviso de quali
     await read("/a").reject()
     await read("/a-mini").resolve()
     expect(states).toEqual(["loading", "degraded"])
+    expect(opening.interrupted).toHaveBeenCalledOnce()
+    expect(opening.failed).not.toHaveBeenCalled()
 })
 it("no clássico, espera o original inteiro, sem miniatura nem regiões", async () => {
     const { states, paint } = open({}, { progressive: false })

@@ -125,7 +125,7 @@ function Performance({ mix, frames }: { mix: Mix; frames: FrameReport }) {
 
 /** Aberturas de mapas, por onde aconteceram e pelo caminho que as atendeu. */
 function Maps({ usage }: { usage: MapUsageReport }) {
-    const rows = mapOrigins.flatMap((origin) => mapModes.map((mode) => ({ origin, mode, data: usage[origin].modes[mode] })).filter(({ data }) => data.opened))
+    const rows = mapOrigins.flatMap((origin) => mapModes.map((mode) => ({ origin, mode, data: usage[origin].modes[mode] })).filter(({ data }) => data.opened || data.failed))
     const running = mapOrigins.reduce((sum, origin) => sum + usage[origin].started - mapModes.reduce((n, mode) => n + usage[origin].modes[mode].opened, 0), 0)
     return (
         <WindowSection title="Mapas" Icon={MapIcon} aside={running > 0 && <span className="text-xs text-muted-foreground">Abrindo…</span>}>

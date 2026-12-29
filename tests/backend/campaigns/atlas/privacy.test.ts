@@ -203,7 +203,7 @@ describe("imagem do lugar", () => {
         const covered = await addMap({ mapId: maps.city.mapId, covers: maps.city.versionId })
         await patchPlace(places.city, { playerVersionId: covered.versionId })
         // Coberta, mas ainda não conferida.
-        expect((await image(places.city, U.A)).status).toBe(404)
+        for (const query of ["", "?thumbnail=1"]) expect((await image(places.city, U.A, query)).status).toBe(404)
         expect((await overview()).places.find((place) => place.id === places.city)!.master!.playerImage).toBe("unchecked")
         await MapAssets.updateOne({ _id: covered.assetId }, { $set: { exposure: "master" } })
         expect((await image(places.city, U.A)).status).toBe(404)
@@ -212,6 +212,9 @@ describe("imagem do lugar", () => {
         expect(response.status).toBe(200)
         expect(response.headers.get("Cache-Control")).toContain("no-store")
         expect(storage.getFileObject).toHaveBeenLastCalledWith(covered.key)
+        // A miniatura, que abre o mapa, é a da mesma versão.
+        expect((await image(places.city, U.A, "?thumbnail=1")).status).toBe(200)
+        expect(storage.getFileObject).toHaveBeenLastCalledWith(covered.key.replace("mapa/", "mini/"))
         expect((await image(places.city, U.gm)).status).toBe(200)
         expect(storage.getFileObject).toHaveBeenLastCalledWith(maps.city.key)
     })

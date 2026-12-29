@@ -11,6 +11,7 @@ export type MapReport = {
     /** Chegaram a mostrar um mapa utilizável. */
     completed: number
     cancelled: number
+    /** Aberturas perdidas e leituras do original que falharam, mesmo que uma nova tentativa tenha dado certo. */
     failed: number
     /** Voltas ao planejador TypeScript ou ao desenho direto. */
     recovered: number
@@ -43,10 +44,13 @@ export type MapOpening = {
     usable: () => void
     /** A tela apareceu na qualidade certa. */
     refined: () => void
+    /** Nada abriu: encerra a abertura. */
     failed: () => void
+    /** O original falhou, mas a miniatura mantém o mapa em uso: a abertura continua, à espera de nova tentativa. */
+    interrupted: () => void
     recovered: () => void
     buffers: (bytes: number) => void
-    /** Encerramento. Antes do refinamento ou da falha, é cancelamento. */
+    /** Encerramento. Antes do refinamento e sem nenhuma falha, é cancelamento. */
     end: () => void
 }
 
@@ -88,6 +92,9 @@ export class MapUsage {
             usable: number | undefined,
             recovered = 0,
             peak = 0,
+            failures = 0,
+            /** Onde as falhas aparecem enquanto a abertura não termina. */
+            noted: Bucket | undefined,
             bucket: Bucket | undefined
         const elapsed = () => {
             const now = performance.now()
@@ -117,13 +124,15 @@ export class MapUsage {
             bucket = own.modes[mode()]
             bucket.opened++
             bucket.recovered += recovered
+            if (noted) noted.failed -= failures
+            bucket.failed += failures
             bucket.peak = Math.max(bucket.peak, peak)
             if (usable !== undefined) {
                 bucket.completed++
                 bucket.usable.add(usable)
             }
             if (outcome === "refined") bucket.refined.add(elapsed())
-            else bucket[outcome]++
+            else if (outcome === "failed" || !failures) bucket[outcome]++
             this.changed()
         }
         own.started++
@@ -134,6 +143,13 @@ export class MapUsage {
             }),
             refined: safe(() => close("refined")),
             failed: safe(() => close("failed")),
+            interrupted: safe(() => {
+                if (bucket) return
+                noted ??= own.modes[mode()]
+                noted.failed++
+                failures++
+                this.changed()
+            }),
             end: safe(() => close("cancelled")),
             recovered: safe(() => {
                 if (!bucket) return void recovered++

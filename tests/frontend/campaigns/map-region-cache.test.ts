@@ -89,6 +89,17 @@ describe("regiões guardadas", () => {
         expect(cache.get(1, region(0))).toBeUndefined()
         expect(cache.used).toBe(jobs[1] ? blockSize(2, region(0)).width ** 2 * 4 : 0)
     })
+    it.each(["erro", "tamanho errado"])("%s de região que ninguém pede mais não encerra a fila", async (kind) => {
+        const cache = make(8, 2, kind !== "erro")
+        cache.want(1, row(1), 1)
+        cache.want(0, [], 0)
+        await (kind === "erro" ? jobs[0].reject() : jobs[0].resolve())
+        expect(failed).not.toHaveBeenCalled()
+        expect(done).toHaveBeenCalledOnce()
+        expect(cache.used).toBe(0)
+        cache.want(1, row(1), 1)
+        expect(jobs).toHaveLength(2)
+    })
     it.each(["erro ao decodificar", "tamanho ignorado pelo navegador"])("%s encerra a fila e avisa uma vez", async (kind) => {
         const cache = make(8, 2, kind.startsWith("tamanho"))
         cache.want(1, row(4), 4)

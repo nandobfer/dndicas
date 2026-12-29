@@ -38,7 +38,7 @@ O motor recebe tamanho do mapa, câmera, tela e densidade, e devolve o nível de
 - **Clássico**: sempre o caminho direto, com a imagem inteira.
 - **Rust**: por etapas em qualquer tamanho. Vídeo fica sempre no fluxo próprio.
 
-A preferência é lida ao abrir e vale até o mapa fechar. Na mesa, `MapEngineContext` entrega o `MapEngine` do `TableEngine`, também para a Preparação aberta sobre ela. Fora da mesa vale `standaloneMaps`, que solta o núcleo quando o último mapa fecha.
+A preferência é lida ao abrir e vale até o mapa fechar (`runtime.use` e `runtime.kind` recebem a fixada). Se o Rust fica pronto durante o refinamento, o plano é refeito nele, mesmo com a câmera parada; as regiões prontas continuam valendo. Na mesa, `MapEngineContext` entrega o `MapEngine` do `TableEngine`, também para a Preparação aberta sobre ela. Fora da mesa vale `standaloneMaps`, que solta o núcleo quando o último mapa fecha.
 
 ## Equivalência
 
@@ -69,7 +69,7 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 
 ### Mapas
 
-Uma linha por lugar (mesa ou Preparação) e por caminho (direto, TypeScript, Rust). Cada abertura conta uma vez, no motor que planejou por último; zoom e regiões novas não abrem outra. O tempo com a página oculta não entra. O pico soma as regiões guardadas e reservadas pela mesa: a imagem decodificada pelo navegador e a placa de vídeo ficam fora. `mapUsage` é uma contagem por página e zera junto com **Zerar amostra**.
+Uma linha por lugar (mesa ou Preparação) e por caminho (direto, TypeScript, Rust). Cada abertura conta uma vez, no motor que planejou por último; zoom e regiões novas não abrem outra. O tempo com a página oculta não entra. Falha do original com a miniatura na tela aparece em Falhas na hora, mas não encerra a abertura: se a nova tentativa der certo, ela conclui e guarda os tempos desde o início. O pico soma as regiões guardadas e reservadas pela mesa: a imagem decodificada pelo navegador e a placa de vídeo ficam fora. `mapUsage` é uma contagem por página e zera junto com **Zerar amostra**.
 
 ## Telemetria
 

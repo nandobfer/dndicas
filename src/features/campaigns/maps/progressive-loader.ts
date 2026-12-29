@@ -1,4 +1,4 @@
-import type { MapPlan, MapRegion, MapView } from "@/features/vtt-engine/contracts"
+import type { EngineKind, MapPlan, MapRegion, MapView } from "@/features/vtt-engine/contracts"
 import type { MapOpening } from "../engine/map-telemetry"
 import type { ProgressiveSource } from "./map-source"
 import { deviceBudget, blockSize, RegionCache, type Budget } from "./region-cache"
@@ -20,6 +20,8 @@ type Options = {
     /** Sem ele, o caminho clássico: espera o original e o desenha direto. */
     progressive: boolean
     plan: (view: MapView, previous: number | null) => MapPlan
+    /** Motor que planejaria agora. Quando muda, o plano em uso é refeito. */
+    engine: () => EngineKind
     opening: MapOpening
     report: (state: MapState, source: ProgressiveSource) => void
     /** Há algo novo para desenhar. */
@@ -89,7 +91,7 @@ function openDirect(file: MapFile, { report, opening }: Options): OpenedMap {
     }
 }
 
-function openProgressive(file: MapFile, { plan, opening, report, invalidate, budget }: Options): OpenedMap {
+function openProgressive(file: MapFile, { plan, engine, opening, report, invalidate, budget }: Options): OpenedMap {
     const { width, height } = file,
         abort = new AbortController(),
         { signal } = abort
@@ -100,7 +102,7 @@ function openProgressive(file: MapFile, { plan, opening, report, invalidate, bud
         broken = false,
         /** Desenha recortes do original, sem preparar regiões. */
         native = typeof createImageBitmap !== "function",
-        planned: { key: string; plan: MapPlan } | undefined,
+        planned: { key: string; engine: EngineKind; plan: MapPlan } | undefined,
         level: number | null = null,
         cache: RegionCache<ImageBitmap> | undefined
 
@@ -118,7 +120,11 @@ function openProgressive(file: MapFile, { plan, opening, report, invalidate, bud
         const at: MapView = { width, height, ...camera, viewWidth: view.width, viewHeight: view.height, density }
         if (!plannable(at)) return
         const key = [camera.x, camera.y, camera.zoom, view.width, view.height, density, frame.map.width].join()
-        if (planned?.key !== key) planned = { key, plan: plan(at, level) }
+        if (planned?.key !== key || planned.engine !== engine()) {
+            const next = plan(at, level)
+            // Lido depois: se o Rust falhou nesta conta, quem respondeu foi o TypeScript.
+            planned = { key, engine: engine(), plan: next }
+        }
         level = planned.plan.level
         return planned.plan
     }
@@ -159,6 +165,8 @@ function openProgressive(file: MapFile, { plan, opening, report, invalidate, bud
                 const at = to(r)
                 if (at[2] > 0 && at[3] > 0) ctx.drawImage(bitmap, ...at)
             }
+            // No tamanho original não há região a preparar: as pedidas em outro zoom deixam de valer.
+            if (!next.level) cache?.want(0, [], 0)
             if (native || !cache || !next.level) {
                 if (seen.length) {
                     const left = Math.min(...seen.map((r) => r.x)),
@@ -190,7 +198,7 @@ function openProgressive(file: MapFile, { plan, opening, report, invalidate, bud
     function fall() {
         broken = true
         if (preview) {
-            opening.failed()
+            opening.interrupted()
             say("degraded")
         } else if (!waiting) {
             opening.failed()

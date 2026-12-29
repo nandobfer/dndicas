@@ -103,9 +103,9 @@ export function AtlasView({ campaignId, as = null, location, onGo, journey = nul
     const trail = trailOf(byId, current?.id ?? null)
     const parentMap = current ? (ancestorsOf(byId, current.id).find((place) => place.hasMap) ?? null) : null
 
-    const src = current && map?.image ? placeImageUrl(campaignId, current.id, map.image.key, as) : null
+    const [src, thumbnail] = [false, true].map((small) => (current && map?.image ? placeImageUrl(campaignId, current.id, map.image.key, as, small) : null))
     const [width, height] = [map?.image?.width, map?.image?.height]
-    const image = useMemo(() => (src && width && height ? { src, width, height } : null), [src, width, height])
+    const image = useMemo(() => (src && thumbnail && width && height ? { src, thumbnail, width, height } : null), [src, thumbnail, width, height])
     /** A imagem do mapa: `null` enquanto carrega. */
     const [drawn, setDrawn] = useState<boolean | null>(null)
     usePreparationView(editor ? "atlas" : null, {

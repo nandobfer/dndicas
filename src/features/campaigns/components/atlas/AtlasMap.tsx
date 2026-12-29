@@ -50,7 +50,7 @@ export function AtlasMap({
 }: {
     campaignId: string
     map: AtlasMapDto
-    image: { src: string; width: number; height: number }
+    image: { src: string; thumbnail: string; width: number; height: number }
     routes: AtlasDrawing["routes"]
     selected: AtlasMarkDto | null
     places: readonly AtlasPlaceDto[]
@@ -147,7 +147,7 @@ export function AtlasMap({
         return () => element.removeEventListener("wheel", wheel)
     }, [control])
 
-    const preview = useMemo(() => ({ image: image.src, width: image.width, height: image.height, grid: GRID }), [image])
+    const preview = useMemo(() => ({ image: image.src, thumbnail: image.thumbnail, width: image.width, height: image.height, grid: GRID }), [image])
     const attach = useCallback((next: Control | null) => setControl(next), [setControl])
     return (
         <motion.div ref={shell} initial={{ opacity: 0, scale: reduced ? 1 : 0.98 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: reduced ? 0 : 0.2, ease: "easeOut" }} className="relative flex h-full min-h-0 min-w-0">

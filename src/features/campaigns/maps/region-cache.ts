@@ -123,15 +123,18 @@ export class RegionCache<T extends Block> {
         this.pending.delete(key)
         this.bytes -= bytes
         if (this.closed) return image?.close()
+        // Ninguém pede mais esta região: nem o resultado nem o erro dela dizem algo sobre as que estão na tela.
+        if (!this.wanted.has(key)) {
+            image?.close()
+            return done()
+        }
         if (!image || !fits) {
             image?.close()
             this.close()
             return failed()
         }
-        if (this.wanted.has(key)) {
-            this.entries.set(key, { level, region, image, bytes, used: this.clock })
-            this.bytes += bytes
-        } else image.close()
+        this.entries.set(key, { level, region, image, bytes, used: this.clock })
+        this.bytes += bytes
         done()
     }
     /** Solta tudo. O que ainda estiver sendo decodificado é fechado ao chegar. */

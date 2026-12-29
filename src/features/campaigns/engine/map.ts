@@ -1,4 +1,4 @@
-import type { EngineKind, MapPlan, MapView } from "@/features/vtt-engine/contracts"
+import type { EngineCore, EngineKind, MapPlan, MapView, Preference } from "@/features/vtt-engine/contracts"
 import { enginePreferences } from "@/features/vtt-engine/preferences"
 import { EngineRuntime } from "@/features/vtt-engine/runtime"
 import { loadWasmCore } from "@/features/vtt-engine/wasm-loader"
@@ -11,7 +11,7 @@ export const LARGE_MAP = 2_000_000
 
 const ignore = () => {}
 /** O que cobre o mapa em vídeo é o próprio vídeo: a imagem de reserva não diz nada sobre a abertura. */
-const unmeasured: MapOpening = { usable: ignore, refined: ignore, failed: ignore, recovered: ignore, buffers: ignore, end: ignore }
+const unmeasured: MapOpening = { usable: ignore, refined: ignore, failed: ignore, interrupted: ignore, recovered: ignore, buffers: ignore, end: ignore }
 
 type Report = Parameters<typeof openMap>[1]["report"]
 
@@ -24,29 +24,33 @@ export class MapEngine {
     ) {}
 
     /** Vídeo segue o fluxo próprio, com a imagem estática inteira por baixo. */
-    private progressive({ width, height, video }: MapFile & { video: boolean }) {
-        const preference = enginePreferences().map
+    private progressive({ width, height, video }: MapFile & { video: boolean }, preference: Preference) {
         return !video && preference !== "classic" && (preference === "rust" || width * height >= LARGE_MAP)
     }
     open(file: MapFile & { video: boolean }, origin: MapOrigin, report: Report, invalidate: () => void): OpenedMap {
-        const progressive = this.progressive(file),
+        const preference = enginePreferences().map,
+            progressive = this.progressive(file, preference),
             release = this.lease()
+        const engine = () => this.runtime.kind("map", preference)
         let last: EngineKind | undefined
-        const opening = file.video ? unmeasured : mapUsage.open(origin, () => (!progressive ? "direct" : (last ?? this.runtime.kind("map")) === "rust" ? "rust" : "typescript"))
+        const opening = file.video ? unmeasured : mapUsage.open(origin, () => (!progressive ? "direct" : (last ?? engine()) === "rust" ? "rust" : "typescript"))
         const plan = (view: MapView, previous: number | null): MapPlan => {
             const tried: EngineKind[] = []
-            const answer = this.runtime.use("map", (core) => {
-                tried.push(core.kind)
+            const run = (core: EngineCore) => {
+                tried.push((last = core.kind))
                 return core.map.plan(view, previous)
-            })
+            }
+            const answer = this.runtime.use("map", run, false, preference)
             if (tried.length > 1) opening.recovered()
-            last = tried.at(-1)
             return answer
         }
-        const { retry, destroy } = openMap(file, { progressive, plan, opening, report, invalidate })
+        // O Rust ficou pronto com a câmera parada: sem um quadro novo, a abertura terminaria no planejador anterior.
+        const unsubscribe = this.runtime.subscribe(() => last && last !== engine() && invalidate())
+        const { retry, destroy } = openMap(file, { progressive, plan, engine, opening, report, invalidate })
         return {
             retry,
             destroy() {
+                unsubscribe()
                 destroy()
                 release()
             },

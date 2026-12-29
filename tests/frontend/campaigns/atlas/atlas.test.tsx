@@ -595,6 +595,37 @@ describe("coleta da abertura", () => {
         await waitFor(() => expect(measured()).toEqual(["preparation.atlas.open/ok"]))
     })
 
+    it("num mapa grande, a miniatura da mesma imagem já libera a câmera e as marcas", async () => {
+        asMaster()
+        maps[ID(1)]!.image = { width: 8000, height: 4000, key: "k1" }
+        const reads = new Map<string, () => void>()
+        vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(function (this: HTMLImageElement) {
+            return new Promise((resolve) => reads.set(this.getAttribute("src")!, resolve))
+        })
+        const measured = opened()
+        await items()
+        await waitFor(() => expect(reads.size).toBe(2))
+        const [mini, original] = [true, false].map((small) => [...reads.keys()].find((url) => url.includes("thumbnail=1") === small)!)
+        const at = new URL(mini, "http://x")
+        at.searchParams.delete("thumbnail")
+        expect(at.pathname + at.search).toBe(original)
+        expect(canvas.current).toBeNull()
+
+        await act(async () => reads.get(mini)!())
+        const before = canvas.current!.camera().zoom
+        fireEvent.click(screen.getByRole("button", { name: "Aproximar" }))
+        expect(canvas.current!.camera().zoom).toBeGreaterThan(before)
+        fireEvent.keyDown(screen.getByRole("button", { name: "Marcar" }), { key: "Enter" })
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Ponto" }))
+        const bar = within(await screen.findByRole("region", { name: "Desenho em andamento" }))
+        await ready()
+        tap(640, 120)
+        fireEvent.change(bar.getByRole("textbox", { name: "Nome no mapa" }), { target: { value: "Moinho" } })
+        fireEvent.click(bar.getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(writes()[0]).toMatchObject({ data: { shape: "point", points: [{ x: 640, y: 120 }] } }))
+        await waitFor(() => expect(measured()).toEqual(["preparation.atlas.open/ok"]))
+    })
+
     it("a imagem que não abre é uma abertura que falhou", async () => {
         asMaster()
         vi.spyOn(HTMLImageElement.prototype, "decode").mockRejectedValue(new Error("quebrada"))
