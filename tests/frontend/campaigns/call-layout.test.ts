@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { arrangeOrder, BAR_TOUCH_HEIGHT, BAR_TOUCH_WIDTH, GAP, measurePanel, MIN_TILE, MIN_TOUCH_TILE, moveInOrder, movePanel, PADDING, placeBar, placeCards, placePanel, placeRequests, REQUESTS_WIDTH, resizePanel, SMALL_TOUCH_HEIGHT, SNAP, TILE, tileHeight, type Shape } from "@/features/campaigns/call/layout"
+import { arrangeOrder, BAR_TOUCH_HEIGHT, BAR_TOUCH_WIDTH, GAP, measurePanel, MIN_TILE, MIN_TOUCH_TILE, moveInOrder, movePanel, PADDING, placeBar, placeCards, placePanel, placeRequests, REQUESTS_LEAST_HEIGHT, REQUESTS_WIDTH, resizePanel, SMALL_TOUCH_HEIGHT, SNAP, TILE, tileHeight, type Shape } from "@/features/campaigns/call/layout"
 import { defaults, type Panel } from "@/features/campaigns/call/preferences"
 import { resizeWindow, type WindowEdge, type WindowRect } from "@/components/ui/glass-window-bounds"
 
@@ -208,13 +208,15 @@ describe("tamanho", () => {
 
 describe("pedidos de travessia", () => {
     const cross = (a: WindowRect, b: WindowRect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-    /** O retângulo da lista cheia, com as contas da classe de `FloorRequests`: ela pode ir até 8 px abaixo da área. */
+    /** O retângulo da lista cheia, com as contas da classe de `FloorRequests`, inclusive a altura mínima: ela pode ir até 8 px abaixo da área. */
     function requests(panel: Panel, of: Shape, space: typeof area) {
         const frame = measurePanel(of, panel, space),
             rect = placePanel(panel, frame, space),
             bar = placeBar(rect, frame, of.touch),
-            { top, right, bottom, width } = placeRequests(rect, bar, space)
-        return { rect, bar, list: { x: space.width - right - width, y: top, width, height: space.height + 8 - top - bottom } }
+            { top, right, bottom, width, tight } = placeRequests(rect, bar, space),
+            most = Math.max(REQUESTS_LEAST_HEIGHT, space.height + 8 - top - bottom)
+        // O botão tem 44 px de altura, e não ocupa a lista toda.
+        return { rect, bar, tight, most, list: { x: space.width - right - width, y: top, width, height: tight ? 44 : most } }
     }
     it("no lugar padrão, a lista abre à esquerda do painel, sem cobrir nada dele", () => {
         const { rect, list } = requests(defaults.panel, shape(3), area)
@@ -229,19 +231,39 @@ describe("pedidos de travessia", () => {
         ["celular em pé", { width: 344, height: 560 }, true],
         ["celular deitado", { width: 560, height: 190 }, true],
         ["celular deitado em Ver como", { width: 468, height: 75 }, true],
+        ["celular deitado, com menos largura", { width: 440, height: 75 }, true],
+        ["celular deitado, no menor tamanho", { width: 346, height: 60 }, true],
     ] as const)("em nenhum lugar do painel a lista cobre a alça ou os botões: %s", (_, space, touch) => {
         for (const orientation of ["vertical", "horizontal"] as const)
             for (const collapsed of [false, true])
                 for (const of of [shape(1, 0, touch), shape(0, 3, touch), shape(8, 2, touch)])
                     for (const dockX of ["left", "right", undefined] as const)
                         for (const dockY of ["top", "bottom", undefined] as const) {
-                            const { bar, list } = requests({ x: space.width / 3, y: space.height / 3, dockX, dockY, orientation, collapsed }, of, space)
+                            const { bar, list, tight, most } = requests({ x: space.width / 3, y: space.height / 3, dockX, dockY, orientation, collapsed }, of, space)
                             expect(cross(bar, list), JSON.stringify({ orientation, collapsed, of, dockX, dockY, bar, list })).toBe(false)
-                            // O pedido continua legível.
-                            expect(list.width).toBeGreaterThanOrEqual(130)
-                            expect(list.height).toBeGreaterThanOrEqual(64)
-                            expect(list.x).toBeGreaterThanOrEqual(0)
+                            // O pedido continua legível, ou vira um botão inteiro.
+                            expect(list.width).toBeGreaterThanOrEqual(tight ? 44 : 130)
+                            expect(most).toBeGreaterThanOrEqual(tight ? 44 : 64)
+                            expect(list.x).toBeGreaterThanOrEqual(-0.01)
                         }
+    })
+    it("painel recolhido no meio da base, em 440 × 75 px: sem espaço para a lista, o botão fica ao lado da barra", () => {
+        const { rect, bar, list, tight } = requests({ ...defaults.panel, collapsed: true, dockX: undefined, dockY: "bottom", x: 128 }, shape(0, 3, true), { width: 440, height: 75 })
+        expect(rect).toEqual({ x: 128, y: 29, width: 184, height: 46 })
+        expect(tight).toBe(true)
+        expect(cross(bar, list)).toBe(false)
+        expect(list).toMatchObject({ width: 44, height: 44 })
+    })
+    it("em nenhuma posição de nenhuma área pequena a lista ou o botão cruza a barra", () => {
+        for (let width = 346; width <= 620; width += 7)
+            for (let height = 48; height <= 240; height += 9)
+                for (const collapsed of [false, true])
+                    for (const of of [shape(0, 2, true), shape(8, 0, true)])
+                        for (let x = 0; x <= width; x += 31)
+                            for (let y = 0; y <= height; y += 13) {
+                                const { bar, list, most, tight } = requests(free({ x, y, collapsed }), of, { width, height })
+                                if (cross(bar, list) || list.x < 0 || most < list.height) expect.fail(JSON.stringify({ width, height, collapsed, of, x, y, bar, list, most, tight }))
+                            }
     })
 })
 

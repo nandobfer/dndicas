@@ -75,7 +75,8 @@ export default function CampaignTable({
         })
     }, [owner, campaign.id, go])
     useEffect(() => onTokenPlacing(campaign.id, () => open(undefined)), [campaign.id])
-    const [history, showHistory] = useState(false)
+    const [history, showHistory] = useState(false),
+        [tight, setTight] = useState(false)
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
     const usable = useTableTelemetry(signals, room, { scene: table.data && (scene ? `${scene.id}:${table.data.version}` : null), lost: !!table.lost, disconnected })
@@ -149,8 +150,8 @@ export default function CampaignTable({
                 <div id="campaign-map-controls" className="empty:hidden" />
                 <TableQuality />
             </TableHeader>
-            <TableCallOverlay />
-            <FloorRequests campaign={campaign} floors={floors} />
+            <TableCallOverlay onTight={setTight} />
+            <FloorRequests campaign={campaign} floors={floors} tight={tight} />
             <FloorCurtain table={table.data} />
             {reconnecting && (
                 <div className="pointer-events-none absolute inset-x-0 top-[calc(var(--table-top)_+_0.5rem)] z-40 flex justify-center px-4">

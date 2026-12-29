@@ -28,9 +28,13 @@ const COLLAPSED_WIDTH = 148,
 export const SNAP = 16
 /** Largura da lista de pedidos de travessia, e o menor espaço em que ela ainda se lê. */
 export const REQUESTS_WIDTH = 288
+/** Altura que a lista mantém mesmo com menos área. O CSS usa este valor (`--requests-least`): acima ou abaixo da barra, ela só abre com mais que isso. */
+export const REQUESTS_LEAST_HEIGHT = 64
 const REQUESTS_MIN_WIDTH = 240,
     REQUESTS_LEAST_WIDTH = 130,
     REQUESTS_MIN_HEIGHT = 72,
+    /** Lado do botão que substitui a lista. */
+    REQUESTS_BUTTON = 44,
     REQUESTS_GAP = 8
 
 /** Quantos vídeos abertos e recolhidos o painel tem. */
@@ -157,10 +161,12 @@ export function placeBar(rect: WindowRect, { beside }: Frame, touch: boolean): W
 /**
  * Lugar dos pedidos de travessia, que são pintados por cima do painel: recuos a partir do canto superior direito da área, e a largura. Eles
  * desviam do painel inteiro. Sem espaço para isso, cobrem vídeos, mas nunca a barra: ela continua podendo tirar o painel dali. A lista pode
- * ir até `REQUESTS_GAP` abaixo da área, e o recuo de baixo conta daí.
+ * ir até `REQUESTS_GAP` abaixo da área, e o recuo de baixo conta daí. Com `tight`, não há onde ler os pedidos em
+ * volta da barra: no lugar da lista vai um botão, que os abre a pedido do mestre.
  */
 export function placeRequests(panel: WindowRect, bar: WindowRect, area: WindowSize) {
-    const at = (patch: { top?: number; right?: number; bottom?: number; width?: number }) => ({ top: 0, right: 0, bottom: 0, width: REQUESTS_WIDTH, ...patch })
+    const spot = { top: 0, right: 0, bottom: 0, width: REQUESTS_WIDTH, tight: false }
+    const at = (patch: Partial<typeof spot>) => ({ ...spot, ...patch })
     const around = ({ x, y, width, height }: WindowRect) => ({
         left: x - REQUESTS_GAP,
         right: area.width - x - width - REQUESTS_GAP,
@@ -169,9 +175,9 @@ export function placeRequests(panel: WindowRect, bar: WindowRect, area: WindowSi
     })
     const over = (rect: WindowRect) => at({ bottom: area.height - rect.y + 2 * REQUESTS_GAP }),
         under = (rect: WindowRect) => at({ top: rect.y + rect.height + REQUESTS_GAP })
-    const beside = (rect: WindowRect) => {
+    const beside = (rect: WindowRect, widest = REQUESTS_WIDTH) => {
         const { left, right } = around(rect),
-            width = Math.min(REQUESTS_WIDTH, Math.max(left, right))
+            width = Math.min(widest, Math.max(left, right))
         return at({ width, right: right >= left ? 0 : area.width - rect.x + REQUESTS_GAP })
     }
     for (const rect of [panel, bar]) {
@@ -181,9 +187,12 @@ export function placeRequests(panel: WindowRect, bar: WindowRect, area: WindowSi
         if (Math.max(left, right) >= REQUESTS_MIN_WIDTH) return beside(rect)
         if (below >= REQUESTS_MIN_HEIGHT) return under(rect)
     }
-    // Área mínima: a lista rola no melhor espaço que restar em volta da barra.
-    const { left, right, above, below } = around(bar)
-    return Math.max(left, right) >= REQUESTS_LEAST_WIDTH ? beside(bar) : above > below ? over(bar) : under(bar)
+    // Área mínima: uma lista estreita ao lado da barra ou, sem espaço nem para ela, só o botão.
+    const { left, right, above, below } = around(bar),
+        side = Math.max(left, right)
+    if (side >= REQUESTS_LEAST_WIDTH) return beside(bar)
+    const place = side < REQUESTS_BUTTON && Math.max(above, below) >= REQUESTS_BUTTON ? (above > below ? over(bar) : under(bar)) : beside(bar, REQUESTS_BUTTON)
+    return { ...place, width: REQUESTS_BUTTON, tight: true }
 }
 
 /**

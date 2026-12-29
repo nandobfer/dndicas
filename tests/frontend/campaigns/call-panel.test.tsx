@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { CallContext, type Person } from "@/features/campaigns/components/call/CampaignCallProvider"
 import { TableCallOverlay } from "@/features/campaigns/components/call/TableCallOverlay"
+import { REQUESTS_LEAST_HEIGHT } from "@/features/campaigns/call/layout"
 import { defaults, type Preferences } from "@/features/campaigns/call/preferences"
 
 type State = NonNullable<React.ContextType<typeof CallContext>>
@@ -17,7 +18,8 @@ let size = { width: 1000, height: 700 },
     writes: number,
     setPeople: (people: Person[]) => void,
     setPrefs: (change: (prefs: Preferences) => Preferences) => void
-const map = vi.fn()
+const map = vi.fn(),
+    onTight = vi.fn()
 
 function Table({ start, saved }: { start: Person[]; saved: Partial<Preferences> }) {
     const [people, changePeople] = useState(start),
@@ -38,7 +40,7 @@ function Table({ start, saved }: { start: Person[]; saved: Partial<Preferences> 
                 <canvas aria-label="Mapa" />
             </section>
             <section data-campaign-table data-testid="mesa">
-                <TableCallOverlay />
+                <TableCallOverlay onTight={onTight} />
             </section>
         </CallContext.Provider>
     )
@@ -82,6 +84,7 @@ beforeEach(() => {
     resized = []
     writes = 0
     map.mockClear()
+    onTight.mockClear()
     vi.stubGlobal(
         "ResizeObserver",
         class {
@@ -283,6 +286,27 @@ it("avisa a mesa onde os pedidos de travessia cabem, só ao fim do gesto, e limp
     act(() => setPrefs((latest) => ({ ...latest, hidden: true })))
     await waitFor(() => expect(spot("width")).toBe(""))
     view.unmount()
+})
+it("em 440 × 75 px, com a barra no meio da base, avisa que só cabe o botão dos pedidos", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), addEventListener() {}, removeEventListener() {} }))
+    size = { width: 440, height: 75 }
+    open(["a", "b"], { panel: { ...defaults.panel, collapsed: true, dockX: undefined, dockY: "bottom", x: 128 } })
+    const spot = (side: string) => parseFloat(screen.getByTestId("mesa").style.getPropertyValue(`--requests-${side}`))
+    expect(box(panel())).toEqual({ x: 128, y: 29, width: 184, height: 46 })
+    expect(onTight).toHaveBeenLastCalledWith(true)
+    // No canto direito: de 396 a 440 px, com a barra terminando em 312.
+    expect([spot("width"), spot("right"), spot("top")]).toEqual([44, 0, 0])
+    expect(spot("least")).toBe(REQUESTS_LEAST_HEIGHT)
+    // Encostado, sobra lugar para a lista.
+    drag(grip(), -128, 0)
+    expect(onTight).toHaveBeenLastCalledWith(false)
+    expect(spot("width")).toBeGreaterThan(200)
+    drag(grip(), 128, 0)
+    expect(onTight).toHaveBeenLastCalledWith(true)
+    // Sem o painel, a lista volta ao lugar dela.
+    act(() => setPrefs((latest) => ({ ...latest, hidden: true })))
+    await waitFor(() => expect(onTight).toHaveBeenLastCalledWith(false))
+    expect(spot("least")).toBeNaN()
 })
 it("arrastar a partir de um botão ou do menu do participante não muda a ordem", async () => {
     open()

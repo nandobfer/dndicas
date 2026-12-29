@@ -25,7 +25,7 @@ Caminhos a partir de `tests/frontend/campaigns/`.
 | Nada chega ao mapa | `call-panel.test.tsx` (classes e eventos), `call-overlay.test.tsx` | Arrastar, rolar e usar menus não move a câmera nem tokens |
 | Entradas, saídas e muita gente | `call-panel.test.tsx`, `call-layout.test.ts` | O último da lista é alcançável nos dois sentidos |
 | Área baixa: alça e botões inteiros | `call-layout.test.ts` (468 × 75 px), `call-panel.test.tsx` | Em 568 × 320 px, com "Ver como", mover, virar e recolher funcionam com o dedo |
-| Pedido de travessia não cobre a barra | `call-layout.test.ts`, `call-panel.test.tsx`, `floors.test.tsx` | Com um pedido pendente, mover o painel, usar os botões dele e responder ao pedido |
+| Pedido de travessia não cobre a barra | `call-layout.test.ts`, `call-panel.test.tsx`, `floors.test.tsx` | Com um pedido pendente, mover o painel, usar os botões dele e responder ao pedido. No celular deitado, com o painel recolhido no meio da base, o pedido vira um botão ao lado da barra |
 | Preferências, inclusive as antigas | `call-preferences.test.ts` | Quem tinha vídeos espalhados abre com o painel à direita e os mesmos volumes |
 | Áudio preservado | `call-overlay.test.tsx`, `call-continuity.test.tsx` | Recolher e ocultar não cortam a voz |
 

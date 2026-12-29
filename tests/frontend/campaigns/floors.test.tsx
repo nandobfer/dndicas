@@ -162,12 +162,32 @@ it("o pedido chega só ao mestre, com origem e destino, e pode ser liberado ou r
     const card = screen.getByRole("region", { name: "Pedido de Ana" })
     expect(card.textContent).toContain("Ana quer levar hero, pet por Escada: Térreo → Torre")
     // Encostado à direita, sem coluna do zoom. O desvio do painel de vídeos vem dele (`placeRequests`).
-    for (const place of ["right-[calc(var(--table-right,0px)_+_0.5rem_+_var(--requests-right,0px))]", "w-[var(--requests-width,18rem)]"])
+    for (const place of ["right-[calc(var(--table-right,0px)_+_0.5rem_+_var(--requests-right,0px))]", "w-[var(--requests-width,18rem)]", "max-h-[max(var(--requests-least,4rem),"])
         expect(card.parentElement!.className).toContain(place)
     expect(card.parentElement!.className).toMatch(/max-h-\S+var\(--requests-top,0px\)_-_var\(--requests-bottom,0px\)/)
     fireEvent.click(within(card).getByRole("button", { name: "Liberar" }))
     fireEvent.click(within(card).getByRole("button", { name: "Recusar" }))
     expect(floors.send.mock.calls.map(([a]) => a.action)).toEqual(["approve", "refuse"])
+})
+it("sem espaço para a lista, um botão conta os pedidos e os abre para responder", async () => {
+    const request = (operation: string) => ({ operation, status: "pending" as const, memberId: "p1", tokens: ["hero"], from: A, to: B, createdAt: "" })
+    const floors = floorsOf(state({ requests: [request("op1"), request("op2")] }))
+    const view = render(<FloorRequests campaign={master} floors={floors} tight />)
+    expect(screen.queryByRole("region")).toBeNull()
+    const button = screen.getByRole("button", { name: "2 pedidos de travessia" })
+    // O aviso chega ao leitor de tela, como o da lista.
+    expect(button.closest("[aria-live=polite]")).not.toBeNull()
+    fireEvent.click(button)
+    const popup = await screen.findByRole("dialog", { name: "Pedidos de travessia" })
+    expect(popup).toHaveAttribute("data-touch-targets")
+    fireEvent.click(within(within(popup).getAllByRole("region", { name: "Pedido de Ana" })[1]!).getByRole("button", { name: "Liberar" }))
+    expect(floors.send).toHaveBeenCalledWith({ action: "approve", target: "op2" })
+    // Com espaço de novo, a lista volta. Sem pedidos, não sobra botão.
+    view.rerender(<FloorRequests campaign={master} floors={floors} />)
+    expect(screen.getAllByRole("region", { name: "Pedido de Ana" })).toHaveLength(2)
+    expect(screen.queryByRole("button", { name: /travessia/ })).toBeNull()
+    view.rerender(<FloorRequests campaign={master} floors={floorsOf(state())} tight />)
+    expect(screen.queryByRole("button")).toBeNull()
 })
 it("o pedido desce para baixo do botão de voltar à visão do mestre", () => {
     const back = vi.fn()

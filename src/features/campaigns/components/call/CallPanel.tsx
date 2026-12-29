@@ -20,6 +20,7 @@ import {
     placeCards,
     placePanel,
     placeRequests,
+    REQUESTS_LEAST_HEIGHT,
     resizePanel,
 } from "../../call/layout"
 import type { Panel } from "../../call/preferences"
@@ -39,7 +40,7 @@ const discreet =
  * Painel único dos vídeos. Três gestos, cada um com o seu ponto de partida: a barra move, as bordas redimensionam e o cartão troca de lugar
  * na lista. O gesto fica aqui e só é guardado quando termina.
  */
-export function CallPanel({ people, area }: { people: Person[]; area: WindowSize }) {
+export function CallPanel({ people, area, onTight }: { people: Person[]; area: WindowSize; onTight?: (tight: boolean) => void }) {
     const { prefs, set } = useCall(),
         { large } = useTableLayout()
     const [live, preview] = useState<Panel>(),
@@ -65,13 +66,17 @@ export function CallPanel({ people, area }: { people: Person[]; area: WindowSize
     useLayoutEffect(() => {
         const table = root.current!.closest<HTMLElement>("[data-campaign-table]")
         if (!table || moving) return
-        for (const [side, value] of Object.entries({ top: spot.top, right: spot.right, bottom: spot.bottom, width: spot.width }))
+        for (const [side, value] of Object.entries({ top: spot.top, right: spot.right, bottom: spot.bottom, width: spot.width, least: REQUESTS_LEAST_HEIGHT }))
             table.style.setProperty(`--requests-${side}`, `${value}px`)
-    }, [moving, spot.top, spot.right, spot.bottom, spot.width])
+        onTight?.(spot.tight)
+    }, [moving, spot.top, spot.right, spot.bottom, spot.width, spot.tight, onTight])
     useLayoutEffect(() => {
         const table = root.current!.closest<HTMLElement>("[data-campaign-table]")
-        return () => ["top", "right", "bottom", "width"].forEach((side) => table?.style.removeProperty(`--requests-${side}`))
-    }, [])
+        return () => {
+            for (const side of ["top", "right", "bottom", "width", "least"]) table?.style.removeProperty(`--requests-${side}`)
+            onTight?.(false)
+        }
+    }, [onTight])
 
     // Sem transição no gesto, ao soltar um cartão (ele já está no lugar) e quando é a tela que muda, inclusive na primeira exibição.
     const animated = !live && !dropped && settled === area
