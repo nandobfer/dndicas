@@ -115,6 +115,20 @@ describe('publicação do Dndicas', () => {
         expect(typecheck).toMatch(/run: pnpm exec next typegen[\s\S]*run: pnpm exec tsc --noEmit/);
     });
 
+    it('confere o motor em Rust com o binário real e o leva para a imagem antes do build do Next', () => {
+        const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
+        const engine = workflow.split('\n  engine:\n')[1].split('\n  build:\n')[0];
+        expect(engine).toMatch(/cargo test --locked[\s\S]*pnpm engine:build[\s\S]*MERIDIANO_REQUIRED: "1"\s+run: pnpm exec vitest run tests\/backend\/vtt-engine\/wasm\.test\.ts/);
+        const dockerfile = readFileSync('Dockerfile', 'utf8');
+        expect(dockerfile).toMatch(/build-wasm\.mjs --from[\s\S]*RUN pnpm run build/);
+        // O compilador não chega à imagem final.
+        expect(dockerfile.split(' AS runner')[1]).not.toMatch(/--from=engine|cargo|rust/);
+        // Uma versão só: a do arquivo do Rust, a da imagem e a do alvo baixado.
+        const version = readFileSync('engine/rust-toolchain.toml', 'utf8').match(/^channel = "(.+)"$/m)![1];
+        expect(dockerfile).toContain(`FROM rust:${version}-alpine AS engine`);
+        expect(dockerfile).toContain(`rust-std-${version}-wasm32-unknown-unknown.tar.gz`);
+    });
+
     it('faz o deploy no runner do servidor, sem SSH, e só promove latest depois dele', () => {
         const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
         const [build, rest] = workflow.split('\n  deploy:\n');
@@ -122,7 +136,7 @@ describe('publicação do Dndicas', () => {
         // O build corre em paralelo com os testes; só o deploy espera tudo verde.
         expect(build).not.toMatch(/\n  build:[\s\S]*needs:/);
         expect(build).toContain('tags: nandoburgos/dndicas:${{ github.sha }}');
-        expect(release).toContain('needs: [vitest, typecheck, build]');
+        expect(release).toContain('needs: [vitest, typecheck, engine, build]');
         expect(release).toContain('runs-on: [self-hosted, deploy-srv]');
         expect(release).toContain('needs.build.outputs.digest');
         expect(release).toContain('DEPLOY_PATH: /home/dndicas');

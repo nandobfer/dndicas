@@ -17,7 +17,7 @@ import {
     hitTestDrawing,
     type DrawKind,
 } from "../drawings/geometry"
-import { snapMeasurePoint } from "./measurements"
+import { snapMeasurePoint, type MeasureMode } from "./measurements"
 import type { Options, Visual } from "./schema"
 import type { ToolMode } from "./shortcuts"
 
@@ -35,6 +35,13 @@ export type ToolActions = {
     options: Options
     pinned?: boolean
     snap?: Snap
+    /** Motor da mesa: encaixe da ferramenta de medição e contagem do gesto. Sem ele, vale a conta clássica. */
+    engine?: {
+        begin(mode: MeasureMode): void
+        aim: typeof snapPoint
+        /** `final`: soltou ou concluiu com esta medida. Sem ela, cancelou. */
+        end(final?: { grid: Grid; points: Point[] }): void
+    }
     style: ShapeStyle
     grid: Grid
     owner: boolean
@@ -86,6 +93,8 @@ const measureVisual = (points: Point[], options: Options, style?: ShapeStyle): V
     options,
 })
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+/** Clicar e soltar no mesmo ponto não mediu nada. */
+const measured = (points: Point[]) => points.some((p) => distance(p, points[0]) > 0)
 
 function buildShape(kind: DrawKind, points: Point[], style: ShapeStyle): Shape | null {
     return newShape(
@@ -98,8 +107,13 @@ function buildShape(kind: DrawKind, points: Point[], style: ShapeStyle): Shape |
 export function createToolInteraction(read: () => ToolActions, onDraft?: (draft: Draft | undefined) => void) {
     let state: State | undefined
     let seeded = false
-    const reset = () => {
+    /** Fim de qualquer gesto. Só quem concluiu passa os pontos finais. */
+    const reset = (points?: Point[]) => {
         const drafting = state?.draft
+        if (state?.kind === "measure") {
+            const a = read()
+            a.engine?.end(points && measured(points) ? { grid: a.grid, points } : undefined)
+        }
         state = undefined
         seeded = false
         if (drafting) onDraft?.(undefined)
@@ -159,9 +173,15 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
             if (shape) a.commit(shape)
         }
         a.end()
-        reset()
+        reset(points)
     }
     function draftStart(a: ToolActions, p: Point, e: ToolEvent) {
+        // Cheio: o toque não põe ponto nem ponta, então não há o que encaixar.
+        if (state && state.points.length >= limit()) {
+            showDraft(a)
+            return true
+        }
+        if (!state && a.mode === "measure") a.engine?.begin(a.options.mode)
         const q = aim(a, p, e.shiftKey)
         if (seeded && state) {
             // "Medir daqui" já deixou o primeiro ponto.
@@ -181,7 +201,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
             fresh: true,
             ...(a.mode === "draw" ? { drawKind: a.drawKind } : {}),
         }
-        if ((!first || e.intent === "drag") && state.points.length < limit()) {
+        if (!first || e.intent === "drag") {
             state.points.push(q)
             state.floating = true
         }
@@ -189,7 +209,9 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
         return true
     }
     const snap = (a: ToolActions, p: Point, free: boolean) =>
-        a.snap ? snapPoint(a.grid, p, a.snap, a.zoom(), free) : snapToGrid(a.grid, p, free)
+        a.snap
+            ? ((a.mode === "measure" && a.engine?.aim) || snapPoint)(a.grid, p, a.snap, a.zoom(), free)
+            : snapToGrid(a.grid, p, free)
     const currentShape = (a: ToolActions): Shape | null => {
         if (!state || state.kind !== "draw" || !state.drawKind) return null
         const style = { ...a.style }
@@ -241,6 +263,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
                 return true
             }
             if (a.mode === "measure") {
+                a.engine?.begin(a.options.mode)
                 const q = a.snap ? snap(a, p, free) : snapMeasurePoint(a.grid, p, free, a.options.snap)
                 state = {
                     kind: "measure",
@@ -411,7 +434,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
             } else if (s.kind === "focus") {
                 a.focusAt(s.last)
             }
-            reset()
+            reset(s.points)
         },
         cancel() {
             if (!state) return

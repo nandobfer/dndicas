@@ -1,9 +1,9 @@
 name: CI/CD
 
-# CI (Vitest em shards + TypeScript) roda em todo push na main e em todo pull request.
+# CI (Vitest em shards + TypeScript + motor em Rust) roda em todo push na main e em todo pull request.
 # Localmente, a IA roda só os testes afetados pela mudança (AGENTS.md, seção 5).
 # CD roda apenas para a main: o build corre em paralelo com o CI e publica a imagem no Docker Hub
-# só com a tag do commit; o deploy espera os shards, o typecheck e o build verdes, recria o serviço
+# só com a tag do commit; o deploy espera os shards, o typecheck, o motor e o build verdes, recria o serviço
 # no runner do servidor com o digest dessa imagem e, só após HTTP 200, a promove a `latest`.
 on:
   push:
@@ -82,6 +82,57 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=8192
         run: pnpm exec tsc --noEmit
 
+  engine:
+    name: Motor da mesa (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ci-${{ github.workflow }}-${{ github.ref }}-engine
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Instalar pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Configurar Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Instalar dependências
+        run: pnpm install --frozen-lockfile
+
+      - name: Preparar o Rust
+        # A versão vem de `engine/rust-toolchain.toml`.
+        working-directory: engine
+        run: |
+          version="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown
+
+      - name: Testar o núcleo nativo
+        working-directory: engine
+        run: cargo test --locked
+
+      - name: Compilar e empacotar o WASM
+        run: pnpm engine:build
+
+      - name: Conferir o binário real
+        # Sem o artefato este arquivo se pula sozinho, como nos shards. Aqui a falta dele é erro.
+        env:
+          MERIDIANO_REQUIRED: "1"
+        run: pnpm exec vitest run tests/backend/vtt-engine/wasm.test.ts
+
+      - name: Guardar o artefato para inspeção
+        uses: actions/upload-artifact@v4
+        with:
+          name: meridiano-wasm
+          path: public/engine
+          if-no-files-found: error
+          retention-days: 7
+
   build:
     name: Build image
     # Sem `needs`: roda junto com os testes. A tag do commit não é usada pelo servidor;
@@ -122,7 +173,7 @@ jobs:
 
   deploy:
     name: Deploy production
-    needs: [vitest, typecheck, build]
+    needs: [vitest, typecheck, engine, build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     # Runner self-hosted no próprio servidor (ambiente "GitHub Runner" do Opex): sem SSH de entrada.
     runs-on: [self-hosted, deploy-srv]

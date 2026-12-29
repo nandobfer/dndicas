@@ -66,6 +66,8 @@ Mouse e caneta seguem o caminho direto. As regras abaixo valem só para `pointer
 
 Compartilhe pontos do mundo. `createProjector` converte o evento bruto para a vista e aplica a câmera. `measurePath` acumula as diagonais entre trechos, inclusive com rotação; sem grade a distância é euclidiana. As áreas usam escala calibrada, cone inicial de 60°, círculo com raio e diâmetro, linha com largura e quadrado por lado. Arredonde apenas os rótulos em m ou ft.
 
+Na mesa publicada, o encaixe de Medir, a régua e a trajetória passam pelo [motor da mesa](vtt-engine.md) (DND-190), em Rust ou em TypeScript. `snapPoint` e `measurePath` são a referência: ao mudar uma regra, mude também o núcleo e os vetores.
+
 ## Contratos
 
 Base `/api/campaigns/[id]/table`. Exige `campaigns.play`, identidade efetiva, vínculo `joined`, campanha ativa e publicação vigente. O mestre deve ser o proprietário e ter papel `owner`.

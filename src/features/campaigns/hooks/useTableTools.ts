@@ -15,6 +15,7 @@ import type { Draft, Modifiers } from "../table/touch"
 import type { Options } from "../tools/schema"
 import type { useToolRealtime } from "./useToolRealtime"
 import { useRoom } from "../table/realtime/session"
+import { useMeasureEngine } from "./useTableEngine"
 import type { useCampaignDrawings } from "./useCampaignDrawings"
 
 const noModifiers: Modifiers = { free: false, multiple: false }
@@ -158,7 +159,8 @@ export function useTableToolCanvas({
     onClear: () => void
     onFocusFail?: () => void
 }) {
-    const room = useRoom()
+    const room = useRoom(),
+        engine = useMeasureEngine()
     const active = useRef<ReturnType<typeof createToolInteraction> | null>(null)
     const planted = useRef<TableTools["seed"]>(undefined)
     const [editOverride, setEditOverride] = useState<{ id: string; shape: Shape } | undefined>()
@@ -223,6 +225,7 @@ export function useTableToolCanvas({
                     options: { ...l.tools.options, snap: l.tools.snap !== "free" },
                     pinned: l.tools.pinned,
                     snap: l.tools.snap,
+                    engine: engine ?? undefined,
                     style: l.tools.style,
                     grid: l.map.grid,
                     owner: l.tools.owner,
@@ -232,8 +235,14 @@ export function useTableToolCanvas({
                     drawings: l.drawings.items,
                     selectedId: l.tools.selectedDrawingId,
                     zoom: () => control.camera().zoom,
-                    begin: l.realtime.begin,
-                    update: l.realtime.update,
+                    begin: (visual) => {
+                        engine?.preview(visual)
+                        l.realtime.begin(visual)
+                    },
+                    update: (visual) => {
+                        engine?.preview(visual)
+                        l.realtime.update(visual)
+                    },
                     end: l.realtime.end,
                     commit: (shape: Shape) => l.drawings.commit({ action: "create", shape }),
                     edit: (item: Drawing, shape: Shape) =>
@@ -284,6 +293,7 @@ export function useTableToolCanvas({
         canvas.addEventListener("keydown", key, opts)
         window.addEventListener("keyup", key, opts)
         cancelOnBlock()
+        const undrawn = engine && control.onDraw?.(engine.diagnostics.frame)
         const full = control.register("tools", (ctx, frame) => {
                 const l = latest.current,
                     override = editOverrideRef.current,
@@ -299,6 +309,7 @@ export function useTableToolCanvas({
                                 memberId: item.author,
                                 at: 0,
                                 visual: { kind: "measure", points: shapeWorldPoints(shape), options: shape.options },
+                                measure: engine?.shared,
                             },
                             {
                                 ...metaOf(item.author),
@@ -316,13 +327,16 @@ export function useTableToolCanvas({
                     visual: f.visual,
                     at: f.at,
                     name: f.name,
+                    measure: engine?.shared,
                 }))
                 const localName = l.realtime.localName?.()
+                engine?.paint(l.realtime.local?.visual)
                 if (l.realtime.local)
                     entries.push({
                         memberId,
                         visual: l.realtime.local.visual,
                         at: l.realtime.local.at,
+                        measure: engine?.live,
                         name: localName,
                     })
                 if (l.realtime.localFocus)
@@ -341,7 +355,7 @@ export function useTableToolCanvas({
                     ["measure", "text", "note", "draw"].includes(l.tools.mode) &&
                     !(l.tools.mode === "draw" && l.tools.drawKind === "pen")
                 ) {
-                    const p = snapPoint(frame.grid, cursor, l.tools.snap, frame.camera.zoom, shift),
+                    const p = ((l.tools.mode === "measure" && engine?.hover) || snapPoint)(frame.grid, cursor, l.tools.snap, frame.camera.zoom, shift),
                         u = 1 / frame.camera.zoom
                     ctx.save()
                     ctx.beginPath()
@@ -375,10 +389,11 @@ export function useTableToolCanvas({
             interaction.tool.cancel()
             active.current = null
             removeTool()
+            undrawn?.()
             full()
             selection()
         }
-    }, [control, draft, campaign.me.id])
+    }, [control, draft, campaign.me.id, engine])
 
     useEffect(() => {
         if (draft || !control || typeof control.cancel !== "function") return

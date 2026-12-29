@@ -1,0 +1,137 @@
+import { capabilities, failureReason, type Capability, type EngineCore, type EngineKind, type FailureReason, type Preference } from "./contracts"
+
+export type CapabilityState = {
+    /** `idle`: ninguém pediu o Rust ainda. `failed`: em recuperação, até alguém pedir nova tentativa. */
+    phase: "idle" | "loading" | "ready" | "failed"
+    reason: FailureReason | null
+    /** Motor que respondeu à última operação, ou `null` se ainda não houve nenhuma. */
+    effective: EngineKind | null
+}
+export type RuntimeState = Readonly<Record<Capability, Readonly<CapabilityState>>> & { readonly version: string | null }
+
+export type RuntimeOptions = {
+    classic: EngineCore
+    load: () => Promise<EngineCore>
+    preference: (capability: Capability) => Preference
+    /** Uma operação respondida, com o custo em ms. */
+    onOperation?: (capability: Capability, kind: EngineKind, ms: number) => void
+    /** Um núcleo entrou ou saiu da memória. */
+    onCore?: () => void
+    /** O Rust falhou. `loading`: não chegou a carregar, e a mesma falha vale para todas as capacidades. `fallback`: já respondia. */
+    onFailure?: (failure: { capabilities: Capability[]; loading: boolean; fallback: boolean }) => void
+}
+const idle: CapabilityState = { phase: "idle", reason: null, effective: null }
+const blank: RuntimeState = { grid: idle, measurement: idle, version: null }
+
+/**
+ * Escolhe o motor de cada capacidade e troca para o clássico quando o Rust falha. A escolha fica presa do começo ao fim do gesto:
+ * preferência nova ou carregamento que termina no meio só valem no próximo.
+ */
+export class EngineRuntime {
+    private state = blank
+    private core?: EngineCore
+    private loading?: Promise<void>
+    /** Muda ao sair da mesa: um carregamento anterior que termina depois é descartado. */
+    private session = 0
+    private pinned?: Partial<Record<Capability, EngineCore>>
+    private readonly listeners = new Set<() => void>()
+
+    constructor(private readonly options: RuntimeOptions) {}
+
+    readonly snapshot = () => this.state
+    readonly subscribe = (notify: () => void) => {
+        this.listeners.add(notify)
+        return () => void this.listeners.delete(notify)
+    }
+    memory() {
+        return this.core?.memory() ?? null
+    }
+    private hold(core?: EngineCore) {
+        if (this.core === core) return
+        this.core = core
+        this.options.onCore?.()
+    }
+    private set(names: readonly Capability[], patch: Partial<CapabilityState>, version = this.state.version) {
+        this.state = { ...this.state, ...Object.fromEntries(names.map((c) => [c, { ...this.state[c], ...patch }])), version }
+        this.listeners.forEach((notify) => notify())
+    }
+    private pick(capability: Capability, passive?: boolean): EngineCore {
+        const { classic, preference } = this.options
+        if (preference(capability) === "classic" || this.state[capability].phase === "failed") return classic
+        if (this.core) return this.core
+        if (!passive) void this.request()
+        return classic
+    }
+    /** Começo de um gesto: fixa o motor de cada capacidade. */
+    begin() {
+        this.pinned = Object.fromEntries(capabilities.map((c) => [c, this.pick(c)]))
+    }
+    end() {
+        this.pinned = undefined
+    }
+    /** Motor que responde agora por esta capacidade. */
+    kind(capability: Capability): EngineKind {
+        return (this.pinned?.[capability] ?? this.pick(capability, true)).kind
+    }
+    /** Carrega o núcleo. Chamadas ao mesmo tempo dividem um só carregamento. */
+    request() {
+        if (this.core || this.loading) return this.loading ?? Promise.resolve()
+        const session = this.session,
+            { load, onFailure } = this.options
+        this.set(capabilities, { phase: "loading", reason: null })
+        this.loading = load().then(
+            (core) => {
+                if (session !== this.session) return
+                this.loading = undefined
+                this.hold(core)
+                const missing = capabilities.filter((c) => core.problem(c))
+                for (const c of capabilities) this.set([c], { phase: core.problem(c) ? "failed" : "ready", reason: core.problem(c) }, core.version)
+                if (missing.length) onFailure?.({ capabilities: missing, loading: true, fallback: false })
+            },
+            (error) => {
+                if (session !== this.session) return
+                this.loading = undefined
+                this.set(capabilities, { phase: "failed", reason: failureReason(error) })
+                onFailure?.({ capabilities: [...capabilities], loading: true, fallback: false })
+            },
+        )
+        return this.loading
+    }
+    /** Nova tentativa pedida pela pessoa. Liga um núcleo novo: o que falhou pode ter ficado com o estado pela metade. */
+    retry() {
+        if (this.loading) return this.loading
+        this.hold()
+        return this.request()
+    }
+    /**
+     * Responde uma operação. Se o Rust falhar, refaz na hora no clássico com os mesmos dados. `passive` usa o que já estiver pronto,
+     * sem pedir carregamento: vale para o que só é exibido.
+     */
+    use<T>(capability: Capability, run: (core: EngineCore) => T, passive?: boolean): T {
+        const core = this.pinned?.[capability] ?? this.pick(capability, passive)
+        if (core.kind === "classic") return this.timed(capability, core, run)
+        try {
+            return this.timed(capability, core, run)
+        } catch (error) {
+            if (this.pinned) this.pinned[capability] = this.options.classic
+            this.set([capability], { phase: "failed", reason: failureReason(error) })
+            this.options.onFailure?.({ capabilities: [capability], loading: false, fallback: true })
+            return this.timed(capability, this.options.classic, run)
+        }
+    }
+    private timed<T>(capability: Capability, core: EngineCore, run: (core: EngineCore) => T) {
+        const start = performance.now(),
+            result = run(core)
+        this.options.onOperation?.(capability, core.kind, performance.now() - start)
+        if (this.state[capability].effective !== core.kind) this.set([capability], { effective: core.kind })
+        return result
+    }
+    /** Saída da mesa: solta o núcleo e ignora o que ainda estiver carregando. */
+    dispose() {
+        this.session++
+        this.loading = this.pinned = undefined
+        this.hold()
+        this.state = blank
+        this.listeners.forEach((notify) => notify())
+    }
+}

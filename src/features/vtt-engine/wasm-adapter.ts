@@ -1,0 +1,177 @@
+import {
+    capabilities,
+    capabilityVersions,
+    ENGINE_ABI,
+    EngineFailure,
+    type Capability,
+    type EngineCore,
+    type FailureReason,
+    type GridParams,
+    type Point,
+    type ScaleParams,
+    type Trail,
+} from "./contracts"
+
+type Call = (...values: number[]) => number
+const common = ["meridiano_abi", "meridiano_version", "meridiano_capability", "meridiano_max_points", "meridiano_buffer"] as const
+const owned = {
+    grid: ["meridiano_grid_set", "meridiano_grid_from_world", "meridiano_grid_to_world", "meridiano_grid_cell", "meridiano_grid_snap"],
+    measurement: ["meridiano_measure_set", "meridiano_measure_path", "meridiano_trail_clear", "meridiano_trail_pop", "meridiano_trail_push", "meridiano_trail_reach"],
+} as const
+type Name = (typeof common)[number] | (typeof owned)[Capability][number]
+const diagonals = { simple: 0, alternating: 1, euclidean: 2 } as const
+const snaps = { center: 0, edges: 1 } as const
+
+const turn = (degrees: number) => (degrees * Math.PI) / 180
+const sameGrid = (a: GridParams, b: GridParams) => a.x === b.x && a.y === b.y && a.size === b.size && a.rotation === b.rotation
+export const sameScale = (a: ScaleParams, b: ScaleParams) =>
+    sameGrid(a, b) && a.enabled === b.enabled && a.distance === b.distance && a.diagonal === b.diagonal
+
+/**
+ * Liga o binário ao contrato. Só passa números: grade e escala entram uma vez e ficam no núcleo até mudarem. Toda resposta recusada ou
+ * que não seja um número lança `EngineFailure`, e quem chamou refaz a conta no motor clássico.
+ */
+export function createWasmCore(exports: WebAssembly.Exports): EngineCore {
+    const has = (name: Name) => typeof exports[name] === "function"
+    const memory = exports.memory
+    if (!common.every(has) || !(memory instanceof WebAssembly.Memory)) throw new EngineFailure("artifact")
+    const call = (name: Name, ...values: number[]) => {
+        try {
+            return (exports[name] as Call)(...values)
+        } catch (error) {
+            throw new EngineFailure("execution", { cause: error })
+        }
+    }
+    const ask = (name: Name, ...values: number[]) => {
+        if (call(name, ...values) !== 1) throw new EngineFailure("result")
+    }
+    if (call("meridiano_abi") !== ENGINE_ABI) throw new EngineFailure("version")
+    const packed = call("meridiano_version"),
+        maximum = call("meridiano_max_points"),
+        out = maximum * 2,
+        address = call("meridiano_buffer") >>> 0
+    if (!maximum || address % 8 || address + maximum * 24 > memory.buffer.byteLength) throw new EngineFailure("artifact")
+    let held: Float64Array | undefined
+    // Se a memória crescer, a vista antiga fica vazia.
+    const buffer = () => (held?.length ? held : (held = new Float64Array(memory.buffer, address, maximum * 3)))
+    const finite = (value: number) => {
+        if (!Number.isFinite(value)) throw new EngineFailure("result")
+        return value
+    }
+    const point = (): Point => ({ x: finite(buffer()[0]), y: finite(buffer()[1]) })
+    const reach = () => ({ segment: finite(buffer()[0]), total: finite(buffer()[1]) })
+
+    let grid: GridParams | undefined, scale: ScaleParams | undefined, active: Trail | undefined
+    const applyGrid = (next: GridParams) => {
+        if (grid && sameGrid(grid, next)) return
+        grid = undefined
+        ask("meridiano_grid_set", next.x, next.y, next.size, Math.cos(turn(next.rotation)), Math.sin(turn(next.rotation)))
+        grid = { x: next.x, y: next.y, size: next.size, rotation: next.rotation }
+    }
+    const applyScale = (next: ScaleParams) => {
+        if (scale && sameScale(scale, next)) return
+        scale = active = undefined
+        const { x, y, size, rotation, enabled, distance, diagonal } = next
+        ask("meridiano_measure_set", x, y, size, Math.cos(turn(rotation)), Math.sin(turn(rotation)), Number(enabled), distance, diagonals[diagonal])
+        scale = { x, y, size, rotation, enabled, distance, diagonal }
+    }
+    const core: EngineCore = {
+        kind: "rust",
+        version: `${packed >>> 16}.${(packed >>> 8) & 255}.${packed & 255}`,
+        memory: () => memory.buffer.byteLength,
+        problem: (capability) => problems[capability],
+        grid: {
+            toWorld(g, p) {
+                applyGrid(g)
+                ask("meridiano_grid_to_world", p.x, p.y)
+                return point()
+            },
+            toGrid(g, p) {
+                applyGrid(g)
+                ask("meridiano_grid_from_world", p.x, p.y)
+                return point()
+            },
+            cell(g, p) {
+                applyGrid(g)
+                ask("meridiano_grid_cell", p.x, p.y)
+                return point()
+            },
+            snap(g, p, mode, zoom) {
+                applyGrid(g)
+                ask("meridiano_grid_snap", p.x, p.y, snaps[mode], zoom)
+                return point()
+            },
+        },
+        measurement: {
+            path(s, points) {
+                if (points.length < 2 || points.length > maximum) throw new EngineFailure("result")
+                applyScale(s)
+                const view = buffer()
+                points.forEach((p, i) => {
+                    view[i * 2] = p.x
+                    view[i * 2 + 1] = p.y
+                })
+                ask("meridiano_measure_path", points.length)
+                return { total: finite(buffer()[out]), segments: Array.from(buffer().subarray(out + 1, out + points.length), finite) }
+            },
+            trail(s) {
+                const fixed: Point[] = []
+                /** O núcleo guarda uma trajetória por vez. Se outra tomou o lugar, esta volta a partir dos vértices. */
+                const resume = () => {
+                    applyScale(s)
+                    if (active === trail) return
+                    call("meridiano_trail_clear")
+                    for (const p of fixed) ask("meridiano_trail_push", p.x, p.y)
+                    active = trail
+                }
+                const trail: Trail = {
+                    push(p) {
+                        resume()
+                        ask("meridiano_trail_push", p.x, p.y)
+                        fixed.push({ x: p.x, y: p.y })
+                        return reach()
+                    },
+                    pop() {
+                        if (!fixed.length) return
+                        resume()
+                        ask("meridiano_trail_pop")
+                        fixed.pop()
+                    },
+                    reach(tip) {
+                        resume()
+                        ask("meridiano_trail_reach", tip.x, tip.y)
+                        return reach()
+                    },
+                }
+                return trail
+            },
+        },
+    }
+    const problems = Object.fromEntries(
+        capabilities.map((capability, code) => [
+            capability,
+            !owned[capability].every(has) || call("meridiano_capability", code) !== capabilityVersions[capability] ? "capability" : verify(core, capability),
+        ]),
+    ) as Record<Capability, FailureReason | null>
+    return core
+}
+
+/** Conta curta de resultado conhecido: um binário que carrega e responde errado não chega à mesa. */
+function verify(core: EngineCore, capability: Capability): FailureReason | null {
+    const grid = { x: 10, y: -20, size: 50, rotation: 0 }
+    try {
+        if (capability === "grid") {
+            const center = core.grid.snap(grid, { x: 62, y: -18 }, "center", 1),
+                cross = core.grid.snap(grid, { x: 62, y: -18 }, "edges", 1)
+            return center.x === 85 && center.y === 5 && cross.x === 60 && cross.y === -20 ? null : "artifact"
+        }
+        const path = core.measurement.path({ ...grid, enabled: true, distance: 1.5, diagonal: "alternating" }, [
+            { x: 10, y: -20 },
+            { x: 60, y: 30 },
+            { x: 110, y: 80 },
+        ])
+        return path.total === 4.5 && path.segments[0] === 1.5 && path.segments[1] === 3 ? null : "artifact"
+    } catch {
+        return "artifact"
+    }
+}

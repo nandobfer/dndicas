@@ -1,11 +1,11 @@
 import type { Frame } from "../maps/renderer"
 import type { Point } from "../maps/geometry"
 import { drawShape } from "../drawings/renderer"
-import { evaluateMeasurement, measurementPolygons } from "./measurements"
+import { evaluateMeasurement, measurementPolygons, type PathMeasure } from "./measurements"
 import type { Visual } from "./schema"
 
 export type VisualMeta = { memberId: string; name: string; color: string; stroke?: number; opacity?: number; rotation?: number }
-export type VisualEntry = { memberId: string; visual: Visual; at: number; name?: string }
+export type VisualEntry = { memberId: string; visual: Visual; at: number; name?: string; measure?: PathMeasure }
 
 export function drawLabel(ctx: CanvasRenderingContext2D, text: string, at: Point, color: string, zoom: number) {
     if (!text) return
@@ -75,7 +75,7 @@ export function drawVisual(ctx: CanvasRenderingContext2D, frame: Frame, entry: V
     } else if (visual.kind === "preview") {
         drawShape(ctx, visual.shape, true)
     } else if (visual.kind === "measure") {
-        const g = evaluateMeasurement(frame.grid, visual.points, visual.options, meta.rotation)
+        const g = evaluateMeasurement(frame.grid, visual.points, visual.options, meta.rotation, entry.measure)
         ctx.save()
         ctx.fillStyle = color
         ctx.strokeStyle = color
