@@ -56,7 +56,7 @@ nem outra instância: a chave do SDK é uma só por processo.
   A DND-179 (jogar novamente) pediu 8 na Preparação, e o limite subiu para 1.613, com 4.447 das 4.500 amostras no teste.
   A DND-180 (duração real das execuções) pediu 13 na Preparação, e o limite subiu para 1.626, com 4.471 das 4.500 amostras no teste.
   A DND-181 (o que a rodada resolveu e o que falta) pediu 3 na Preparação, e o limite subiu para 1.629, com 4.474 das 4.500 amostras no teste. **A folga é pequena.**
-  A DND-190 (motor da mesa) não publicou nada: com um lote do navegador, as séries do SDK completam as 1.629. A contagem fica no [Diagnóstico](vtt-engine.md).
+  A DND-190 e a DND-191 (motor da mesa) não publicaram nada: com um lote do navegador, as séries do SDK completam as 1.629. A contagem fica no [Diagnóstico](vtt-engine.md).
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
 
@@ -90,7 +90,7 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `npc.save` | Salvar NPC ou pet | Criar, editar, excluir e delegar o controle | `preparation.ts` | DND-85 |
 | `pregen.release` | Liberar personagem preparado | Vaga solta por devolução, troca, liberação do mestre, saída ou remoção. Sem tempo | `preparation.ts`, `members.ts` | DND-168 |
 | `table.join` | Entrar na mesa | Sala entregue à pessoa. Reconectar conta de novo | `realtime/room.ts` | DND-87, DND-107, DND-110 |
-| `table.move` | Mover tokens | Soltura confirmada. Quadros do arraste não contam | `table-commands.ts` | DND-88, DND-95 |
+| `table.move` | Mover tokens | Soltura confirmada ou recusada. Quadros do arraste não contam, e a mesma recusa por parede reenviada conta uma vez | `table-commands.ts` | DND-88, DND-95, DND-191 |
 | `table.draw` | Desenhar na mesa | Mudança em desenhos | `table-commands.ts` | DND-89, DND-110 |
 | `table.edit` | Editar a mesa | Demais mudanças: token, parede, porta, luz | `table-commands.ts` | DND-88, DND-95, DND-96 |
 | `table.history` | Desfazer e refazer | Os dois comandos | `table-commands.ts` | DND-109 |
