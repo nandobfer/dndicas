@@ -8,6 +8,7 @@ import { api, unwrapApi, apiErrorMessage } from "@/lib/api"
 import { trackCampaignAction } from "@/lib/observability/umami"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign, InvitePreview } from "../types"
+import { forgetMaps } from "@/features/desktop/map-cache"
 import type { CampaignEdit, CampaignInput } from "../schemas"
 import { useCampaignRealtime } from "./useCampaignRealtime"
 
@@ -87,7 +88,8 @@ export function useCampaignAction(id: string) {
             }
         },
         onSuccess: (_, action) => {
-            if (action.kind !== "leave") void client.invalidateQueries({ queryKey: ["campaigns"] })
+            if (action.kind === "leave") void forgetMaps({ kind: "campaign", campaign: id })
+            else void client.invalidateQueries({ queryKey: ["campaigns"] })
         },
         onError,
     })

@@ -11,6 +11,7 @@ import { bindTable } from "../table/reconciliation"
 import { campaignRoutes } from "../routes"
 import { CAMPAIGN_EVENTS } from "../constants"
 import type { Campaign } from "../types"
+import { forgetMaps } from "@/features/desktop/map-cache"
 import { campaignChronologyFilter, campaignJournalKey, resetJournalNotes } from "./useCampaignJournal"
 import { campaignPlanKey } from "./useCampaignPlan"
 import { campaignAtlasKey } from "./useCampaignAtlas"
@@ -38,6 +39,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         router = useRouter()
     const revoke = useCallback(
         (campaignId: string) => {
+            void forgetMaps({ kind: "campaign", campaign: campaignId })
             client.removeQueries({ queryKey: ["campaigns", userId, campaignId] })
             client.removeQueries({ queryKey: ["campaigns", userId, "list"], type: "inactive" })
             // As execuções dela não podem continuar na tela.

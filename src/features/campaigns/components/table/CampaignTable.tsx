@@ -37,6 +37,7 @@ import { EngineDiagnosticsButton } from "./EngineDiagnostics"
 import { usePreparationStay } from "../../hooks/usePreparationTelemetry"
 import { useTableTelemetry } from "../../hooks/useTableTelemetry"
 import { MapEngineContext, MeasureEngineContext, useTableEngine } from "../../hooks/useTableEngine"
+import { usePublishedMap } from "../../hooks/usePublishedMap"
 import { useTableResources } from "../../hooks/useTableResources"
 import type { ToolMemory } from "../../hooks/useTableTools"
 import type { TableSignals } from "../../table/telemetry"
@@ -92,6 +93,7 @@ export default function CampaignTable({
     const engine = useTableEngine()
     const accepted = useTableTelemetry(signals, room, { scene: table.data && (scene ? `${scene.id}:${table.data.version}` : null), lost: !!table.lost, disconnected })
     const usable = useTableResources(engine, campaign, scene, !!table.lost, accepted)
+    const published = usePublishedMap(campaign, scene)
     const floors = useCampaignFloors(campaign, table.data, disconnected)
     // "Ver como" de quem está em outro andar: o mestre vai até lá e a visão abre quando a sala do andar responder.
     const following = useRef<{ sceneId: string; member: string }>(undefined),
@@ -196,6 +198,7 @@ export default function CampaignTable({
                                 floors={floors}
                                 observe={observe}
                                 usable={usable}
+                                published={published}
                                 toolMemory={toolMemory}
                             />
                         </MeasureEngineContext.Provider>
