@@ -43,6 +43,7 @@ use windows::{
 };
 
 use dndicas_desktop::{
+    audio::{Audio, AudioStatus},
     auth::ExternalAuth,
     cache::{diagnostics::Status as CacheStatus, store::Found, Address, Header, Target},
     contracts::{authorize, Caller, DesktopInfo, Refusal, Signal, CONTRACT_VERSION, MAIN_WINDOW},
@@ -60,7 +61,7 @@ use dndicas_desktop::{
 };
 
 use super::{
-    auxiliary,
+    audio, auxiliary,
     cache::Cache,
     updater::{self, Updater},
 };
@@ -84,6 +85,7 @@ pub struct Shell {
     pub registry: Mutex<Registry>,
     pub layouts: Mutex<Layouts>,
     pub exit: Mutex<ExitGate>,
+    pub audio: Mutex<Audio>,
     /// A organização das auxiliares mudou desde a última gravação.
     layouts_changed: AtomicBool,
     placement: Mutex<Option<Placement>>,
@@ -126,8 +128,9 @@ pub fn run() {
     }
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
-        // Só a API em Rust é usada: nenhuma permissão deste plugin é dada a uma página.
+        // Destes dois, só a API em Rust é usada: nenhuma permissão deles é dada a uma página.
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             desktop_retry,
             desktop_info,
@@ -142,6 +145,9 @@ pub fn run() {
             desktop_window_save,
             desktop_window_reset,
             desktop_window_leave,
+            desktop_audio_register,
+            desktop_audio_unregister,
+            desktop_audio_status,
             desktop_update_status,
             desktop_update_check,
             desktop_update_activity,
@@ -196,6 +202,7 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
         registry: Mutex::default(),
         layouts: Mutex::new(layouts),
         exit: Mutex::default(),
+        audio: Mutex::default(),
         layouts_changed: AtomicBool::new(false),
         placement: Mutex::default(),
         updater,
@@ -226,6 +233,7 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
                 shell.updater.committed();
                 // A troca de página só chega aqui quando o documento anterior acabou: downloads não passam.
                 auxiliary::orphan(window.app_handle());
+                audio::page_gone(window.app_handle());
                 match classify(&shell.scope, payload.url()) {
                     Destination::Site => lock(&shell.load).committed(Page::Site),
                     Destination::Bootstrap => lock(&shell.load).committed(Page::Bootstrap),
@@ -260,7 +268,10 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
             }
         }
         // Uma auxiliar sozinha manteria o aplicativo aberto sem ninguém para atendê-la.
-        WindowEvent::Destroyed => auxiliary::orphan(&handle),
+        WindowEvent::Destroyed => {
+            auxiliary::orphan(&handle);
+            audio::page_gone(&handle);
+        }
         _ => {}
     });
     watch(&window)?;
@@ -440,6 +451,7 @@ unsafe fn bind(core: &ICoreWebView2, app: &AppHandle) -> windows::core::Result<(
             let shell = handle.state::<Shell>();
             shell.updater.navigated();
             auxiliary::orphan(&handle);
+            audio::page_gone(&handle);
             let action = lock(&shell.load).crashed();
             act(&handle, action);
         } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
@@ -740,6 +752,25 @@ fn desktop_window_leave(window: WebviewWindow, shell: State<'_, Shell>, decision
         window.close().map_err(|_| Refusal::Failed)?;
     }
     Ok(())
+}
+
+/// Registra a combinação da fala no lugar da anterior e devolve o número que os avisos repetem.
+#[tauri::command(async)]
+fn desktop_audio_register(window: WebviewWindow, shell: State<'_, Shell>, shortcut: String) -> Result<u32, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    audio::register(window.app_handle(), &shortcut)
+}
+
+#[tauri::command(async)]
+fn desktop_audio_unregister(window: WebviewWindow, shell: State<'_, Shell>, id: u32) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    audio::unregister(window.app_handle(), id)
+}
+
+#[tauri::command(async)]
+fn desktop_audio_status(window: WebviewWindow, shell: State<'_, Shell>) -> Result<AudioStatus, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    Ok(audio::status(window.app_handle()))
 }
 
 #[tauri::command(async)]

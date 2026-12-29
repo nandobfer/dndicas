@@ -19,7 +19,7 @@ export async function issue(c: Config, room: string, identity: string, expires: 
         canSubscribe: true,
         canPublishData: false,
         canUpdateOwnMetadata: false,
-        canPublishSources: diagnostic ? [TrackSource.MICROPHONE] : [TrackSource.MICROPHONE, TrackSource.CAMERA],
+        canPublishSources: diagnostic ? [TrackSource.MICROPHONE] : [TrackSource.MICROPHONE, TrackSource.CAMERA, TrackSource.SCREEN_SHARE],
     })
     return { token: await token.toJwt(), identity, expiresAt: new Date(Date.now() + ttl * 1000).toISOString(), serverUrl: c.serverUrl }
 }

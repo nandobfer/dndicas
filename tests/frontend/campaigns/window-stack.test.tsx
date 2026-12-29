@@ -18,7 +18,7 @@ const call = {
     campaign: { me: { id: "m", role: "owner" } },
     prefs: { volume: {}, order: [], positions: {}, small: {}, hidden: false },
     people: [],
-    devices: { devices: [], pending: false, outputSelection: false, selected: () => undefined, select: vi.fn() },
+    devices: { devices: [], pending: false, outputSelection: false, selected: () => undefined, away: () => false, select: vi.fn() },
     busy: false,
     only: false,
     ptt: false,

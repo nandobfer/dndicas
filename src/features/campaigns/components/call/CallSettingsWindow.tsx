@@ -8,6 +8,7 @@ import { SwitchRow, TableWindow, WindowError, WindowSection } from "../window"
 import { resetLayout } from "../../call/preferences"
 import { useCall } from "./CampaignCallProvider"
 import { ParticipantMenu } from "./CallParticipant"
+import { CallShortcutField } from "./CallShortcutField"
 
 export function CallSettingsWindow({ close, table, attention }: { close: () => void; table: boolean; attention?: number }) {
     const c = useCall(),
@@ -46,6 +47,9 @@ export function CallSettingsWindow({ close, table, attention }: { close: () => v
                                     ))}
                                 </SelectContent>
                             </Select>
+                            {d.away(kind) && (
+                                <p className="text-xs text-muted-foreground">O aparelho escolhido está desconectado. Ele volta a ser usado quando reconectar.</p>
+                            )}
                         </div>
                     )
                 })}
@@ -59,6 +63,21 @@ export function CallSettingsWindow({ close, table, attention }: { close: () => v
                     disabled={disabled}
                     set={c.changePtt}
                 />
+                {c.ptt && c.native && (
+                    <>
+                        <SwitchRow label="Usar atalho global" hint="Fale com outro programa em uso." value={c.audio.global} set={(global) => c.setAudio({ global })} />
+                        {c.audio.global && <CallShortcutField />}
+                    </>
+                )}
+                <SwitchRow label="Silenciar microfone" hint="Nenhum atalho fala enquanto estiver ligado." value={c.silenced} disabled={disabled} set={c.changeSilenced} />
+                {c.native && (
+                    <SwitchRow
+                        label="Continuar ouvindo em segundo plano"
+                        hint="Desligado, a chamada fica muda para você com outro programa em uso. O microfone não muda."
+                        value={c.audio.background}
+                        set={(background) => c.setAudio({ background })}
+                    />
+                )}
             </WindowSection>
             {!!c.people.length && (
                 <WindowSection

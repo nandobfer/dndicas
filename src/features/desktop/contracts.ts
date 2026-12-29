@@ -2,7 +2,7 @@ import { z } from "zod"
 
 /** Versão do contrato com a instalação. Independente da versão do aplicativo e do ABI do Meridiano. */
 export const DESKTOP_CONTRACT = 1
-export const DESKTOP_CAPABILITIES = ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates", "desktop.windows", "desktop.mapCache", "desktop.nativeEngine"] as const
+export const DESKTOP_CAPABILITIES = ["desktop.info", "desktop.externalAuth", "desktop.externalLinks", "desktop.diagnostics", "desktop.updates", "desktop.windows", "desktop.audio", "desktop.mapCache", "desktop.nativeEngine"] as const
 export type DesktopCapability = (typeof DESKTOP_CAPABILITIES)[number]
 
 /** Instalações mais novas podem anunciar capacidades que esta versão do site não conhece: elas são ignoradas. */
@@ -43,6 +43,8 @@ export const reportSchema = z.object({
             memory: z.array(usage).length(4),
         })
         .optional(),
+    /** Recusas do atalho da fala. Ausente nas instalações sem `desktop.audio`. */
+    audio: z.object({ conflicts: count, invalid: count, failed: count }).optional(),
 })
 export type DesktopReport = z.infer<typeof reportSchema>
 
@@ -54,6 +56,13 @@ export const savedWindowSchema = z.object({ key: z.string().max(160), kind: z.en
 export type SavedDesktopWindow = z.infer<typeof savedWindowSchema>
 /** Avisos do aplicativo no evento `dndicas-desktop-window`. */
 export const windowNoticeSchema = z.object({ type: z.enum(["close", "closed", "exit"]), id: z.number().int().positive().nullable() })
+
+const registration = z.number().int().positive()
+export const audioStatusSchema = z.object({ registration: z.object({ id: registration, held: z.boolean() }).nullable(), foreground: z.boolean() })
+export type DesktopAudioStatus = z.infer<typeof audioStatusSchema>
+export const audioRegistrationSchema = registration
+/** Avisos do aplicativo no evento `dndicas-desktop-audio`. */
+export const audioNoticeSchema = z.object({ id: registration, sequence: count, held: z.boolean() })
 
 export type DesktopSignal =
     | "auth-started"

@@ -1,7 +1,8 @@
 import { useContext, useEffect, useState } from "react"
 import { AnimatePresence } from "framer-motion"
-import { Phone, PhoneOff, Video, VideoOff, Settings2, Headphones, PanelTopClose, PanelTopOpen } from "lucide-react"
+import { Phone, PhoneOff, Video, VideoOff, Settings2, Headphones, MonitorUp, MonitorX, PanelTopClose, PanelTopOpen } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
+import { canShareScreen } from "@/features/livekit/client/screen-share"
 import { CallContext, useCall } from "./CampaignCallProvider"
 import { closeDock } from "../../table/dock"
 import { CallMicrophone } from "./CallMicrophone"
@@ -18,6 +19,7 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
     useEffect(() => hold.release, [hold.release])
     const disabled = c.busy || c.devices.pending || c.snapshot?.reconnecting
     const camera = me?.video ? "Desligar câmera" : "Ligar câmera"
+    const screen = me?.screen ? "Parar compartilhamento" : "Compartilhar tela"
     const collapse = prefs.hidden ? "Mostrar vídeos" : "Ocultar vídeos"
     return (
         <div className="flex max-w-full flex-wrap items-center gap-1">
@@ -48,6 +50,19 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
                                 {me.video ? <Video /> : <VideoOff />}
                                 {!compact && camera}
                             </Button>
+                            {(me.screen || canShareScreen()) && (
+                                <Button
+                                    size="sm"
+                                    title={screen}
+                                    aria-label={screen}
+                                    variant={me.screen ? "default" : "outline"}
+                                    disabled={(c.busy && !me.screen) || c.sharing || c.snapshot?.reconnecting || c.only}
+                                    onClick={() => void c.changeSharing()}
+                                >
+                                    {me.screen ? <MonitorX /> : <MonitorUp />}
+                                    {!compact && screen}
+                                </Button>
+                            )}
                             {compact && (
                                 <Button
                                     size="sm"
