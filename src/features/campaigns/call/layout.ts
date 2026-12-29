@@ -194,7 +194,7 @@ export function placeRequests(panel: WindowRect, bar: WindowRect, area: WindowSi
  * Borda mais próxima dentro da distância. Sem folga no eixo, as duas estão encostadas: vale a de antes. Com pouca folga a faixa encolhe:
  * metade do curso, no meio, é sempre livre.
  */
-function dock<Side>(start: number, slack: number, near: number, [first, last]: [Side, Side], before: Side | undefined) {
+function dock<Side extends string>(start: number, slack: number, near: number, [first, last]: [Side, Side], before: Side | undefined) {
     if (slack < 1) return before
     if (Math.min(start, slack - start) > Math.min(near, slack / 4)) return undefined
     return start <= slack - start ? first : last
