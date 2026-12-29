@@ -33,8 +33,8 @@ export class Sample {
         return { count: this.count, total: this.total, median: at(0.5), p95: at(0.95), worst: this.worst }
     }
 }
-/** `mixed`: cada recurso respondeu por um motor. */
-export const mixes = ["classic", "rust", "mixed"] as const
+/** `mixed`: cada recurso respondeu por um motor. `none`: o quadro não precisou de nenhum. */
+export const mixes = ["classic", "rust", "mixed", "none"] as const
 export type Mix = (typeof mixes)[number]
 class Frames {
     readonly intervals = new Sample()
@@ -91,7 +91,7 @@ export class Diagnostics {
         this.blank()
     }
     private blank() {
-        this.frames = { classic: new Frames(), rust: new Frames(), mixed: new Frames() }
+        this.frames = { classic: new Frames(), rust: new Frames(), mixed: new Frames(), none: new Frames() }
         this.operations = Object.fromEntries(capabilities.map((c) => [c, { classic: new Sample(), rust: new Sample() }])) as typeof this.operations
         this.peaks = { heap: null, wasm: null }
     }
@@ -176,6 +176,8 @@ export class Diagnostics {
         this.operations[capability][kind].add(ms)
         this.changed()
     }
+    /** O núcleo entrou ou saiu: a memória reservada mudou sem que nada tenha sido medido. */
+    readonly remeasure = () => this.changed(true)
     readonly clear = () => {
         this.blank()
         this.frameAt = undefined

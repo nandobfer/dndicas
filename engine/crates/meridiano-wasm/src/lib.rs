@@ -4,7 +4,7 @@
 //! buffer vale e 0 quando a entrada ou o resultado não serve. Mudou assinatura, posição no buffer ou significado? Suba [`ABI`] aqui e em
 //! `src/features/vtt-engine/contracts.ts`.
 
-use std::cell::UnsafeCell;
+use std::cell::RefCell;
 
 use meridiano_core::{Diagonal, Grid, Point, Rotation, Scale, Snap, Trail, MAX_POINTS};
 
@@ -26,17 +26,16 @@ struct Memory {
     path: Trail,
 }
 
-struct Shared<T>(UnsafeCell<T>);
-// SAFETY: o módulo WASM tem uma thread só, e nenhuma função exportada chama outra com o estado emprestado.
-unsafe impl<T> Sync for Shared<T> {}
+// Uma cópia por thread: no navegador há uma só, e no alvo nativo cada thread tem grade, trajetória e buffer próprios.
+thread_local! {
+    // À parte e só com zeros: assim estas listas não ocupam espaço no arquivo baixado.
+    static MEMORY: RefCell<Memory> = const { RefCell::new(Memory { buffer: [0.0; LEN], trail: Trail::new(), path: Trail::new() }) };
+    static SETUP: RefCell<Setup> = const { RefCell::new(Setup { grid: None, scale: None }) };
+}
 
-// À parte e só com zeros: assim estas listas não ocupam espaço no arquivo baixado.
-static MEMORY: Shared<Memory> = Shared(UnsafeCell::new(Memory { buffer: [0.0; LEN], trail: Trail::new(), path: Trail::new() }));
-static SETUP: Shared<Setup> = Shared(UnsafeCell::new(Setup { grid: None, scale: None }));
-
+/// Nenhuma função exportada chama outra com o estado emprestado.
 fn with<T>(run: impl FnOnce(&mut Memory, &mut Setup) -> T) -> T {
-    // SAFETY: ver `Shared`. Os empréstimos terminam antes de a função exportada voltar.
-    unsafe { run(&mut *MEMORY.0.get(), &mut *SETUP.0.get()) }
+    MEMORY.with_borrow_mut(|memory| SETUP.with_borrow_mut(|setup| run(memory, setup)))
 }
 
 fn emit(memory: &mut Memory, x: f64, y: f64) -> i32 {
@@ -75,6 +74,7 @@ pub extern "C" fn meridiano_max_points() -> u32 {
     MAX_POINTS as u32
 }
 
+/// Vale para a thread que chamou, enquanto ela existir.
 #[no_mangle]
 pub extern "C" fn meridiano_buffer() -> *mut f64 {
     with(|memory, _| memory.buffer.as_mut_ptr())

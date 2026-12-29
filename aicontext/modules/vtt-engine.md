@@ -22,9 +22,10 @@ Primeira entrega da migração do motor da mesa para Rust (épico DND-189): grad
 
 Regras do `EngineRuntime`:
 
-- O download começa na primeira medição ou pelo Diagnóstico. Abrir a mesa, o lobby ou a Preparação não baixa nada, e medição recebida de outra pessoa também não.
+- O download começa na primeira medição ou pelo Diagnóstico. Abrir a mesa, o lobby ou a Preparação não baixa nada, e medição recebida de outra pessoa também não. O marcador sob o ponteiro usa `engine.hover`, que aproveita o Rust pronto sem pedir carregamento.
 - O motor é fixado no início do gesto. Troca de preferência e fim de carregamento valem no gesto seguinte.
 - Falha durante o gesto refaz a mesma conta no clássico, na hora, com os mesmos pontos. O recurso fica em falha até **Tentar novamente**: não há nova tentativa automática.
+- O clássico também guarda o acumulado por vértice: mover a ponta custa um trecho, e refazer depois de uma falha custa uma passagem.
 - Sair da mesa solta o núcleo. Um carregamento que termine depois é ignorado.
 
 Livre, Shift, mapa sem grade no encaixe e valor não finito vão direto à função clássica. Cone, raio, linha e quadrado usam só o encaixe do motor. A régua auxiliar do arraste de tokens e as demais ferramentas continuam em TypeScript.
@@ -48,13 +49,14 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 - Os quadros vêm do `onDraw` do Canvas, que aceita vários ouvintes. O vídeo de fundo não conta.
 - A amostra só corre enquanto a régua se move. Repouso e aba oculta a encerram, sem temporizador pendente.
 - FPS vem do intervalo entre quadros desenhados; o tempo de desenho é outro valor. Pausa é intervalo acima de 100 ms com quadro pedido.
+- O quadro entra no grupo do motor que **trabalhou** naquele movimento, e não do escolhido. Com Livre, Shift ou mapa sem grade, o encaixe não conta. Sem nenhuma conta de motor (área com encaixe Livre), vai para "Sem operação de motor".
 - Percentis usam uma janela limitada de observações; o pior valor e as contagens cobrem a amostra toda.
 - Os dois motores nunca rodam juntos. Para comparar, meça, troque o motor e repita.
-- Memória: heap do JavaScript (só onde o navegador informa) e memória linear reservada pelo WASM. Nenhuma é a RAM do aparelho.
+- Memória: heap do JavaScript (só onde o navegador informa) e memória linear reservada pelo WASM. Nenhuma é a RAM do aparelho. A leitura é refeita quando o núcleo entra ou sai.
 
 ## Telemetria
 
-**Nada do `engine.grid` é publicado.** Com o transporte do navegador em uso, o processo já ocupa as 1.629 séries permitidas, como `budget.test.ts` confere. Tentativas, conclusões, cancelamentos, falhas e voltas ao clássico são contados por gesto em `EngineUsage` e aparecem só no Diagnóstico. Por isso o Prognóstico ainda não tem dados desta entrega. Publicar exige abrir espaço na cota ([telemetry.md](telemetry.md)); os contadores saem dali.
+**Nada do `engine.grid` é publicado.** Com o transporte do navegador em uso, o processo já ocupa as 1.629 séries permitidas, como `budget.test.ts` confere. Tentativas, conclusões (`finished`), conclusões no clássico de gestos abertos no Rust (`recovered`), cancelamentos, falhas e voltas ao clássico são contados por gesto em `EngineUsage` e aparecem só no Diagnóstico. Por isso o Prognóstico ainda não tem dados desta entrega. Publicar exige abrir espaço na cota ([telemetry.md](telemetry.md)); os contadores saem dali.
 
 ## Como estender
 

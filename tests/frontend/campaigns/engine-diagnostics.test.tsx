@@ -94,3 +94,25 @@ it("Esc fecha e devolve o foco ao botão", async () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Diagnóstico" })).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(opener))
 })
+it("a memória acompanha o núcleo com a janela aberta, sem nenhuma medição", async () => {
+    await open()
+    expect(text()).toContain("Motor não carregado")
+    fireEvent.click(screen.getByRole("button", { name: "Carregar o motor Rust agora" }))
+    await waitFor(() => expect(text()).toContain("0,1 MB (0,1 MB)"))
+    expect(text()).not.toContain("Motor não carregado")
+    expect(text()).toContain("Nenhuma medição realizada.")
+    // Nova tentativa solta o núcleo anterior enquanto o outro não chega.
+    load.mockReturnValueOnce(new Promise(() => {}))
+    act(() => void engine.runtime.retry())
+    expect(text()).toContain("Motor não carregado")
+})
+it("medição aberta no Rust e concluída no clássico aparece à parte", async () => {
+    load.mockImplementation(async () => createWasmCore(fakeExports({ meridiano_trail_reach: () => 0 })))
+    await engine.runtime.request()
+    await open()
+    measure()
+    const row = (label: string) => screen.getByText(label).nextElementSibling?.textContent
+    await waitFor(() => expect(row("Iniciadas no Rust e concluídas no clássico")).toBe("1"))
+    expect(row("Medições · Rust (WASM)")).toBe("0 de 1 concluídas")
+    expect(row("Medições · Clássico (TypeScript)")).toBe("0 de 0 concluídas")
+})

@@ -42,6 +42,11 @@ function diagonalSteps(grid: Grid, a: Point, b: Point) {
 }
 
 export type PathMeasure = (grid: Grid, points: Point[]) => { segments: { a: Point; b: Point; length: number }[]; total: number }
+/** Um trecho. `prior` são as diagonais dos trechos anteriores; volta com as deste somadas. */
+export function measureStep(grid: Grid, a: Point, b: Point, prior: number) {
+    const length = distanceInGrid(grid, a, b, prior)
+    return { length, prior: grid.enabled && grid.diagonal === "alternating" ? prior + diagonalSteps(grid, a, b) : prior }
+}
 /** Mede uma sequência de pontos transportando a paridade das diagonais alternadas. */
 export function measurePath(grid: Grid, points: Point[]) {
     const segments: { a: Point; b: Point; length: number }[] = []
@@ -50,10 +55,10 @@ export function measurePath(grid: Grid, points: Point[]) {
     for (let i = 1; i < points.length; i++) {
         const a = points[i - 1],
             b = points[i],
-            length = distanceInGrid(grid, a, b, prior)
-        segments.push({ a, b, length })
-        total += length
-        if (grid.enabled && grid.diagonal === "alternating") prior += diagonalSteps(grid, a, b)
+            step = measureStep(grid, a, b, prior)
+        segments.push({ a, b, length: step.length })
+        total += step.length
+        prior = step.prior
     }
     return { segments, total }
 }

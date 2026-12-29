@@ -1,7 +1,7 @@
 import type { EngineCore, GridParams, Point, Reach, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
 import { cellAtPoint, gridToWorld, worldToGrid } from "../maps/geometry"
 import { initialGrid, type Grid } from "../maps/schema"
-import { measurePath } from "../tools/measurements"
+import { measurePath, measureStep } from "../tools/measurements"
 import { snapPoint } from "../tools/snapping"
 
 const gridOf = (params: GridParams | ScaleParams): Grid => ({ ...initialGrid, enabled: true, ...params })
@@ -25,19 +25,26 @@ export const classicCore: EngineCore = {
     measurement: {
         path,
         trail(scale): Trail {
-            const fixed: Point[] = []
-            const reach = (tip: Point): Reach => {
-                const { segments, total } = path(scale, [...fixed, tip])
-                return { segment: segments.at(-1) ?? 0, total }
+            const grid = gridOf(scale)
+            /** Cada vértice guarda o acumulado até ele: a ponta custa um trecho, seja qual for o tamanho da trajetória. */
+            const fixed: { at: Point; total: number; prior: number }[] = []
+            const step = (p: Point) => {
+                const from = fixed.at(-1)
+                if (!from) return { segment: 0, total: 0, prior: 0 }
+                const { length, prior } = measureStep(grid, from.at, p, from.prior)
+                return { segment: length, total: from.total + length, prior }
             }
             return {
-                push(p) {
-                    const result = reach(p)
-                    fixed.push(p)
-                    return result
+                push(p): Reach {
+                    const { segment, total, prior } = step(p)
+                    fixed.push({ at: { x: p.x, y: p.y }, total, prior })
+                    return { segment, total }
                 },
                 pop: () => void fixed.pop(),
-                reach,
+                reach(tip): Reach {
+                    const { segment, total } = step(tip)
+                    return { segment, total }
+                },
             }
         },
     },

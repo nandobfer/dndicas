@@ -1,4 +1,4 @@
-//! O estado é global, como no navegador: um teste só, em sequência.
+//! O estado é de cada thread, e cada teste roda na sua.
 
 use meridiano_wasm::*;
 
@@ -59,4 +59,24 @@ fn a_interface_configura_responde_e_recusa() {
     assert_eq!(meridiano_measure_set(0.0, 0.0, 0.0, 1.0, 0.0, 1, 1.5, 1), 0);
     assert_eq!(meridiano_trail_reach(1.0, 1.0), 0);
     assert_eq!(meridiano_grid_snap(1.0, 1.0, 0, 1.0), 1);
+}
+
+#[test]
+fn cada_thread_tem_o_proprio_estado() {
+    let start = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for n in 1..=4 {
+            let start = &start;
+            scope.spawn(move || {
+                let size = f64::from(n) * 10.0;
+                assert_eq!(meridiano_grid_snap(0.0, 0.0, 0, 1.0), 0, "configuração de outra thread");
+                start.wait();
+                for _ in 0..2000 {
+                    assert_eq!(meridiano_grid_set(0.0, 0.0, size, 1.0, 0.0), 1);
+                    assert_eq!(meridiano_grid_snap(1.0, 1.0, 0, 1.0), 1);
+                    assert_eq!((read(0), read(1)), (size / 2.0, size / 2.0));
+                }
+            });
+        }
+    });
 }

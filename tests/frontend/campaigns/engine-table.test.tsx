@@ -1,0 +1,138 @@
+/** @vitest-environment happy-dom */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { WindowProvider } from "@/core/context/window-context"
+import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { TableSession } from "@/features/campaigns/table/realtime/session"
+import { fragments } from "@/features/campaigns/vision/reconciliation"
+import type { Board } from "@/features/campaigns/tokens/schema"
+import type { Campaign } from "@/features/campaigns/types"
+import { setEnginePreference } from "@/features/vtt-engine/preferences"
+import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
+import { loadWasmCore } from "@/features/vtt-engine/wasm-loader"
+import { fakeExports } from "../../backend/vtt-engine/fake-wasm"
+
+/** A mesa de verdade, do contêiner ao Canvas. Só rede, sala, binário e contexto 2D são simulados. */
+const m = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), table: {} as object, session: {} as object }))
+vi.mock("@/lib/api", () => ({ api: { get: m.get, post: m.post }, unwrapApi: (x: unknown) => x, apiErrorMessage: (_: unknown, text: string) => text }))
+vi.mock("@/features/vtt-engine/wasm-loader", () => ({ loadWasmCore: vi.fn() }))
+vi.mock("@/features/campaigns/hooks/useCampaignTable", async (original) => ({
+    ...(await original<typeof import("@/features/campaigns/hooks/useCampaignTable")>()),
+    useCampaignResource: () => m.table,
+}))
+vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [], send: vi.fn() }) }))
+vi.mock("@/features/campaigns/table/realtime/session", async (original) => ({
+    ...(await original<typeof import("@/features/campaigns/table/realtime/session")>()),
+    useTableSession: () => m.session,
+}))
+
+const me = { id: "m", userId: "u", name: "Ana", role: "owner", primaryColor: "#ff0000" }
+const campaign = { id: "c", name: "Sal", me, members: [me] } as unknown as Campaign
+const scene = {
+    id: "s", name: "Torre", revision: 2, width: 800, height: 600, mapId: "a", mapVersion: 1, mapVersionId: "v1", image: "/map",
+    imageRevision: 1, grid: { ...initialGrid, x: 13, y: -7, rotation: 32 },
+}
+let texts: string[], frames: Map<number, () => void>, client: QueryClient, room: TableSession, unmount: (() => void) | undefined
+const frame = () => act(() => {
+    const due = [...frames.values()]
+    frames.clear()
+    texts = []
+    due.forEach((run) => run())
+})
+beforeEach(() => {
+    localStorage.clear()
+    setEnginePreference("grid", "auto")
+    setEnginePreference("measurement", "auto")
+    vi.mocked(loadWasmCore).mockReset().mockImplementation(async () => createWasmCore(fakeExports()))
+    m.get.mockImplementation(() => new Promise(() => {}))
+    m.post.mockImplementation(() => new Promise(() => {}))
+    texts = []
+    frames = new Map()
+    let id = 0
+    vi.stubGlobal("requestAnimationFrame", (run: () => void) => (frames.set(++id, run), id))
+    vi.stubGlobal("cancelAnimationFrame", (key: number) => frames.delete(key))
+    vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(800)
+    vi.spyOn(HTMLCanvasElement.prototype, "clientHeight", "get").mockReturnValue(600)
+    vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 600))
+    HTMLCanvasElement.prototype.setPointerCapture = vi.fn()
+    HTMLImageElement.prototype.decode = async () => {}
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+        const known: Record<string | symbol, unknown> = {
+            canvas: this,
+            measureText: () => ({ width: 40 }),
+            fillText: (text: string) => void texts.push(text),
+            getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        }
+        return new Proxy(known, { get: (target, key) => (key in target ? target[key] : vi.fn(() => ({ addColorStop: vi.fn() }))) }) as never
+    })
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    room = new TableSession(campaign, "s", 1, client, vi.fn())
+    room.ready = true
+    room.bindCanvas(vi.fn())
+    const board: Board = { version: 1, revision: 1, sequence: 1, conflicts: [], items: [] }
+    for (const part of fragments({ board, revision: 1, replace: true }, 1)) room.receive(part as unknown as Parameters<TableSession["receive"]>[0])
+    m.table = { data: { version: 1, activeScene: scene } }
+    m.session = { room, hidden: false, hide: vi.fn(), publish: false, toggle: vi.fn() }
+})
+afterEach(() => {
+    unmount?.()
+    room.disconnect()
+    client.clear()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+})
+
+it("medir na mesa montada usa o motor escolhido no painel, e a amostra vem do Canvas", async () => {
+    ;({ unmount } = render(
+        <QueryClientProvider client={client}>
+            <WindowProvider>
+                <CampaignTable campaign={campaign} paused={false} presence={null} />
+            </WindowProvider>
+        </QueryClientProvider>,
+    ))
+    const map = await screen.findByLabelText("Mapa")
+    await waitFor(() => expect(map).toHaveAttribute("aria-busy", "false"))
+    act(() => map.focus())
+    fireEvent.keyDown(map, { code: "KeyR", key: "r" })
+    frame()
+
+    const at = (clientX: number, clientY: number) => ({ pointerId: 1, button: 0, buttons: 1, pointerType: "mouse", clientX, clientY })
+    /** Uma régua por movimentos, com um quadro do Canvas a cada um. Devolve o último rótulo pintado. */
+    const ruler = () => {
+        fireEvent.pointerDown(map, at(120, 130))
+        for (const [x, y] of [[200, 180], [320, 260], [470, 390]] as const) {
+            fireEvent.pointerMove(map, at(x, y))
+            frame()
+        }
+        const label = texts.find((text) => / m$| ft$/.test(text))
+        fireEvent.pointerUp(map, at(470, 390))
+        frame()
+        return label
+    }
+    const resource = (name: string) => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
+    const drawn = (mix: string) => document.querySelector(`[data-engine-frames="${mix}"]`)?.textContent ?? ""
+
+    // Passar o ponteiro com Medir escolhida pinta o marcador e não baixa nada.
+    fireEvent.pointerMove(map, { ...at(90, 90), buttons: 0 })
+    frame()
+    expect(loadWasmCore).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole("button", { name: "Diagnóstico" }))
+    await screen.findByRole("dialog", { name: "Diagnóstico" })
+    for (const name of ["grid", "measurement"]) fireEvent.click(resource(name).getByText("Clássico"))
+    const classic = ruler()
+    expect(classic).toBeTruthy()
+    expect(loadWasmCore).not.toHaveBeenCalled()
+    await waitFor(() => expect(drawn("classic")).toMatch(/Amostra3 quadros/))
+    expect(drawn("rust")).toBe("")
+
+    for (const name of ["grid", "measurement"]) fireEvent.click(resource(name).getByText("Rust"))
+    await waitFor(() => expect(resource("measurement").getByText(/Motor Rust disponível/)).toBeTruthy())
+    expect(ruler()).toBe(classic)
+    await waitFor(() => expect(drawn("rust")).toMatch(/Amostra3 quadros/))
+    expect(drawn("classic")).toMatch(/Amostra3 quadros/)
+    for (const name of ["grid", "measurement"]) expect(resource(name).getByText("Rust (WASM)")).toBeTruthy()
+    expect(document.querySelector('[data-engine-operations="measurement-rust"]')).toBeTruthy()
+})

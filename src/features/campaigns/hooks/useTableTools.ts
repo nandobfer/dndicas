@@ -348,7 +348,7 @@ export function useTableToolCanvas({
                     ["measure", "text", "note", "draw"].includes(l.tools.mode) &&
                     !(l.tools.mode === "draw" && l.tools.drawKind === "pen")
                 ) {
-                    const p = ((l.tools.mode === "measure" && engine?.snap) || snapPoint)(frame.grid, cursor, l.tools.snap, frame.camera.zoom, shift),
+                    const p = ((l.tools.mode === "measure" && engine?.hover) || snapPoint)(frame.grid, cursor, l.tools.snap, frame.camera.zoom, shift),
                         u = 1 / frame.camera.zoom
                     ctx.save()
                     ctx.beginPath()

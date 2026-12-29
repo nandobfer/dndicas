@@ -15,6 +15,8 @@ export type RuntimeOptions = {
     preference: (capability: Capability) => Preference
     /** Uma operação respondida, com o custo em ms. */
     onOperation?: (capability: Capability, kind: EngineKind, ms: number) => void
+    /** Um núcleo entrou ou saiu da memória. */
+    onCore?: () => void
     /** O Rust falhou. `loading`: não chegou a carregar, e a mesma falha vale para todas as capacidades. `fallback`: já respondia. */
     onFailure?: (failure: { capabilities: Capability[]; loading: boolean; fallback: boolean }) => void
 }
@@ -43,6 +45,11 @@ export class EngineRuntime {
     }
     memory() {
         return this.core?.memory() ?? null
+    }
+    private hold(core?: EngineCore) {
+        if (this.core === core) return
+        this.core = core
+        this.options.onCore?.()
     }
     private set(names: readonly Capability[], patch: Partial<CapabilityState>, version = this.state.version) {
         this.state = { ...this.state, ...Object.fromEntries(names.map((c) => [c, { ...this.state[c], ...patch }])), version }
@@ -76,7 +83,7 @@ export class EngineRuntime {
             (core) => {
                 if (session !== this.session) return
                 this.loading = undefined
-                this.core = core
+                this.hold(core)
                 const missing = capabilities.filter((c) => core.problem(c))
                 for (const c of capabilities) this.set([c], { phase: core.problem(c) ? "failed" : "ready", reason: core.problem(c) }, core.version)
                 if (missing.length) onFailure?.({ capabilities: missing, loading: true, fallback: false })
@@ -93,7 +100,7 @@ export class EngineRuntime {
     /** Nova tentativa pedida pela pessoa. Liga um núcleo novo: o que falhou pode ter ficado com o estado pela metade. */
     retry() {
         if (this.loading) return this.loading
-        this.core = undefined
+        this.hold()
         return this.request()
     }
     /**
@@ -122,7 +129,8 @@ export class EngineRuntime {
     /** Saída da mesa: solta o núcleo e ignora o que ainda estiver carregando. */
     dispose() {
         this.session++
-        this.core = this.loading = this.pinned = undefined
+        this.loading = this.pinned = undefined
+        this.hold()
         this.state = blank
         this.listeners.forEach((notify) => notify())
     }

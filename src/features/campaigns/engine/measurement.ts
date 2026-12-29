@@ -1,4 +1,4 @@
-import type { EngineCore, Point, Trail } from "@/features/vtt-engine/contracts"
+import type { Capability, EngineCore, EngineKind, Point, Trail } from "@/features/vtt-engine/contracts"
 import { Diagnostics } from "@/features/vtt-engine/diagnostics"
 import { enginePreferences } from "@/features/vtt-engine/preferences"
 import { EngineRuntime } from "@/features/vtt-engine/runtime"
@@ -26,6 +26,8 @@ export class TableEngine {
     readonly diagnostics: Diagnostics
     private ruler?: Ruler
     private measuring = false
+    /** Motor que respondeu por cada capacidade neste gesto. O encaixe vale só para o último movimento: Shift o liga e desliga. */
+    private work: Partial<Record<Capability, EngineKind>> = {}
     /** Guardado pela lista de pontos, que nunca muda depois de criada: some junto com ela. */
     private readonly known = new WeakMap<Point[], { grid: Grid; result: ReturnType<PathMeasure> }>()
 
@@ -35,12 +37,13 @@ export class TableEngine {
             load,
             preference: (capability) => enginePreferences()[capability],
             onOperation: (capability, kind, ms) => this.diagnostics.operation(capability, kind, ms),
+            onCore: () => this.diagnostics.remeasure(),
             onFailure: this.usage.failure,
         })
         this.diagnostics = new Diagnostics(
             () => {
-                const [grid, measurement] = [this.runtime.kind("grid"), this.runtime.kind("measurement")]
-                return grid === measurement ? grid : "mixed"
+                const { grid, measurement } = this.work
+                return grid && measurement && grid !== measurement ? "mixed" : (measurement ?? grid ?? "none")
             },
             () => this.runtime.memory(),
         )
@@ -57,24 +60,37 @@ export class TableEngine {
     readonly begin = (mode: MeasureMode) => {
         this.end(false)
         this.measuring = true
+        this.work = {}
         this.runtime.begin()
         if (mode === "ruler" || mode === "path") this.usage.begin(this.runtime.kind("measurement"))
     }
     readonly end = (done: boolean) => {
-        this.usage.end(done)
+        this.usage.end(done, this.work.measurement ?? this.runtime.kind("measurement"))
         this.measuring = false
         this.ruler = undefined
         this.runtime.end()
         this.diagnostics.rest()
     }
-    readonly snap: typeof snapPoint = (grid, p, mode, zoom, free = false) =>
-        !grid.enabled || free || mode === "free" || !finite(p) || !(zoom > 0)
-            ? snapPoint(grid, p, mode, zoom, free)
-            : this.runtime.use("grid", (core) => core.grid.snap(grid, p, mode, zoom))
+    private fit([grid, p, mode, zoom, free = false]: Parameters<typeof snapPoint>, passive?: boolean, used?: (kind: EngineKind) => void) {
+        if (!grid.enabled || free || mode === "free" || !finite(p) || !(zoom > 0)) return snapPoint(grid, p, mode, zoom, free)
+        return this.runtime.use(
+            "grid",
+            (core) => {
+                used?.(core.kind)
+                return core.grid.snap(grid, p, mode, zoom)
+            },
+            passive,
+        )
+    }
+    readonly snap: typeof snapPoint = (...args) => this.fit(args)
+    /** Marcador sob o ponteiro, sem gesto: usa o motor que estiver pronto, sem mandar carregar. */
+    readonly hover: typeof snapPoint = (...args) => this.fit(args, true)
     /** Encaixe pedido pelo próprio gesto: a régua andou. */
     readonly aim: typeof snapPoint = (...args) => {
-        if (this.measuring) this.diagnostics.moved()
-        return this.snap(...args)
+        if (!this.measuring) return this.snap(...args)
+        this.diagnostics.moved()
+        this.work.grid = undefined
+        return this.fit(args, false, (kind) => (this.work.grid = kind))
     }
     /** Medição de quem está neste aparelho, refeita a cada movimento. */
     readonly live: PathMeasure = (grid, points) => this.measure(grid, points, false)
@@ -87,7 +103,11 @@ export class TableEngine {
         if (known?.grid === grid) return known.result
         const { segments, total } = this.runtime.use(
             "measurement",
-            (core) => (shared || !this.measuring ? core.measurement.path(grid, points) : this.follow(core, grid, points)),
+            (core) => {
+                if (shared || !this.measuring) return core.measurement.path(grid, points)
+                this.work.measurement = core.kind
+                return this.follow(core, grid, points)
+            },
             shared,
         )
         const result = { segments: segments.map((length, i) => ({ a: points[i], b: points[i + 1], length })), total }

@@ -1,5 +1,6 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import * as geometry from "@/features/campaigns/maps/geometry"
 import { TableEngine } from "@/features/campaigns/engine/measurement"
 import { classicCore } from "@/features/campaigns/engine/classic"
 import { initialGrid, type Grid } from "@/features/campaigns/maps/schema"
@@ -119,10 +120,10 @@ it("a falha no meio do gesto conserva os pontos e segue no clássico", async () 
     expect(label().value).toBeCloseTo(measurePath(grid, route.slice(0, 3)).total, 9)
     tool.finish(route[2], pointer())
     expect(engine.runtime.snapshot()).toMatchObject({ measurement: { phase: "failed", reason: "execution" }, grid: { phase: "ready" } })
-    // Uma medição concluída pelo motor que a abriu, e um retorno ao clássico: a falha não vira medição perdida.
+    // Aberta no Rust e concluída no clássico: nem medição perdida, nem conclusão do Rust.
     expect(engine.usage.snapshot()).toEqual({
-        rust: { started: 1, finished: 1, cancelled: 0 },
-        classic: { started: 0, finished: 0, cancelled: 0 },
+        rust: { started: 1, finished: 0, recovered: 1, cancelled: 0 },
+        classic: { started: 0, finished: 0, recovered: 0, cancelled: 0 },
         failures: 1,
         fallbacks: 1,
     })
@@ -169,4 +170,89 @@ it("o desenho sem o motor da mesa mede como antes", () => {
         const { segments, total } = classicCore.measurement.path(g, p)
         return { segments: segments.map((length, i) => ({ a: p[i], b: p[i + 1], length })), total }
     }))
+})
+
+it("o clássico mede só o trecho novo, e a falha depois de muitos vértices refaz a trajetória numa passagem", async () => {
+    let broken = false
+    leave()
+    // Contas próprias, para o binário de mentira não usar a função contada.
+    const reach = vi.fn(() => {
+        if (broken) throw new Error("trap")
+        return 1
+    })
+    mount({ meridiano_trail_push: () => 1, meridiano_trail_clear: () => 1, meridiano_trail_reach: reach })
+    setEnginePreference("measurement", "classic")
+    const spy = vi.spyOn(geometry, "worldToGrid"),
+        cost = (run: () => void) => {
+            spy.mockClear()
+            run()
+            return spy.mock.calls.length
+        }
+    const points = Array.from({ length: 100 }, (_, i) => ({ x: i * 37, y: (i % 7) * 53 })),
+        expected = measurePath(grid, points)
+    const single = cost(() => measurePath(grid, points))
+    expect(single).toBeGreaterThan(0)
+
+    engine.begin("path")
+    engine.live(grid, points)
+    const tip = [...points.slice(0, -1), { x: 9, y: 9 }]
+    expect(cost(() => engine.live(grid, tip))).toBeLessThanOrEqual(single / 50)
+    engine.end(true)
+
+    setEnginePreference("measurement", "rust")
+    await engine.runtime.request()
+    engine.begin("path")
+    engine.live(grid, tip.slice())
+    expect(engine.runtime.snapshot().measurement).toMatchObject({ phase: "ready", effective: "rust" })
+    broken = true
+    let result: ReturnType<typeof measurePath> | undefined
+    expect(cost(() => (result = engine.live(grid, points.slice())))).toBeLessThanOrEqual(single)
+    expect(result).toEqual(expected)
+    spy.mockRestore()
+})
+
+it("os quadros vão para o motor que trabalhou, e não para o que está escolhido", async () => {
+    setEnginePreference("measurement", "classic")
+    await engine.runtime.request()
+    const draws = () => {
+        const { frames } = engine.diagnostics.snapshot()
+        return Object.fromEntries(Object.entries(frames).map(([mix, f]) => [mix, f.draws?.count ?? 0]))
+    }
+    const { tool } = measure("ruler", { snap: "free" })
+    tool.start(route[0], pointer())
+    tool.move(route[1], pointer())
+    engine.diagnostics.frame(2)
+    expect(draws()).toEqual({ classic: 1, rust: 0, mixed: 0, none: 0 })
+    tool.finish(route[1], pointer())
+
+    // Shift no meio: o encaixe sai e volta.
+    const snapped = measure("ruler").tool
+    snapped.start(route[0], pointer())
+    snapped.move(route[1], pointer())
+    engine.diagnostics.frame(2)
+    snapped.move(route[2], pointer({ shiftKey: true }))
+    engine.diagnostics.frame(2)
+    snapped.finish(route[2], pointer())
+    expect(draws()).toEqual({ classic: 2, rust: 0, mixed: 1, none: 0 })
+
+    const cone = measure("cone")
+    cone.tool.start(route[0], pointer())
+    engine.diagnostics.frame(2)
+    cone.actions.snap = "free"
+    cone.tool.move(route[1], pointer())
+    engine.diagnostics.frame(2)
+    cone.tool.finish(route[1], pointer())
+    expect(draws()).toEqual({ classic: 2, rust: 1, mixed: 1, none: 1 })
+})
+
+it("o marcador sob o ponteiro não carrega o Rust, mas o usa quando está pronto", async () => {
+    engine.hover(grid, route[0], "center", 1)
+    expect(load).not.toHaveBeenCalled()
+    expect(engine.runtime.snapshot().grid).toMatchObject({ phase: "idle", effective: "classic" })
+    measure("ruler").tool.start(route[0], pointer())
+    expect(load).toHaveBeenCalledOnce()
+    engine.end(false)
+    await engine.runtime.request()
+    engine.hover(grid, route[0], "center", 1)
+    expect(engine.runtime.snapshot().grid.effective).toBe("rust")
 })

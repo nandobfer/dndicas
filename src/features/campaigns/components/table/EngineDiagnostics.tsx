@@ -12,7 +12,7 @@ import { TableWindow, WindowError, WindowSection } from "../window"
 
 const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória" }
 const engines: Record<EngineKind, string> = { classic: "Clássico (TypeScript)", rust: "Rust (WASM)" }
-const mixLabels: Record<Mix, string> = { ...engines, mixed: "Um motor em cada recurso" }
+const mixLabels: Record<Mix, string> = { ...engines, mixed: "Um motor em cada recurso", none: "Sem operação de motor" }
 const options = [
     { value: "auto", label: "Automático" },
     { value: "classic", label: "Clássico", title: engines.classic },
@@ -190,6 +190,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
                             `Medições · ${engines[kind]}`,
                             `${used[kind].finished} de ${used[kind].started} concluídas`,
                         ]),
+                        ["Iniciadas no Rust e concluídas no clássico", used.rust.recovered.toLocaleString("pt-BR")],
                         ["Falhas do motor Rust · voltas ao clássico", `${used.failures} · ${used.fallbacks}`],
                     ]}
                 />

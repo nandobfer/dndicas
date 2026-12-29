@@ -3,8 +3,10 @@ import type { Capability, EngineKind } from "@/features/vtt-engine/contracts"
 export type Usage = Readonly<{
     /** Gestos de régua ou trajetória iniciados. */
     started: number
-    /** Encerrados com uma medida. */
+    /** Encerrados com uma medida calculada pelo motor que abriu o gesto. */
     finished: number
+    /** Encerrados com uma medida, mas calculada pelo clássico: o motor que abriu o gesto falhou no meio. */
+    recovered: number
     /** Interrompidos, abandonados ou soltos no mesmo ponto. */
     cancelled: number
 }>
@@ -14,12 +16,12 @@ export type EngineUsageReport = Readonly<Record<EngineKind, Usage> & {
     /** Vezes em que o Rust já respondia e a mesa voltou ao clássico. */
     fallbacks: number
 }>
-const none: Usage = { started: 0, finished: 0, cancelled: 0 }
+const none: Usage = { started: 0, finished: 0, recovered: 0, cancelled: 0 }
 const empty: EngineUsageReport = { classic: none, rust: none, failures: 0, fallbacks: 0 }
 
 /**
- * Contagem do `engine.grid` (DND-190). Um gesto conta uma vez, com qualquer número de pontos, pelo motor que o abriu: a falha
- * recuperada no meio é um retorno ao clássico, e a medição segue bem-sucedida.
+ * Contagem do `engine.grid` (DND-190). Um gesto conta uma vez, com qualquer número de pontos, pelo motor que o abriu. Se
+ * a medida final veio de outro, a conclusão entra em `recovered`: segue bem-sucedida, sem passar por conclusão do Rust.
  *
  * Fica só no aparelho: a cota de séries de Campanhas está cheia (`tests/backend/telemetry/budget.test.ts`). Quando houver espaço, é
  * daqui que os contadores saem.
@@ -45,10 +47,11 @@ export class EngineUsage {
         this.open = kind
         this.count(kind, "started")
     }
-    end(done: boolean) {
+    /** `by`: motor que calculou a medida final. */
+    end(done: boolean, by = this.open) {
         const kind = this.open
         this.open = undefined
-        if (kind) this.count(kind, done ? "finished" : "cancelled")
+        if (kind) this.count(kind, !done ? "cancelled" : by === kind ? "finished" : "recovered")
     }
     readonly failure = ({ fallback }: { capabilities: Capability[]; fallback: boolean }) =>
         this.set({ ...this.state, failures: this.state.failures + 1, fallbacks: this.state.fallbacks + Number(fallback) })

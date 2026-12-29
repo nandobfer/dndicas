@@ -4,12 +4,13 @@
 
 | O quê | Como | Resultado |
 |---|---|---|
-| Núcleo nativo | `cargo test --offline --locked` em `engine/` | 12 testes verdes, com os vetores compartilhados |
+| Núcleo nativo | `cargo test --offline --locked` em `engine/` | 13 testes verdes, com os vetores compartilhados |
 | Referência em TypeScript | `equivalence.test.ts` | Igualdade exata com os vetores |
 | Adaptador, carregador e escolha do motor | `runtime.test.ts`, com binário de mentira | Verde |
 | Amostras com relógio controlado | `diagnostics.test.ts` | Verde |
 | Ferramenta Medir, falha no gesto e troca de motor | `engine-measurement.test.ts` | Verde |
 | Janela, foco e estados | `engine-diagnostics.test.tsx` | Verde |
+| Mesa montada, do `CampaignTable` ao `onDraw` do Canvas | `engine-table.test.tsx`, com rede, sala, binário e contexto 2D simulados | Verde |
 | Contagem por gesto | `tests/frontend/telemetry/engine.test.ts` | Verde |
 | Regressão de ferramentas, Canvas, cabeçalho e telemetria | Arquivos existentes, por caminho | Verde |
 
