@@ -4,19 +4,21 @@ mod cache_support;
 
 use std::{
     fs,
+    path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        mpsc::{channel, Receiver},
+        Mutex,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use cache_support::*;
 use dndicas_desktop::{
     cache::{
         budget::{limit, CEILING, MAX_ENTRIES, MAX_IDLE_MS, RESERVE, SHARE},
-        store::{MapCache, Ports},
+        store::{MapCache, Ports, Step},
     },
     contracts::Refusal,
 };
@@ -202,11 +204,15 @@ fn o_provisorio_pela_metade_devolve_so_o_que_ja_escreveu() {
     assert!(stage("b").unwrap().is_some());
 }
 
+/// Só para não travar: vencido, o teste falha.
+fn arrives<T>(events: &Mutex<Receiver<T>>, event: &str) -> T {
+    events.lock().unwrap().recv_timeout(Duration::from_secs(15)).unwrap_or_else(|_| panic!("não aconteceu: {event}"))
+}
+
 #[test]
 fn a_gravacao_que_avanca_durante_a_medicao_nao_conta_em_dobro() {
-    const SIZE: usize = 3 * 1024 * 1024;
     /// O que os arquivos da pasta ocupam, de verdade.
-    fn used(folder: &std::path::Path) -> u64 {
+    fn used(folder: &Path) -> u64 {
         fs::read_dir(folder)
             .unwrap()
             .flatten()
@@ -215,37 +221,48 @@ fn a_gravacao_que_avanca_durante_a_medicao_nao_conta_em_dobro() {
             .map(|file| file.len())
             .sum()
     }
+    /// `MAP` cifrado.
+    const SIZE: u64 = MAP.len() as u64 + 36;
     let lab = Lab::new();
-    let asked = Arc::new(AtomicU64::new(0));
-    let (count, folder) = (asked.clone(), lab.folder.clone());
-    // Cabem dois e meio.
-    let room = RESERVE + SIZE as u64 * 5 / 2;
-    let free = move |_: &std::path::Path| {
-        // Segunda consulta: os provisórios já foram medidos. Dá à primeira gravação a chance de terminar antes de o livre ser lido.
-        if count.fetch_add(1, Ordering::SeqCst) == 1 {
-            let created =
-                || fs::read_dir(&folder).unwrap().flatten().any(|file| file.path().extension().is_some_and(|kind| kind == "parte"));
-            while !created() {
-                thread::yield_now();
-            }
-            let since = Instant::now();
-            while used(&folder) < SIZE as u64 && since.elapsed() < Duration::from_millis(500) {
-                thread::yield_now();
-            }
+    // Cabem dois e meio, cada um escrito de uma vez só.
+    let room = RESERVE + SIZE * 5 / 2;
+    let (first_ready, ready) = channel();
+    let (second_measured, measured) = channel();
+    let (first_moved, moved) = channel();
+    let (ready, measured, moved) = (Mutex::new(ready), Mutex::new(measured), Mutex::new(moved));
+
+    let folder = lab.folder.clone();
+    let queries = AtomicU64::new(0);
+    let free = move |_: &Path| {
+        // A segunda consulta é a da segunda gravação, que já mediu os provisórios: só agora a primeira pode escrever.
+        if queries.fetch_add(1, Ordering::SeqCst) == 1 {
+            second_measured.send(()).unwrap();
+            let step = arrives(&moved, "a primeira gravação escrever ou esperar a vez");
+            assert_eq!(step, Step::Blocked, "a primeira gravação avançou no meio da medição");
         }
         Some(room - used(&folder))
     };
-    let cache = MapCache::open(lab.folder.clone(), Ports { now: Box::new(|| 1), free: Box::new(free) }).unwrap();
+    let steps = AtomicU64::new(0);
+    let step = move |step: Step| match steps.fetch_add(1, Ordering::SeqCst) {
+        0 => {
+            assert_eq!(step, Step::Ready);
+            first_ready.send(()).unwrap();
+            arrives(&measured, "a segunda gravação medir os provisórios");
+        }
+        1 => first_moved.send(step).unwrap(),
+        _ => {}
+    };
+    let ports = Ports { now: Box::new(|| 1), free: Box::new(free), step: Box::new(step) };
+    let cache = MapCache::open(lab.folder.clone(), ports).unwrap();
     let generation = cache.find(&at("a")).unwrap().generation;
-    let stage = |slot: &str| cache.stage(header(slot, "\"1\"", generation), vec![7; SIZE]);
+    let stage = |slot: &str| cache.stage(header(slot, "\"1\"", generation), MAP.to_vec());
     thread::scope(|scope| {
         let first = scope.spawn(|| stage("a"));
-        while asked.load(Ordering::SeqCst) == 0 {
-            thread::yield_now();
-        }
+        arrives(&ready, "a primeira gravação chegar à escrita");
         let second = stage("b").expect("a segunda também cabe").unwrap();
         cache.commit(first.join().unwrap().unwrap().unwrap()).unwrap();
         cache.commit(second).unwrap();
     });
-    assert_eq!((cache.status().files, cache.status().faults.space), (2, 0));
+    let status = cache.status();
+    assert_eq!((status.files, status.bytes, status.faults.space), (2, SIZE * 2, 0));
 }

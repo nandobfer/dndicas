@@ -47,6 +47,7 @@ impl Lab {
         let ports = Ports {
             now: Box::new(move || now.fetch_add(1, Ordering::SeqCst)),
             free: Box::new(move |_| Some(free.load(Ordering::SeqCst)).filter(|free| *free != UNKNOWN)),
+            step: Box::new(|_| {}),
         };
         MapCache::open(self.folder.clone(), ports).unwrap()
     }

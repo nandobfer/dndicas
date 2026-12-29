@@ -5,7 +5,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError, TryLockError},
 };
 
 use aes_gcm::{
@@ -33,11 +33,23 @@ const CHUNK: usize = 1024 * 1024;
 type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 type Space = Box<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 
+/// Momentos da escrita de um bloco do provisório, na ordem em que acontecem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Ainda sem a vez de escrever.
+    Ready,
+    /// Uma medição do espaço ou outra escrita está com a vez.
+    Blocked,
+    Written,
+}
+
 pub struct Ports {
     /// Milissegundos desde 1970: o uso é comparado entre aberturas do aplicativo.
     pub now: Clock,
     /// Bytes livres no volume da pasta.
     pub free: Space,
+    /// Só observa, para os testes controlarem a ordem entre escrita e medição. No aplicativo, não faz nada.
+    pub step: Box<dyn Fn(Step) + Send + Sync>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -213,8 +225,18 @@ impl MapCache {
     fn write_temp(&self, path: &Path, sealed: &[u8]) -> io::Result<()> {
         let mut file = File::create(path)?;
         for part in sealed.chunks(CHUNK) {
-            let _writing = self.disk.lock().unwrap_or_else(PoisonError::into_inner);
+            (self.ports.step)(Step::Ready);
+            let writing = match self.disk.try_lock() {
+                Ok(guard) => guard,
+                Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                Err(TryLockError::WouldBlock) => {
+                    (self.ports.step)(Step::Blocked);
+                    self.disk.lock().unwrap_or_else(PoisonError::into_inner)
+                }
+            };
             file.write_all(part)?;
+            drop(writing);
+            (self.ports.step)(Step::Written);
         }
         file.sync_all()
     }

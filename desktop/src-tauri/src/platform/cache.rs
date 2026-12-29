@@ -47,7 +47,7 @@ impl Cache {
         if let Some(cache) = &*opened {
             return Ok(cache.clone());
         }
-        let ports = Ports { now: Box::new(now), free: Box::new(free) };
+        let ports = Ports { now: Box::new(now), free: Box::new(free), step: Box::new(|_| {}) };
         let cache = Arc::new(MapCache::open(self.folder.clone(), ports).map_err(|_| Refusal::Failed)?);
         *opened = Some(cache.clone());
         Ok(cache)
