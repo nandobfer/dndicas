@@ -12,7 +12,7 @@ use std::{
 };
 
 use tauri::{
-    ipc::CapabilityBuilder,
+    ipc::{CapabilityBuilder, InvokeBody, Request as IpcRequest, Response as IpcResponse},
     webview::{NewWindowResponse, PageLoadEvent},
     AppHandle, Manager, PhysicalPosition, PhysicalSize, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -44,8 +44,10 @@ use windows::{
 
 use dndicas_desktop::{
     auth::ExternalAuth,
+    cache::{diagnostics::Status as CacheStatus, store::Found, Address, Header, Target},
     contracts::{authorize, Caller, DesktopInfo, Refusal, Signal, CONTRACT_VERSION, MAIN_WINDOW},
     diagnostics::{Diagnostics, Report, Sample},
+    native_engine::{self, MapPlan, MapView},
     navigation::{classify, external_link, may_ask, Destination, LinkGate, Permission},
     scope::AppScope,
     update::{activity::Hold, channel::Channel, install::Mode, Request, Status},
@@ -59,6 +61,7 @@ use dndicas_desktop::{
 
 use super::{
     auxiliary,
+    cache::Cache,
     updater::{self, Updater},
 };
 
@@ -85,6 +88,7 @@ pub struct Shell {
     layouts_changed: AtomicBool,
     placement: Mutex<Option<Placement>>,
     pub updater: Updater,
+    pub cache: Cache,
 }
 
 impl Shell {
@@ -144,7 +148,14 @@ pub fn run() {
             desktop_update_request,
             desktop_update_cancel_schedule,
             desktop_update_cancel_exit,
-            desktop_update_acknowledge
+            desktop_update_acknowledge,
+            desktop_cache_find,
+            desktop_cache_read,
+            desktop_cache_write,
+            desktop_cache_forget,
+            desktop_cache_clear,
+            desktop_cache_status,
+            desktop_engine_plan
         ])
         .setup(move |app| Ok(setup(app, since)?))
         .run(tauri::generate_context!());
@@ -171,6 +182,7 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
     }
     app.add_capability(capability)?;
 
+    let cache = Cache::new(&folder, &scope);
     let updater = Updater::new(&folder, app.package_info().version.clone())?;
     let layouts = fs::read_to_string(folder.join(auxiliary::LAYOUTS_FILE)).map(|text| Layouts::read(&text)).unwrap_or_default();
     app.manage(Shell {
@@ -187,6 +199,7 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
         layouts_changed: AtomicBool::new(false),
         placement: Mutex::default(),
         updater,
+        cache,
     });
 
     let handle = app.handle().clone();
@@ -263,6 +276,7 @@ fn setup(app: &mut tauri::App, since: Instant) -> Result<(), Box<dyn std::error:
             act(&handle, action);
             updater::tick(&handle, tick);
             auxiliary::tick(&handle);
+            shell.cache.tick(tick);
             let shown = |window: &WebviewWindow| window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
             let active = shown(&window) || auxiliary::all(&handle).iter().any(shown);
             if lock(&shell.diagnostics).sample_due(active, shell.now()) {
@@ -775,4 +789,57 @@ fn desktop_update_cancel_exit(window: WebviewWindow, shell: State<'_, Shell>, ex
 fn desktop_update_acknowledge(window: WebviewWindow, shell: State<'_, Shell>) -> Result<(), Refusal> {
     check(&window, &shell, Caller::Site)?;
     shell.updater.acknowledge()
+}
+
+#[tauri::command(async)]
+fn desktop_cache_find(window: WebviewWindow, shell: State<'_, Shell>, at: Address) -> Result<Found, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    shell.cache.get()?.find(&at)
+}
+
+/// Responde em bytes, sem passar por JSON.
+#[tauri::command(async)]
+fn desktop_cache_read(
+    window: WebviewWindow,
+    shell: State<'_, Shell>,
+    at: Address,
+    tag: String,
+    secret: String,
+) -> Result<IpcResponse, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    shell.cache.get()?.read(&at, &tag, &secret).map(IpcResponse::new)
+}
+
+/// O corpo é o arquivo; o resto vem no cabeçalho. Sem o transporte binário do Tauri, nada é guardado.
+#[tauri::command(async)]
+fn desktop_cache_write(window: WebviewWindow, shell: State<'_, Shell>, request: IpcRequest<'_>) -> Result<(), Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    let InvokeBody::Raw(body) = request.body() else { return Err(Refusal::Invalid) };
+    let header = request.headers().get("x-map-entry").and_then(|value| value.to_str().ok()).ok_or(Refusal::Invalid)?;
+    let header: Header = serde_json::from_str(header).map_err(|_| Refusal::Invalid)?;
+    shell.cache.get()?.write(header, body.clone())
+}
+
+#[tauri::command(async)]
+fn desktop_cache_forget(window: WebviewWindow, shell: State<'_, Shell>, target: Target) -> Result<CacheStatus, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    shell.cache.get()?.forget(&target)
+}
+
+#[tauri::command(async)]
+fn desktop_cache_clear(window: WebviewWindow, shell: State<'_, Shell>) -> Result<CacheStatus, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    Ok(shell.cache.get()?.clear())
+}
+
+#[tauri::command(async)]
+fn desktop_cache_status(window: WebviewWindow, shell: State<'_, Shell>) -> Result<CacheStatus, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    Ok(shell.cache.get()?.status())
+}
+
+#[tauri::command(async)]
+fn desktop_engine_plan(window: WebviewWindow, shell: State<'_, Shell>, view: MapView, previous: Option<u32>) -> Result<MapPlan, Refusal> {
+    check(&window, &shell, Caller::Site)?;
+    native_engine::plan(view, previous)
 }
