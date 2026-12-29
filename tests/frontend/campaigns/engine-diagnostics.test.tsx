@@ -6,6 +6,8 @@ import { WindowProvider } from "@/core/context/window-context"
 import { EngineDiagnosticsButton } from "@/features/campaigns/components/table/EngineDiagnostics"
 import { TableEngine } from "@/features/campaigns/engine/measurement"
 import { initialGrid } from "@/features/campaigns/maps/schema"
+import { initialOptions } from "@/features/campaigns/tools/measurements"
+import type { Visual } from "@/features/campaigns/tools/schema"
 import { EngineFailure, type EngineCore } from "@/features/vtt-engine/contracts"
 import { setEnginePreference } from "@/features/vtt-engine/preferences"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
@@ -40,9 +42,13 @@ const measure = () =>
     act(() => {
         engine.begin("ruler")
         engine.aim(initialGrid, { x: 90, y: 10 }, "center", 1)
-        engine.live(initialGrid, [{ x: 0, y: 0 }, { x: 140, y: 0 }])
+        const points = [{ x: 0, y: 0 }, { x: 140, y: 0 }],
+            visual: Visual = { kind: "measure", points, options: { ...initialOptions, mode: "ruler" } }
+        engine.preview(visual)
+        engine.paint(visual)
+        engine.live(initialGrid, points)
         engine.diagnostics.frame(4)
-        engine.end(true)
+        engine.end({ grid: initialGrid, points })
     })
 
 it("abrir não carrega nada e mostra os estados vazios", async () => {

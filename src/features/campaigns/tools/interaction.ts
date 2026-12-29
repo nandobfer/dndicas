@@ -39,8 +39,8 @@ export type ToolActions = {
     engine?: {
         begin(mode: MeasureMode): void
         aim: typeof snapPoint
-        /** `done`: soltou ou concluiu com uma medida. */
-        end(done: boolean): void
+        /** `final`: soltou ou concluiu com esta medida. Sem ela, cancelou. */
+        end(final?: { grid: Grid; points: Point[] }): void
     }
     style: ShapeStyle
     grid: Grid
@@ -107,10 +107,13 @@ function buildShape(kind: DrawKind, points: Point[], style: ShapeStyle): Shape |
 export function createToolInteraction(read: () => ToolActions, onDraft?: (draft: Draft | undefined) => void) {
     let state: State | undefined
     let seeded = false
-    /** Fim de qualquer gesto. Só quem mediu algo passa `true`. */
-    const reset = (done = false) => {
+    /** Fim de qualquer gesto. Só quem concluiu passa os pontos finais. */
+    const reset = (points?: Point[]) => {
         const drafting = state?.draft
-        if (state?.kind === "measure") read().engine?.end(done)
+        if (state?.kind === "measure") {
+            const a = read()
+            a.engine?.end(points && measured(points) ? { grid: a.grid, points } : undefined)
+        }
         state = undefined
         seeded = false
         if (drafting) onDraft?.(undefined)
@@ -170,7 +173,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
             if (shape) a.commit(shape)
         }
         a.end()
-        reset(measured(points))
+        reset(points)
     }
     function draftStart(a: ToolActions, p: Point, e: ToolEvent) {
         if (!state && a.mode === "measure") a.engine?.begin(a.options.mode)
@@ -426,7 +429,7 @@ export function createToolInteraction(read: () => ToolActions, onDraft?: (draft:
             } else if (s.kind === "focus") {
                 a.focusAt(s.last)
             }
-            reset(measured(s.points))
+            reset(s.points)
         },
         cancel() {
             if (!state) return

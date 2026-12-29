@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { Diagnostics, IDLE_MS, Sample, SAMPLE_SIZE, type Mix } from "@/features/vtt-engine/diagnostics"
 
-let mix: Mix, wasm: number | null, hidden: boolean, d: Diagnostics, leave: () => void
+let mix: Mix | null, wasm: number | null, hidden: boolean, d: Diagnostics, leave: () => void
 beforeEach(() => {
     vi.useFakeTimers()
     mix = "rust"
@@ -60,6 +60,18 @@ it("quadro pedido que demora a sair é pausa", () => {
     vi.advanceTimersByTime(180)
     d.frame(170)
     expect(rust()).toMatchObject({ pauses: 1, longestPause: 180, over30: 1 })
+})
+it("redesenho que não mostra movimento novo fica fora da amostra e do intervalo", () => {
+    move(1, 16)
+    mix = null
+    vi.advanceTimersByTime(10)
+    d.frame(9)
+    mix = "rust"
+    d.moved()
+    vi.advanceTimersByTime(10)
+    d.frame(2)
+    expect(rust().draws).toMatchObject({ count: 2, worst: 2 })
+    expect(rust().intervals).toMatchObject({ count: 1, worst: 20 })
 })
 it("aba oculta encerra a observação", () => {
     move(3, 16)

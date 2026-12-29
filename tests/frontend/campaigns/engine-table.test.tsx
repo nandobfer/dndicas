@@ -84,7 +84,9 @@ afterEach(() => {
     vi.restoreAllMocks()
 })
 
-it("medir na mesa montada usa o motor escolhido no painel, e a amostra vem do Canvas", async () => {
+const at = (clientX: number, clientY: number) => ({ pointerId: 1, button: 0, buttons: 1, pointerType: "mouse", clientX, clientY })
+/** Mesa aberta com Medir escolhida. */
+async function mount() {
     ;({ unmount } = render(
         <QueryClientProvider client={client}>
             <WindowProvider>
@@ -97,8 +99,11 @@ it("medir na mesa montada usa o motor escolhido no painel, e a amostra vem do Ca
     act(() => map.focus())
     fireEvent.keyDown(map, { code: "KeyR", key: "r" })
     frame()
+    return map
+}
 
-    const at = (clientX: number, clientY: number) => ({ pointerId: 1, button: 0, buttons: 1, pointerType: "mouse", clientX, clientY })
+it("medir na mesa montada usa o motor escolhido no painel, e a amostra vem do Canvas", async () => {
+    const map = await mount()
     /** Uma régua por movimentos, com um quadro do Canvas a cada um. Devolve o último rótulo pintado. */
     const ruler = () => {
         fireEvent.pointerDown(map, at(120, 130))
@@ -107,6 +112,10 @@ it("medir na mesa montada usa o motor escolhido no painel, e a amostra vem do Ca
             frame()
         }
         const label = texts.find((text) => / m$| ft$/.test(text))
+        // Outra coisa redesenha a mesa com a régua parada: não é quadro de movimento.
+        fireEvent.pointerLeave(map, at(470, 390))
+        expect(frames.size).toBe(1)
+        frame()
         fireEvent.pointerUp(map, at(470, 390))
         frame()
         return label
@@ -135,4 +144,41 @@ it("medir na mesa montada usa o motor escolhido no painel, e a amostra vem do Ca
     expect(drawn("classic")).toMatch(/Amostra3 quadros/)
     for (const name of ["grid", "measurement"]) expect(resource(name).getByText("Rust (WASM)")).toBeTruthy()
     expect(document.querySelector('[data-engine-operations="measurement-rust"]')).toBeTruthy()
+})
+
+it("a conclusão é do motor que calculou os pontos finais, mesmo soltando antes do quadro", async () => {
+    let broken = false
+    const base = fakeExports() as unknown as Record<string, (x: number, y: number) => number>,
+        reach = vi.fn((x: number, y: number) => {
+            if (broken) throw new Error("trap")
+            return base.meridiano_trail_reach(x, y)
+        })
+    vi.mocked(loadWasmCore).mockImplementation(async () => createWasmCore({ ...base, meridiano_trail_reach: reach } as never))
+    const map = await mount()
+    fireEvent.click(screen.getByRole("button", { name: "Diagnóstico" }))
+    const dialog = await screen.findByRole("dialog", { name: "Diagnóstico" })
+    const resource = within(document.querySelector<HTMLElement>('[data-engine-resource="measurement"]')!)
+    fireEvent.click(resource.getByText("Rust"))
+    await waitFor(() => expect(resource.getByText(/Motor Rust disponível/)).toBeTruthy())
+    reach.mockClear()
+
+    // Nenhum quadro entre pressionar e soltar: a ponta final é calculada ao concluir.
+    fireEvent.pointerDown(map, at(120, 130))
+    fireEvent.pointerMove(map, at(320, 260))
+    fireEvent.pointerUp(map, at(470, 390))
+    expect(reach).toHaveBeenCalledOnce()
+    frame()
+    await waitFor(() => expect(dialog.textContent).toMatch(/1 de 1 concluídas/))
+
+    // A prévia saiu no Rust, e a conta da ponta final falhou: a conclusão é do clássico.
+    fireEvent.pointerDown(map, at(120, 130))
+    fireEvent.pointerMove(map, at(320, 260))
+    frame()
+    expect(reach.mock.calls.length).toBeGreaterThan(1)
+    broken = true
+    fireEvent.pointerUp(map, at(470, 390))
+    frame()
+    await waitFor(() => expect(dialog.textContent).toMatch(/1 de 2 concluídas/))
+    expect(dialog.textContent).toMatch(/Iniciadas no Rust e concluídas no clássico1/)
+    expect(dialog.textContent).toMatch(/voltas ao clássico1 · 1/)
 })

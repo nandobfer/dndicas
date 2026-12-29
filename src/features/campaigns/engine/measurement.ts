@@ -6,6 +6,7 @@ import { sameScale } from "@/features/vtt-engine/wasm-adapter"
 import { loadWasmCore } from "@/features/vtt-engine/wasm-loader"
 import type { Grid } from "../maps/schema"
 import { measurePath, type MeasureMode, type PathMeasure } from "../tools/measurements"
+import type { Visual } from "../tools/schema"
 import { snapPoint } from "../tools/snapping"
 import { classicCore } from "./classic"
 import { EngineUsage } from "./telemetry"
@@ -15,6 +16,10 @@ const same = (a: Point, b: Point) => a.x === b.x && a.y === b.y
 /** O núcleo aceita isto de uma vez. É também o teto de um desenho guardado. */
 const MAX_POINTS = 1024
 type Ruler = { core: EngineCore; grid: Grid; trail: Trail; fixed: Point[]; lengths: number[] }
+/** Medida final de um gesto: a escala e os pontos em que ele parou. */
+export type Final = { grid: Grid; points: Point[] }
+/** Um movimento da régua, com o motor que respondeu por cada capacidade. Vale um quadro só. */
+type Step = Partial<Record<Capability, EngineKind>> & { painted?: boolean }
 
 /**
  * Grade e régua da mesa pelo motor escolhido. Uma instância por mesa aberta: atravessa troca de cena e de andar, porque grade e escala
@@ -26,8 +31,13 @@ export class TableEngine {
     readonly diagnostics: Diagnostics
     private ruler?: Ruler
     private measuring = false
-    /** Motor que respondeu por cada capacidade neste gesto. O encaixe vale só para o último movimento: Shift o liga e desliga. */
-    private work: Partial<Record<Capability, EngineKind>> = {}
+    private step?: Step
+    /** Movimento que cada prévia mostra. */
+    private readonly steps = new WeakMap<Visual, Step>()
+    /** Movimento que o quadro em curso pinta pela primeira vez. */
+    private painting?: Step
+    /** Última medida deste gesto calculada por um motor. */
+    private answer?: Final & { kind: EngineKind }
     /** Guardado pela lista de pontos, que nunca muda depois de criada: some junto com ela. */
     private readonly known = new WeakMap<Point[], { grid: Grid; result: ReturnType<PathMeasure> }>()
 
@@ -42,7 +52,10 @@ export class TableEngine {
         })
         this.diagnostics = new Diagnostics(
             () => {
-                const { grid, measurement } = this.work
+                const step = this.painting
+                this.painting = undefined
+                if (!step) return null
+                const { grid, measurement } = step
                 return grid && measurement && grid !== measurement ? "mixed" : (measurement ?? grid ?? "none")
             },
             () => this.runtime.memory(),
@@ -52,24 +65,42 @@ export class TableEngine {
     enter() {
         const leave = this.diagnostics.enter()
         return () => {
-            this.end(false)
+            this.end()
             leave()
             this.runtime.dispose()
         }
     }
     readonly begin = (mode: MeasureMode) => {
-        this.end(false)
+        this.end()
         this.measuring = true
-        this.work = {}
         this.runtime.begin()
         if (mode === "ruler" || mode === "path") this.usage.begin(this.runtime.kind("measurement"))
     }
-    readonly end = (done: boolean) => {
-        this.usage.end(done, this.work.measurement ?? this.runtime.kind("measurement"))
+    /** Com `final`, o gesto terminou com uma medida. Sem, foi cancelado. */
+    readonly end = (final?: Final) => {
+        if (this.usage.counting) this.usage.end(final && this.answered(final))
         this.measuring = false
-        this.ruler = undefined
+        this.ruler = this.step = this.painting = this.answer = undefined
         this.runtime.end()
         this.diagnostics.rest()
+    }
+    /** Motor que respondeu pelos pontos finais. Soltar antes do quadro deixa a ponta sem conta: ela é feita aqui. */
+    private answered({ grid, points }: Final) {
+        const last = this.answer
+        if (last && sameScale(last.grid, grid) && last.points.length === points.length && last.points.every((p, i) => same(p, points[i]))) return last.kind
+        this.answer = undefined
+        this.measure(grid, points.slice(), false)
+        return (this.answer as typeof last)?.kind
+    }
+    /** A ferramenta entregou uma prévia: ela mostra o último movimento. */
+    readonly preview = (visual: Visual) => {
+        if (this.step) this.steps.set(visual, this.step)
+    }
+    /** O Canvas vai pintar esta prévia. Repintar a mesma, ou sem movimento novo, não vale outro quadro. */
+    readonly paint = (visual?: Visual) => {
+        const step = visual && this.steps.get(visual)
+        this.painting = step?.painted ? undefined : step
+        if (step) step.painted = true
     }
     private fit([grid, p, mode, zoom, free = false]: Parameters<typeof snapPoint>, passive?: boolean, used?: (kind: EngineKind) => void) {
         if (!grid.enabled || free || mode === "free" || !finite(p) || !(zoom > 0)) return snapPoint(grid, p, mode, zoom, free)
@@ -89,8 +120,8 @@ export class TableEngine {
     readonly aim: typeof snapPoint = (...args) => {
         if (!this.measuring) return this.snap(...args)
         this.diagnostics.moved()
-        this.work.grid = undefined
-        return this.fit(args, false, (kind) => (this.work.grid = kind))
+        const step: Step = (this.step = {})
+        return this.fit(args, false, (kind) => (step.grid = kind))
     }
     /** Medição de quem está neste aparelho, refeita a cada movimento. */
     readonly live: PathMeasure = (grid, points) => this.measure(grid, points, false)
@@ -105,8 +136,10 @@ export class TableEngine {
             "measurement",
             (core) => {
                 if (shared || !this.measuring) return core.measurement.path(grid, points)
-                this.work.measurement = core.kind
-                return this.follow(core, grid, points)
+                const reached = this.follow(core, grid, points)
+                this.answer = { grid, points, kind: core.kind }
+                if (this.painting) this.painting.measurement = core.kind
+                return reached
             },
             shared,
         )

@@ -30,7 +30,8 @@ function measure(mode: MeasureMode, over: Partial<ToolActions> = {}) {
     const commit = vi.fn(),
         show = (v: Visual) => {
             visual = v
-            label()
+            engine.preview(v)
+            paint()
         }
     const actions = {
         mode: "measure", options: { ...initialOptions, mode, snap: true }, snap: "center", grid, style: defaults, engine,
@@ -40,8 +41,13 @@ function measure(mode: MeasureMode, over: Partial<ToolActions> = {}) {
         if (visual?.kind !== "measure") throw new Error("sem medição")
         return evaluateMeasurement(actions.grid, visual.points, visual.options, 0, engine.live)
     }
+    /** O que o Canvas faz com a prévia local a cada redesenho. */
+    const paint = () => {
+        engine.paint(visual)
+        label()
+    }
     const points = () => (visual?.kind === "measure" ? visual.points : [])
-    return { ...createToolInteraction(() => actions), actions, commit, label, points }
+    return { ...createToolInteraction(() => actions), actions, commit, label, paint, points }
 }
 beforeEach(() => {
     localStorage.clear()
@@ -197,7 +203,7 @@ it("o clássico mede só o trecho novo, e a falha depois de muitos vértices ref
     engine.live(grid, points)
     const tip = [...points.slice(0, -1), { x: 9, y: 9 }]
     expect(cost(() => engine.live(grid, tip))).toBeLessThanOrEqual(single / 50)
-    engine.end(true)
+    engine.end({ grid, points: tip })
 
     setEnginePreference("measurement", "rust")
     await engine.runtime.request()
@@ -245,13 +251,46 @@ it("os quadros vão para o motor que trabalhou, e não para o que está escolhid
     expect(draws()).toEqual({ classic: 2, rust: 1, mixed: 1, none: 1 })
 })
 
+it("só o quadro que mostra o movimento conta, com redesenhos de outra origem no meio", () => {
+    vi.useFakeTimers()
+    try {
+        setEnginePreference("measurement", "classic")
+        const { tool, paint } = measure("ruler", { snap: "free" }),
+            classic = () => engine.diagnostics.snapshot().frames.classic,
+            redraw = (ms: number) => {
+                vi.advanceTimersByTime(ms)
+                paint()
+                engine.diagnostics.frame(2)
+            }
+        tool.start(route[0], pointer())
+        tool.move(route[1], pointer())
+        engine.diagnostics.frame(2)
+        // Um ping animado redesenha a mesa com a ponta parada, ainda antes do repouso.
+        redraw(20)
+        redraw(20)
+        expect(engine.diagnostics.snapshot().moving).toBe(true)
+        expect(classic()).toMatchObject({ draws: { count: 1 }, intervals: null })
+        // O ponteiro andou, mas a prévia nova ainda não chegou ao Canvas: o quadro mostra a régua antiga.
+        engine.aim(grid, route[2], "free", 1)
+        redraw(5)
+        expect(classic().draws?.count).toBe(1)
+        tool.move(route[2], pointer())
+        engine.diagnostics.frame(2)
+        expect(classic()).toMatchObject({ draws: { count: 2 }, intervals: { count: 1, worst: 45 } })
+        expect(engine.diagnostics.snapshot().frames.none.draws).toBeNull()
+    } finally {
+        engine.end()
+        vi.useRealTimers()
+    }
+})
+
 it("o marcador sob o ponteiro não carrega o Rust, mas o usa quando está pronto", async () => {
     engine.hover(grid, route[0], "center", 1)
     expect(load).not.toHaveBeenCalled()
     expect(engine.runtime.snapshot().grid).toMatchObject({ phase: "idle", effective: "classic" })
     measure("ruler").tool.start(route[0], pointer())
     expect(load).toHaveBeenCalledOnce()
-    engine.end(false)
+    engine.end()
     await engine.runtime.request()
     engine.hover(grid, route[0], "center", 1)
     expect(engine.runtime.snapshot().grid.effective).toBe("rust")

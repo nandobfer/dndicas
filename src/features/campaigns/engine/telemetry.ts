@@ -42,16 +42,20 @@ export class EngineUsage {
     private count(kind: EngineKind, what: keyof Usage) {
         this.set({ ...this.state, [kind]: { ...this.state[kind], [what]: this.state[kind][what] + 1 } })
     }
+    /** Há um gesto contado em curso. */
+    get counting() {
+        return !!this.open
+    }
     begin(kind: EngineKind) {
-        this.end(false)
+        this.end()
         this.open = kind
         this.count(kind, "started")
     }
-    /** `by`: motor que calculou a medida final. */
-    end(done: boolean, by = this.open) {
+    /** `by`: motor que calculou a medida final. Sem ele, nada foi medido: é cancelamento. */
+    end(by?: EngineKind) {
         const kind = this.open
         this.open = undefined
-        if (kind) this.count(kind, !done ? "cancelled" : by === kind ? "finished" : "recovered")
+        if (kind) this.count(kind, !by ? "cancelled" : by === kind ? "finished" : "recovered")
     }
     readonly failure = ({ fallback }: { capabilities: Capability[]; fallback: boolean }) =>
         this.set({ ...this.state, failures: this.state.failures + 1, fallbacks: this.state.fallbacks + Number(fallback) })

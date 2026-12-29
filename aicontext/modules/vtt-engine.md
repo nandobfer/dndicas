@@ -49,6 +49,7 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 - Os quadros vêm do `onDraw` do Canvas, que aceita vários ouvintes. O vídeo de fundo não conta.
 - A amostra só corre enquanto a régua se move. Repouso e aba oculta a encerram, sem temporizador pendente.
 - FPS vem do intervalo entre quadros desenhados; o tempo de desenho é outro valor. Pausa é intervalo acima de 100 ms com quadro pedido.
+- Cada movimento vale **um** quadro: o primeiro que pinta a prévia dele (`preview` liga a prévia ao movimento, `paint` consome). Ping, cursor ou qualquer outro redesenho fica fora da amostra e do intervalo.
 - O quadro entra no grupo do motor que **trabalhou** naquele movimento, e não do escolhido. Com Livre, Shift ou mapa sem grade, o encaixe não conta. Sem nenhuma conta de motor (área com encaixe Livre), vai para "Sem operação de motor".
 - Percentis usam uma janela limitada de observações; o pior valor e as contagens cobrem a amostra toda.
 - Os dois motores nunca rodam juntos. Para comparar, meça, troque o motor e repita.
@@ -56,7 +57,7 @@ Botão **Diagnóstico** no cabeçalho, ao lado de Qualidade, para mestre e jogad
 
 ## Telemetria
 
-**Nada do `engine.grid` é publicado.** Com o transporte do navegador em uso, o processo já ocupa as 1.629 séries permitidas, como `budget.test.ts` confere. Tentativas, conclusões (`finished`), conclusões no clássico de gestos abertos no Rust (`recovered`), cancelamentos, falhas e voltas ao clássico são contados por gesto em `EngineUsage` e aparecem só no Diagnóstico. Por isso o Prognóstico ainda não tem dados desta entrega. Publicar exige abrir espaço na cota ([telemetry.md](telemetry.md)); os contadores saem dali.
+**Nada do `engine.grid` é publicado.** Com o transporte do navegador em uso, o processo já ocupa as 1.629 séries permitidas, como `budget.test.ts` confere. Tentativas, conclusões (`finished`), conclusões no clássico de gestos abertos no Rust (`recovered`), cancelamentos, falhas e voltas ao clássico são contados por gesto em `EngineUsage` e aparecem só no Diagnóstico. A conclusão é do motor que respondeu pelos **pontos finais**: se a ferramenta soltou antes de o Canvas medi-los, `end` faz essa conta. Por isso o Prognóstico ainda não tem dados desta entrega. Publicar exige abrir espaço na cota ([telemetry.md](telemetry.md)); os contadores saem dali.
 
 ## Como estender
 

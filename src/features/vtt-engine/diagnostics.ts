@@ -66,8 +66,8 @@ const known = (value: unknown) => (typeof value === "number" && Number.isFinite(
 const peak = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.max(a, b))
 
 /**
- * Amostras de desempenho deste aparelho. Só observa enquanto a régua anda: cada quadro completo do Canvas entre dois movimentos vale um
- * intervalo. Parada, oculta ou só com o fundo em vídeo, nada é contado e nenhum temporizador fica ligado.
+ * Amostras de desempenho deste aparelho. Só observa enquanto a régua anda: cada movimento vale o primeiro quadro completo do Canvas
+ * que o mostra, e o intervalo vai de um desses quadros ao outro. Parada, oculta ou só com o fundo em vídeo, nada é contado e nenhum temporizador fica ligado.
  */
 export class Diagnostics {
     private frames!: Record<Mix, Frames>
@@ -85,7 +85,8 @@ export class Diagnostics {
     private readonly listeners = new Set<() => void>()
 
     constructor(
-        private readonly mix: () => Mix,
+        /** Motores do movimento que este quadro mostra pela primeira vez. `null`: o redesenho veio de outra coisa. */
+        private readonly mix: () => Mix | null,
         private readonly wasmMemory: () => number | null,
     ) {
         this.blank()
@@ -157,9 +158,10 @@ export class Diagnostics {
     }
     /** Um quadro completo do Canvas saiu e levou `ms` para ser desenhado. */
     readonly frame = (ms: number) => {
-        if (!this.moving) return
+        const mix = this.mix()
+        if (!this.moving || !mix) return
         const now = performance.now(),
-            frames = this.frames[this.mix()]
+            frames = this.frames[mix]
         frames.draws.add(ms)
         if (this.frameAt !== undefined) {
             const interval = now - this.frameAt

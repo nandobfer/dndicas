@@ -235,8 +235,14 @@ export function useTableToolCanvas({
                     drawings: l.drawings.items,
                     selectedId: l.tools.selectedDrawingId,
                     zoom: () => control.camera().zoom,
-                    begin: l.realtime.begin,
-                    update: l.realtime.update,
+                    begin: (visual) => {
+                        engine?.preview(visual)
+                        l.realtime.begin(visual)
+                    },
+                    update: (visual) => {
+                        engine?.preview(visual)
+                        l.realtime.update(visual)
+                    },
                     end: l.realtime.end,
                     commit: (shape: Shape) => l.drawings.commit({ action: "create", shape }),
                     edit: (item: Drawing, shape: Shape) =>
@@ -324,6 +330,7 @@ export function useTableToolCanvas({
                     measure: engine?.shared,
                 }))
                 const localName = l.realtime.localName?.()
+                engine?.paint(l.realtime.local?.visual)
                 if (l.realtime.local)
                     entries.push({
                         memberId,
