@@ -4,6 +4,7 @@ import type { Manifest } from "./schema"
 import type { FogScene } from "../engine/fog"
 import type { Handle, Track } from "../engine/resources"
 import type { Frame } from "../maps/renderer"
+import type { Box } from "../maps/invalidation"
 import type { TableSession } from "../table/realtime/session"
 import { isDetailed, type MapSource } from "../maps/map-source"
 import { remember, VEIL } from "../vision/light-mask"
@@ -207,8 +208,12 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         }
         if (old.length > UPGRADES) paint()
     }
-    // A cobertura do jogador é persistente. Já a prévia do mestre usa o Canvas limpo a cada quadro.
+    /**
+     * A cobertura do jogador é persistente. Já a prévia do mestre usa o Canvas limpo a cada quadro. Devolve os trechos de `painted` que
+     * mudaram, inclusive os que voltaram a ficar cobertos.
+     */
     function draw(ctx: CanvasRenderingContext2D, frame: Frame, painted?: Map<string, HTMLCanvasElement>) {
+        const changed: Box[] = []
         const rectOf = (key: string) => {
             const [x, y] = key.split(":").map(Number)
             return [x, y, Math.min(256, frame.map.width - x), Math.min(256, frame.map.height - y)] as const
@@ -222,8 +227,9 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
                 ctx.fillStyle = VEIL
                 ctx.fillRect(...rectOf(key))
                 painted!.delete(key)
+                changed.push(rectOf(key))
             }
-        if (!state || !near || room.switching || !room.ready || !still()) return
+        if (!state || !near || room.switching || !room.ready || !still()) return changed
         const { keys } = near,
             onScreen = new Set(keys)
         // Fora da tela, o bloco pode sair para dar lugar a outra coisa. Ele volta a ser pedido quando aparecer.
@@ -233,9 +239,11 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
             if (part && painted?.get(key) !== part.img) {
                 ctx.drawImage(part.img, ...rectOf(key))
                 painted?.set(key, part.img)
+                changed.push(rectOf(key))
             }
         }
         if (!busy && retry === undefined) request(state, near)
+        return changed
     }
     /** Pede o que falta na maior resolução que cabe. O que não couber em nenhuma fica coberto e é tentado de novo no próximo desenho. */
     function request(manifest: Manifest, { keys, scale }: ReturnType<typeof region>) {

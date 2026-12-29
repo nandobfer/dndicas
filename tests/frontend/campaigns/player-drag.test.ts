@@ -9,6 +9,7 @@ import { newShape } from "@/features/campaigns/drawings/geometry"
 import type { Drawing } from "@/features/campaigns/drawings/schema"
 import { useTableToolCanvas, useTableTools } from "@/features/campaigns/hooks/useTableTools"
 import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
+import type { Description } from "@/features/campaigns/maps/invalidation"
 import type { Frame } from "@/features/campaigns/maps/renderer"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Actions } from "@/features/campaigns/tokens/interaction"
@@ -50,6 +51,7 @@ const blank = () =>
     new Proxy({} as Record<string, unknown>, {
         get: (state, key: string) => (key in state ? state[key] : () => ({ width: 1 })),
     }) as unknown as CanvasRenderingContext2D
+type Describer = (frame: Frame) => Description
 type Layer = (ctx: CanvasRenderingContext2D, frame: Frame) => void
 
 function table(items: View[], sources: SceneSource[] = [eye], walls: Wall[] = []) {
@@ -60,7 +62,8 @@ function table(items: View[], sources: SceneSource[] = [eye], walls: Wall[] = []
         room = new TableSession(campaign, "s", 1, client, vi.fn()),
         map = document.createElement("img"),
         element = document.createElement("canvas"),
-        invalidate = vi.fn()
+        invalidate = vi.fn(),
+        describers: [string, Describer][] = []
     room.ready = true
     const receive = (m: object) => room.receive(m as Parameters<TableSession["receive"]>[0])
     const board: Board = {
@@ -76,7 +79,8 @@ function table(items: View[], sources: SceneSource[] = [eye], walls: Wall[] = []
             tools.push(tool)
             return () => {}
         },
-        register: (slot: string, draw: Layer) => {
+        register: (slot: string, draw: Layer, describe?: Describer) => {
+            if (describe) describers.push([slot, describe])
             const set = layers.get(slot) ?? new Set<Layer>()
             layers.set(slot, set.add(draw))
             return () => set.delete(draw)
@@ -117,7 +121,7 @@ function table(items: View[], sources: SceneSource[] = [eye], walls: Wall[] = []
         for (const slot of ["terrain", "objects", "tokens"]) for (const layer of layers.get(slot) ?? []) layer(blank(), viewport)
         return drawn.mock.calls.map(([, t]) => [t.id, Math.round(t.position.x)])
     }
-    return { vision, room, receive, client, control, layers, tool: tools[0], paint, wrapper, invalidate, cached: () => client.getQueryData<Board>(room.key)! }
+    return { vision, room, receive, client, control, layers, describers, tool: tools[0], paint, wrapper, invalidate, cached: () => client.getQueryData<Board>(room.key)! }
 }
 type Tool = Parameters<Control["registerTool"]>[0]
 const event = (type: string) => new PointerEvent(type)
@@ -554,4 +558,27 @@ it("no primeiro quadro do primeiro arraste, nenhum dos 500 desenhos em área abe
     mesa.tool.move({ x: 130, y: 100 }, event("pointermove"))
     mesa.paint()
     expect(painted()).toHaveLength(500)
+})
+
+it("o instante do quadro é fixado uma vez, na descrição, e vale para a descrição e a pintura dos tokens", () => {
+    const { room, receive, describers, layers } = table([hero(), token("inimigo", 110)]),
+        instant = vi.spyOn(room, "beginFrame"),
+        paint = (slot: string) => layers.get(slot)!.forEach((layer) => layer(blank(), viewport)),
+        /** Descreve o quadro como o renderizador, camada por camada, e devolve onde o inimigo está. */
+        at = () => {
+            const traces = ["terrain", "objects", "tokens"].flatMap((slot) =>
+                describers.filter(([name]) => name === slot).flatMap(([name, describe]) => (describe(viewport).traces ?? []).map((trace) => ({ name, ...trace }))),
+            )
+            return Math.round((traces.find(({ name, id }) => name === "tokens" && id === "inimigo")!.parts[0] as View).position.x)
+        }
+    expect(at()).toBe(110)
+    receive(move({ items: [{ id: "inimigo", revision: 1, position: { x: 136, y: 100 } }] }))
+    vi.advanceTimersByTime(32.5)
+    instant.mockClear()
+    expect(at()).toBe(123)
+    vi.mocked(renderer.drawToken).mockClear()
+    paint("terrain")
+    paint("tokens")
+    expect(vi.mocked(renderer.drawToken).mock.calls.map(([, t]) => [t.id, Math.round(t.position.x)])).toContainEqual(["inimigo", 123])
+    expect(instant).toHaveBeenCalledOnce()
 })

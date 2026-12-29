@@ -1,6 +1,7 @@
 import type { Frame } from "../maps/renderer"
 import type { Point } from "../maps/geometry"
-import { drawShape } from "../drawings/renderer"
+import { drawShape, shapeBox } from "../drawings/renderer"
+import { boxOf, type Box } from "../maps/invalidation"
 import { evaluateMeasurement, measurementPolygons, type PathMeasure } from "./measurements"
 import type { Visual } from "./schema"
 
@@ -54,6 +55,21 @@ function drawMarker(ctx: CanvasRenderingContext2D, at: Point, color: string, zoo
     ctx.fill()
     drawLabel(ctx, text, { x: at.x, y: at.y - radius * u - 3 * u }, color, zoom)
     ctx.restore()
+}
+
+/** Até onde vai um rótulo em volta do ponto dele, em pixels de tela: a largura é o máximo possível para a fonte. */
+const labelReach = (text: string) => Math.max(32, 8 * text.length + 16)
+/** Tudo o que `drawVisual` pinta. A medida é conferida pelo caminho clássico, sem contar como operação de motor. */
+export function visualBox({ grid, camera }: Pick<Frame, "grid" | "camera">, { visual, name }: VisualEntry, meta: VisualMeta): Box {
+    const u = 1 / camera.zoom
+    if (visual.kind === "preview") return shapeBox(visual.shape)
+    if (visual.kind !== "measure") return boxOf([visual.at], (48 + labelReach(`Atenção · ${name ?? meta.name}`)) * u)
+    const g = evaluateMeasurement(grid, visual.points, visual.options, meta.rotation),
+        { center: c, radius: r = 0 } = g,
+        points = [...visual.points, ...g.paths.flatMap((p) => p.points), ...(g.cone ?? []), ...measurementPolygons(grid, g).flat(), ...g.labels.map(({ at }) => at)]
+    if (c) points.push({ x: c.x - r, y: c.y - r }, { x: c.x + r, y: c.y + r })
+    // O traço dos cantos agudos passa da largura dele.
+    return boxOf(points, 5 * (visual.style?.stroke ?? meta.stroke ?? 2.5 * u) + Math.max(8, ...g.labels.map(({ text }) => labelReach(text))) * u)
 }
 
 /** Desenha um gesto temporário (apontador, ping, medição, foco ou prévia de desenho). */

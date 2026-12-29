@@ -27,6 +27,7 @@ beforeEach(() => {
     setEnginePreference("light", "auto")
     setEnginePreference("sight", "auto")
     setEnginePreference("fog", "auto")
+    setEnginePreference("compose", "auto")
     mapUsage.clear()
     setEnginePreference("movement", "auto")
     load.mockReset().mockImplementation(async () => createWasmCore(fakeExports()))
@@ -46,7 +47,7 @@ async function open() {
     fireEvent.click(opener)
     return { opener, dialog: await screen.findByRole("dialog", { name: "Diagnóstico" }) }
 }
-const resource = (name: "grid" | "measurement" | "collision" | "map" | "movement" | "light" | "sight" | "fog") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
+const resource = (name: "grid" | "measurement" | "collision" | "map" | "movement" | "light" | "sight" | "fog" | "compose") => within(document.querySelector<HTMLElement>(`[data-engine-resource="${name}"]`)!)
 const text = () => document.body.textContent
 const measure = () =>
     act(() => {
@@ -74,7 +75,7 @@ it("cada recurso tem a própria preferência, guardada no aparelho e separada do
     await waitFor(() => expect(text()).toContain("Meridiano 1.2.3"))
     expect(resource("grid").getByText("Clássico (TypeScript)")).toBeTruthy()
     fireEvent.click(resource("measurement").getByText("Clássico"))
-    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto", map: "auto", movement: "auto", light: "auto", sight: "auto", fog: "auto" })
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toEqual({ grid: "auto", measurement: "classic", collision: "auto", map: "auto", movement: "auto", light: "auto", sight: "auto", fog: "auto", compose: "auto" })
     measure()
     expect(resource("grid").getByText("Rust (WASM)")).toBeTruthy()
     expect(resource("measurement").getByText("Clássico (TypeScript)")).toBeTruthy()
@@ -385,4 +386,18 @@ it("mostra a névoa: escolha própria, custo por motor e falha que não derruba 
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(rows("rust")).toBe(""))
     scene.release()
+})
+it("Composição da mesa: vazia no começo, por motor depois, e Zerar limpa", async () => {
+    await open()
+    expect(text()).toContain("Mova a câmera ou um token para iniciar a amostra.")
+    expect(resource("compose").getByText("Nenhuma operação ainda")).toBeTruthy()
+    act(() => {
+        engine.composeUsage.composed("rust", 2, 5, [{ full: false, regions: 3, area: 200, reused: 150 }])
+        engine.composeUsage.interrupt()
+    })
+    await waitFor(() => expect(document.querySelector('[data-engine-compose="rust"]')?.textContent).toContain("75,0%"))
+    expect(document.querySelector('[data-engine-compose="rust"]')?.textContent).toContain("0 · 1")
+    expect(document.querySelector('[data-engine-compose="classic"]')).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(document.querySelector('[data-engine-compose="rust"]')).toBeNull())
 })

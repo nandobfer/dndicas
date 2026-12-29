@@ -1,14 +1,16 @@
 import { snapPoint, type Snap } from "../tools/snapping"
 import type { Point } from "../maps/geometry"
+import { boxOf, prepared, type Trace } from "../maps/invalidation"
+import type { Frame } from "../maps/renderer"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import type { Control } from "../components/maps/MapViewport"
 import type { Campaign } from "../types"
 import type { Preview } from "../scenes/schema"
 import type { Drawing, Shape } from "../drawings/schema"
 import { shapeWorldPoints, type DrawKind } from "../drawings/geometry"
-import { drawDrawingSelection, drawDrawings } from "../drawings/renderer"
+import { drawDrawingSelection, drawDrawings, drawingSelectionBox, shapeBox } from "../drawings/renderer"
 import { createToolInteraction, type ShapeStyle, type ToolActions } from "../tools/interaction"
-import { drawVisual, drawVisuals, type VisualEntry, type VisualMeta } from "../tools/renderer"
+import { drawVisual, drawVisuals, visualBox, type VisualEntry, type VisualMeta } from "../tools/renderer"
 import { shortcutMode, drawShortcuts, type ToolMode } from "../tools/shortcuts"
 import { initialOptions, type MeasureMode } from "../tools/measurements"
 import type { Draft, Modifiers } from "../table/touch"
@@ -274,19 +276,20 @@ export function useTableToolCanvas({
                 if (latest.current.paused || latest.current.drawings.unavailable) control.cancel()
             }
         active.current = interaction
+        /** Em coordenadas da página: a câmera anda sem o ponteiro se mexer. */
         let cursor: Point | undefined,
             shift = false
         const canvas = control.element()
         const track = (e: PointerEvent) => {
-            cursor = e.type === "pointerleave" ? undefined : control.toWorldClient(e.clientX, e.clientY)
+            cursor = e.type === "pointerleave" ? undefined : { x: e.clientX, y: e.clientY }
             shift = e.shiftKey || !!latest.current.tools.modifiers?.free
-            control.invalidate()
+            control.invalidate("described")
         }
         const key = (e: KeyboardEvent) => {
             if (e.key === "Shift" && cursor) {
                 shift = e.type === "keydown"
-                interaction.shift(cursor, shift)
-                control.invalidate()
+                interaction.shift(control.toWorldClient(cursor.x, cursor.y), shift)
+                control.invalidate("described")
             }
         }
         const abort = new AbortController(),
@@ -298,98 +301,116 @@ export function useTableToolCanvas({
         window.addEventListener("keyup", key, opts)
         cancelOnBlock()
         const undrawn = engine && control.onDraw?.(engine.diagnostics.frame)
-        const full = control.register("tools", (ctx, frame) => {
-                const l = latest.current,
-                    override = editOverrideRef.current,
-                    known = new Set(l.drawings.items.map((d) => d.id)),
-                    // Os revelados por um arraste em curso só são pintados: não entram na lista nem na seleção.
-                    painted = [...l.drawings.items, ...(l.room?.glimpse?.drawings.filter((d) => !known.has(d.id)) ?? [])]
-                vision?.current?.expects?.(painted.map((d) => d.shape))
-                for (const item of painted) {
-                    const shape = override?.id === item.id ? override.shape : item.shape
-                    if (override?.id !== item.id && vision?.current?.hides?.(shape, !known.has(item.id))) continue
-                    if (shape.kind === "measure" && shape.options) {
-                        drawVisual(
-                            ctx,
-                            frame,
-                            {
-                                memberId: item.author,
-                                at: 0,
-                                visual: { kind: "measure", points: shapeWorldPoints(shape), options: shape.options },
-                                measure: engine?.shared,
-                            },
-                            {
-                                ...metaOf(item.author),
-                                ...(item.authorName ? { name: item.authorName } : {}),
-                                color: shape.color,
-                                rotation: shape.rotation,
-                                stroke: shape.stroke,
-                                opacity: shape.opacity,
-                            },
-                        )
-                    } else drawDrawings(ctx, [item], override)
-                }
-                const entries: VisualEntry[] = l.realtime.frames.filter((f) => !vision?.current?.hides?.(f.visual, false)).map((f) => ({
-                    memberId: f.memberId,
-                    visual: f.visual,
-                    at: f.at,
-                    name: f.name,
-                    measure: engine?.shared,
-                }))
-                const localName = l.realtime.localName?.()
-                engine?.paint(l.realtime.local?.visual)
-                if (l.realtime.local)
-                    entries.push({
-                        memberId,
-                        visual: l.realtime.local.visual,
-                        at: l.realtime.local.at,
-                        measure: engine?.live,
-                        name: localName,
-                    })
-                if (l.realtime.localFocus)
-                    entries.push({
-                        memberId,
-                        visual: l.realtime.localFocus.visual,
-                        at: l.realtime.localFocus.at,
-                        name: localName,
-                    })
-                drawVisuals(ctx, frame, entries, (id) =>
-                    id === memberId && l.tools.pinned ? { ...metaOf(id), ...l.tools.style } : metaOf(id),
-                )
-                if (
-                    cursor &&
-                    !l.placing &&
-                    ["measure", "text", "note", "draw"].includes(l.tools.mode) &&
-                    !(l.tools.mode === "draw" && l.tools.drawKind === "pen")
-                ) {
-                    const p = ((l.tools.mode === "measure" && engine?.hover) || snapPoint)(frame.grid, cursor, l.tools.snap, frame.camera.zoom, shift),
-                        u = 1 / frame.camera.zoom
-                    ctx.save()
-                    ctx.beginPath()
-                    ctx.arc(p.x, p.y, 5 * u, 0, Math.PI * 2)
-                    ctx.lineWidth = 2 * u
-                    ctx.strokeStyle = "#111827"
-                    ctx.fillStyle = shift || l.tools.snap === "free" || !frame.grid.enabled ? "#fff" : "#38bdf8"
-                    ctx.fill()
-                    ctx.stroke()
-                    ctx.restore()
-                }
-            }),
-            selection = control.register("selection", (ctx, frame) => {
-                const l = latest.current,
-                    // Nas demais ferramentas o contorno só mostra o que está selecionado: a alça não responderia.
-                    handles = ["edit", "select"].includes(l.tools.mode)
-                for (const item of l.drawings.items) {
-                    if (!l.tools.selection.some((r) => r.type === "drawing" && r.id === item.id)) continue
-                    if (editOverrideRef.current?.id !== item.id && vision?.current?.hides?.(item.shape, false)) continue
-                    drawDrawingSelection(
-                        ctx,
-                        editOverrideRef.current?.id === item.id ? editOverrideRef.current.shape : item.shape,
-                        frame,
-                        handles && l.tools.selection.length === 1 && (l.tools.owner || item.author === l.campaign.me.id),
-                    )
+        /** O que a camada pinta neste quadro, de baixo para cima. */
+        type Piece = Trace & { paint: (ctx: CanvasRenderingContext2D) => void }
+        const drawingsOf = (frame: Frame): Piece[] => {
+            const l = latest.current,
+                override = editOverrideRef.current,
+                known = new Set(l.drawings.items.map((d) => d.id)),
+                // Os revelados por um arraste em curso só são pintados: não entram na lista nem na seleção.
+                painted = [...l.drawings.items, ...(l.room?.glimpse?.drawings.filter((d) => !known.has(d.id)) ?? [])]
+            vision?.current?.expects?.(painted.map((d) => d.shape))
+            return painted.flatMap((item): Piece[] => {
+                const shape = override?.id === item.id ? override.shape : item.shape,
+                    id = `drawing:${item.id}`
+                if (override?.id !== item.id && vision?.current?.hides?.(shape, !known.has(item.id))) return []
+                if (shape.kind !== "measure" || !shape.options) return [{ id, parts: [shape], box: () => shapeBox(shape), paint: (ctx) => drawDrawings(ctx, [item], override) }]
+                const entry: VisualEntry = {
+                        memberId: item.author,
+                        at: 0,
+                        visual: { kind: "measure", points: shapeWorldPoints(shape), options: shape.options },
+                        measure: engine?.shared,
+                    },
+                    meta = {
+                        ...metaOf(item.author),
+                        ...(item.authorName ? { name: item.authorName } : {}),
+                        color: shape.color,
+                        rotation: shape.rotation,
+                        stroke: shape.stroke,
+                        opacity: shape.opacity,
+                    }
+                return [{ id, parts: [shape], box: () => visualBox(frame, entry, meta), paint: (ctx) => drawVisual(ctx, frame, entry, meta) }]
+            })
+        }
+        const visualsOf = (frame: Frame): Piece[] => {
+            const l = latest.current,
+                { local, localFocus } = l.realtime,
+                localName = l.realtime.localName?.(),
+                now = Date.now(),
+                dress = (id: string) => (id === memberId && l.tools.pinned ? { ...metaOf(id), ...l.tools.style } : metaOf(id))
+            const entries: (VisualEntry & { id: string })[] = l.realtime.frames
+                .filter((f) => !vision?.current?.hides?.(f.visual, false))
+                .map((f) => ({ id: `frame:${f.id}`, memberId: f.memberId, visual: f.visual, at: f.at, name: f.name, measure: engine?.shared }))
+            if (local) entries.push({ id: "local", memberId, visual: local.visual, at: local.at, measure: engine?.live, name: localName })
+            if (localFocus) entries.push({ id: "focus", memberId, visual: localFocus.visual, at: localFocus.at, name: localName })
+            return entries.map(({ id, ...entry }) => {
+                const meta = dress(entry.memberId),
+                    // A onda destes dois anda com o tempo.
+                    age = entry.visual.kind === "ping" || entry.visual.kind === "focus" ? now - entry.at : 0
+                return {
+                    id,
+                    parts: [entry.visual, entry.name ?? meta.name, meta.color, meta.stroke, meta.opacity, age],
+                    box: () => visualBox(frame, entry, meta),
+                    paint: (ctx) => drawVisuals(ctx, frame, [entry], () => meta, now),
                 }
             })
+        }
+        /** Onde a ferramenta vai encaixar, sob o ponteiro e pela câmera deste quadro. */
+        const markerOf = (frame: Frame): Piece[] => {
+            const l = latest.current,
+                { mode, drawKind, snap } = l.tools
+            if (!cursor || l.placing || !["measure", "text", "note", "draw"].includes(mode) || (mode === "draw" && drawKind === "pen")) return []
+            const p = ((mode === "measure" && engine?.hover) || snapPoint)(frame.grid, control.toWorldClient(cursor.x, cursor.y), snap, frame.camera.zoom, shift),
+                u = 1 / frame.camera.zoom,
+                fill = shift || snap === "free" || !frame.grid.enabled ? "#fff" : "#38bdf8"
+            return [
+                {
+                    id: "marker",
+                    parts: [p.x, p.y, fill],
+                    box: () => boxOf([p], 8 * u),
+                    paint: (ctx) => {
+                        ctx.save()
+                        ctx.beginPath()
+                        ctx.arc(p.x, p.y, 5 * u, 0, Math.PI * 2)
+                        ctx.lineWidth = 2 * u
+                        ctx.strokeStyle = "#111827"
+                        ctx.fillStyle = fill
+                        ctx.fill()
+                        ctx.stroke()
+                        ctx.restore()
+                    },
+                },
+            ]
+        }
+        const pieces = prepared((frame) => [...drawingsOf(frame), ...visualsOf(frame), ...markerOf(frame)])
+        const outlines = prepared((frame): Piece[] => {
+            const l = latest.current,
+                override = editOverrideRef.current,
+                // Nas demais ferramentas o contorno só mostra o que está selecionado: a alça não responderia.
+                editable = ["edit", "select"].includes(l.tools.mode) && l.tools.selection.length === 1
+            return l.drawings.items.flatMap((item): Piece[] => {
+                if (!l.tools.selection.some((r) => r.type === "drawing" && r.id === item.id)) return []
+                if (override?.id !== item.id && vision?.current?.hides?.(item.shape, false)) return []
+                const shape = override?.id === item.id ? override.shape : item.shape,
+                    handles = editable && (l.tools.owner || item.author === l.campaign.me.id)
+                return [{ id: item.id, parts: [shape, handles], box: () => drawingSelectionBox(shape, frame), paint: (ctx) => drawDrawingSelection(ctx, shape, frame, handles) }]
+            })
+        })
+        const full = control.register(
+                "tools",
+                (ctx, frame) => {
+                    engine?.paint(latest.current.realtime.local?.visual)
+                    for (const { paint } of pieces.paint(frame)) paint(ctx)
+                },
+                (frame) => ({ traces: pieces.describe(frame) }),
+            ),
+            selection = control.register(
+                "selection",
+                (ctx, frame) => {
+                    for (const { paint } of outlines.paint(frame)) paint(ctx)
+                },
+                (frame) => ({ traces: outlines.describe(frame) }),
+            )
         control.invalidate()
         return () => {
             control.cancel()
@@ -441,7 +462,7 @@ export function useTableToolCanvas({
             realtime.local?.visual.kind === "ping" ||
             realtime.localFocus?.visual.kind === "focus"
         if (!control || !hasAnimated) return
-        const timer = setInterval(() => control.invalidate(), 50)
+        const timer = setInterval(() => control.invalidate("described"), 50)
         return () => clearInterval(timer)
     }, [control, realtime.frames, realtime.local, realtime.localFocus])
 

@@ -1,6 +1,7 @@
 import { elevationLabel } from "../floors/schema"
 import { portraitInitials } from "@/features/campaign-shared/components/visuals"
 import type { Frame } from "../maps/renderer"
+import { boxOf, type Box } from "../maps/invalidation"
 import type { View } from "./schema"
 import type { imagePool } from "./animation"
 import { framedImage, resizeHandle, tokenBounds } from "./geometry"
@@ -10,6 +11,24 @@ export function inView(t: View, f: Frame) {
         a = worldToScreen(f.camera, b.min),
         z = worldToScreen(f.camera, b.max)
     return z.x >= 0 && z.y >= 0 && a.x <= f.view.width && a.y <= f.view.height
+}
+/** Tudo o que `drawToken` pinta: contorno, turno, vida, condições, elevação e nome, cada um com a largura máxima. */
+export function tokenBox(t: View, f: Pick<Frame, "grid" | "camera">): Box {
+    const { min, max } = tokenBounds(t, f.grid.size),
+        u = 1 / f.camera.zoom,
+        rim = (16 + t.ring) * u,
+        w = (t.size.width * f.grid.size) / 2,
+        h = (t.size.height * f.grid.size) / 2,
+        { x, y } = t.position,
+        wide = Math.max(x - min.x + rim, w + 80 * u, 96 * u),
+        top = Math.max(y - min.y + rim, h + 40 * u),
+        low = Math.max(max.y - y + rim, h + 30 * u)
+    return [x - wide, y - top, 2 * wide, top + low]
+}
+/** Contornos de seleção, de grupo e de ação, com as alças. */
+export function selectionBox(t: View, f: Pick<Frame, "grid" | "camera">): Box {
+    const { min, max } = tokenBounds(t, f.grid.size)
+    return boxOf([min, max], 28 / f.camera.zoom)
 }
 import {drawCombat} from './combat-renderer'
 export function drawToken(ctx: CanvasRenderingContext2D, t: View, f: Frame, pool: ReturnType<typeof imagePool>,actor?:import('../combat/schema').ActorView) {

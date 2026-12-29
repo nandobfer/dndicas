@@ -1,0 +1,60 @@
+import { EngineFailure, type ComposePlan, type EngineCore } from "@/features/vtt-engine/contracts"
+import type { EngineRuntime } from "@/features/vtt-engine/runtime"
+import type { ComposeScene } from "../maps/composition"
+import { classicCore } from "./classic"
+import type { ComposeUsage } from "./compose-telemetry"
+import { COMPARE_MS } from "./light"
+import type { CheckedUsage } from "./telemetry"
+
+const agree = (a: ComposePlan, b: ComposePlan) =>
+    a.full === b.full && a.dx === b.dx && a.dy === b.dy && a.rects.length === b.rects.length && a.rects.every((rect, i) => rect.every((n, j) => n === b.rects[i][j]))
+
+/**
+ * O que se aproveita do quadro anterior, pelo motor escolhido. No clássico a mesa é desenhada inteira, como sempre foi: é a referência
+ * visual e o caminho de recuperação. O Rust só faz a conta das regiões; quem pinta é o Canvas.
+ */
+export class TableCompose {
+    private comparedAt = -Infinity
+
+    constructor(
+        private readonly runtime: EngineRuntime,
+        private readonly usage: ComposeUsage,
+        private readonly checks: CheckedUsage,
+    ) {}
+
+    readonly open = (): ComposeScene => {
+        const leave = this.usage.enter()
+        /** Tempo gasto na conferência com o clássico neste quadro. Não é custo da composição. */
+        let checking = 0
+        const holds = (planner: object) => this.runtime.kind("compose") === "rust" && this.runtime.current(planner as EngineCore)
+        return {
+            begin: (moved) => {
+                checking = 0
+                const core = this.runtime.use("compose", (core) => core, !moved)
+                return core.kind === "rust" ? core : undefined
+            },
+            holds,
+            plan: (before, now, dirty) =>
+                this.runtime.use(
+                    "compose",
+                    (core) => {
+                        if (core.kind === "classic") return null
+                        const plan = core.compose.plan(before, now, dirty),
+                            at = performance.now()
+                        if (at - this.comparedAt >= COMPARE_MS) {
+                            this.comparedAt = at
+                            const agreed = agree(plan, classicCore.compose.plan(before, now, dirty))
+                            checking += performance.now() - at
+                            this.checks.compared(agreed)
+                            if (!agreed) throw new EngineFailure("divergence")
+                        }
+                        return plan
+                    },
+                    true,
+                ),
+            done: (ms, waited, surfaces) => this.usage.composed(this.runtime.kind("compose"), ms - checking, waited - checking, surfaces),
+            interrupt: () => this.usage.interrupt(),
+            close: leave,
+        }
+    }
+}

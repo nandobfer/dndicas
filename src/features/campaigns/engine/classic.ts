@@ -1,5 +1,6 @@
 import type { EngineCore, GridParams, Lamp, Point, Reach, ScaleParams, Segment, Trail, Watcher } from "@/features/vtt-engine/contracts"
 import { spatialIndex, validPrefix } from "../barriers/collision"
+import { classicCompose } from "./classic-compose"
 import { classicFog } from "./classic-fog"
 import { classicSpace } from "./classic-movement"
 import { segmentTest } from "../vision/scene"
@@ -63,6 +64,7 @@ export const classicCore: EngineCore = {
     map: { plan: planRegions },
     movement: { open: classicSpace },
     fog: classicFog,
+    compose: classicCompose,
     light: {
         prepare(segments) {
             const source = fieldsOn(segments)

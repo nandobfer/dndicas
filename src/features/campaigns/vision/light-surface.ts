@@ -34,6 +34,12 @@ export type Area = {
     /** Ainda há bloco em resolução reduzida: peça outro quadro. */
     pending: boolean
 }
+/** Trechos do mapa que mudaram nesta chamada. */
+export const paintedBoxes = ({ painted }: Pick<Area, "painted">) =>
+    painted.map((id): Rect => {
+        const [x, y] = id.split(":").map(Number)
+        return [x, y, block, block]
+    })
 type Options = {
     width: number
     height: number

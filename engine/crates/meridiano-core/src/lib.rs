@@ -4,6 +4,7 @@
 //! soma muda o último bit do resultado e, em cima de uma linha da grade, a célula escolhida.
 
 pub mod collision;
+pub mod compose;
 pub mod fog;
 pub mod geometry;
 pub mod grid;

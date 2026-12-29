@@ -1,6 +1,6 @@
 /** Contrato entre a mesa e os motores. Puro: sem React, sem navegador e sem regra de Campanhas. */
-export const capabilities = ["grid", "measurement", "collision", "map", "movement", "light", "sight", "fog"] as const
-/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. `movement`: posições de quem é arrastado, aqui ou por outra pessoa. `light`: luz e sombra das fontes sobre o mapa do mestre. `sight`: o que os observadores de um jogador alcançam, com a luz que chega ali. `fog`: máscaras do que já foi explorado e a aparência do que é lembrado. */
+export const capabilities = ["grid", "measurement", "collision", "map", "movement", "light", "sight", "fog", "compose"] as const
+/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. `movement`: posições de quem é arrastado, aqui ou por outra pessoa. `light`: luz e sombra das fontes sobre o mapa do mestre. `sight`: o que os observadores de um jogador alcançam, com a luz que chega ali. `fog`: máscaras do que já foi explorado e a aparência do que é lembrado. `compose`: o que se aproveita do quadro anterior ao desenhar a mesa. */
 export type Capability = (typeof capabilities)[number]
 /** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e a luz e a visão também mudam com portas, ambiente e movimentos alheios. */
 export const gestureCapabilities = ["grid", "measurement", "collision", "movement"] as const satisfies readonly Capability[]
@@ -8,7 +8,7 @@ export const gestureCapabilities = ["grid", "measurement", "collision", "movemen
 /** Forma da interface com o binário. Sobe junto com `ABI` em `engine/crates/meridiano-wasm/src/lib.rs`. */
 export const ENGINE_ABI = 1
 /** Versão que a aplicação espera de cada capacidade. A posição em `capabilities` é o código dela no binário. */
-export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1, movement: 1, light: 1, sight: 1, fog: 1 }
+export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1, movement: 1, light: 1, sight: 1, fog: 1, compose: 1 }
 
 export type EngineKind = "classic" | "rust"
 export const preferences = ["auto", "classic", "rust"] as const
@@ -138,6 +138,23 @@ export interface FogEngine {
     release(): void
 }
 
+/** Uma superfície da mesa: pixels do Canvas, câmera em pixels de CSS e pixels do Canvas por pixel de CSS. */
+export type ComposeView = Point & { width: number; height: number; zoom: number; density: number }
+/** `[x, y, largura, altura]` em pixels do Canvas. */
+export type ComposeRect = readonly [number, number, number, number]
+/** Regiões alteradas por plano, e o máximo de retângulos que sai dele. Os mesmos de `meridiano-core/src/compose.rs`. */
+export const MAX_COMPOSE_DIRTY = 128
+export const MAX_COMPOSE_RECTS = 64
+/**
+ * O quadro anterior anda `dx`, `dy` e só `rects` são refeitos: eles não se sobrepõem e cobrem tudo o que não pode ser aproveitado. Com
+ * `full`, nada é aproveitado e há um só retângulo, o Canvas inteiro.
+ */
+export type ComposePlan = { full: boolean; dx: number; dy: number; rects: ComposeRect[] }
+export interface ComposeEngine {
+    /** `before`: vista do último quadro concluído, se houver. `dirty`: o que mudou, já na posição atual. Lança com entrada inválida. */
+    plan(before: ComposeView | null, now: ComposeView, dirty: readonly ComposeRect[]): ComposePlan
+}
+
 /** Um token em cena. `key` é um número só deste aparelho; `group` zero é sem grupo; `size` em células. */
 export type Mover = { key: number; group: number; position: Point; size: { width: number; height: number } }
 /** De onde um token parte no gesto, com o tamanho que ele mostra. Pode ainda não estar confirmado, e nunca altera a cena. */
@@ -198,6 +215,7 @@ export interface EngineCore {
     readonly light: LightEngine
     readonly sight: SightEngine
     readonly fog: FogEngine
+    readonly compose: ComposeEngine
     /** Por que a capacidade não pode ser usada neste núcleo, ou `null` se pode. */
     problem(capability: Capability): FailureReason | null
     /** Bytes de memória linear reservados, ou `null` se não se aplica. */

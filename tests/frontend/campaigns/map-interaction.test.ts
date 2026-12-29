@@ -9,6 +9,8 @@ const renderer = vi.hoisted(() => ({
     load: vi.fn(),
     draw: vi.fn<(frame: Frame) => void>(),
     rest: vi.fn(),
+    reset: vi.fn(),
+    interrupt: vi.fn(),
     destroy: vi.fn(),
 }))
 vi.mock("@/features/campaigns/maps/renderer", () => ({
@@ -179,7 +181,9 @@ it("alterna Shift sem mover, preserva centro, recupera contexto e remove listene
     expect(frame().camera.x).toBe(60)
     fireEvent(canvas, new Event("contextlost"))
     expect(ready).toHaveBeenCalledWith(false)
+    expect(renderer.reset).not.toHaveBeenCalled()
     fireEvent(canvas, new Event("contextrestored"))
+    expect(renderer.reset).toHaveBeenCalledOnce()
     expect(ready).toHaveBeenCalledWith(true)
     control.destroy()
     fireEvent(canvas, new Event("contextlost"))
@@ -283,5 +287,45 @@ it("fora da tela, entrega os Canvas e as camadas guardadas, e volta com a mesma 
     expect(layer).toHaveBeenCalledOnce()
     resize(800)
     expect(frame().camera).toEqual(camera)
+    control.destroy()
+})
+
+it("perder o Canvas de fundo também para o desenho, e só volta quando os dois existem", () => {
+    const { control, canvas } = mount()
+    control.destroy()
+    const back = document.createElement("canvas"),
+        ready = vi.fn()
+    let draw = () => {}
+    vi.stubGlobal("requestAnimationFrame", (cb: () => void) => ((draw = cb), 1))
+    const table = attachMap(canvas, { width: 2048, height: 2048 }, new Image(), initialGrid, "move", { current: null }, vi.fn(), vi.fn(), ready, { back })
+    draw()
+    renderer.draw.mockClear()
+    fireEvent(back, new Event("contextlost"))
+    fireEvent(canvas, new Event("contextlost"))
+    expect(ready).toHaveBeenLastCalledWith(false)
+    table.invalidate()
+    draw()
+    fireEvent(canvas, new Event("contextrestored"))
+    expect(ready).toHaveBeenLastCalledWith(false)
+    draw()
+    expect(renderer.draw).not.toHaveBeenCalled()
+    fireEvent(back, new Event("contextrestored"))
+    expect(ready).toHaveBeenLastCalledWith(true)
+    draw()
+    expect(renderer.draw).toHaveBeenCalledOnce()
+    expect(renderer.reset).toHaveBeenCalledTimes(2)
+    table.destroy()
+})
+it("o quadro leva o que mudou: a câmera sozinha não conta como conteúdo", () => {
+    const { control, frame } = mount(),
+        damages = () => (renderer.draw.mock.lastCall as unknown as [Frame, { content: boolean; back: { full: boolean } }])[1]
+    frame()
+    expect(damages()).toMatchObject({ content: true, back: { full: true } })
+    control.zoom(1.2)
+    frame()
+    expect(damages()).toMatchObject({ content: false, back: { full: false } })
+    control.invalidate({ surface: "front" })
+    frame()
+    expect(damages()).toMatchObject({ content: true, back: { full: false }, front: { full: true } })
     control.destroy()
 })

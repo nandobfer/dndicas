@@ -97,7 +97,7 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         memory,
         meridiano_abi: () => 1,
         meridiano_version: () => (1 << 16) | (2 << 8) | 3,
-        meridiano_capability: (code: number) => Number(code < 8),
+        meridiano_capability: (code: number) => Number(code < 9),
         meridiano_max_points: () => 1024,
         meridiano_buffer: () => 1024,
         meridiano_grid_set: (x: number, y: number, size: number, cos: number, sin: number) => {
@@ -153,6 +153,13 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
         meridiano_map_plan: (width: number, height: number, x: number, y: number, zoom: number, viewWidth: number, viewHeight: number, density: number, previous: number) => {
             const { level, visible, regions } = classicCore.map.plan({ width, height, x, y, zoom, viewWidth, viewHeight, density }, previous < 0 ? null : previous)
             buffer.set([level, visible, regions.length, ...regions.flatMap((r) => [r.col, r.row, r.x, r.y, r.width, r.height])])
+            return 1
+        },
+        meridiano_compose_plan: (count: number) => {
+            const view = (at: number) => ({ width: buffer[at], height: buffer[at + 1], x: buffer[at + 2], y: buffer[at + 3], zoom: buffer[at + 4], density: buffer[at + 5] }),
+                dirty = Array.from({ length: count }, (_, i) => [...buffer.subarray(12 + i * 4, 16 + i * 4)] as [number, number, number, number]),
+                { full, dx, dy, rects } = classicCore.compose.plan(buffer[6] ? view(6) : null, view(0), dirty)
+            buffer.set([Number(full), dx, dy, rects.length, ...rects.flat()])
             return 1
         },
         meridiano_movement_buffer: (length: number) => (length <= moves.length ? 98304 : 0),

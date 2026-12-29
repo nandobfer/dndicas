@@ -2,8 +2,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { MapViewport, type Control } from "@/features/campaigns/components/maps/MapViewport"
+import type { TableEngine } from "@/features/campaigns/engine/measurement"
 import type { MapEngine } from "@/features/campaigns/engine/map"
-import { MapEngineContext } from "@/features/campaigns/hooks/useTableEngine"
+import { MapEngineContext, MeasureEngineContext } from "@/features/campaigns/hooks/useTableEngine"
 import type { ProgressiveSource } from "@/features/campaigns/maps/map-source"
 import type { MapState } from "@/features/campaigns/maps/progressive-loader"
 import type { Tool } from "@/features/campaigns/maps/renderer"
@@ -160,4 +161,23 @@ it("sob falta de memória, só o mapa fora da tela esvazia o Canvas, sem refazer
     expect(whole).toHaveBeenLastCalledWith(true)
     expect(m.attach).toHaveBeenCalledOnce()
     expect(controls[0].destroy).not.toHaveBeenCalled()
+})
+
+it("só a mesa publicada aproveita o quadro anterior: a Preparação desenha tudo", () => {
+    const compose = {},
+        within = (cover: boolean) => (
+            <MeasureEngineContext.Provider value={{ compose } as TableEngine}>
+                <MapEngineContext.Provider value={maps}>
+                    <MapViewport map={map} tool="move" grid={initialGrid} change={change} {...refs} ready={ready} whole={whole} onControl={onControl} cover={cover} />
+                </MapEngineContext.Provider>
+            </MeasureEngineContext.Provider>
+        ),
+        given = () => (m.attach.mock.lastCall![9] as { compose?: object }).compose
+    const table = render(within(true))
+    opened[0].go("ready")
+    expect(given()).toBe(compose)
+    table.unmount()
+    render(within(false))
+    opened[1].go("ready")
+    expect(given()).toBeUndefined()
 })

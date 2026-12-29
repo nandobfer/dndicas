@@ -4,6 +4,7 @@ import { EngineRuntime } from "@/features/vtt-engine/runtime"
 import { loadWasmCore } from "@/features/vtt-engine/wasm-loader"
 import type { PublishedMap } from "@/features/desktop/map-cache"
 import { nativePlans } from "@/features/desktop/native-engine"
+import type { Change } from "../maps/invalidation"
 import { mapFiles } from "../maps/map-file-loader"
 import { openMap, type MapFile, type OpenedMap } from "../maps/progressive-loader"
 import { classicCore } from "./classic"
@@ -48,7 +49,7 @@ export class MapEngine {
         file: MapFile & { video: boolean; retain?: string; /** O que a mesa publicou, para o cache do aplicativo. */ published?: PublishedMap },
         origin: MapOrigin,
         report: Report,
-        invalidate: () => void,
+        invalidate: (change: Change) => void,
         shown: () => boolean = () => true,
         empty: () => boolean = () => false,
     ): OpenedMap & { track: Track } {
@@ -86,9 +87,9 @@ export class MapEngine {
             return answer
         }
         // O Rust ficou pronto com a câmera parada: sem um quadro novo, a abertura terminaria no planejador anterior.
-        const unsubscribe = this.runtime.subscribe(() => last && last !== engine() && invalidate())
+        const unsubscribe = this.runtime.subscribe(() => last && last !== engine() && invalidate({ surface: "back" }))
         // Com mais ou menos memória, o que se prepara em volta da tela muda.
-        const unwatch = resources.budget.subscribe(invalidate)
+        const unwatch = resources.budget.subscribe(() => invalidate({ surface: "back" }))
         const { retry, rest, wake, destroy } = openMap(file, { progressive, plan, files, ahead: native && ((view, previous) => native.ahead(view, previous)), engine, opening, report, invalidate, scope, retain })
         scope.relief.add(() => shown() || rest(empty()))
         let closed = false

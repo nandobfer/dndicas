@@ -9,7 +9,7 @@ import { attachMap } from "../../maps/interaction"
 import type { Handle } from "../../engine/resources"
 import type { MapSource } from "../../maps/map-source"
 import { isWhole, type MapState, type OpenedMap } from "../../maps/progressive-loader"
-import { useMapEngine } from "../../hooks/useTableEngine"
+import { useMapEngine, useMeasureEngine } from "../../hooks/useTableEngine"
 export type Control = ReturnType<typeof attachMap>
 export function MapViewport({
     map,
@@ -62,7 +62,10 @@ export function MapViewport({
         [retry, again] = useState(0),
         [state, update] = useState<MapState>("loading"),
         [checking, check] = useState(false),
-        maps = useMapEngine()
+        maps = useMapEngine(),
+        // Só a mesa publicada aproveita o quadro anterior. A Preparação e as prévias desenham tudo.
+        table = useMeasureEngine(),
+        compose = cover ? table?.compose : undefined
     const inputs = useRef({ grid, tool })
     const notify = useRef(onControl),
         complete = useRef(whole)
@@ -119,7 +122,7 @@ export function MapViewport({
                     ready?.(available)
                     complete.current?.(available && isWhole(latest))
                 },
-                { back: back.current, veiled, cover, track: current.track },
+                { back: back.current, veiled, cover, track: current.track, compose },
             )
             surface = current.track("canvas", 0)
             next.onDraw(() => {
@@ -151,7 +154,7 @@ export function MapViewport({
             { width, height, image, thumbnail, video, retain, published },
             cover ? "table" : "preparation",
             report,
-            () => control.current?.invalidate(),
+            (change) => control.current?.invalidate(change),
             () => !document.hidden && visible(),
             () => {
                 // Sem controle, o mapa ainda não apareceu: não há Canvas a esvaziar, só a leitura a cancelar.
@@ -172,7 +175,7 @@ export function MapViewport({
             current.destroy()
             opened.current = undefined
         }
-    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover, retain, published])
+    }, [autoFocus, camera, change, control, coords, zoom, width, height, image, thumbnail, video, maps, retry, ready, veiled, cover, retain, published, compose])
     const waiting = state === "loading" || state === "failed"
     return (
         <div className={`relative min-w-0 flex-1 overflow-hidden bg-slate-950 ${cover ? "" : "rounded-xl"}`}>
