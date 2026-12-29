@@ -337,11 +337,14 @@ it("mostra a visão: escolha própria, tipo de visão, custo por motor e falha c
         })
     const rows = (kind: string) => document.querySelector(`[data-engine-sight="${kind}"]`)?.textContent ?? "",
         row = (label: string) => screen.getByText(label).nextElementSibling?.textContent
+    // Relógio parado: a espera pela carga do motor não pode separar os dois olhares em dois períodos.
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000)
     look()
     await waitFor(() => expect(resource("sight").getByText(/Motor Rust disponível\. A troca vale a partir da próxima mudança na visão\./)).toBeTruthy())
     look()
     await waitFor(() => expect(rows("rust")).toContain("Recortes calculados1"))
     expect([row("Períodos com visão individual"), row("Períodos com visão compartilhada"), row("Com visão no escuro")]).toEqual(["0", "1", "1"])
+    clock.mockRestore()
     broken = true
     look()
     expect(resource("sight").getByText(/O motor Rust devolveu uma resposta inválida\./)).toBeTruthy()
