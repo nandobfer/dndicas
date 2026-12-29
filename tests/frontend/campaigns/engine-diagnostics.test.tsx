@@ -6,6 +6,8 @@ import { WindowProvider } from "@/core/context/window-context"
 import { EngineDiagnosticsButton } from "@/features/campaigns/components/table/EngineDiagnostics"
 import { TableEngine } from "@/features/campaigns/engine/measurement"
 import { Rank } from "@/features/campaigns/engine/resources"
+import type { FrameRecord } from "@/features/campaigns/engine/frame-profiler"
+import { ENOUGH } from "@/features/campaigns/engine/frame-samples"
 import { mapUsage } from "@/features/campaigns/engine/map-telemetry"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
@@ -418,4 +420,59 @@ it("Dados e efeitos: vazio no começo, conclusões e custo depois, e Zerar limpa
     fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
     await waitFor(() => expect(facts()).toContain("Resultados recebidos0"))
     expect(costs()).toBeUndefined()
+})
+const framed = (light: number, kind: "classic" | "rust", over: Partial<FrameRecord> = {}): FrameRecord => ({
+    activity: "tokens",
+    complexity: "medium",
+    quality: "high",
+    scene: 1,
+    waited: 2,
+    draw: light + 1,
+    spent: new Map([["light", light], ["grid", 1]]),
+    bridge: kind === "rust" ? new Map([["light", { calls: 2, input: 1, call: 3, output: 1, sent: 2048, received: 4096 }]]) : new Map(),
+    kinds: { light: kind },
+    interval: 20,
+    surfaces: [{ full: false, regions: 1, area: 100, reused: 25 }] as unknown as FrameRecord["surfaces"],
+    ...over,
+})
+const frames = (times: number, ...args: Parameters<typeof framed>) => act(() => void Array.from({ length: times }, () => engine.samples.frame(framed(...args))))
+const frameRow = (id: string) => document.querySelector(`[data-frame-row="${id}"]`)?.textContent
+
+it("quadros da mesa: o que foi coletado com o Diagnóstico fechado aparece ao abrir, com a etapa mais cara", async () => {
+    frames(ENOUGH, 9, "rust")
+    await open()
+    expect(frameRow("light-rust")).toContain("Iluminação e sombras · Rust30")
+    expect(frameRow("light-rust")).toContain("90,0%")
+    expect(frameRow("map-none")).toBeUndefined()
+    expect(text()).toContain("Etapa mais caraIluminação e sombras · 90,0% do desenho")
+    expect(text()).toContain("Quadros por segundo em movimento50,0")
+    expect(text()).toContain("Sem referência comparável.")
+    expect(text()).not.toContain("Amostra insuficiente nesta atividade.")
+    fireEvent.click(screen.getByRole("button", { name: "Ver chamadas ao WASM" }))
+    expect(frameRow("wasm-light-rust")).toContain("2,0 KB · 4,0 KB")
+})
+it("quadros da mesa: compara os motores só no mesmo contexto e avisa da amostra pequena", async () => {
+    frames(ENOUGH, 9, "classic", { scene: 2 })
+    frames(ENOUGH, 9, "classic")
+    frames(3, 4, "rust")
+    await open()
+    expect(frameRow("compare-light")).toContain("30 · 3 (insuficiente)")
+    expect(frameRow("compare-light")).toContain("9,0 ms · 9,0 ms")
+    fireEvent.click(screen.getByRole("combobox", { name: "Atividade e cena" }))
+    fireEvent.click(await screen.findByRole("option", { name: /cena 2/ }))
+    await waitFor(() => expect(frameRow("compare-light")).toBeUndefined())
+    expect(text()).toContain("Sem referência comparável.")
+})
+it("quadros da mesa: sem atividade, perdas, envio indisponível e Zerar", async () => {
+    await open()
+    const state = () => document.querySelector("[data-frame-collection]")?.textContent
+    expect(state()).toContain("Sem atividade no período.")
+    expect(state()).toContain("O envio ao Opex ainda não está disponível.")
+    frames(1, 9, "classic")
+    act(() => engine.samples.dropped())
+    await waitFor(() => expect(state()).toContain("Coleta parcial: 1 quadros fora da amostra."))
+    expect(state()).toContain("Amostra insuficiente nesta atividade.")
+    fireEvent.click(screen.getByRole("button", { name: "Zerar amostra" }))
+    await waitFor(() => expect(state()).toContain("Sem atividade no período."))
+    expect(state()).not.toContain("Coleta parcial")
 })

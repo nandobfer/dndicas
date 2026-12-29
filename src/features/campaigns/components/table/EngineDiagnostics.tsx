@@ -19,6 +19,7 @@ import { mapModes, mapOrigins, mapUsage, type MapMode, type MapOrigin, type MapU
 import { sceneSizes, type DropReason, type MemoryReport, type SceneSize } from "../../engine/memory-telemetry"
 import type { Level } from "../../engine/resource-budget"
 import type { CheckedReport, MovementReport, MoveOutcome } from "../../engine/telemetry"
+import { CompositionDiagnostics } from "./CompositionDiagnostics"
 import { TableWindow, WindowError, WindowSection } from "../window"
 
 const resources: Record<Capability, string> = { grid: "Grade e encaixe", measurement: "Régua e trajetória", collision: "Colisão de tokens", map: "Mapas e imagens", movement: "Movimentação de tokens", light: "Iluminação e sombras", sight: "Visão do jogador", fog: "Névoa de guerra", compose: "Composição da mesa" }
@@ -395,7 +396,7 @@ function Fog({ report, checks }: { report: FogReport; checks: CheckedReport }) {
 }
 
 /** Desenho da mesa publicada: quanto foi refeito e quanto veio do quadro anterior. */
-function Composition({ report, checks }: { report: ComposeReport; checks: CheckedReport }) {
+function Composition({ report, checks, engine }: { report: ComposeReport; checks: CheckedReport; engine: TableEngine }) {
     const used = (["classic", "rust"] as const).filter((kind) => report[kind].frames)
     return (
         <WindowSection title="Composição da mesa" Icon={Layers}>
@@ -426,6 +427,7 @@ function Composition({ report, checks }: { report: ComposeReport; checks: Checke
                     ["Registros perdidos", count(report.dropped)],
                 ]}
             />
+            <CompositionDiagnostics engine={engine} />
         </WindowSection>
     )
 }
@@ -584,7 +586,7 @@ function Diagnostics({ engine }: { engine: TableEngine }) {
             <Lighting report={lighting} checks={checked} />
             <Sights report={seen} checks={verified} />
             <Fog report={remembered} checks={matched} />
-            <Composition report={composed} checks={planned} />
+            <Composition report={composed} checks={planned} engine={engine} />
             <Rolls report={rolled} />
             <Maps usage={opened} />
             <WindowSection
