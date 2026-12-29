@@ -38,7 +38,7 @@ use windows::{
     },
 };
 
-use crate::{
+use dndicas_desktop::{
     auth::ExternalAuth,
     contracts::{authorize, Caller, DesktopInfo, Refusal, Signal, CONTRACT_VERSION, MAIN_WINDOW},
     diagnostics::{Diagnostics, Report, Sample},

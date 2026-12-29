@@ -18,6 +18,8 @@ Abra [dndicas.com.br](https://dndicas.com.br/) no navegador. No Chrome para Andr
 
 O ícone abre a página inicial. No iOS pode ser necessário entrar novamente dentro do aplicativo. As publicações chegam sem reinstalação. Após a primeira visita online e a instalação do serviço, abrir uma página sem rede mostra **Tentar novamente**. Catálogo, fichas e campanhas precisam de internet. [Detalhes técnicos e validação](aicontext/modules/pwa.md).
 
+Há também uma versão de teste do **Dndicas Desktop** para Windows x64, ainda sem download público nem atualização automática. [Detalhes técnicos](aicontext/modules/desktop.md).
+
 Nas campanhas com mestre humano, abra **Paredes e portas** em **Cenas → Preparar** ou na mesa. Clique para traçar paredes, pressione Enter para concluir e arraste sobre um segmento no modo **Porta** para criar um vão. A preparação só afeta o grupo após a publicação. [Regras de movimento e portas](aicontext/modules/campaign-barriers.md).
 
 Nas campanhas com mestre humano, clique em **Entrar na chamada** no lobby ou na mesa. Microfone e câmera começam desligados. Use a engrenagem para selecionar dispositivos, ouvir somente áudio ou falar segurando **M**. Na mesa, os vídeos ficam em um painel: arraste-o pela alça, ajuste o tamanho pelas bordas, arraste uma pessoa para mudar a ordem e alterne entre coluna e linha. **Reorganizar vídeos**, nas configurações da chamada, volta ao padrão sem mexer nos volumes. **Silenciar para mim** altera o volume local. Só o mestre pode **Silenciar microfone** de outro participante. [Validação da chamada](docs/campaigns/validacao-dnd-94.md).

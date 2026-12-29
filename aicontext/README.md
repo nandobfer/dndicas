@@ -39,6 +39,7 @@
 - [Análise das sessões](modules/campaign-session-analysis.md): resumo, análise, feitos, ilustrações, propostas para o diário, revisão e publicação (DND-103).
 
 - [Aplicativo instalável (PWA)](modules/pwa.md): manifesto, ícones, atualizações, áreas seguras e reconexão.
+- [Dndicas Desktop](modules/desktop.md): aplicativo Tauri para Windows, contrato nativo, login pelo navegador e instalador de teste. **Leia ao mexer em login, saída, links externos ou service worker** (DND-193).
 
 - [Combate de campanhas humanas](modules/campaign-combat.md): fichas na mesa, iniciativa, indicadores, permissões e confirmação dos comandos.
 

@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import { BASE_PATH } from './src/lib/base-path'
 import { CONNECT_PAGE_HEADER_SOURCES, CONNECT_PAGE_SECURITY_HEADERS } from "./src/features/external-apps/security-headers";
+import { DESKTOP_AUTH_HEADERS } from "./src/features/desktop/security-headers";
 
 const nextConfig: NextConfig = {
     basePath: BASE_PATH,
@@ -48,6 +49,7 @@ const nextConfig: NextConfig = {
             })),
             // DND-82: a página de consentimento dos apps externos não pode ser enquadrada (clickjacking).
             ...CONNECT_PAGE_HEADER_SOURCES.map((source) => ({ source, headers: [...CONNECT_PAGE_SECURITY_HEADERS] })),
+            DESKTOP_AUTH_HEADERS,
         ]
     },
 }

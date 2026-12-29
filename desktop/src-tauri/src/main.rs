@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod platform;
+
+#[cfg(windows)]
 fn main() {
-    dndicas_desktop::platform::windows::run();
+    platform::windows::run();
 }
 
 #[cfg(not(windows))]

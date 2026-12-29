@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react"
 import { useTelemetry } from "@nandobfer/integracoes/telemetria/react"
+import { desktopTableWatch } from "@/features/desktop/diagnostics"
 import type { TelemetryOperation } from "@/features/telemetry/catalog"
 import type { TableSession } from "../table/realtime/session"
 import { TableSignals } from "../table/telemetry"
@@ -54,11 +55,20 @@ export function useTableTelemetry(
     room: TableSession | null,
     { scene, lost, disconnected }: { scene?: string | null; lost: boolean; disconnected: boolean },
 ) {
+    const [desktop] = useState(desktopTableWatch)
     useEffect(() => signals?.table({ scene, lost, disconnected }), [scene, lost, disconnected, signals])
+    useEffect(() => {
+        if (lost) desktop?.settle()
+        else if (disconnected) desktop?.disconnected()
+    }, [desktop, lost, disconnected])
+    useEffect(() => () => desktop?.settle(), [desktop])
     useEffect(() => {
         if (!room) return
         room.bindSignals(signals)
         return () => room.bindSignals()
     }, [room, signals])
-    return useCallback(() => signals?.usable(), [signals])
+    return useCallback(() => {
+        signals?.usable()
+        desktop?.usable()
+    }, [signals, desktop])
 }

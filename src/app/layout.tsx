@@ -1,6 +1,7 @@
 import { Suspense } from "react"
 import { Analytics } from "@/lib/observability/Analytics"
 import type { Metadata, Viewport } from "next";
+import { DesktopProvider } from '@/features/desktop/components/DesktopProvider'
 import { ServiceWorkerRegistrar } from '@/features/pwa/components/ServiceWorkerRegistrar'
 import { BACKGROUND, NAME } from '@/features/pwa/constants'
 import { iconUrl } from '@/features/pwa/version'
@@ -50,6 +51,7 @@ export default async function RootLayout({
                 {analytics && <Suspense fallback={null}><Analytics {...analytics} /></Suspense>}
                 <PusherConfigBridge config={pusherConfig} />
                 <ChunkLoadRecovery />
+                <DesktopProvider />
                 <ServiceWorkerRegistrar />
                 <DiceBoxPreloader />
                 <ScrollToTop />

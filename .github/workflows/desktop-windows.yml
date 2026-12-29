@@ -1,0 +1,97 @@
+name: Dndicas Desktop (Windows)
+
+# Compila e verifica o instalador de teste. Não publica, não cria release e não faz parte do deploy do site.
+# O repositório é público: o instalador só vira artefato criptografado, para quem tem a chave privada do certificado
+# em `vars.DESKTOP_TEST_CERTIFICATE`. Sem essa variável, ficam só o relatório e o checksum. Veja aicontext/modules/desktop.md.
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "scripts/desktop/**"
+      - ".github/workflows/desktop-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    name: Instalador Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Instalar pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Configurar Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Instalar dependências
+        run: pnpm install --frozen-lockfile
+
+      - name: Preparar o Rust
+        # A versão vem de `desktop/src-tauri/rust-toolchain.toml`.
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          version="$(sed -n 's/^channel = "\([^"]*\)".*$/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$version" --profile minimal --target x86_64-pc-windows-msvc
+
+      - name: Testar as políticas nativas
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
+
+      - name: Compilar o instalador
+        env:
+          # Vazia: usa o site de produção, definido em `build.rs`.
+          DNDICAS_DESKTOP_URL: ${{ vars.DESKTOP_TEST_URL }}
+        run: pnpm desktop:build
+
+      - name: Instalar, conferir e desinstalar
+        run: node scripts/desktop/verify.mjs
+
+      - name: Proteger o instalador
+        id: protect
+        shell: bash
+        env:
+          CERTIFICATE: ${{ vars.DESKTOP_TEST_CERTIFICATE }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            echo "Sem certificado de destinatário: o instalador não será guardado." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          printf '%s\n' "$CERTIFICATE" > "$RUNNER_TEMP/destinatario.pem"
+          mkdir -p desktop-protected
+          openssl cms -encrypt -binary -stream -aes256 -outform DER \
+            -in desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe \
+            -out desktop-protected/instalador.cms "$RUNNER_TEMP/destinatario.pem"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Guardar o relatório e o checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: dndicas-desktop-relatorio
+          path: desktop-report
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Guardar o instalador criptografado
+        if: steps.protect.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dndicas-desktop-criptografado
+          path: desktop-protected/instalador.cms
+          if-no-files-found: error
+          retention-days: 7
