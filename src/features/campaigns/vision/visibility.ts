@@ -62,7 +62,7 @@ const SPAN = 1.5,
  * esparso descarta barato o que saiu da visão, e a conferência completa decide o resto. A aprovação de uma vez
  * vale para grupos de vizinhos, divididos só onde ela falha: o custo segue o relevo da cena, e não a quantidade de traços. No quadro seguinte, continua de onde parou. Enquanto ela não termina, o traço fica oculto: a aprovação anterior era de outra visão.
  */
-export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Point) => boolean, covers?: (rect: Rect) => Generator<undefined, boolean>) {
+export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Point) => boolean, covers?: (rect: Rect) => Generator<undefined, boolean> | undefined) {
     let known = new WeakMap<Target, Entry>()
     let left = SPAN,
         points = POINTS,
@@ -71,8 +71,8 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
         turn = 0,
         grouped = 0
     function* check(own: Entry): Generator<undefined, boolean> {
-        if (covers) {
-            const proof = covers(own.rect)
+        const proof = covers?.(own.rect)
+        if (proof) {
             let step = proof.next()
             for (let i = 1; !step.done; step = proof.next(), i++) {
                 if (i === PROBE) own.slow = true
@@ -80,7 +80,10 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             }
             if (step.value) return true
         }
-        own.slow = true
+        if (!own.slow) {
+            own.slow = true
+            yield
+        }
         for (const look of [glance, samples])
             for (const path of own.paths)
                 for (const p of look(path)) {
@@ -126,17 +129,20 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
         if (!own) known.set(target, (own = open(target)))
         return own
     }
-    /** Avança a conferência no tempo que resta, ou só até o fim da parte barata. `undefined`: não terminou. */
-    function run(own: Proof, cheap = false) {
+    /** Avança a conferência no tempo que resta. `cheap`: só a parte barata, que não conta no tempo dos pontos. `undefined`: não terminou. */
+    function run(own: Proof, cheap = false): boolean | undefined {
         if (!own.rest) return own.visible
+        const { slow } = own
+        if (cheap && slow) return
         const began = performance.now(),
+            limit = slow ? Math.min(left, points) : left,
             spend = (ms: number) => {
                 left -= ms
-                if (own.slow) points -= ms
+                if (slow) points -= ms
             }
         let spent = 0
-        while (!(cheap && own.slow) && spent < (own.slow ? Math.min(left, points) : left)) {
-            for (let i = 0; i < STRIDE && !(cheap && own.slow); i++) {
+        while (spent < limit && own.slow === slow) {
+            for (let i = 0; i < STRIDE && own.slow === slow; i++) {
                 const { value, done } = own.rest.next()
                 if (done) {
                     spend(performance.now() - began)
@@ -147,7 +153,10 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
             spent = performance.now() - began
         }
         spend(spent)
-        if (!cheap) unsettled = true
+        if (cheap) return
+        // Cada parte paga a sua conta.
+        if (own.slow !== slow) return run(own)
+        unsettled = true
     }
     /** Os grupos valem para as posições deste quadro, como cada traço. */
     function together(groups: Group[]) {

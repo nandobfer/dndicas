@@ -48,7 +48,7 @@ it.each(scenes)("a aprovação de uma vez nunca contradiz a conferência ponto a
     for (let x = 0; x < 400; x += 13)
         for (let y = 0; y < 200; y += 11)
             for (const [w, h] of [[2, 2], [30, 4], [25, 40]] as const) {
-                if (!drain(view.covers([x, y, w, h]))) continue
+                if (!drain(view.covers([x, y, w, h])!)) continue
                 for (let i = 0; i <= w; i++) for (let j = 0; j <= h; j++) expect(view.sees({ x: x + i, y: y + j }), `${x},${y} ${w}x${h} +${i},${j}`).toBe(true)
             }
 })
@@ -57,7 +57,7 @@ it("um traço longo em área livre aparece no primeiro quadro, e uma parede fina
         eye = { ...items[0], responsible: "j", rotation: 0, position: { x: 100, y: 100 }, sight: { ...normal, range: 200, dark: 200 } },
         free = perception([eye], [], grid, ambient, "j"),
         wall = perception([eye], [{ a: { x: 200, y: 99.9 }, b: { x: 200, y: 100.1 } }], grid, ambient, "j")
-    expect([drain(free.covers([90, 98, 300, 4])), drain(wall.covers([90, 98, 300, 4]))]).toEqual([true, false])
+    expect([drain(free.covers([90, 98, 300, 4])!), drain(wall.covers([90, 98, 300, 4])!)]).toEqual([true, false])
     const own = revealer(grid, () => "a", free.sees, free.covers)
     own.begin()
     expect([own.shows(line(90, 390)), own.pending()]).toEqual([true, false])
@@ -106,13 +106,18 @@ function drag(walls: Segment[], cost = 0.002, lamps: Source[] = [], dark = 1000,
             grid,
             () => String(frame),
             (p) => ((clock += cost), view.sees(p)),
-            function* (rect) {
+            (rect) => {
                 const steps = view.covers(rect)
-                for (let step = steps.next(); ; step = steps.next()) {
-                    clock += cost
-                    if (step.done) return step.value
-                    yield
-                }
+                return (
+                    steps &&
+                    (function* () {
+                        for (let step = steps.next(); ; step = steps.next()) {
+                            clock += cost
+                            if (step.done) return step.value
+                            yield
+                        }
+                    })()
+                )
             },
         )
     return {
@@ -260,6 +265,29 @@ it("o traço à vista some no quadro em que nenhum observador o alcança mais", 
     key = ""
     own.begin()
     expect(own.shows(shape)).toBe(false)
+})
+it.each([
+    ["só o cone", 0.001, []],
+    ["só o cone, com passos caros", 0.002, []],
+    // Quem vê em volta, mesmo longe dali, mantém a aprovação de uma vez: ela é tentada em cada traço.
+    ["com outro personagem que vê em volta", 0.001, [{ ...scenes[0].items[0], responsible: "j", position: { x: 20, y: 380 }, sight: { ...normal, range: 5, dark: 5, angle: 360 } }]],
+])("a parte barata de muitos traços encobertos não gasta o tempo dos pontos: %s", (_, cost, others) => {
+    const table = drag([], cost, others, 1000, 270),
+        ahead = Array.from({ length: 10 }, (_, i) => line(220, 228, 60 + i * 8)),
+        behind = Array.from({ length: 490 }, (_, i) => line(110 + (i % 10), 118 + (i % 10), 95 + Math.floor(i / 10) * 0.2))
+    for (let x = 150; x <= 190; x += 5) {
+        table.to(x)
+        expect(table.paint([...ahead, ...behind]), String(x)).toEqual([...ahead.map(() => true), ...behind.map(() => false)])
+        expect(table.spent(), String(x)).toBeLessThan(1.6)
+    }
+    vi.restoreAllMocks()
+})
+it("a aprovação de uma vez só é dispensada quando todos os observadores têm cone de mais de meia volta", () => {
+    const { items, ambient } = scenes[0],
+        eye = (angle: number): Source => ({ ...items[0], responsible: "j", rotation: 0, position: { x: 100, y: 100 }, sight: { ...normal, range: 1000, dark: 1000, angle } }),
+        proof = (...angles: number[]) => perception(angles.map(eye), [], grid, ambient, "j").covers([200, 98, 20, 4])
+    expect(proof(270, 270)).toBeUndefined()
+    for (const angles of [[270, 360], [270, 180], [360]]) expect(drain(proof(...angles)!), angles.join()).toBe(true)
 })
 it("num cone de mais de meia volta, sem aprovação de uma vez, os traços à vista não somem no arraste", () => {
     const table = drag([], 0.001, [], 1000, 270),

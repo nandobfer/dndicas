@@ -131,8 +131,9 @@ export function perceive(fields: Fields, member: string, owner = false) {
         for (const p of samples(points)) if (!p || !sees(p)) return false
         return true
     }
-    /** Todo o recorte é visto, sem conferir ponto a ponto. `false` não quer dizer oculto. Pode ser feito aos poucos, como `spans`. */
-    function* covers(rect: Rect): Generator<undefined, boolean> {
+    // Num cone de mais de meia volta, `spans` nunca aprova.
+    const quick = owner || fields.observers.some((o) => o.angle <= 180 || o.angle >= 360)
+    function* whole(rect: Rect): Generator<undefined, boolean> {
         if (owner) return true
         for (const o of fields.observers) if (o.dark && (yield* spans(o, rect, Math.min(o.dark, o.radius)))) return true
         let lit = fields.base > 0
@@ -143,6 +144,8 @@ export function perceive(fields: Fields, member: string, owner = false) {
         if (lit) for (const o of fields.observers) if (yield* spans(o, rect, o.radius)) return true
         return false
     }
+    /** Todo o recorte é visto, sem conferir ponto a ponto. `false` não quer dizer oculto. Pode ser feito aos poucos, como `spans`. `undefined`: nenhum observador permite. */
+    const covers = (rect: Rect) => (quick ? whole(rect) : undefined)
     /** O token aparece com o centro em `position`. O próprio personagem aparece mesmo no escuro. */
     const finds = (t: Source, position = t.position) =>
         owner || (t.public && ((t.kind === "character" && member === t.responsible) || sees(position)))
