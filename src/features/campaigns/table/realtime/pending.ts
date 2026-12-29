@@ -1,11 +1,15 @@
 import type { Command, Board } from "../../tokens/schema"
 import { pendingBoard, type TransformEdit } from "../../tokens/reconciliation"
 import { followers } from "../../tokens/groups"
+import type { MoveOutcome } from "../../engine/telemetry"
+import { moveOutcome } from "./outcome"
 /** Movimento ou edição das alças (tamanho, ângulo e posição de um token). */
 type Move = Extract<Command, { action: "move" }> | TransformEdit
 /** `ids`: tokens que a entrada altera; no movimento, os alvos e os demais membros visíveis dos grupos deles. */
 type Entry = {
     cmd: Move
+    /** Comando como foi solto, antes de a fila renovar as revisões. */
+    dropped: Move
     ids: string[]
     operation: string
     started: boolean
@@ -23,6 +27,8 @@ export class PendingMoves {
         private changed: () => void,
         private failed: (error: unknown, cmd: Move) => void,
         private confirmed?: (cmd: Move, revision: number) => Promise<Board>,
+        /** Desfecho único de cada soltura. */
+        private settled?: (cmd: Move, outcome: MoveOutcome, adjusted: boolean) => void,
     ) {}
     project(board: Board | undefined) {
         // O quadro pode chegar antes do ACK. Avance apenas a revisão visual
@@ -58,7 +64,7 @@ export class PendingMoves {
         const carried = cmd.action === "move" ? followers(source?.items ?? [], picked).map((t) => t.id) : []
         const ids = [...targets, ...carried]
         const expected = pendingBoard(source, cmd, destination)?.items.filter((t) => ids.includes(t.id))
-        this.entries.push({ cmd, ids, destination, expected, operation: crypto.randomUUID(), started: false })
+        this.entries.push({ cmd, dropped: cmd, ids, destination, expected, operation: crypto.randomUUID(), started: false })
         this.changed()
         this.drain()
     }
@@ -75,11 +81,14 @@ export class PendingMoves {
     }
     private async commit(entry: Entry) {
         const ids = new Set(entry.ids)
+        let adjusted = false,
+            accepted = false
         try {
             const { revision } = await this.send(entry.cmd, entry.operation)
             if (this.confirmed && entry.expected) {
                 const board = await this.confirmed(entry.cmd, revision)
-                const adjusted =
+                accepted = true
+                adjusted =
                     (entry.cmd.action === "move" && (entry.cmd.stamp ?? "") !== (board.barriers?.stamp ?? "")) ||
                     entry.expected.some((t) => {
                         const current = board.items.find((i) => i.id === t.id)
@@ -90,12 +99,16 @@ export class PendingMoves {
                 if (adjusted && this.entries.some((e) => !e.started && e.ids.some((id) => ids.has(id))))
                     throw Error("O destino anterior mudou.")
             }
+            this.settled?.(entry.dropped, "confirmed", adjusted)
             for (const e of this.entries)
                 if (!e.started) e.cmd = { ...e.cmd, targets: e.cmd.targets.map((t) => (ids.has(t.id) ? { ...t, revision } : t)) }
         } catch (error) {
+            // O destino ajustado só derruba quem dependia dele: este movimento valeu.
+            this.settled?.(entry.dropped, accepted ? "confirmed" : moveOutcome(error), adjusted)
             this.entries = this.entries.filter((e) => {
                 if (e.started || !e.ids.some((id) => ids.has(id))) return true
                 for (const id of e.ids) ids.add(id)
+                this.settled?.(e.dropped, "refused", false)
                 return false
             })
             this.failed(error, entry.cmd)

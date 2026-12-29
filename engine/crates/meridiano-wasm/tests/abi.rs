@@ -17,8 +17,8 @@ fn write(points: &[(f64, f64)]) {
 #[test]
 fn a_interface_configura_responde_e_recusa() {
     assert_eq!(meridiano_abi(), ABI);
-    assert_eq!(meridiano_version(), 2 << 8);
-    assert_eq!([0, 1, 2, 3, 4].map(|code| meridiano_capability(code)), [1, 1, 1, 1, 0]);
+    assert_eq!(meridiano_version(), 4 << 8);
+    assert_eq!([0, 1, 2, 3, 4, 5, 6].map(|code| meridiano_capability(code)), [1, 1, 1, 1, 1, 1, 0]);
 
     // Sem configuração não há resposta.
     assert_eq!(meridiano_grid_snap(0.0, 0.0, 0, 1.0), 0);

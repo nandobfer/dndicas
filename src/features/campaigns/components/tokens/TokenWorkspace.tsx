@@ -414,6 +414,15 @@ function Session({
             () => (owner || !segments ? undefined : engine ? engine.collision.walls(segments, voids) : classicWalls(segmentsOf(segments, voids))),
             [owner, segments, voids, engine],
         )
+    // Outra campanha, publicação, andar, pessoa, perspectiva, acesso ou conexão é outra cena para o motor: nada da anterior sobra.
+    const movementScope = [campaign.id, publication, map.id, campaign.me.id, watch, campaign.accessVersion, room?.admission, room?.presentation, draft].join(":"),
+        movement = useMemo(() => engine?.movement.view(movementScope), [engine, movementScope])
+    useLayoutEffect(() => () => movement?.discard(), [movement])
+    // O motor acompanha o quadro oficial mesmo de quem só observa, sem as posições que ainda esperam confirmação.
+    const settled = room && (room.switching || !room.ready) ? undefined : board
+    useLayoutEffect(() => {
+        if (settled) movement?.confirm(settled)
+    }, [movement, settled])
     const vision = useRef<ReturnType<typeof mountVision> | null>(null)
     const positions = useTokenInteraction(
         control,
@@ -423,6 +432,7 @@ function Session({
             affected: table.affected,
             stamp: data?.barriers?.stamp,
             walls,
+            movement,
             draft,
             privateTool: draft || editingWalls,
             warnPath: () => toast.warning("Movimento longo demais. Faça o percurso em etapas."),
@@ -445,6 +455,8 @@ function Session({
         vision,
     )
     const graph = data?.barriers?.graph,
+        // Parede, porta e ambiente novos entram na luz já montada.
+        master = !!graph,
         view = data?.vision,
         hasVision = !!view
     const admission = room?.admission
@@ -459,15 +471,17 @@ function Session({
             map.height,
             () => positions?.current?.() ?? [],
             room,
+            engine?.light,
         ))
         return () => {
             current.destroy()
             vision.current = null
         }
-    }, [graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `graph` novo entra por `update`, sem remontar.
+    }, [master, control, map.id, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching, engine])
     useLayoutEffect(() => {
-        vision.current?.update(view)
-    }, [view, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+        vision.current?.update(view, graph)
+    }, [view, graph, control, map.id, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching, engine])
     const passages = data?.passages
     // Áreas do encontro (DND-137): só no mapa do mestre, nesta tela.
     const shownAreas = useShownAreas()

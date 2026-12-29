@@ -7,7 +7,7 @@ import { fragments, type Batch } from "@/features/campaigns/vision/reconciliatio
 import type { Vision } from "@/features/campaigns/vision/schema"
 import type { Campaign } from "@/features/campaigns/types"
 import { newToken, type Board } from "@/features/campaigns/tokens/schema"
-import { drawnTokens } from "@/features/campaigns/tokens/reconciliation"
+import { DrawnTokens } from "@/features/campaigns/tokens/reconciliation"
 vi.mock("@/lib/api", () => ({ api: {} }))
 const token = (id: string, x: number, revision = 1): Board["items"][number] => ({
     ...newToken({ kind: "character", characterId: id, name: id }, id, revision, { x, y: 35 }, 1),
@@ -33,7 +33,7 @@ function observer(role: "owner" | "player" = "player") {
     /** Onde o Canvas pinta cada token, dado o quadro que ele já aplicou. */
     const painted = (board: Board) => {
         session.beginFrame(Date.now() + 1000)
-        return Object.fromEntries(drawnTokens(board.items, session.motion(), [], session.glimpse).map((t) => [t.id, t.position.x]))
+        return Object.fromEntries(new DrawnTokens().compose(board.items, session.motion(), [], session.glimpse).map((t) => [t.id, t.position.x]))
     }
     const end = () => {
         session.disconnect()
@@ -180,4 +180,17 @@ it("remove paredes, ocupantes e desenhos na mesma geração e rejeita o lote rev
     expect(session.switching).toBe(false)
     session.disconnect()
     client.clear()
+})
+
+it("um quadro da perspectiva anterior que chega depois do lote não ressuscita o gesto encerrado", () => {
+    const { session, receive, publish, end } = observer()
+    const frame = (generation: number, delivery: number) =>
+        receive({ type: "frame", member: "p", session: "g", sequence: delivery, delivery, generation, items: [{ id: "a", revision: 1, position: { x: 99, y: 35 } }] })
+    publish([token("a", 35)])
+    frame(1, 1)
+    expect(session.frames()).toHaveLength(1)
+    publish([token("a", 105, 2)], { ended: ["g"] })
+    frame(1, 2)
+    expect(session.frames()).toHaveLength(0)
+    end()
 })

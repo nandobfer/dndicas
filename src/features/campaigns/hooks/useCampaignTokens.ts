@@ -1,5 +1,8 @@
 import { useCallback, useMemo, useReducer } from "react"
 import { isAxiosError } from "axios"
+import { CONFIRM_WITHIN } from "../table/realtime/errors"
+import { moveOutcome } from "../table/realtime/outcome"
+import { useMeasureEngine } from "./useTableEngine"
 import { UnconfirmedOperation, useRoom } from "../table/realtime/session"
 import { PendingMoves } from "../table/realtime/pending"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -36,8 +39,8 @@ function confirmedBoard(room: TableSession, cmd: { targets: { id: string }[] }, 
         const timer = setTimeout(() => {
             unsubscribe()
             room.provider?.configuration.websocketProvider.disconnect()
-            reject(Error("Confirmação da mesa pendente."))
-        }, 9000)
+            reject(new UnconfirmedOperation("Confirmação da mesa pendente."))
+        }, CONFIRM_WITHIN)
         check()
     })
 }
@@ -67,7 +70,8 @@ export function useCampaignTokens(
     const key = ["campaigns", user, id, "tokens", section, sceneId, publication, ...(draft && onTable ? ["live"] : [])]
     const connected = useRoom(),
         room = draft ? null : connected,
-        [, changed] = useReducer((n) => n + 1, 0)
+        [, changed] = useReducer((n) => n + 1, 0),
+        settle = useMeasureEngine()?.movementUsage.settle
     const refresh = useCallback(() => {
         void client.invalidateQueries({ queryKey: ["campaigns", user, id, "tokens"] })
     }, [client, user, id])
@@ -80,13 +84,15 @@ export function useCampaignTokens(
                       (error, cmd) => {
                           // A parede é o bloqueio normal da mesa: só volta à posição oficial, sem aviso.
                           if (cmd.action === "edit") toast.error("Não foi possível aplicar a alteração. Confira a mesa.")
+                          else if (error instanceof UnconfirmedOperation) toast.error("Sem confirmação da mesa. Confira a posição dos tokens antes de mover de novo.")
                           else if (!(error instanceof MoveBlocked)) toast.error("Movimento bloqueado. Confira o caminho e tente novamente.")
                           refresh()
                       },
                       (cmd, revision) => confirmedBoard(room, cmd, revision),
+                      settle,
                   )
                 : null,
-        [room, refresh],
+        [room, refresh, settle],
     )
     const read = async (signal: AbortSignal) =>
         unwrapApi((await api.get<ApiResponse<Board>>(url, { signal, headers: draft ? undefined : { "X-Scene": sceneId } })).data)
@@ -135,7 +141,9 @@ export function useCampaignTokens(
             if (result.sceneRevision) saved?.(version, result.sceneRevision)
             if (!result.synced) toast.warning("Salvo. A sincronização da mesa pode demorar.")
         },
+        onSuccess: (_, cmd) => settle?.(cmd, "confirmed"),
         onError: (e, cmd) => {
+            settle?.(cmd, moveOutcome(e))
             if (e instanceof MoveBlocked || isMoveBlockedResponse(e)) return
             if (cmd.action === "visibility") {
                 toast.error(visibilityError(e))
@@ -150,7 +158,7 @@ export function useCampaignTokens(
             if (room?.ready && !room.observing && !room.switching && cmd.action === "visibility") {
                 const { presentation } = room,
                     current = () => room.ready && room.presentation === presentation
-                await read(AbortSignal.timeout(9000)).then(
+                await read(AbortSignal.timeout(CONFIRM_WITHIN)).then(
                     (fresh) => current() && client.setQueryData<Board>(key, fresh),
                     // Sem a leitura, o quadro pode ser o mesmo que a sala recusou: só libera depois de uma nova admissão.
                     () => current() && room.resync(),
@@ -174,10 +182,11 @@ export function useCampaignTokens(
         outdated,
         error: query.isError,
         commit: (cmd: Command, destination?: Board["items"][number]["position"]) => {
-            if (blocked) return
+            if (blocked) return settle?.(cmd, "cancelled")
             if (onTable && (cmd.action === "undo" || cmd.action === "redo")) cmd = { ...cmd, stamp: data?.barriers?.stamp }
             if (queue && (cmd.action === "move" || isTransformEdit(cmd))) queue.push(cmd, destination, projected)
             else if (!queue?.entries.length) mutation.mutate(cmd)
+            else settle?.(cmd, "cancelled")
         },
     }
 }

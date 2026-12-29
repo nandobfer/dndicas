@@ -1,4 +1,4 @@
-import type { Obstacles, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
+import type { Lamp, LightField, LightTone, MovementSpace, Obstacles, ScaleParams, Trail } from "@/features/vtt-engine/contracts"
 import { classicCore } from "@/features/campaigns/engine/classic"
 
 /**
@@ -6,25 +6,68 @@ import { classicCore } from "@/features/campaigns/engine/classic"
  * sem compilar Rust. O binário de verdade é conferido em `wasm.test.ts`.
  */
 export function fakeExports(patch: Record<string, unknown> = {}) {
-    const memory = new WebAssembly.Memory({ initial: 2 }),
-        buffer = new Float64Array(memory.buffer, 1024, 1024 * 3),
-        input = new Float64Array(memory.buffer, 32768, 12288)
-    const angle = (cos: number, sin: number) => (Math.atan2(sin, cos) * 180) / Math.PI
+    const memory = new WebAssembly.Memory({ initial: 2 })
+    let buffer: Float64Array, input: Float64Array, lights: Float64Array, moves: Float64Array
+    const views = () => {
+        buffer = new Float64Array(memory.buffer, 1024, 1024 * 3)
+        lights = new Float64Array(memory.buffer, 25600, 640)
+        input = new Float64Array(memory.buffer, 32768, 8192)
+        moves = new Float64Array(memory.buffer, 98304, 4096)
+    }
+    views()
+    /** Recorte da luz: o pequeno cabe na memória inicial; o grande a faz crescer, e as vistas antigas esvaziam. */
+    const emitLight = (data: Uint8Array | Uint8ClampedArray) => {
+        const at = data.length <= 2048 ? 30720 : 131072,
+            missing = at + data.length - memory.buffer.byteLength
+        if (missing > 0) {
+            memory.grow(Math.ceil(missing / 65536))
+            views()
+        }
+        new Uint8Array(memory.buffer, at, data.length).set(data)
+        return at
+    }
+    /** O binário recebe seno e cosseno; o clássico, graus. Os testes usam ângulos inteiros. */
+    const degrees = (value: number) => Math.round(value * 1e6) / 1e6
+    let shadows: LightField | undefined,
+        lamps: Lamp[] = [],
+        tone: LightTone | undefined,
+        reached = [0, 0]
+    /** Volta ao ângulo que gerou este cosseno: `atan2` sozinho erra na última casa. */
+    const angle = (cos: number, sin: number) => {
+        const raw = (Math.atan2(sin, cos) * 180) / Math.PI,
+            tidy = Math.round(raw * 1e6) / 1e6
+        return Math.cos((tidy * Math.PI) / 180) === cos && Math.sin((tidy * Math.PI) / 180) === sin ? tidy : raw
+    }
     let grid = { x: 0, y: 0, size: 1, rotation: 0 },
         scale: ScaleParams | undefined,
         trail: Trail | undefined,
-        walls: Obstacles | undefined
+        walls: Obstacles | undefined,
+        space: MovementSpace = classicCore.movement.open(),
+        held = 0
     const emit = (x: number, y: number) => {
         buffer[0] = x
         buffer[1] = y
         return Number(Number.isFinite(x) && Number.isFinite(y))
     }
+    /** O clássico lança onde o binário responde -1. */
+    const answer = (run: () => number) => {
+        try {
+            return run()
+        } catch {
+            return -1
+        }
+    }
+    const place = (points: { x: number; y: number }[]) => {
+        points.forEach(({ x, y }, i) => moves.set([x, y], i * 2))
+        return points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y)) ? points.length : -1
+    }
+    const at = (i: number) => ({ x: moves[i], y: moves[i + 1] })
     const point = ({ x, y }: { x: number; y: number }) => emit(x, y)
     return {
         memory,
         meridiano_abi: () => 1,
         meridiano_version: () => (1 << 16) | (2 << 8) | 3,
-        meridiano_capability: (code: number) => Number(code < 4),
+        meridiano_capability: (code: number) => Number(code < 6),
         meridiano_max_points: () => 1024,
         meridiano_buffer: () => 1024,
         meridiano_grid_set: (x: number, y: number, size: number, cos: number, sin: number) => {
@@ -82,6 +125,73 @@ export function fakeExports(patch: Record<string, unknown> = {}) {
             buffer.set([level, visible, regions.length, ...regions.flatMap((r) => [r.col, r.row, r.x, r.y, r.width, r.height])])
             return 1
         },
+        meridiano_movement_buffer: (length: number) => (length <= moves.length ? 98304 : 0),
+        meridiano_movement_apply: (revision: number, lot: number, replace: number, upserts: number, removed: number) =>
+            answer(() =>
+                Number(
+                    space.apply({
+                        revision,
+                        lot,
+                        replace: !!replace,
+                        upserts: Array.from({ length: upserts }, (_, i) => {
+                            const [key, group, x, y, width, height] = moves.subarray(i * 6, i * 6 + 6)
+                            return { key, group, position: { x, y }, size: { width, height } }
+                        }),
+                        removed: Array.from(moves.subarray(upserts * 6, upserts * 6 + removed)),
+                    }),
+                ),
+            ),
+        meridiano_movement_grab: (count: number, pending: number) =>
+            answer(() => {
+                const origins = Array.from({ length: count + pending }, (_, i) => {
+                    const [key, x, y, width, height] = moves.subarray(i * 5, i * 5 + 5)
+                    return { key, position: { x, y }, size: { width, height } }
+                })
+                const keys = space.grab(origins.slice(0, count), origins.slice(count))
+                moves.set(keys)
+                return (held = keys.length)
+            }),
+        meridiano_movement_carry: (x: number, y: number) => (held ? place(space.carry({ x, y })) : 0),
+        meridiano_movement_land: (x: number, y: number, size: number, cos: number, sin: number, px: number, py: number) =>
+            answer(() => place([space.land({ x, y, size, rotation: angle(cos, sin) }, { x: px, y: py })])),
+        meridiano_movement_follow: (track: number, when: number, count: number) => {
+            space.follow(track, when, Array.from({ length: count }, (_, i) => ({ from: at(i * 4), to: at(i * 4 + 2) })))
+            return 1
+        },
+        meridiano_movement_unfollow: (track: number) => space.unfollow(track),
+        meridiano_movement_sample: (now: number, span: number) => place(space.sample(now, span)),
+        meridiano_movement_clear: () => {
+            space = classicCore.movement.open()
+            held = 0
+        },
+        meridiano_light_buffer: (length: number) => (length <= lights.length ? 25600 : 0),
+        meridiano_light_walls: (count: number) => {
+            shadows = classicCore.light.prepare(
+                Array.from({ length: count }, (_, i) => ({ a: { x: lights[i * 4], y: lights[i * 4 + 1] }, b: { x: lights[i * 4 + 2], y: lights[i * 4 + 3] } })),
+            )
+            return 1
+        },
+        meridiano_light_lamps: (count: number) => {
+            lamps = Array.from({ length: count }, (_, i) => {
+                const [x, y, radius, bright, power, r, g, b, cos, sin, limit, whole] = lights.subarray(i * 12, i * 12 + 12)
+                return { origin: { x, y }, radius, bright, power, color: [r, g, b], direction: degrees(angle(cos, sin)), angle: whole ? 360 : degrees((Math.acos(limit) * 360) / Math.PI) }
+            })
+            return 1
+        },
+        meridiano_light_tone: (base: number, level: number, floor: number, r: number, g: number, b: number) => {
+            tone = { base, level, floor, color: [r, g, b] }
+            return 1
+        },
+        meridiano_light_master: (x: number, y: number, width: number, height: number, step: number) => {
+            if (!shadows || !tone) return 0
+            const tile = shadows.master(lamps, tone, [x, y, width, height], step)
+            reached = [tile.lamps, tile.walls]
+            return emitLight(tile.data)
+        },
+        meridiano_light_channels: (x: number, y: number, width: number, height: number, step: number) =>
+            shadows ? emitLight(new Uint8Array(shadows.channels(lamps, [x, y, width, height], step).buffer as ArrayBuffer)) : 0,
+        meridiano_light_reached: (what: number) => reached[what],
+        meridiano_light_clear: () => void (shadows = tone = undefined),
         ...patch,
     } as unknown as WebAssembly.Exports
 }

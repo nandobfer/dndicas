@@ -1,6 +1,6 @@
 [package]
 name = "meridiano-core"
-description = "Matemática do motor da mesa: grade, encaixe, medição e colisão"
+description = "Matemática do motor da mesa: grade, encaixe, medição, colisão e movimentação"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

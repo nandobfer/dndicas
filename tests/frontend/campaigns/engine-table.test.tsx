@@ -4,11 +4,13 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { WindowProvider } from "@/core/context/window-context"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
+import { TableLight } from "@/features/campaigns/engine/light"
 import { mapUsage } from "@/features/campaigns/engine/map-telemetry"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { TableSession } from "@/features/campaigns/table/realtime/session"
 import { fragments } from "@/features/campaigns/vision/reconciliation"
-import type { Board } from "@/features/campaigns/tokens/schema"
+import { newToken, type Board } from "@/features/campaigns/tokens/schema"
+import { daylight } from "@/features/campaigns/vision/schema"
 import type { Campaign } from "@/features/campaigns/types"
 import { setEnginePreference } from "@/features/vtt-engine/preferences"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
@@ -241,4 +243,81 @@ it("um mapa grande abre pela miniatura, refina no Rust e não interfere na régu
     const { started, modes } = mapUsage.snapshot().table
     expect([started, modes.typescript.opened, modes.rust.completed]).toEqual([1, 0, 1])
     expect(screen.getByLabelText("Mapa")).toBe(map)
+})
+
+it("a luz do mestre passa pelo motor da mesa, e a porta que abre muda a sombra sem remontar", async () => {
+    setEnginePreference("light", "auto")
+    const images: { data: Uint8ClampedArray; width: number }[] = []
+    vi.stubGlobal("ImageData", class {
+        constructor(public data: Uint8ClampedArray, public width: number) {
+            images.push(this)
+        }
+    })
+    const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>,
+        rust = vi.fn(base.meridiano_light_master)
+    vi.mocked(loadWasmCore).mockImplementation(async () => createWasmCore({ ...base, meridiano_light_master: rust } as never))
+    m.table = { data: { version: 1, activeScene: { ...scene, grid: { ...initialGrid, size: 50, distance: 5 } } } }
+    const torch = { enabled: true, bright: 5, dim: 5, angle: 360, direction: 0, intensity: 1, color: "#ffffff" }
+    let revision = 1
+    /** O que a sala entrega ao mestre: uma tocha e, ao lado, uma parede com porta. */
+    const publish = (open: boolean, x = 128) => act(() => {
+        revision++
+        const board = {
+            version: 1, revision, sequence: revision, conflicts: [],
+            items: [{ ...newToken({ kind: "pseudo", name: "Tocha" }, "a".repeat(24), revision, { x, y: 128 }, 0), light: torch, color: "#ffffff", canMove: true, canFrame: false }],
+            vision: { shared: true, empty: false },
+            barriers: { stamp: `s${revision}`, enabled: true, doors: [], graph: {
+                enabled: true,
+                ambient: { ...daylight, level: "dark" },
+                vertices: [{ id: "a", x: 180, y: 0, revision: 0 }, { id: "b", x: 180, y: 256, revision: 0 }],
+                walls: [{ id: "w", a: "a", b: "b", revision: 0 }],
+                doors: [{ id: "d", wall: "w", start: 0.4, end: 0.6, open, locked: false, secret: false, revision: 0 }],
+            } },
+        } as unknown as Board
+        for (const part of fragments({ board, revision, replace: true }, revision)) room.receive(part as unknown as Parameters<TableSession["receive"]>[0])
+    })
+    /** Claridade num ponto do bloco da tocha, o único com luz, no último cálculo. */
+    const at = (x: number, y = 128) => {
+        const { data, width } = images.at(-1)!,
+            step = 256 / width
+        return data[(Math.floor(y / step) * width + Math.floor(x / step)) * 4]
+    }
+    /** Desenha até a mesa parar de pedir quadros. */
+    const settle = () => {
+        for (let i = 0; i < 40 && frames.size; i++) frame()
+    }
+    const opened = vi.spyOn(TableLight.prototype, "open")
+    publish(false)
+    await mount()
+    await waitFor(() => {
+        settle()
+        expect(images.length).toBeGreaterThan(0)
+    })
+    expect(at(200)).toBe(107)
+    await waitFor(() => expect(loadWasmCore).toHaveBeenCalled())
+    await act(async () => {})
+    const mounted = opened.mock.calls.length
+    expect(mounted).toBeGreaterThan(0)
+
+    rust.mockClear()
+    images.length = 0
+    publish(true)
+    await waitFor(() => {
+        settle()
+        expect(images.length).toBeGreaterThan(0)
+    })
+    expect(at(200)).toBeGreaterThan(107)
+    expect(rust).toHaveBeenCalled()
+    expect(opened).toHaveBeenCalledTimes(mounted)
+
+    // A posição vem do desenho dos tokens da mesa.
+    images.length = 0
+    publish(false, 100)
+    await waitFor(() => {
+        settle()
+        expect(images.length).toBeGreaterThan(0)
+        expect(at(100)).toBeGreaterThan(250)
+    })
+    expect(at(200)).toBe(107)
+    expect(opened).toHaveBeenCalledTimes(mounted)
 })

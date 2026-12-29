@@ -1,15 +1,17 @@
 import type { Control } from "../components/maps/MapViewport"
 import type { View } from "../tokens/schema"
-import type { Graph } from "../barriers/schema"
-import { resolveSightSegments } from "../barriers/geometry"
-import { spatialIndex } from "../barriers/collision"
-import { cssColor, masterFloor, masterTile } from "./master-light"
-import { touches, type LightSource, type Rect } from "./light-channels"
-import { lightFields } from "./perception"
-import { block, lightSurface, type Area } from "./light-surface"
+import type { Graph, Segment } from "../barriers/schema"
+import { projectPointToSegment, resolveSightSegments } from "../barriers/geometry"
+import type { Lamp, LightTone } from "@/features/vtt-engine/contracts"
+import { classicLight, type LightScene } from "../engine/light"
+import { cssColor, masterFloor, masterTone } from "./master-light"
+import { touches, type Rect } from "./light-channels"
+import { lampOf } from "./perception"
+import { litLamp } from "./scene"
+import { block, LIGHT_LIMIT, lightSurface, type Area, type Layer } from "./light-surface"
 import { COVER, LIT, NIGHT, playerLight } from "./player-light"
 import type { Grid } from "../maps/schema"
-import { daylight, type Vision } from "./schema"
+import { daylight, type Ambient, type Vision } from "./schema"
 import type { TableSession } from "../table/realtime/session"
 import { drawMap } from "../maps/map-source"
 import { memoryLayer } from "../exploration/renderer"
@@ -18,75 +20,123 @@ import { context, shade, VEIL } from "./light-mask"
 /** Pontos de luz do mestre calculados por quadro. */
 const budget = 2 * block * block
 
-/** Luz do mestre: calculada por blocos do mapa e aplicada de uma vez com `multiply`, como na máscara do jogador (`shade`). */
-function masterLight(control: Control, graph: Graph, grid: Grid, width: number, height: number, items: () => View[]) {
-    const ambient = graph.ambient ?? daylight,
-        floor = masterFloor(ambient),
-        neutral = floor.every((channel) => channel === 1),
-        shadow = cssColor(floor)
-    const tree = spatialIndex(resolveSightSegments(graph)),
-        unit = grid.size / grid.distance
-    const sources = new Map<string, { key: string; light?: LightSource }>()
-    let lights = new Map<string, LightSource>()
-    const near = (rect: Rect) => [...lights].filter(([, light]) => touches(light, rect))
+type Source = { view: View; key: string; lamp: Lamp; /** Troca quando o alcance da fonte muda: identifica os blocos a refazer. */ version: number }
+const segmentKey = ({ a, b }: Segment) => `${a.x},${a.y},${b.x},${b.y}`
+
+/**
+ * Luz do mestre: calculada por blocos do mapa e aplicada de uma vez com `multiply`, como na máscara do jogador (`shade`). A conta é do
+ * motor da mesa; as posições são as desenhadas neste mesmo quadro.
+ */
+function masterLight(control: Control, first: Graph, grid: Grid, width: number, height: number, items: () => readonly View[], light: LightScene) {
+    const unit = grid.size / grid.distance,
+        sources = new Map<string, Source>(),
+        layer: Layer = {}
+    let graph: Graph | undefined,
+        ambient: Ambient | undefined,
+        tone: LightTone,
+        neutral = false,
+        shadow = "",
+        segments = new Map<string, Segment>(),
+        versions = 0,
+        active: Source[] = [],
+        lamps: Lamp[] = []
+    const near = (rect: Rect) => active.filter(({ lamp }) => touches(lamp, rect))
     const surface = lightSurface({
         width,
         height,
         budget,
-        layers: [{ fill: shadow }],
+        limit: LIGHT_LIMIT,
+        layers: [layer],
         key: (rect) =>
             near(rect)
-                .map(([name]) => name)
+                .map(({ version }) => version)
                 .join("|"),
         render: (rect, step) => {
-            const { data, ...size } = masterTile(
-                near(rect).map(([, light]) => light),
-                ambient,
-                rect,
-                step,
-            )
-            return { ...size, layers: [data] }
+            const { data, width, height } = light.tile(lamps, tone, rect, step)
+            return { width, height, layers: [data] }
         },
     })
-    function read() {
-        const active = new Map<string, LightSource>()
-        const ids = new Set<string>()
-        for (const t of items()) {
-            if (!t.light?.enabled) continue
-            ids.add(t.id)
-            const key = JSON.stringify([t.position, t.rotation, t.light, t.missing])
-            let source = sources.get(t.id)
-            if (source?.key !== key) {
-                source = { key, light: lightFields([{ ...t, public: true }], tree, unit)[0] }
-                sources.set(t.id, source)
-            }
-            if (source.light) active.set(`${t.id}${key}`, source.light)
+    /** Troca paredes, portas e ambiente na mesma superfície: só as fontes que alcançam um trecho alterado refazem os blocos delas. */
+    function update(next: Graph) {
+        if (next === graph) return
+        graph = next
+        const now = next.ambient ?? daylight
+        if (JSON.stringify(now) !== JSON.stringify(ambient)) {
+            ambient = now
+            tone = masterTone(now)
+            const floor = masterFloor(now)
+            neutral = floor.every((channel) => channel === 1)
+            layer.fill = shadow = cssColor(floor)
+            surface.release()
         }
+        const walls = resolveSightSegments(next),
+            keyed = new Map(walls.map((s) => [segmentKey(s), s])),
+            changed = [...[...keyed].filter(([key]) => !segments.has(key)), ...[...segments].filter(([key]) => !keyed.has(key))].map(([, s]) => s)
+        segments = keyed
+        if (changed.length) {
+            light.walls(walls)
+            for (const source of sources.values()) {
+                const { origin, radius } = source.lamp
+                if (changed.some((s) => projectPointToSegment(origin, s).distance <= radius)) source.version = ++versions
+            }
+        }
+        control.invalidate()
+    }
+    update(first)
+    function read() {
+        const ids = new Set<string>()
+        const next = items().flatMap((t) => {
+            const own = litLamp(t)
+            if (!own) return []
+            ids.add(t.id)
+            let source = sources.get(t.id)
+            // O mesmo objeto é o mesmo token no mesmo lugar.
+            const key = source?.view === t ? source.key : JSON.stringify([t.position, t.rotation, own])
+            if (source?.key === key) source.view = t
+            else sources.set(t.id, (source = { view: t, key, lamp: lampOf(t, own, unit), version: ++versions }))
+            return [source]
+        })
         for (const id of sources.keys()) if (!ids.has(id)) sources.delete(id)
-        return active
+        return next
     }
     const off = control.register("vision", (ctx, frame) => {
-        lights = read()
+        active = read()
+        lamps = active.map(({ lamp }) => lamp)
         ctx.globalCompositeOperation = "multiply"
-        if (!lights.size) {
+        if (!active.length) {
             surface.release()
+            light.rest()
             ctx.fillStyle = shadow
             if (!neutral) ctx.fillRect(0, 0, width, height)
             return
         }
-        const area = surface.update(frame)
+        const began = performance.now(),
+            { era } = light
+        let area = surface.update(frame)
+        if (light.era !== era) {
+            // O motor respondeu errado: nada do que ele pintou fica na tela.
+            surface.release()
+            area = surface.update(frame)
+        }
         if (!area) return
         ctx.drawImage(area.canvases[0]!, ...area.from, ...area.rect)
-        if (area.pending) control.invalidate()
+        const { reduced, refined, pending } = area
+        light.watch?.lit({ ms: performance.now() - began, reduced, refined, pending })
+        if (pending) control.invalidate()
     })
-    function destroy() {
-        off()
-        surface.release()
+    const undrawn = light.watch && control.onDraw?.(light.watch.drawn)
+    return {
+        update: (_?: Vision, next?: Graph) => void (next && update(next)),
+        destroy() {
+            off()
+            undrawn?.()
+            surface.release()
+            light.release()
+        },
     }
-    return { destroy, update: () => {} }
 }
 /** Luz, visão e cobertura do jogador, calculadas a cada quadro na posição em que os tokens aparecem. */
-function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => View[], room: TableSession | null) {
+function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => readonly View[], room: TableSession | null) {
     const light = playerLight({ grid, width, height, items, moved: () => room?.movedSources() })
     const memory = room ? memoryLayer(room, control.invalidate, { width, height }, control.still) : undefined
     /** Lembranças já pintadas na cobertura, por bloco. */
@@ -152,9 +202,11 @@ export function mountVision(
     grid: Grid,
     width: number,
     height: number,
-    items: () => View[],
+    items: () => readonly View[],
     room: TableSession | null,
-): { destroy: () => void; update: (vision?: Vision) => void; conceals?: (t: View, provisional: boolean) => boolean } {
-    if (graph) return masterLight(control, graph, grid, width, height, items)
+    /** Motor da luz do mestre. Sem ele, vale o TypeScript direto. */
+    light?: { open: () => LightScene },
+): { destroy: () => void; /** `graph` atualiza a luz do mestre sem remontar. */ update: (vision?: Vision, graph?: Graph) => void; conceals?: (t: View, provisional: boolean) => boolean } {
+    if (graph) return masterLight(control, graph, grid, width, height, items, light?.open() ?? classicLight())
     return mountPlayer(control, grid, width, height, items, room)
 }

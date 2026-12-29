@@ -1,14 +1,14 @@
 /** Contrato entre a mesa e os motores. Puro: sem React, sem navegador e sem regra de Campanhas. */
-export const capabilities = ["grid", "measurement", "collision", "map"] as const
-/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. */
+export const capabilities = ["grid", "measurement", "collision", "map", "movement", "light"] as const
+/** `grid`: mundo ↔ grade, célula e encaixe. `measurement`: trechos e total de uma trajetória. `collision`: passagem de tokens entre paredes. `map`: regiões e níveis de um mapa grande. `movement`: posições de quem é arrastado, aqui ou por outra pessoa. `light`: luz e sombra das fontes sobre o mapa. */
 export type Capability = (typeof capabilities)[number]
-/** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e não o gesto. */
-export const gestureCapabilities = ["grid", "measurement", "collision"] as const satisfies readonly Capability[]
+/** As que ficam presas do começo ao fim de um gesto. O mapa segue a câmera, e a luz também muda com portas, ambiente e movimentos alheios. */
+export const gestureCapabilities = ["grid", "measurement", "collision", "movement"] as const satisfies readonly Capability[]
 
 /** Forma da interface com o binário. Sobe junto com `ABI` em `engine/crates/meridiano-wasm/src/lib.rs`. */
 export const ENGINE_ABI = 1
 /** Versão que a aplicação espera de cada capacidade. A posição em `capabilities` é o código dela no binário. */
-export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1 }
+export const capabilityVersions: Record<Capability, number> = { grid: 1, measurement: 1, collision: 1, map: 1, movement: 1, light: 1 }
 
 export type EngineKind = "classic" | "rust"
 export const preferences = ["auto", "classic", "rust"] as const
@@ -69,6 +69,72 @@ export interface CollisionEngine {
     prepare(segments: Segment[]): Obstacles
 }
 
+/** Uma fonte acesa, em pixels do mapa. Trate como imutável: a preparação de cada uma é guardada pelo objeto. */
+export type Lamp = {
+    origin: Point
+    /** Até onde ela alcança, e até onde é plena. */
+    radius: number
+    bright: number
+    power: number
+    /** Canais de 0 a 1. */
+    color: readonly number[]
+    /** Direção e abertura em graus. 360 é em volta toda. */
+    direction: number
+    angle: number
+}
+/** Claridade do mapa fora das luzes, com valores de 0 a 1. `base`: peso do ambiente na mistura. `floor`: mínimo de cada canal. */
+export type LightTone = { base: number; level: number; floor: number; color: readonly number[] }
+/** Recorte em pixels inteiros do mapa: `[x, y, largura, altura]`. */
+export type LightRect = [number, number, number, number]
+/** Fatores RGBA que multiplicam o mapa, um ponto a cada `step` pixels. `lamps` e `walls`: fontes que alcançam o recorte e paredes ao alcance delas. */
+export type LightTile = { data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number; lamps: number; walls: number }
+/** Luz sobre um conjunto de paredes. A sombra é resolvida em cada fonte antes da soma. */
+export interface LightField {
+    /** Recorte para quem conduz a mesa, com o piso de legibilidade. */
+    master(lamps: readonly Lamp[], tone: LightTone, rect: LightRect, step: number): LightTile
+    /** Mistura das fontes, sem ambiente nem piso: cores ponderadas (3), soma dos pesos e maior potência de cada ponto. */
+    channels(lamps: readonly Lamp[], rect: LightRect, step: number): Float32Array
+    release(): void
+}
+export interface LightEngine {
+    prepare(segments: Segment[]): LightField
+}
+
+/** Um token em cena. `key` é um número só deste aparelho; `group` zero é sem grupo; `size` em células. */
+export type Mover = { key: number; group: number; position: Point; size: { width: number; height: number } }
+/** De onde um token parte no gesto, com o tamanho que ele mostra. Pode ainda não estar confirmado, e nunca altera a cena. */
+export type Origin = Omit<Mover, "group">
+/**
+ * Só o que mudou no quadro oficial. `revision` é a dele, e `lot` ordena os lotes da mesma revisão: a perspectiva muda sem revisão nova.
+ * `replace` troca a cena inteira.
+ */
+export type MoverBatch = { revision: number; lot: number; replace: boolean; upserts: readonly Mover[]; removed: readonly number[] }
+export type Glide = { from: Point; to: Point }
+/** Cena em memória. Só guarda posições: não sabe quem pode mover, nem o que cada pessoa vê. */
+export interface MovementSpace {
+    /** Aplica o lote inteiro ou lança. `false`: repetido ou mais antigo, e nada mudou. Encerra o que `grab` pegou. */
+    apply(batch: MoverBatch): boolean
+    /**
+     * Pega os condutores, cada um na origem dele no gesto, e os demais membros dos grupos: os de `pending` partem de lá, e os outros, da
+     * posição confirmada. Devolve as chaves de quem anda junto.
+     */
+    grab(leaders: readonly Origin[], pending?: readonly Origin[]): number[]
+    /** Posições de quem foi pego, na ordem de `grab`, com o mesmo deslocamento desde a origem. */
+    carry(delta: Point): Point[]
+    /** Onde o primeiro condutor encaixa se for solto em `p`. */
+    land(grid: GridParams, p: Point): Point
+    /** Quadro recebido em `at` de um arraste alheio. */
+    follow(track: number, at: number, glides: readonly Glide[]): void
+    unfollow(track: number): void
+    /** Todos os arrastes alheios no mesmo instante, pela ordem crescente das faixas. `span`: tempo para alcançar o destino. */
+    sample(now: number, span: number): Point[]
+    clear(): void
+}
+export interface MovementEngine {
+    /** Uma cena vazia. O núcleo guarda uma por vez: abrir outra solta a anterior. */
+    open(): MovementSpace
+}
+
 /** `divergence`: respondeu diferente do clássico na conferência por amostra. */
 export type FailureReason = "unsupported" | "network" | "timeout" | "artifact" | "version" | "capability" | "execution" | "result" | "divergence"
 export class EngineFailure extends Error {
@@ -90,6 +156,8 @@ export interface EngineCore {
     readonly measurement: MeasurementEngine
     readonly collision: CollisionEngine
     readonly map: MapPlanner
+    readonly movement: MovementEngine
+    readonly light: LightEngine
     /** Por que a capacidade não pode ser usada neste núcleo, ou `null` se pode. */
     problem(capability: Capability): FailureReason | null
     /** Bytes de memória linear reservados, ou `null` se não se aplica. */

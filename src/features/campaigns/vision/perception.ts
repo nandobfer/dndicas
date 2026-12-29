@@ -1,3 +1,4 @@
+import type { Lamp as LightLamp } from "@/features/vtt-engine/contracts"
 import { spatialIndex } from "../barriers/collision"
 import type { Segment } from "../barriers/schema"
 import type { Grid } from "../maps/schema"
@@ -24,13 +25,20 @@ export const ownerFloor = 0.42
 export const ambientBase = ({ level, intensity }: Pick<Ambient, "level" | "intensity">) =>
     level === "dark" ? 0 : intensity * (level === "dim" ? 0.48 : 1)
 type Placed = Pick<Source, "position" | "rotation">
-export function lightField(t: Placed, l: Lamp, tree: ReturnType<typeof spatialIndex>, unit: number) {
-    return {
-        ...field(t.position, (l.bright + l.dim) * unit, t.rotation + l.direction, l.angle, tree),
+/** A luz de um token em pixels do mapa. */
+export const lampOf = (t: Placed, l: Lamp, unit: number) =>
+    ({
+        origin: { x: t.position.x, y: t.position.y },
+        radius: (l.bright + l.dim) * unit,
+        direction: t.rotation + l.direction,
+        angle: l.angle,
         bright: l.bright * unit,
         power: l.intensity,
         color: rgb(l.color),
-    }
+    }) satisfies LightLamp
+export function lightField(t: Placed, l: Lamp, tree: ReturnType<typeof spatialIndex>, unit: number) {
+    const { origin, radius, direction, angle, ...light } = lampOf(t, l, unit)
+    return { ...field(origin, radius, direction, angle, tree), ...light }
 }
 export function lightFields(items: Source[], tree: ReturnType<typeof spatialIndex>, unit: number) {
     return items.flatMap((t) => (t.light?.enabled && t.light.intensity && !t.missing ? [lightField(t, t.light, tree, unit)] : []))

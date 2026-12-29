@@ -23,7 +23,7 @@ const wall: Wall = [200, 0, 200, 100]
 let engine: TableEngine, leave: () => void, load: ReturnType<typeof vi.fn<() => Promise<EngineCore>>>, broken: boolean, asked: ReturnType<typeof vi.fn>
 beforeEach(() => {
     localStorage.clear()
-    for (const c of ["grid", "measurement", "collision"] as const) setEnginePreference(c, "auto")
+    for (const c of ["grid", "measurement", "collision", "movement"] as const) setEnginePreference(c, "auto")
     broken = false
     const base = fakeExports() as unknown as Record<string, (...n: number[]) => number>
     asked = vi.fn((...n: number[]) => {

@@ -562,6 +562,8 @@ it("o token que o mestre arrasta para dentro da visão chega antes do quadro del
     expect(glimpsesTo("2").map((g) => g.items.map((t) => [t.id, t.position.x]))).toEqual([[[foe, 60]], []])
     expect(framesTo("2")[0].items).toEqual([{ id: foe, revision: 1, position: { x: 60, y: 5 } }])
     expect(framesTo("2")[1]).toMatchObject({ session, items: undefined })
+    // Nem a numeração conta que houve um quadro fora da visão.
+    expect(framesTo("2").map((m) => m.delivery)).toEqual([1, 2])
 })
 it("avisa que o token saiu da visão no arraste alheio, sem encerrar o gesto, e o devolve quando ele volta", async () => {
     const { reserve, move } = await torchRoom("dark")
@@ -621,6 +623,23 @@ it.each([1, 0])("move a luz de um grupo todo oculto sem dizer nada dos tokens; a
     } finally {
         hiddenIntensity = 1
     }
+})
+it("a numeração dos quadros é de cada destinatário e não conta o que ele não recebeu", async () => {
+    const { reserve, move } = await torchRoom("dark")
+    const session = await reserve("3")
+    move("3", session, 21, 1)
+    await vi.waitFor(() => expect(framesTo("2")).toHaveLength(1))
+    await pause()
+    move("3", session, 22, 2)
+    await vi.waitFor(() => expect(framesTo("2")).toHaveLength(2))
+    message("3", { type: "cancel", session, sequence: 3 })
+    await vi.waitFor(() => expect(framesTo("2")).toHaveLength(3))
+    const next = await reserve("3", 2)
+    move("3", next, 23, 1)
+    await vi.waitFor(() => expect(framesTo("2")).toHaveLength(4))
+    for (const peer of ["1", "2"]) expect(framesTo(peer).map((m) => m.delivery)).toEqual(framesTo(peer).map((_, i) => i + 1))
+    expect(framesTo("2").every((m) => Number.isInteger(m.generation) && m.generation > 0)).toBe(true)
+    expect(framesTo("3")).toEqual([])
 })
 it("não entrega o ping rápido enquanto a primeira perspectiva está suspensa", async () => {
     await joined()
@@ -1360,7 +1379,7 @@ it("entrega após a revalidação o cancelamento de um gesto já exibido, mesmo 
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "ack", operation })))
         // A reconstrução não enviou lote nem perspectiva: só o encerramento da sessão cancelada chegou.
         expect(send.mock.calls.filter(([id]) => id === "2").slice(sentToPlayer)).toEqual([
-            ["2", { type: "frame", member: "gm", session, sequence: 2 }],
+            ["2", { type: "frame", member: "gm", session, sequence: 2, delivery: 2, generation: 1 }],
         ])
         expect(ends()).toHaveLength(1)
     } finally {
