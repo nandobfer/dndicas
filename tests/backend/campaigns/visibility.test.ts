@@ -61,23 +61,15 @@ it("um traço longo em área livre aparece no primeiro quadro, e uma parede fina
     expect([own.shows(line(90, 390)), own.pending()]).toEqual([true, false])
 })
 it("a aprovação de uma vez divide o tempo do quadro entre os traços e continua de onde parou, com o traço oculto", () => {
-    let clock = 0
+    let clock = 0,
+        work = 0
     vi.spyOn(performance, "now").mockImplementation(() => (clock += 1))
-    const { items, ambient } = scenes[0],
-        eye = { ...items[0], responsible: "j", rotation: 0, position: { x: 100, y: 100 }, sight: { ...normal, range: 200, dark: 200 } },
-        // Todas ao alcance e nenhuma no caminho: a varredura vai até o fim.
-        walls = Array.from({ length: 200 }, (_, i) => ({ a: { x: i, y: 180 }, b: { x: i, y: 190 } })),
-        view = perception([eye], walls, grid, ambient, "j"),
-        keys = { now: "a" }
-    let work = 0
-    const sees = vi.fn(view.sees),
-        own = revealer(grid, () => keys.now, sees, function* (rect) {
-            const steps = view.covers(rect)
-            for (let step = steps.next(); ; step = steps.next()) {
-                work++
-                if (step.done) return step.value
-                yield
-            }
+    const size = 200,
+        keys = { now: "a" },
+        sees = vi.fn(() => true),
+        own = revealer(grid, () => keys.now, sees, function* () {
+            for (let i = 0; i < size; i++, work++) yield
+            return true
         }),
         many = Array.from({ length: 30 }, () => line(90, 390))
     const frame = () => {
@@ -85,11 +77,11 @@ it("a aprovação de uma vez divide o tempo do quadro entre os traços e continu
         own.begin()
         return many.map((shape) => own.shows(shape))
     }
-    // Com o observador em movimento, trinta traços custam por quadro menos que a varredura de um só.
+    // Trinta traços custam por quadro menos que a varredura de um só.
     for (let i = 0; i < 5; i++) {
         keys.now = `m${i}`
         expect(frame()).not.toContain(true)
-        expect([own.pending(), work > 0, work < walls.length / 4]).toEqual([true, true, true])
+        expect([own.pending(), work > 0, work < size / 4]).toEqual([true, true, true])
     }
     let total = 0
     do {
@@ -97,8 +89,52 @@ it("a aprovação de uma vez divide o tempo do quadro entre os traços e continu
         total += work
     } while (own.pending())
     expect(frame()).not.toContain(false)
-    // Retomou em vez de recomeçar, e a área livre dispensou os pontos.
-    expect([total < many.length * (walls.length + 5), sees.mock.calls.length]).toEqual([true, 0])
+    // Retomou em vez de recomeçar, e a aprovação dispensou os pontos.
+    expect([total <= many.length * size, sees.mock.calls.length]).toEqual([true, 0])
+    vi.restoreAllMocks()
+})
+it("no arraste, os traços em área livre aparecem em todo quadro, e o que passa a ficar encoberto some no primeiro", () => {
+    // O relógio anda com o trabalho feito: um passo ou um ponto custa 2 µs.
+    let clock = 0
+    vi.spyOn(performance, "now").mockImplementation(() => clock)
+    const { items, ambient } = scenes[0],
+        // Mil paredes ao alcance e fora do caminho, e uma quina que só tapa o traço de baixo quando o observador recua.
+        walls = Array.from({ length: 1000 }, (_, i) => ({ a: { x: (i % 100) * 6, y: 250 + Math.floor(i / 100) * 4 }, b: { x: (i % 100) * 6 + 3, y: 251 + Math.floor(i / 100) * 4 } })),
+        corner = { a: { x: 200, y: 140 }, b: { x: 200, y: 200 } },
+        at = (x: number) =>
+            perception([{ ...items[0], responsible: "j", rotation: 0, position: { x, y: 100 }, sight: { ...normal, range: 1000, dark: 1000 } }], [...walls, corner], grid, ambient, "j")
+    let view = at(100),
+        frame = 0
+    const own = revealer(
+            grid,
+            () => String(frame),
+            (p) => ((clock += 0.002), view.sees(p)),
+            function* (rect) {
+                const steps = view.covers(rect)
+                for (let step = steps.next(); ; step = steps.next()) {
+                    clock += 0.002
+                    if (step.done) return step.value
+                    yield
+                }
+            },
+        ),
+        // Incertos e longos, no começo da lista: a área deles contém a quina, e nada os esconde.
+        unsure = Array.from({ length: 4 }, () => newShape("pen", [{ x: 10, y: 60 }, { x: 390, y: 60 }, { x: 390, y: 145 }])!),
+        free = Array.from({ length: 30 }, (_, i) => line(60, 390, 70 + i)),
+        low = line(210, 230, 150)
+    const shown: boolean[] = []
+    for (const x of [190, 185, 180, 175, 170, 150, 145, 140]) {
+        frame++
+        view = at(x)
+        own.begin()
+        clock = 0
+        unsure.forEach((shape) => own.shows(shape))
+        expect(free.map((shape) => own.shows(shape)), String(x)).not.toContain(false)
+        shown.push(own.shows(low))
+        expect(shown.at(-1), String(x)).toBe(visibleShape({ path: view.path, grid }, low))
+        expect(clock, String(x)).toBeLessThan(1.6)
+    }
+    expect(shown).toEqual([true, true, true, true, true, false, false, false])
     vi.restoreAllMocks()
 })
 it("esquecer solta a conferência parada no meio, que recomeça com a visão atual", () => {

@@ -29,7 +29,7 @@ Nove defeitos provocados de propósito, um por vez, deixaram os testes vermelhos
 Use uma cena escura com parede, porta, uma tocha, dois personagens de jogadores diferentes e desenhos perto da borda da visão.
 
 1. Como jogador, abra a mesa. Em **Diagnóstico**, **Visão do jogador** passa a usar o Rust.
-2. Arraste o seu token. Visão, luz, tokens e desenhos mudam junto com ele. Um desenho longo perto de paredes pode sumir por instantes durante o movimento, mas nunca aparece pela metade.
+2. Arraste o seu token. Visão, luz, tokens e desenhos mudam junto com ele. Um desenho longo perto de paredes pode sumir por instantes durante o movimento, mas nunca aparece pela metade. Os desenhos em área livre, mesmo que sejam muitos, ficam visíveis durante todo o arraste.
 3. No mesmo arraste, revele um token, volte à origem sem soltar e confira que ele some.
 4. Teste um token só com visão comum e outro com visão no escuro. Fora da luz, só o segundo vê, em tons de cinza.
 5. Ligue e desligue a visão compartilhada com o outro jogador movendo o token dele. Ao desligar, a área dele some na hora.

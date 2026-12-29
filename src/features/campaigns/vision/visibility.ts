@@ -38,9 +38,11 @@ function* glance(points: Point[]) {
     yield points[last]
 }
 type Target = Shape | Exclude<Visual, { at: Point }>
-type Entry = { paths: Point[][]; rect: Rect; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; key?: string; visible: boolean; rest?: Iterator<undefined, boolean> }
+type Entry = { paths: Point[][]; rect: Rect; /** Longo demais: a sala nunca o entrega durante um arraste. */ long: boolean; key?: string; visible: boolean; rest?: Iterator<undefined, boolean>; /** A aprovação de uma vez não bastou: faltam os pontos. */ slow?: boolean }
 /** Tempo por quadro para todas as conferências, em ms, e passos (uma parede ou um ponto) entre duas leituras do relógio. */
 const SPAN = 1.5,
+    /** Parte dele que os pontos podem gastar. O resto fica para aprovar de uma vez os traços em área livre, em qualquer ordem. */
+    POINTS = SPAN / 2,
     STRIDE = 8
 /**
  * A regra da sala refeita a cada quadro, sem parar o desenho, em três etapas com tempo contado: o traço todo em área livre é aprovado de uma vez, um olhar
@@ -49,12 +51,15 @@ const SPAN = 1.5,
 export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Point) => boolean, covers?: (rect: Rect) => Generator<undefined, boolean>) {
     let known = new WeakMap<Target, Entry>()
     let left = SPAN,
+        points = POINTS,
         unsettled = false
-    function* check({ paths, rect }: Entry): Generator<undefined, boolean> {
-        if (covers && (yield* covers(rect))) return true
+    function* check(own: Entry): Generator<undefined, boolean> {
+        own.slow = false
+        if (covers && (yield* covers(own.rect))) return true
+        own.slow = true
         for (const look of [glance, samples])
-            for (const points of paths)
-                for (const p of look(points)) {
+            for (const path of own.paths)
+                for (const p of look(path)) {
                     if (!p || !sees(p)) return false
                     yield
                 }
@@ -77,6 +82,7 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
         /** Chame quando as posições forem relidas. */
         begin() {
             left = SPAN
+            points = POINTS
             unsettled = false
         },
         /** Esquece tudo: uma conferência parada no meio guarda a geometria da visão. */
@@ -99,19 +105,23 @@ export function revealer(grid: Grid, reach: (rect: Rect) => string, sees: (p: Po
                 own.rest = check(own)
             }
             if (!own.rest) return own.visible
-            const began = performance.now()
+            const began = performance.now(),
+                spend = (ms: number) => {
+                    left -= ms
+                    if (own.slow) points -= ms
+                }
             let spent = 0
-            while (spent < left) {
+            while (spent < (own.slow ? Math.min(left, points) : left)) {
                 for (let i = 0; i < STRIDE; i++) {
                     const { value, done } = own.rest.next()
                     if (done) {
-                        left -= performance.now() - began
+                        spend(performance.now() - began)
                         return settle(value)
                     }
                 }
                 spent = performance.now() - began
             }
-            left -= spent
+            spend(spent)
             unsettled = true
             return false
         },
