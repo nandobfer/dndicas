@@ -1,6 +1,6 @@
 # Distribuição do Dndicas Desktop
 
-Nada foi publicado e nenhuma chave de produção existe. O workflow **Dndicas Desktop (release)** é manual, só roda na `main` e só com `vars.DESKTOP_RELEASE_ENABLED = true`. Não tem relação com o deploy do site.
+O workflow **Dndicas Desktop (release)** é manual, só roda na `main` e só com `vars.DESKTOP_RELEASE_ENABLED = true`. O deploy do site é independente. Quem usa **Dndicas Desktop Teste** instala **Dndicas Desktop** separadamente para entrar no canal Estável. A conta do site é a mesma; a sessão e as preferências locais são próprias de cada aplicativo.
 
 ## Antes da primeira publicação
 
@@ -8,7 +8,7 @@ Tudo aqui depende do dono do projeto.
 
 1. **Decidir sobre o Authenticode** (abaixo).
 2. Fazer o [roteiro no Windows](validacao-dnd-196.md).
-3. Gerar um par de chaves por canal, em um computador confiável: `pnpm exec tauri signer generate -w estavel.key`. Use senha e chaves diferentes para Estável e Beta.
+3. Na primeira configuração, gerar um par de chaves por canal, em um computador confiável: `pnpm exec tauri signer generate -w estavel.key`. Use senha e chaves diferentes para Estável e Beta. Nas próximas publicações, use as chaves existentes.
 4. Guardar cada chave privada e a senha em cópia segura fora do GitHub. **Sem a chave, as instalações existentes nunca mais atualizam**: será preciso baixar de novo.
 5. Criar os ambientes no GitHub, restritos à `main`:
 
@@ -18,7 +18,7 @@ Tudo aqui depende do dono do projeto.
 | `desktop-release-estavel` | Opcionais | `DESKTOP_UPDATE_PRIVATE_KEY`, `DESKTOP_UPDATE_PRIVATE_KEY_PASSWORD` |
 | `desktop-release-beta` | Opcionais | Os mesmos nomes, com a chave da Beta |
 
-6. Criar as variáveis `DESKTOP_UPDATE_KEY_ESTAVEL` e `DESKTOP_UPDATE_KEY_BETA` com o conteúdo dos arquivos `.pub`, no GitHub e também no `.env` do site. Sem elas no site, `/desktop` recusa o manifesto e não oferece o download.
+6. Criar as variáveis `DESKTOP_UPDATE_KEY_ESTAVEL` e `DESKTOP_UPDATE_KEY_BETA` com o conteúdo dos arquivos `.pub`, no GitHub e também no `.env` do site. Sem elas no site, `/desktop` recusa o manifesto e não oferece o download. O deploy pelo GitHub Actions usa o `.env` da produção. Mantenha as chaves públicas também nas variáveis extras do ambiente gerenciado. Nunca passe as senhas de assinatura ao site.
 7. Definir `DESKTOP_RELEASE_ENABLED` como `true`.
 
 ## Authenticode
