@@ -116,8 +116,8 @@ export class EpicDiagnostics {
         this.open.received++
         this.open.discarded.invalid++
     }
-    /** Medições que não podem mais entrar: vencidas ou de uma página de outra implantação. */
-    outdated(amount: number) {
+    /** Medições desta implantação que não podem mais entrar. */
+    private outdated(amount: number) {
         this.open.received += amount
         this.open.discarded.expired += amount
     }

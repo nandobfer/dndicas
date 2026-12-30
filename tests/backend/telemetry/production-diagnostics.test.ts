@@ -193,12 +193,13 @@ it("mudar a amostragem separa as janelas: cada medição sai com a fração com 
     for (const { window } of sent) expect(Date.parse(window.to)).toBeGreaterThan(Date.parse(window.from))
 })
 
-it("medições de página antiga contam como vencidas", async () => {
-    const emitter = create()
-    emitter.outdated(7)
+it("medições antigas demais desta implantação contam como vencidas", async () => {
+    const emitter = create(),
+        old = Date.now() - 11 * 60_000
+    expect(emitter.accept([light(6), light(7)], { from: old, to: old }, 1)).toEqual({ batch: null, accepted: 0, discarded: 2 })
     add(emitter, [light(3)])
     await pass(emitter, 60_000)
-    expect(sent[0].collection).toMatchObject({ received: 8, discarded: { expired: 7 } })
+    expect(sent[0].collection).toMatchObject({ received: 3, discarded: { expired: 2 } })
 })
 
 it("30 observações iguais em tudo de cada motor formam um par; 29, outra condição ou outra métrica, não", async () => {

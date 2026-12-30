@@ -478,7 +478,7 @@ it("quadros da mesa: sem atividade, perdas, envio desligado e Zerar", async () =
     expect(state()).not.toContain("Coleta parcial")
 })
 it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Zerar não o apaga", async () => {
-    const reply = { enabled: true, publication: "pub", available: true, now: Date.now(), batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
+    const reply = { result: null as string | null, enabled: true, publication: "pub", generation: "5b0c8f0e-6a53-4c0e-9d57-0d3f1f1b7a01", available: true, now: Date.now(), batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
         send = vi.fn(async () => Response.json({ success: true, data: reply }))
     vi.stubGlobal("fetch", send)
     let stop = () => {}
@@ -506,6 +506,24 @@ it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Ze
         reply.available = false
         await pass(60_000)
         expect(state()).toContain("Envio ao Opex temporariamente indisponível.")
+
+        // Desligado antes do envio, depois um reinício do servidor, e por fim religado: cada desfecho fica na própria linha.
+        const confirmed = state()!.match(/Recebimento confirmado pelo Opex às [\d:]+/)![0]
+        act(() => engine.collection.window.dropped())
+        Object.assign(reply, { available: true, enabled: false, result: "refused", confirmed: [], accepted: 0 })
+        await pass(60_000)
+        expect(state()).toContain("Envio ao Opex desativado. As novas medições ficam só neste aparelho.")
+        expect(state()).toContain("Envio parcial: 1 medições não chegaram.")
+        Object.assign(reply, { enabled: true, result: null })
+        await pass(60_000)
+        expect(state()).not.toContain("Envio ao Opex desativado")
+        act(() => engine.collection.window.dropped())
+        reply.result = "unknown"
+        await pass(60_000)
+        act(() => engine.clear())
+        expect(state()).toContain("Desfecho indisponível: 1 medições enviadas ficaram sem resposta.")
+        expect(state()).toContain("Envio parcial: 1 medições não chegaram.")
+        expect(state()).toContain(confirmed)
     } finally {
         act(() => stop())
         vi.useRealTimers()
