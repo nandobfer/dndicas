@@ -1,4 +1,8 @@
 /** @vitest-environment happy-dom */
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { DiagnosticsCollection } from "@/features/campaigns/components/table/DiagnosticsCollection"
+import type { FramesReport } from "@/features/campaigns/engine/frame-samples"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { DiagnosticCollection } from "@/features/campaigns/engine/diagnostic-transport"
 import { lotSchema, type CollectionReply, type Lot } from "@/features/campaigns/engine/diagnostic-contract"
@@ -467,6 +471,9 @@ it("a resposta atrasada não religa a coleta nem traz de volta a geração anter
     expect(collection.window.take()).toEqual([])
 })
 
+/** O que o painel mostra agora. */
+const panel = () => renderToStaticMarkup(createElement(DiagnosticsCollection, { report: { dropped: 0, overhead: null, ground: null } as unknown as FramesReport, collection }))
+
 it("um único POST sem resposta, com a mesa parada: tenta de novo o mesmo lote e termina com desfecho indisponível", async () => {
     await start()
     collection.window.frame(record)
@@ -480,12 +487,26 @@ it("um único POST sem resposta, com a mesa parada: tenta de novo o mesmo lote e
     expect(collection.snapshot()).toMatchObject({ phase: "on", failing: false })
     await vi.advanceTimersByTimeAsync(1_000)
     expect(collection.snapshot()).toMatchObject({ waiting: true, failing: true, unknown: 0 })
+    expect(panel()).toContain("A mesa tenta de novo sozinha.")
     await vi.advanceTimersByTimeAsync(2 * 60_000)
     const tries = posts()
     expect(tries).toHaveLength(3)
     for (const each of tries) expect(each).toEqual(tries[0])
     expect(signals.every(({ aborted }) => aborted)).toBe(true)
     expect(collection.snapshot()).toMatchObject({ phase: "on", waiting: false, lost: 0, unknown: amount(tries[0]) })
+    expect(panel()).toContain("Envio ao Opex indisponível na última tentativa. O próximo sai quando houver novas medições.")
+    expect(panel()).toContain("Desfecho indisponível")
+    expect(panel()).not.toContain("tenta de novo")
+    // A rede volta: parada, a mesa não pede nada; com uso, envia e a mensagem sai.
+    send.mockImplementation(answer({ batch: "e1", accepted: 5 }))
+    const calls = send.mock.calls.length
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(send).toHaveBeenCalledTimes(calls)
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts()).toHaveLength(4)
+    expect(panel()).toContain("Aguardando a confirmação do Opex.")
+    expect(panel()).not.toContain("última tentativa")
 })
 
 it("uma pausa que a página não viu descarta o que ela mediu desde a última notícia", async () => {

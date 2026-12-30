@@ -505,7 +505,8 @@ it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Ze
         act(() => engine.collection.window.dropped())
         reply.available = false
         await pass(60_000)
-        expect(state()).toContain("Envio ao Opex temporariamente indisponível.")
+        // Nada ficou à espera: a mesa parada não vai tentar de novo.
+        expect(state()).toContain("Envio ao Opex indisponível na última tentativa. O próximo sai quando houver novas medições.")
 
         // Desligado antes do envio, depois um reinício do servidor, e por fim religado: cada desfecho fica na própria linha.
         const confirmed = state()!.match(/Recebimento confirmado pelo Opex às [\d:]+/)![0]
@@ -551,6 +552,10 @@ it("quadros da mesa: desligado depois de enviar, não diz que tudo ficou só no 
         expect(text).not.toContain("Os dados ficam só neste aparelho.")
     }
     expect(shown({})).toContain("Os dados ficam só neste aparelho.")
+    const retrying = "A mesa tenta de novo sozinha."
+    expect(shown({ phase: "on", failing: true, waiting: true })).toContain(retrying)
+    expect(shown({ phase: "checking", failing: true })).toContain(retrying)
+    expect(shown({ phase: "on", failing: true, lost: 5 })).not.toContain(retrying)
     expect(shown({ phase: "resampled", waiting: true })).toContain("A amostragem da coleta mudou. Recarregue a página quando for conveniente para voltar a enviar os dados.")
 })
 it("quadros da mesa: só com o vídeo andando, mostra o custo do fundo em vez de dizer que não houve atividade", async () => {

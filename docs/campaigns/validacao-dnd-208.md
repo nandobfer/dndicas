@@ -32,6 +32,8 @@ Em **Diagnóstico → Composição da mesa**, cada um vê a situação do própr
 | Recebimento confirmado pelo Opex | Gravado |
 | Envio parcial | Essas medições não chegaram |
 | Desfecho indisponível | Podem ter chegado ou não, por exemplo depois de um reinício do servidor |
+| Envio ao Opex temporariamente indisponível | Ainda há envio à espera, e a mesa tenta de novo sozinha |
+| Envio ao Opex indisponível na última tentativa | Nada está à espera. O próximo envio sai com o uso da mesa |
 | Envio ao Opex desativado | O administrador desligou. Volta sozinho quando ele religar |
 | A mesa foi atualizada | Recarregue quando for conveniente. Até lá, nada é enviado |
 | A amostragem da coleta mudou | O mesmo: recarregar sorteia a mesa de novo |
