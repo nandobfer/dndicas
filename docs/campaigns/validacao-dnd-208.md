@@ -34,6 +34,7 @@ Em **Diagnóstico → Composição da mesa**, cada um vê a situação do própr
 | Desfecho indisponível | Podem ter chegado ou não, por exemplo depois de um reinício do servidor |
 | Envio ao Opex desativado | O administrador desligou. Volta sozinho quando ele religar |
 | A mesa foi atualizada | Recarregue quando for conveniente. Até lá, nada é enviado |
+| A amostragem da coleta mudou | O mesmo: recarregar sorteia a mesa de novo |
 
 Trocar de motor e repetir a mesma ação é o [teste controlado da DND-207](validacao-dnd-207.md#roteiro-manual). Não faça isso em uma partida real.
 
