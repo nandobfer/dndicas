@@ -23,3 +23,11 @@ it("a página guarda a publicação que a serviu, mesmo quando os dados passam a
 it("fora do ambiente de teste não há publicação", () => {
     expect(render(page()).container.textContent).toBe("nenhuma")
 })
+
+it("republicar o mesmo commit e voltar a uma versão anterior também não trocam a referência da página", () => {
+    const { container, rerender } = render(page("a"))
+    for (const next of ["b", "c", "a"]) {
+        rerender(page(next))
+        expect(container.textContent).toBe("a")
+    }
+})

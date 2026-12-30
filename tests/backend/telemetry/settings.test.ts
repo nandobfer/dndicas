@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { detailEnabled } from "@/features/telemetry/server/detail"
+import { EpicDiagnostics } from "@/features/telemetry/server/epic-diagnostics"
 import { startTelemetry, syncTelemetry, telemetryEnvironment } from "@/features/telemetry/server/settings"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { getIntegrationDef } from "@/lib/integrations/catalog"
@@ -37,8 +39,8 @@ it("nasce ligada só em produção e não guarda credencial", () => {
     const { publicFields, secretFields } = getIntegrationDef("telemetria")
     expect(secretFields).toEqual([])
     const defaults = Object.fromEntries(publicFields.map((field) => [field.key, field.defaultValue]))
-    expect(Object.keys(defaults).sort()).toEqual(["developmentEnabled", "previewEnabled", "productionEnabled", "samplePercent"])
-    expect([defaults.productionEnabled, defaults.previewEnabled, defaults.developmentEnabled].map(String)).toEqual(["true", "false", "false"])
+    expect(Object.keys(defaults).sort()).toEqual(["developmentEnabled", "previewEnabled", "productionDetailEnabled", "productionEnabled", "samplePercent"])
+    expect([defaults.productionEnabled, defaults.previewEnabled, defaults.developmentEnabled, defaults.productionDetailEnabled].map(String)).toEqual(["true", "false", "false", "false"])
 })
 
 it("sem conseguir ler a configuração, mantém a última conhecida", async () => {
@@ -72,4 +74,42 @@ it("sai no endpoint que já existe, junto das métricas HTTP, com o que é conta
     const families = [...body.matchAll(/^# TYPE (\S+)/gm)].map(([, name]) => name)
     expect(new Set(families).size).toBe(families.length)
     for (const line of body.split("\n")) expect(line).toMatch(/^$|^# (HELP|TYPE) \S+ .+$|^[a-z_]+(\{[^{}]*\})? -?[\d.e+-]+$/)
+})
+
+it("o diagnóstico detalhado tem opção própria, desligada para quem já tinha a integração salva", async () => {
+    m.production = true
+    await syncTelemetry()
+    expect(detailEnabled()).toBe(false)
+    m.config.mockResolvedValue({ ...saved, productionDetailEnabled: true })
+    expect(await syncTelemetry()).toEqual({ enabled: true, sampleRate: 0.5 })
+    expect(detailEnabled()).toBe(true)
+    m.config.mockRejectedValue(new Error("banco fora"))
+    await syncTelemetry()
+    expect(detailEnabled()).toBe(true)
+    m.config.mockResolvedValue(saved)
+    await syncTelemetry()
+    expect(detailEnabled()).toBe(false)
+})
+
+it("desligar e religar entre duas verificações do emissor ainda abre outro período de coleta", async () => {
+    m.production = true
+    const emitter = new EpicDiagnostics({ kind: "production", url: "https://opex.example", token: "t", publication: "p", commit: "c".repeat(40) }),
+        runtime = globalThis as { __dndicasEpicDiagnostics?: unknown },
+        before = runtime.__dndicasEpicDiagnostics
+    runtime.__dndicasEpicDiagnostics = emitter
+    try {
+        const apply = async (productionDetailEnabled: boolean) => {
+            m.config.mockResolvedValue({ ...saved, productionDetailEnabled })
+            await syncTelemetry()
+        }
+        await apply(true)
+        const first = emitter.status().period!
+        expect(first).toBeGreaterThan(0)
+        await apply(false)
+        await apply(true)
+        expect(emitter.status().period).toBeGreaterThan(first)
+        await apply(false)
+    } finally {
+        runtime.__dndicasEpicDiagnostics = before
+    }
 })

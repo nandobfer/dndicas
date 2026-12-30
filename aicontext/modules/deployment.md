@@ -66,6 +66,15 @@ porta de verificação do Opex. Sem a substituição, vale o marcador original. 
 devem ser exclusivos do teste. A coleta exige habilitação na publicação e em Integrações →
 Telemetria no Dndicas ([contrato](../../docs/campaigns/dnd-207/contrato-agregados.md)).
 
+## Diagnóstico da mesa em produção
+
+O deploy passa `DNDICAS_RELEASE_COMMIT` (`github.sha`) e `DNDICAS_RELEASE_DEPLOYMENT` (`github.run_id`-`github.run_attempt`) ao script,
+que confere o formato e os entrega ao container pelo overlay. Vale sempre o do job, nunca o do `.env`. Sem eles, o deploy segue e só o
+diagnóstico detalhado fica sem envio. O mesmo commit publicado de novo é outra implantação para as páginas abertas.
+
+A credencial `OPEX_PRODUCTION_TELEMETRY_*` fica no `.env` do servidor. Publicar não liga nada: a coleta depende da opção em
+Integrações → Telemetria ([configuração e condições](../../docs/campaigns/dnd-208/contrato-producao.md#antes-de-ligar)).
+
 ## Prometheus em produção
 
 O deploy da `main` aplica o overlay automaticamente, sem copiar arquivos para o host. O serviço

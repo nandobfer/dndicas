@@ -1,0 +1,116 @@
+{
+  "batch": {
+    "schema": "opex.production-telemetry",
+    "version": 1,
+    "release": {
+      "commit": "c1bb1fa"
+    },
+    "batch": "2d0b8e30-6c75-4b20-9f2c-7d3b8b3c4c32",
+    "emitter": "5d0c2f7a-93b1-4c55-8a6e-0e6b7a1f9c33",
+    "sequence": 42,
+    "window": {
+      "from": "2026-12-29T18:04:00.000Z",
+      "to": "2026-12-29T18:05:00.000Z"
+    },
+    "collection": {
+      "received": 130,
+      "discarded": {
+        "invalid": 2,
+        "limit": 0,
+        "expired": 0,
+        "transport": 0
+      },
+      "sampling": 1
+    },
+    "dimensions": [
+      {
+        "id": "engine",
+        "label": "Motor",
+        "comparable": true,
+        "values": [
+          {
+            "id": "classic",
+            "label": "Clássico",
+            "side": true
+          },
+          {
+            "id": "rust",
+            "label": "Rust",
+            "side": "sim"
+          },
+          {
+            "id": "mixed",
+            "label": "Misto",
+            "side": false
+          },
+          {
+            "id": "none",
+            "label": "Sem motor",
+            "side": false
+          }
+        ]
+      },
+      {
+        "id": "gesture",
+        "label": "Gesto",
+        "comparable": false
+      },
+      {
+        "id": "complexity",
+        "label": "Complexidade",
+        "comparable": false
+      }
+    ],
+    "operations": [
+      {
+        "id": "campaigns.table.compose",
+        "feature": "campaigns",
+        "label": "Composição da mesa",
+        "parent": null
+      },
+      {
+        "id": "campaigns.table.compose.light",
+        "feature": "campaigns",
+        "label": "Luz e sombras",
+        "parent": "campaigns.table.compose"
+      }
+    ],
+    "measurements": [
+      {
+        "operation": "campaigns.table.compose.light",
+        "metric": "duration",
+        "kind": "distribution",
+        "unit": "ms",
+        "dimensions": {
+          "engine": "rust",
+          "user": "Maria Silva"
+        },
+        "count": 120,
+        "sum": 840,
+        "p95": 18,
+        "limits": [
+          4,
+          8
+        ],
+        "buckets": [
+          30,
+          60
+        ]
+      }
+    ]
+  },
+  "response": {
+    "status": 422,
+    "code": "INVALID_BATCH",
+    "paths": [
+      "measurements.0.dimensions.user",
+      "measurements.0.p95",
+      "measurements.0.buckets",
+      "measurements.0.count",
+      "measurements.0.min",
+      "measurements.0.max",
+      "release.commit",
+      "dimensions.0.values.1.side"
+    ]
+  }
+}

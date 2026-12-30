@@ -219,6 +219,15 @@ it("diz quem trabalhou no quadro: ninguém, um motor ou os dois", () => {
         profiler.operated("fog", "classic", 1)
     }).kinds).toEqual({ fog: "mixed" })
 })
+it("a conta que o Rust falhou e o clássico refez não é amostra de nenhum dos dois, no quadro e fora dele", () => {
+    expect(frame(() => {
+        profiler.ran("fog", "recovery")
+        profiler.operated("fog", "recovery", 1)
+        profiler.operated("fog", "classic", 1)
+    }).kinds).toEqual({ fog: "recovery" })
+    profiler.operated("collision", "recovery", 3)
+    expect(observer.outside.mock.calls).toEqual([["collision", "recovery", 3]])
+})
 it("conta do motor para outra superfície não entra na amostra da mesa", () => {
     elsewhere(() => profiler.operated("map", "rust", 3))
     expect(observer.outside).not.toHaveBeenCalled()

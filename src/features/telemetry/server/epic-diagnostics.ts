@@ -1,14 +1,17 @@
-import { createHash, randomUUID } from "node:crypto"
-import { dimensions, limits, operations, type Dimension } from "@/features/campaigns/engine/diagnostic-catalog"
+import { randomUUID } from "node:crypto"
+import { limits, operations, type Dimension } from "@/features/campaigns/engine/diagnostic-catalog"
 import { AGE_MS, hourOf, type Interval, type Receipt } from "@/features/campaigns/engine/diagnostic-contract"
-import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import { amountsOf, amountOf, SeriesSet, type Series } from "../series"
+import { detailEnabled } from "./detail"
+import { diagnosticTarget, type DiagnosticTarget } from "./diagnostic-target"
+import { confirms, productionContract, testContract, type Contract } from "./production-diagnostics-contract"
 import { telemetry } from "./telemetry"
 
 /**
- * Envio dos agregados ao Opex pelo contrato `opex.test-telemetry` v1 (DND-207 e OPE-293), só do ambiente de teste do épico. O Opex entrega
- * endereço e credencial no `.env` de cada publicação e sabe por eles de que versão são os dados: o corpo não declara nada disso.
+ * Envio dos agregados ao Opex: `opex.test-telemetry` v1 no ambiente de teste do épico (DND-207 e OPE-293) e `opex.production-telemetry` v1 em
+ * produção (DND-208 e OPE-294). A soma, a fila e as janelas são as mesmas; o destino e o que cada recusa significa mudam. Cada processo tem no
+ * máximo um emissor, o do ambiente dele.
  */
 const HOUR_MS = 3_600_000
 const TICK_MS = 5_000
@@ -23,36 +26,28 @@ const MAX_BYTES = 5 * 1024 * 1024
 const EXPIRES_MS = 24 * HOUR_MS
 const WAITS = [5_000, 15_000, 60_000, 300_000]
 const TIMEOUT_MS = 10_000
+/** Corpo que o Opex aceita. */
+const MAX_BODY = 256 * 1024
+/** Taxas de amostragem recentes: uma página aberta antes da mudança ainda envia com a dela. */
+const RATES = 4
 /** Desfechos lembrados para a página saber dos próprios dados. */
 const REMEMBERED = 60
-
-export type EpicTarget = { url: string; token: string; publication: string }
-
-/** Destino desta publicação. `null` fora do ambiente de teste do épico: o marcador comum de prévia não basta. */
-export function epicTarget(env: Record<string, string | undefined> = process.env): EpicTarget | null {
-    const { OPEX_TELEMETRY_URL: url, OPEX_TELEMETRY_TOKEN: token, OPEX_TELEMETRY_VERSION: version } = env
-    try {
-        if (deployment("hocuspocus", env).label !== "Prévia" || version !== "1" || !url || !token) return null
-        const published = /^(mt_pub_[\w-]+)\.[\w-]+$/.exec(token)?.[1],
-            { protocol, username, password } = new URL(url)
-        if (!published || protocol !== "https:" || username || password) return null
-        return { url, token, publication: createHash("sha256").update(published).digest("hex").slice(0, 16) }
-    } catch {
-        return null
-    }
-}
 
 /** `last`: a coleta foi desligada com ele no ar. Religar não dá outra tentativa. */
 type Batch = { id: string; from: number; body: string; bytes: number; amount: number; last?: boolean }
 /** Séries que sairão juntas em um envio. */
-type Pile = { id: string; from: number; series: SeriesSet; received: number; discarded: { invalid: number; limit: number; expired: number; transport: number } }
-const pile = (from: number): Pile => ({ id: randomUUID(), from, series: new SeriesSet(), received: 0, discarded: { invalid: 0, limit: 0, expired: 0, transport: 0 } })
-type Outcome = "accepted" | "lost" | "stop" | { retryAfter: number }
+type Pile = { id: string; from: number; /** Parte das aberturas da mesa que estas medições representam. */ sampling: number; series: SeriesSet; received: number; discarded: { invalid: number; limit: number; expired: number; transport: number } }
+const pile = (from: number, sampling = telemetry.settings().sampleRate): Pile => ({ id: randomUUID(), from, sampling, series: new SeriesSet(), received: 0, discarded: { invalid: 0, limit: 0, expired: 0, transport: 0 } })
+type Outcome = "accepted" | "lost" | "stop" | { retryAfter: number; pending?: boolean }
+/** Último impedimento, para quem administra. */
+export type DiagnosticIssue = "credential" | "contract" | "pending" | "offline" | "refused"
 
 export class EpicDiagnostics {
     private open = pile(Date.now())
-    /** O que foi observado na hora anterior e chegou depois da virada. */
-    private late?: Pile & { to: number; since: number }
+    /** O que não cabe na janela aberta: a hora anterior, depois da virada, e a amostragem anterior, depois da mudança. */
+    private readonly late = new Map<string, Pile & { to: number; since: number }>()
+    private rates: number[] = []
+    private readonly contract: Contract
     /** Séries de cada hora, para o teto do contrato. */
     private readonly hours = new Map<number, Set<string>>()
     private queue: Batch[] = []
@@ -62,32 +57,56 @@ export class EpicDiagnostics {
     /** Já saiu, e o desfecho ainda não é conhecido. */
     private flying?: Batch
     private failures = 0
+    /** A última tentativa falhou. A espera pela comprovação do deploy não é falha. */
+    private failing = false
+    private issue: DiagnosticIssue | null = null
+    private confirmedAt: number | null = null
     private retryAt = 0
     private stopped = false
+    private period: number | null = null
+    private lastPeriod = 0
     private readonly confirmed: string[] = []
     private readonly lost: string[] = []
 
-    constructor(private readonly target: EpicTarget) {}
+    constructor(private readonly target: DiagnosticTarget) {
+        this.contract = target.kind === "production" ? productionContract(target.commit) : testContract
+        this.observe()
+    }
 
     get enabled() {
         const { enabled, sampleRate } = telemetry.settings()
-        return !this.stopped && enabled && sampleRate > 0
+        return !this.stopped && enabled && sampleRate > 0 && (this.target.kind === "test" || detailEnabled())
+    }
+    /** Anota se a coleta está ligada. Chamado a cada mudança da configuração, para nenhuma pausa passar sem abrir outro período. */
+    observe() {
+        if (!this.enabled) {
+            this.period = null
+            this.rest()
+        } else this.period ??= this.lastPeriod = Math.max(Date.now(), this.lastPeriod + 1)
+        return this.period !== null
     }
     status() {
-        return { enabled: this.enabled, publication: this.target.publication, available: !this.failures, confirmed: [...this.confirmed], lost: [...this.lost] }
+        this.observe()
+        return { enabled: this.enabled, period: this.period, rates: [...new Set([...this.rates, telemetry.settings().sampleRate])], publication: this.target.publication, available: !this.failing, confirmed: [...this.confirmed], lost: [...this.lost] }
     }
-    /** Soma as séries de um lote já validado na hora em que foram observadas. Devolve quantas entraram e o envio que as levará. */
-    accept(all: readonly Series[], window: Interval): Receipt {
+    /** Para o teste da integração: sem endereço, credencial nem identificador de lote. */
+    diagnosis() {
+        return { stopped: this.stopped, issue: this.issue, waiting: this.queue.length, confirmedAt: this.confirmedAt }
+    }
+    /**
+     * Soma as séries de um lote já validado na hora em que foram observadas. `sampling`: a taxa com que a página foi sorteada. Devolve quantas
+     * entraram e o envio que as levará.
+     */
+    accept(all: readonly Series[], window: Interval, sampling: number): Receipt {
         this.turn()
         const now = Date.now(),
             total = amountsOf(all)
-        if (now - window.from > AGE_MS) {
-            this.open.received += total
-            this.open.discarded.expired += total
+        if (now - window.from > AGE_MS || !this.rates.includes(sampling)) {
+            this.outdated(total)
             return { batch: null, accepted: 0, discarded: total }
         }
         const hour = hourOf(Math.min(window.from, now)),
-            target = hour < hourOf(this.open.from) ? this.past(window, now) : this.open,
+            target = hour < hourOf(this.open.from) || sampling !== this.open.sampling ? this.aside(window, now, sampling) : this.open,
             known = this.hours.get(hour) ?? new Set<string>()
         this.hours.set(hour, known)
         let discarded = 0
@@ -109,16 +128,22 @@ export class EpicDiagnostics {
         this.open.received++
         this.open.discarded.invalid++
     }
+    /** Medições desta implantação que não podem mais entrar. */
+    private outdated(amount: number) {
+        this.open.received += amount
+        this.open.discarded.expired += amount
+    }
     tick() {
-        if (!this.enabled) return this.rest()
+        if (!this.observe()) return
         this.turn()
         void this.flush()
     }
     /** Fecha a janela e tenta entregar tudo antes de o processo sair: depois da troca de versão, o Opex recusa o que é desta. */
     async close() {
         if (!this.enabled) return
+        this.turn()
         this.cut(Date.now())
-        this.cutLate()
+        for (const key of this.late.keys()) this.cutLate(key)
         this.retryAt = 0
         await this.sending
         await this.flush()
@@ -128,10 +153,10 @@ export class EpicDiagnostics {
     private rest() {
         const { flying } = this
         for (const batch of this.queue) if (batch !== flying) this.remember(this.lost, batch.id)
-        for (const each of [this.late, this.open]) if (each?.series.size) this.remember(this.lost, each.id)
+        for (const each of [...this.late.values(), this.open]) if (each.series.size) this.remember(this.lost, each.id)
         if (flying) flying.last = true
         this.queue = flying ? [flying] : []
-        this.late = undefined
+        this.late.clear()
         this.open = pile(Date.now())
     }
     /** Fecha as janelas vencidas. Antes de somar também, para nada depois da hora cheia entrar na janela anterior. */
@@ -142,8 +167,17 @@ export class EpicDiagnostics {
             this.cut(this.open.from + WINDOW_MS)
             this.open.from = now
         }
+        this.sampled(now)
         while (now >= this.hourEnd() || now - this.open.from >= (this.open.series.size ? ACTIVE_MS : QUIET_MS)) this.cut(now)
-        if (this.late && now - this.late.since >= ACTIVE_MS) this.cutLate()
+        for (const [key, { since }] of this.late) if (now - since >= ACTIVE_MS) this.cutLate(key)
+    }
+    /** Com outra taxa de amostragem começa outra janela: nenhuma medição sai declarada com uma fração que não é a dela. */
+    private sampled(now: number) {
+        const { sampleRate } = telemetry.settings()
+        if (this.rates.at(-1) !== sampleRate) this.rates = [...this.rates.filter((rate) => rate !== sampleRate), sampleRate].slice(-RATES)
+        if (this.open.sampling === sampleRate) return
+        if (this.open.series.size) this.cut(Math.max(now, this.open.from + 1))
+        this.open.sampling = sampleRate
     }
     private hourEnd() {
         return (hourOf(this.open.from) + 1) * HOUR_MS
@@ -157,49 +191,57 @@ export class EpicDiagnostics {
         // A hora anterior ainda pode receber atrasados.
         for (const hour of this.hours.keys()) if (hour < hourOf(to) - 1) this.hours.delete(hour)
     }
-    private past({ from, to }: Interval, now: number) {
+    private aside({ from, to }: Interval, now: number, sampling: number) {
+        from = Math.min(from, now)
         // Com um instante só, a janela ainda precisa de duração.
-        to = Math.max(to, from + 1)
-        const { late } = this
-        if (late && (hourOf(late.from) !== hourOf(from) || Math.max(late.to, to) - Math.min(late.from, from) > WINDOW_MS)) this.cutLate()
-        this.late ??= { ...pile(from), to, since: now }
-        this.late.from = Math.min(this.late.from, from)
-        this.late.to = Math.max(this.late.to, to)
-        return this.late
+        to = Math.max(Math.min(to, now), from + 1)
+        const key = `${hourOf(from)}|${sampling}`,
+            known = this.late.get(key)
+        if (known && Math.max(known.to, to) - Math.min(known.from, from) > WINDOW_MS) this.cutLate(key)
+        const own = this.late.get(key) ?? { ...pile(from, sampling), to, since: now }
+        own.from = Math.min(own.from, from)
+        own.to = Math.max(own.to, to)
+        this.late.set(key, own)
+        return own
     }
-    private cutLate() {
-        const { late } = this
-        this.late = undefined
+    private cutLate(key: string) {
+        const late = this.late.get(key)
+        this.late.delete(key)
         if (late) this.seal(late, late.to)
     }
     private seal(sealed: Pile, to: number) {
         const all = sealed.series.take(),
-            body = this.compose(sealed, all, to)
-        this.queue.push({ id: sealed.id, from: sealed.from, body, bytes: Buffer.byteLength(body), amount: amountsOf(all) })
+            body = this.compose(sealed, all, to),
+            bytes = Buffer.byteLength(body),
+            amount = amountsOf(all)
+        if (bytes > MAX_BODY) {
+            this.open.discarded.limit += amount
+            return this.remember(this.lost, sealed.id)
+        }
+        this.queue.push({ id: sealed.id, from: sealed.from, body, bytes, amount })
         const heavy = () => this.queue.length > MAX_BATCHES || this.queue.reduce((sum, { bytes }) => sum + bytes, 0) > MAX_BYTES
         // O primeiro pode estar no ar.
         while (this.queue.length > 1 && heavy()) this.lose(this.queue[this.sending ? 1 : 0])
     }
-    private compose({ id: batch, from, received, discarded }: Pile, all: readonly Series[], to: number) {
+    private compose({ id: batch, from, sampling, received, discarded }: Pile, all: readonly Series[], to: number) {
         const used = new Set<string>(),
-            named = new Set<string>()
+            named = new Set<Dimension>()
         const measurements = all.map(({ operation, metric, dimensions: by, ...value }) => {
             const { parent, metrics } = operations.get(operation)!,
                 { unit } = metrics[metric]
             used.add(operation)
             if (parent) used.add(parent)
-            for (const name of Object.keys(by)) named.add(name)
+            for (const name of Object.keys(by)) named.add(name as Dimension)
             return { operation, metric, unit, dimensions: by, ...value, ...(value.kind === "distribution" ? { limits: limits[unit as keyof typeof limits] } : {}) }
         })
         return JSON.stringify({
-            schema: "opex.test-telemetry",
-            version: 1,
+            ...this.contract.head,
             batch,
             emitter: this.emitter,
             sequence: ++this.sequence,
             window: { from: new Date(from).toISOString(), to: new Date(to).toISOString() },
-            collection: { received, discarded, sampling: telemetry.settings().sampleRate },
-            dimensions: [...named].map((id) => ({ id, label: dimensions[id as Dimension].label, comparable: dimensions[id as Dimension].comparable })),
+            collection: { received, discarded, sampling },
+            dimensions: this.contract.declare([...named]),
             operations: [...used].map((id) => ({ id, feature: "campaigns", label: operations.get(id)!.label, parent: operations.get(id)!.parent })),
             measurements,
         })
@@ -229,18 +271,23 @@ export class EpicDiagnostics {
             this.flying = undefined
             if (typeof outcome === "object" && !this.enabled) return this.rest()
             if (typeof outcome === "object") {
+                this.failing = !outcome.pending
+                this.issue = outcome.pending ? "pending" : "offline"
                 if (batch.last) this.lose(batch)
                 const wait = WAITS[Math.min(this.failures++, WAITS.length - 1)]
                 this.retryAt = Date.now() + Math.max(wait * (0.8 + Math.random() * 0.4), outcome.retryAfter)
                 return
             }
             this.failures = 0
+            this.failing = false
             if (outcome === "stop") {
                 this.stopped = true
                 return this.rest()
             }
             if (outcome === "accepted") {
                 this.queue.shift()
+                this.issue = null
+                this.confirmedAt = Date.now()
                 this.remember(this.confirmed, batch.id)
             } else this.lose(batch)
         }
@@ -257,16 +304,17 @@ export class EpicDiagnostics {
                     signal: AbortSignal.timeout(TIMEOUT_MS),
                 }),
                 { status } = response,
-                answer = (await response.json().catch(() => null)) as { success?: boolean; code?: unknown; data?: { batch?: unknown } } | null
-            // Só a resposta do próprio Opex sobre este envio vale como confirmação.
-            if (response.ok) return answer?.success === true && answer.data?.batch === id ? "accepted" : later
-            if (status === 429 || status >= 500 || (status === 409 && answer?.code === "PUBLICATION_PENDING")) {
+                answer = (await response.json().catch(() => null)) as { code?: unknown } | null
+            if (response.ok) return confirms(answer, id) ? "accepted" : later
+            const code = typeof answer?.code === "string" && /^[A-Z_]{1,40}$/.test(answer.code) ? answer.code : null,
+                verdict = this.contract.judge(status, code)
+            if (verdict === "retry" || verdict === "pending") {
                 const seconds = Number(response.headers.get("retry-after"))
-                return { retryAfter: Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0) * 1000, HOUR_MS) : 0 }
+                return { retryAfter: Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0) * 1000, HOUR_MS) : 0, pending: verdict === "pending" }
             }
-            const code = typeof answer?.code === "string" && /^[A-Z_]{1,40}$/.test(answer.code) ? answer.code : null
-            logger.warn({ status, code }, "[telemetria] O Opex recusou os agregados do ambiente de teste")
-            return [401, 403, 410].includes(status) ? "stop" : "lost"
+            logger.warn({ status, code, environment: this.target.kind }, "[telemetria] O Opex recusou os agregados do motor da mesa")
+            this.issue = verdict === "stop" ? "credential" : code === "UNSUPPORTED_VERSION" ? "contract" : "refused"
+            return verdict
         } catch {
             return later
         }
@@ -277,7 +325,7 @@ const runtime = globalThis as typeof globalThis & { __dndicasEpicDiagnostics?: E
 /** Um por processo: a instrumentação e as rotas do Next dividem o mesmo. */
 export function epicDiagnostics(): EpicDiagnostics | null {
     if (runtime.__dndicasEpicDiagnostics === undefined) {
-        const target = epicTarget()
+        const target = diagnosticTarget()
         runtime.__dndicasEpicDiagnostics = target && new EpicDiagnostics(target)
     }
     return runtime.__dndicasEpicDiagnostics

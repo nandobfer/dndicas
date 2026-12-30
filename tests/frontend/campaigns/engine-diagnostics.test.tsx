@@ -15,7 +15,7 @@ import { initialOptions } from "@/features/campaigns/tools/measurements"
 import type { Visual } from "@/features/campaigns/tools/schema"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import { EngineFailure, type EngineCore } from "@/features/vtt-engine/contracts"
-import { setEnginePreference } from "@/features/vtt-engine/preferences"
+import { enginePreferences, setEnginePreference } from "@/features/vtt-engine/preferences"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { fakeExports } from "../../backend/vtt-engine/fake-wasm"
 
@@ -478,7 +478,7 @@ it("quadros da mesa: sem atividade, perdas, envio desligado e Zerar", async () =
     expect(state()).not.toContain("Coleta parcial")
 })
 it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Zerar não o apaga", async () => {
-    const reply = { enabled: true, publication: "pub", available: true, now: Date.now(), batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
+    const reply = { result: null as string | null, enabled: true, publication: "pub", generation: "5b0c8f0e-6a53-4c0e-9d57-0d3f1f1b7a01", period: 0, rates: [1], available: true, now: Date.now(), batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
         send = vi.fn(async () => Response.json({ success: true, data: reply }))
     vi.stubGlobal("fetch", send)
     let stop = () => {}
@@ -505,7 +505,26 @@ it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Ze
         act(() => engine.collection.window.dropped())
         reply.available = false
         await pass(60_000)
-        expect(state()).toContain("Envio ao Opex temporariamente indisponível.")
+        // Nada ficou à espera: a mesa parada não vai tentar de novo.
+        expect(state()).toContain("Envio ao Opex indisponível na última tentativa. O próximo sai quando houver novas medições.")
+
+        // Desligado antes do envio, depois um reinício do servidor, e por fim religado: cada desfecho fica na própria linha.
+        const confirmed = state()!.match(/Recebimento confirmado pelo Opex às [\d:]+/)![0]
+        act(() => engine.collection.window.dropped())
+        Object.assign(reply, { available: true, enabled: false, result: "refused", confirmed: [], accepted: 0 })
+        await pass(60_000)
+        expect(state()).toContain("Envio ao Opex desativado. As novas medições ficam só neste aparelho.")
+        expect(state()).toContain("Envio parcial: 1 medições não chegaram.")
+        Object.assign(reply, { enabled: true, result: null })
+        await pass(60_000)
+        expect(state()).not.toContain("Envio ao Opex desativado")
+        act(() => engine.collection.window.dropped())
+        reply.result = "unknown"
+        await pass(60_000)
+        act(() => engine.clear())
+        expect(state()).toContain("Desfecho indisponível: 1 medições enviadas ficaram sem resposta.")
+        expect(state()).toContain("Envio parcial: 1 medições não chegaram.")
+        expect(state()).toContain(confirmed)
     } finally {
         act(() => stop())
         vi.useRealTimers()
@@ -533,6 +552,11 @@ it("quadros da mesa: desligado depois de enviar, não diz que tudo ficou só no 
         expect(text).not.toContain("Os dados ficam só neste aparelho.")
     }
     expect(shown({})).toContain("Os dados ficam só neste aparelho.")
+    const retrying = "A mesa tenta de novo sozinha."
+    expect(shown({ phase: "on", failing: true, waiting: true })).toContain(retrying)
+    expect(shown({ phase: "checking", failing: true })).toContain(retrying)
+    expect(shown({ phase: "on", failing: true, lost: 5 })).not.toContain(retrying)
+    expect(shown({ phase: "resampled", waiting: true })).toContain("A amostragem da coleta mudou. Recarregue a página quando for conveniente para voltar a enviar os dados.")
 })
 it("quadros da mesa: só com o vídeo andando, mostra o custo do fundo em vez de dizer que não houve atividade", async () => {
     act(() => engine.samples.ground({ draw: 12, spent: new Map([["map", 12]]), bridge: new Map(), kinds: {} }))
@@ -545,11 +569,21 @@ it("quadros da mesa: a comparação do quadro inteiro separa o que o Rust não p
     frames(ENOUGH, 9, "classic", { kinds: { light: "classic", compose: "classic" } })
     frames(ENOUGH, 4, "rust", { kinds: { light: "rust", compose: "rust" } })
     frames(2, 4, "rust")
-    frames(1, 4, "rust", { kinds: { light: "mixed", compose: "mixed" } })
+    frames(1, 4, "rust", { kinds: { light: "recovery", compose: "recovery" } })
     await open()
     const compared = () => document.querySelector("[data-frame-comparison]")?.textContent
     expect(compared()).toContain("Quadro inteiro planejado em Rust, sem a conferência")
     expect(compared()).toContain("Rust escolhido, refeito sem planejar (2)")
     expect(compared()).toContain("Voltou ao Clássico no meio do quadro (1)")
-    expect(frameRow("light-mixed")).toContain("Iluminação e sombras · Misto")
+    expect(frameRow("light-recovery")).toContain("Iluminação e sombras · Recuperação pelo Clássico")
+})
+it("outra janela que troca de motor não muda a escolha desta, nem perde a dela no aparelho", async () => {
+    await open()
+    fireEvent.click(resource("light").getByText("Rust"))
+    localStorage.setItem("dndicas:vtt-engine", JSON.stringify({ light: "classic", fog: "classic" }))
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "dndicas:vtt-engine" })))
+    expect(enginePreferences()).toMatchObject({ light: "rust", fog: "auto" })
+    fireEvent.click(resource("sight").getByText("Clássico"))
+    expect(enginePreferences()).toMatchObject({ light: "rust", fog: "auto", sight: "classic" })
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toMatchObject({ light: "classic", fog: "classic", sight: "classic" })
 })

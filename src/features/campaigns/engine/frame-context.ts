@@ -16,11 +16,13 @@ export type Marked = "tokens" | "exploration" | "light" | "drawing"
 /** Atividades em que os quadros se seguem por um gesto. Nas outras, a distância entre dois quadros não diz nada sobre a fluidez. */
 export const moving: ReadonlySet<Activity> = new Set<Activity>(["camera", "zoom", "tokens", "drawing", "simultaneous"])
 
-/** `mixed`: os dois motores trabalharam, como na volta ao clássico no meio do quadro. */
-export type Ran = EngineKind | "mixed"
+/** Quem respondeu a uma conta. `recovery`: o Rust falhou nela, e o clássico a refez. Não é amostra de nenhum dos dois. */
+export type Served = EngineKind | "recovery"
+/** `mixed`: os dois motores trabalharam. */
+export type Ran = Served | "mixed"
 /** Motores que trabalharam dentro de um quadro. Escolhido e sem trabalho não entra. */
 export type Kinds = Partial<Record<Capability, Ran>>
-export const joined = (before: Ran | undefined, kind: Ran): Ran => (before && before !== kind ? "mixed" : kind)
+export const joined = (before: Ran | undefined, kind: Ran): Ran => (!before || before === kind ? kind : before === "recovery" || kind === "recovery" ? "recovery" : "mixed")
 /** `none`: a etapa não precisou de motor neste quadro. */
 export type StageEngine = Ran | "none"
 const served: Partial<Record<Stage, readonly Capability[]>> = {

@@ -1,0 +1,343 @@
+[
+  {
+    "name": "cada motor em um lote",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30
+        }
+      ],
+      [
+        {
+          "engine": "rust",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [
+      [
+        30,
+        30
+      ]
+    ],
+    "missing": []
+  },
+  {
+    "name": "30 de cada só somando os lotes",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 12
+        },
+        {
+          "engine": "rust",
+          "count": 20
+        }
+      ],
+      [
+        {
+          "engine": "classic",
+          "count": 18
+        }
+      ],
+      [
+        {
+          "engine": "rust",
+          "count": 10
+        }
+      ]
+    ],
+    "pairs": [
+      [
+        30,
+        30
+      ]
+    ],
+    "missing": []
+  },
+  {
+    "name": "29 de um lado",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 29
+        }
+      ],
+      [
+        {
+          "engine": "rust",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        29,
+        30
+      ]
+    ]
+  },
+  {
+    "name": "só um motor",
+    "lots": [
+      [
+        {
+          "engine": "rust",
+          "count": 40
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        0,
+        40
+      ]
+    ]
+  },
+  {
+    "name": "outra plataforma",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30,
+          "platform": "desktop"
+        }
+      ],
+      [
+        {
+          "engine": "rust",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        30,
+        0
+      ],
+      [
+        0,
+        30
+      ]
+    ]
+  },
+  {
+    "name": "outra qualidade",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30,
+          "quality": "low"
+        }
+      ],
+      [
+        {
+          "engine": "rust",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        30,
+        0
+      ],
+      [
+        0,
+        30
+      ]
+    ]
+  },
+  {
+    "name": "outra atividade",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30,
+          "gesture": "zoom"
+        }
+      ],
+      [
+        {
+          "engine": "rust",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        30,
+        0
+      ],
+      [
+        0,
+        30
+      ]
+    ]
+  },
+  {
+    "name": "outra complexidade",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30,
+          "complexity": "large"
+        }
+      ],
+      [
+        {
+          "engine": "rust",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        30,
+        0
+      ],
+      [
+        0,
+        30
+      ]
+    ]
+  },
+  {
+    "name": "outra etapa",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30,
+          "stage": "sight"
+        }
+      ],
+      [
+        {
+          "engine": "rust",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        30,
+        0
+      ],
+      [
+        0,
+        30
+      ]
+    ]
+  },
+  {
+    "name": "mixed não é um lado",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30
+        }
+      ],
+      [
+        {
+          "engine": "mixed",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        30,
+        0
+      ]
+    ]
+  },
+  {
+    "name": "recovery não é um lado",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30
+        }
+      ],
+      [
+        {
+          "engine": "recovery",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        30,
+        0
+      ]
+    ]
+  },
+  {
+    "name": "none não é um lado",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30
+        }
+      ],
+      [
+        {
+          "engine": "none",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        30,
+        0
+      ]
+    ]
+  },
+  {
+    "name": "idle não é um lado",
+    "lots": [
+      [
+        {
+          "engine": "classic",
+          "count": 30
+        }
+      ],
+      [
+        {
+          "engine": "idle",
+          "count": 30
+        }
+      ]
+    ],
+    "pairs": [],
+    "missing": [
+      [
+        30,
+        0
+      ]
+    ]
+  }
+]

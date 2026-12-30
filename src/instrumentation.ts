@@ -38,7 +38,7 @@ export async function register() {
             .then(({ startTelemetry }) => startTelemetry())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao iniciar a coleta da telemetria"))
 
-        // DND-207: agregados do motor da mesa para o Opex, só no ambiente de teste do épico.
+        // DND-207 e DND-208: agregados do motor da mesa para o Opex, no ambiente de teste do épico ou em produção, se houver destino.
         void import("@/features/telemetry/server/epic-diagnostics")
             .then(({ startEpicDiagnostics }) => startEpicDiagnostics())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao iniciar o envio dos agregados do motor"))

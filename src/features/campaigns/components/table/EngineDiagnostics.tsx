@@ -109,7 +109,7 @@ function Resource({
                     if (value === "rust" && state.phase === "idle") load()
                 }}
             />
-            <Facts rows={[["Em uso", state.effective ? engines[state.effective] : "Nenhuma operação ainda"]]} />
+            <Facts rows={[["Motor que respondeu por último", state.effective ? engines[state.effective] : "Nenhuma operação ainda"]]} />
             {wants && state.phase === "failed" ? (
                 <WindowError retry={retry}>
                     {failures[state.reason ?? "execution"]} Usando o motor clássico temporariamente.

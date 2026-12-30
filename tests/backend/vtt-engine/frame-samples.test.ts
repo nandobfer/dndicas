@@ -115,10 +115,11 @@ it("quadro inteiro por motor sai sem a conferência, e o tempo percebido continu
 it("escolhido sem trabalhar e os dois no mesmo quadro ficam fora da comparação", () => {
     add(1, { kinds: {} })
     add(1, { spent: { plan: 3 }, kinds: { compose: "mixed" } })
+    add(1, { spent: { tokens: 3 }, kinds: { compose: "recovery", movement: "recovery" } })
     add(1, { spent: { drawings: 2 }, kinds: { compose: "rust", measurement: "rust", grid: "classic" } })
     const { composers, costs } = only()
-    expect(composers).toMatchObject({ classic: null, rust: { count: 1 }, mixed: { count: 1 }, idle: { count: 1 } })
-    expect(costs.map(({ stage, engine }) => `${stage}:${engine}`)).toEqual(["plan:mixed", "map:none", "drawings:mixed"])
+    expect(composers).toMatchObject({ classic: null, rust: { count: 1 }, mixed: { count: 1 }, recovery: { count: 1 }, idle: { count: 1 } })
+    expect(costs.map(({ stage, engine }) => `${stage}:${engine}`)).toEqual(["plan:mixed", "map:none", "drawings:mixed", "tokens:recovery"])
     expect(compareStages(only())).toEqual([])
 })
 it("o fundo em vídeo tem conta própria, fora dos quadros de quem mexe na mesa", () => {

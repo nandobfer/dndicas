@@ -3,6 +3,8 @@ import { telemetrySettingsOf } from "@nandobfer/integracoes/telemetria/integrati
 import { getIntegrationConfig } from "@/lib/integrations/config"
 import { isProductionDeployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
+import { setDetail } from "./detail"
+import { epicDiagnostics } from "./epic-diagnostics"
 import { telemetry } from "./telemetry"
 import { seedPreparationSeries } from "@/features/campaigns/server/preparation-telemetry"
 import { seedCampaignSeries } from "@/features/campaigns/server/telemetry"
@@ -18,9 +20,12 @@ export function telemetryEnvironment(): TelemetryEnvironment {
 /** Aplica a configuração salva neste processo. Sem conseguir lê-la, vale a última conhecida (no boot, desligada). */
 export async function syncTelemetry(): Promise<TelemetrySettings> {
     try {
-        const next = telemetrySettingsOf(await getIntegrationConfig("telemetria"), telemetryEnvironment())
+        const config = await getIntegrationConfig("telemetria"),
+            next = telemetrySettingsOf(config, telemetryEnvironment())
         const wasEnabled = telemetry.settings().enabled
         telemetry.configure(next)
+        setDetail(config.productionDetailEnabled === true)
+        epicDiagnostics()?.observe()
         if (next.enabled && !wasEnabled) {
             seedCampaignSeries()
             seedPreparationSeries()

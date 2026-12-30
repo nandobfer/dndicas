@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { dimensions, limits, operations, type Dimension } from "./diagnostic-catalog"
 
-/** Entre a página da mesa e o servidor do Dndicas. O contrato com o Opex é outro (`telemetry/server/epic-diagnostics.ts`). */
+/** Entre a página da mesa e o servidor do Dndicas. O contrato com o Opex é outro (`telemetry/server/production-diagnostics-contract.ts`). */
 export const LOT_BYTES = 16 * 1024
 /** Maior intervalo observado em um lote. */
 export const SPAN_MS = 5 * 60_000
@@ -24,6 +24,34 @@ const amount = z.number().min(0).max(Number.MAX_SAFE_INTEGER),
             platform: z.enum(dimensions.platform.values).optional(),
         } satisfies Record<Dimension, z.ZodType>),
     }
+/**
+ * Se existem observações com este mínimo, máximo, soma e contagem por faixa. Cada extremo ocorreu ao menos uma vez; as outras observações ficam
+ * entre os limites da faixa delas, sem passar dos extremos.
+ */
+function possible({ count, sum, min, max, buckets }: { count: number; sum: number; min: number; max: number; buckets: readonly number[] }, edges: readonly number[]) {
+    const bandOf = (value: number) => {
+        const at = edges.findIndex((limit) => value <= limit)
+        return at < 0 ? edges.length : at
+    }
+    const first = bandOf(min),
+        last = bandOf(max)
+    if (min > max || buckets.length !== edges.length + 1 || buckets.findIndex(Boolean) !== first || buckets.findLastIndex(Boolean) !== last || buckets.reduce((all, own) => all + own, 0) !== count) return false
+    // A soma vem de números quebrados: a folga é só a do arredondamento.
+    const slack = 1e-6 * (1 + sum)
+    if (min === max) return Math.abs(sum - min * count) <= slack
+    const others = [...buckets]
+    others[first]--
+    others[last]--
+    if (others[first] < 0 || others[last] < 0) return false
+    let least = min + max,
+        most = min + max
+    others.forEach((own, i) => {
+        if (!own) return
+        least += own * Math.max(min, edges[i - 1] ?? 0)
+        most += own * Math.min(max, edges[i] ?? max)
+    })
+    return sum >= least - slack && sum <= most + slack
+}
 const series = z
     .discriminatedUnion("kind", [
         z.strictObject({ ...named, kind: z.literal("distribution"), count: whole.min(1), sum: amount, min: amount, max: amount, buckets: z.array(whole).max(25) }),
@@ -36,15 +64,7 @@ const series = z
         if (metric?.kind !== item.kind || Object.keys(item.dimensions).sort().join() !== [...metric.by].sort().join()) return false
         if (item.kind === "total") return item.total <= MOST[metric.unit]
         if (item.kind === "ratio") return item.numerator <= item.denominator
-        // A soma vem de números quebrados: a folga é só a do arredondamento.
-        const slack = 1e-6 * (1 + item.sum)
-        return (
-            item.min <= item.max &&
-            item.sum >= item.min * item.count - slack &&
-            item.sum <= item.max * item.count + slack &&
-            item.buckets.length === limits[metric.unit as keyof typeof limits].length + 1 &&
-            item.buckets.reduce((sum, count) => sum + count, 0) === item.count
-        )
+        return possible(item, limits[metric.unit as keyof typeof limits])
     })
 
 export const lotSchema = z.strictObject({
@@ -52,7 +72,13 @@ export const lotSchema = z.strictObject({
     /** Aleatório, só deste lote: o reenvio não soma de novo. */
     id: z.uuid(),
     publication: z.string().min(1).max(40),
+    /** A do servidor quando o lote foi montado. O reenvio mantém a mesma. */
+    generation: z.uuid(),
+    /** O período de coleta que a página conhecia ao medir. */
+    period: z.int().min(0),
     release: z.string().max(40),
+    /** Taxa com que esta abertura da mesa foi sorteada. */
+    sampling: z.number().gt(0).max(1),
     /** Da primeira à última observação, no relógio do servidor. Não atravessa a hora cheia, e o reenvio mantém o mesmo. */
     window: z.strictObject({ from: z.int().min(0), to: z.int().min(0) }).refine(({ from, to }) => from <= to && to - from <= SPAN_MS && hourOf(from) === hourOf(to)),
     series: z.array(series).min(1).max(200),
@@ -68,16 +94,30 @@ export type Receipt = {
     discarded: number
 }
 
+/**
+ * O que houve com o lote deste pedido. `received`: somado agora ou antes, e vale o recibo. `refused`: a coleta está desligada, ou esteve em
+ * parte do que ele mediu, e nada dele entrou.
+ * `unknown`: foi montado antes de o servidor reiniciar, e não dá para saber se já tinha entrado. `null`: o pedido só perguntou a situação.
+ */
+export type LotResult = "received" | "refused" | "unknown" | null
+
 /** Situação da coleta neste servidor. Só com `enabled` a página envia. */
 export type CollectionReply = Receipt & {
+    result: LotResult
     enabled: boolean
     /** Relógio do servidor. A página data as observações por ele. */
     now: number
-    /** Versão de teste no ar. Muda a cada publicação, e uma página aberta antes não soma na seguinte. */
+    /** Implantação no ar. Muda a cada publicação, e uma página aberta antes não soma na seguinte. */
     publication: string | null
+    /** Muda quando o servidor reinicia e esquece os lotes que já somou, mesmo sem publicação nova. Não segue para o Opex. */
+    generation: string | null
+    /** Desde quando a coleta está ligada sem interrupção, no relógio do servidor. Religar abre outro período. `null`: desligada. */
+    period: number | null
+    /** Taxas de amostragem aceitas. Fora delas, a página precisa recarregar para sortear de novo. */
+    rates: number[]
     /** O Opex está respondendo. */
     available: boolean
-    /** Últimos envios que o Opex confirmou ter gravado, e os que se perderam. */
+    /** Dos envios que levam medições desta pessoa, os que o Opex confirmou ter gravado e os que se perderam. */
     confirmed: string[]
     lost: string[]
 }

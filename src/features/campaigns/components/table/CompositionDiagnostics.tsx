@@ -26,7 +26,7 @@ const activityLabels: Record<Activity, string> = {
     other: "Outros trabalhos",
 }
 const sizeLabels: Record<SceneSize, string> = { small: "complexidade baixa", medium: "complexidade média", large: "complexidade alta" }
-const engineLabels: Record<StageEngine, string> = { classic: "Clássico", rust: "Rust", mixed: "Misto", none: "" }
+const engineLabels: Record<StageEngine, string> = { classic: "Clássico", rust: "Rust", mixed: "Misto", recovery: "Recuperação pelo Clássico", none: "" }
 const sourceLabels: Record<MemorySource, string> = {
     heap: "JavaScript",
     wasm: "Motor Rust (WASM)",
@@ -162,7 +162,7 @@ function Ground({ report: { ground } }: { report: FramesReport }) {
 
 function Comparison({ group }: { group: GroupReport }) {
     const pairs = compareStages(group),
-        { classic, rust, mixed, idle } = group.composers
+        { classic, rust, mixed, recovery, idle } = group.composers
     return (
         <div className="space-y-1" data-frame-comparison>
             <p className="font-medium">Comparação entre motores</p>
@@ -189,7 +189,8 @@ function Comparison({ group }: { group: GroupReport }) {
                                 ["Quadro inteiro no Clássico, sem a conferência (mediana · p95 · pior)", three(classic)],
                                 ["Quadro inteiro planejado em Rust, sem a conferência", three(rust)],
                                 ...(idle ? [[`Rust escolhido, refeito sem planejar (${count(idle.count)})`, three(idle)] as [string, string]] : []),
-                                ...(mixed ? [[`Voltou ao Clássico no meio do quadro (${count(mixed.count)})`, three(mixed)] as [string, string]] : []),
+                                ...(mixed ? [[`Os dois motores no mesmo quadro (${count(mixed.count)})`, three(mixed)] as [string, string]] : []),
+                                ...(recovery ? [[`Voltou ao Clássico no meio do quadro (${count(recovery.count)})`, three(recovery)] as [string, string]] : []),
                             ]}
                         />
                     )}

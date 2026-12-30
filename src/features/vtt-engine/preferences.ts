@@ -15,28 +15,23 @@ function read(): Preferences {
         return initial
     }
 }
-/** Motor escolhido para cada recurso, só neste aparelho. */
+/**
+ * Motor escolhido para cada recurso, nesta janela. Lido do aparelho uma vez: outra mesa aberta no mesmo navegador pode ser o outro lado de uma
+ * comparação, e a escolha dela só vale aqui na próxima abertura da página.
+ */
 export const enginePreferences = () => (chosen ??= read())
 export function setEnginePreference(capability: Capability, preference: Preference) {
     chosen = { ...enginePreferences(), [capability]: preference }
     try {
-        localStorage.setItem(KEY, JSON.stringify(chosen))
+        // Grava só o que mudou: o resto guardado pode ser de outra janela.
+        localStorage.setItem(KEY, JSON.stringify({ ...read(), [capability]: preference }))
     } catch {
         // Sem armazenamento, a escolha vale até fechar a página.
     }
     listeners.forEach((notify) => notify())
 }
 export function watchEnginePreferences(notify: () => void) {
-    const other = (e: StorageEvent) => {
-        if (e.key !== KEY && e.key !== null) return
-        chosen = undefined
-        notify()
-    }
     listeners.add(notify)
-    window.addEventListener("storage", other)
-    return () => {
-        listeners.delete(notify)
-        window.removeEventListener("storage", other)
-    }
+    return () => void listeners.delete(notify)
 }
 export const useEnginePreferences = () => useSyncExternalStore(watchEnginePreferences, enginePreferences, () => initial)

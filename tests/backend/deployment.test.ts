@@ -102,6 +102,39 @@ describe('publicação do Dndicas', () => {
         expect(result.stderr).not.toContain('docker tag');
     });
 
+    it('entrega ao processo a versão deste job, e publica sem ela quando não a conhece', () => {
+        const script = (env: Record<string, string>) => {
+            // O Docker de mentira mostra o que o Compose leria do ambiente.
+            const result = spawnSync('/bin/bash', ['-c', `
+                docker() {
+                    [[ "$1 $2" == 'compose up' ]] && /usr/bin/env | /bin/grep ^DNDICAS_RELEASE >&2
+                    case "$1 $2" in 'image inspect'|'inspect --format') echo expected ;; 'compose ps') echo container ;; esac
+                    return 0
+                }
+                curl() { echo 200; }
+            ` + readFileSync('scripts/deploy-production.sh', 'utf8'), 'deploy', digest, overlay], { env: { NODE_ENV: 'test', PATH: '/nonexistent', ...env }, encoding: 'utf8', timeout: 20_000 });
+            expect(result.status, result.stderr).toBe(0);
+            return result.stderr;
+        };
+        const commit = 'b'.repeat(40);
+        const known = script({ DNDICAS_RELEASE_COMMIT: commit, DNDICAS_RELEASE_DEPLOYMENT: '123-2' });
+        expect(known).toContain(`DNDICAS_RELEASE_COMMIT=${commit}\n`);
+        expect(known).toContain('DNDICAS_RELEASE_DEPLOYMENT=123-2\n');
+        for (const env of [{}, { DNDICAS_RELEASE_COMMIT: 'bbbbbbb', DNDICAS_RELEASE_DEPLOYMENT: '123-2' }, { DNDICAS_RELEASE_COMMIT: commit }]) {
+            const unknown = script(env as Record<string, string>);
+            expect(unknown).toContain('Versão não identificada');
+            expect(unknown).toMatch(/DNDICAS_RELEASE_COMMIT=\n/);
+            expect(unknown).toMatch(/DNDICAS_RELEASE_DEPLOYMENT=\n/);
+        }
+        const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
+        expect(workflow).toContain('DNDICAS_RELEASE_COMMIT: ${{ github.sha }}');
+        expect(workflow).toContain('DNDICAS_RELEASE_DEPLOYMENT: ${{ github.run_id }}-${{ github.run_attempt }}');
+        const production = readFileSync(overlay, 'utf8');
+        expect(production).toContain('DNDICAS_RELEASE_COMMIT: ${DNDICAS_RELEASE_COMMIT:-}');
+        // Credencial e destino ficam só no .env do servidor.
+        for (const file of [production, workflow, readFileSync('Dockerfile', 'utf8')]) expect(file).not.toContain('OPEX_PRODUCTION_TELEMETRY');
+    });
+
     it('rejeita um container de outra versão mesmo com HTTP disponível', () => {
         const result = deploy({ ACTIVE: 'old' });
         expect(result.status).toBe(1);
