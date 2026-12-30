@@ -201,7 +201,7 @@ export function SearchPicker<T>({
                             const selected = selectedKey != null && getKey(item) === selectedKey
                             const reason = disabledReason?.(item) || undefined
                             return (
-                                <motion.li key={getKey(item)} layout="position" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
+                                <motion.li key={getKey(item)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
                                     <button
                                         type="button"
                                         id={optionDomId(index)}

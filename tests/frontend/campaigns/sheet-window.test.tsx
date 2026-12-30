@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { WindowProvider } from "@/core/context/window-context"
-import { SheetRoll, SheetRollContext } from "@/features/campaign-shared/components/sheet-roll"
+import { SheetRoll, SheetRollContext, SheetRollSet } from "@/features/campaign-shared/components/sheet-roll"
 import { CharacterSheetWindow } from "@/features/campaigns/components/combat/CharacterSheetWindow"
 import { CampaignSheetEditor } from "@/features/campaigns/components/preparation/CampaignSheetEditor"
 import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
@@ -301,6 +301,37 @@ describe("gestos", () => {
         const zoomed = scale()
         expect(wheel(stage(), { deltaY: -10, ctrlKey: false }).defaultPrevented).toBe(false)
         expect(scale()).toBe(zoomed)
+    })
+    it.each(["Ctrl + roda", "pinça do touchpad no Safari"])("%s sobre o botão de vantagem amplia a ficha em torno do ponteiro, e não a página", (kind) => {
+        // O construtor do happy-dom também não repassa o que é do mouse.
+        const Native = WheelEvent
+        vi.stubGlobal("WheelEvent", class extends Native {
+            constructor(type: string, init: WheelEventInit = {}) {
+                super(type, init)
+                for (const name of ["ctrlKey", "metaKey", "clientX", "clientY"] as const) Object.defineProperty(this, name, { value: init[name] })
+            }
+        })
+        const measured = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+            return this.getAttribute("aria-label") === "Rolar Furtividade" ? new DOMRect(270, 390, 24, 24) : this.matches("[data-window-group]") ? new DOMRect(0, 0, 1920, 1080) : measured.call(this)
+        })
+        render(<SheetRollSet.Provider value={{ waiting: false }}>{tree()}</SheetRollSet.Provider>)
+        fireEvent.pointerOver(button("Rolar Furtividade"), { pointerType: "mouse", relatedTarget: document.body })
+        const side = button("Vantagem: rolar Furtividade")
+        expect(scroller()).not.toContainElement(side)
+        const from = scale(),
+            before = under(300, 400),
+            at = { clientX: 300, clientY: 400 }
+        const gesture = (name: string, scale: number) => {
+            const event = Object.assign(new Event(name, { bubbles: true, cancelable: true }), { scale, ...at })
+            act(() => void side.dispatchEvent(event))
+            return event
+        }
+        const events = kind === "Ctrl + roda" ? [wheel(side, { deltaY: -10, ctrlKey: true, ...at })] : [gesture("gesturestart", 1), gesture("gesturechange", 1.2)]
+        for (const event of events) expect(event.defaultPrevented).toBe(true)
+        expect(scale() / from).toBeCloseTo(kind === "Ctrl + roda" ? Math.exp(0.1) : 1.2, 3)
+        expect(under(300, 400).y).toBeCloseTo(before.y, 0)
+        expect(button("Vantagem: rolar Furtividade")).toBe(side)
     })
     it("sobre o cabeçalho, Ctrl + roda não amplia nada", () => {
         render(tree())

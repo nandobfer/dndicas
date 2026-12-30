@@ -36,7 +36,7 @@ Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** a
 - **Ajustar PV** (`HpQuickAdjust`) é um campo sobre o token. `parseHpDelta` (`combat/hp-delta.ts`) exige o sinal: `-5` é dano, `+5` é cura, `5` é recusado. Envia o comando `state` com `damage` ou `heal`; temporários, zero e máximo continuam no servidor. O Enter fecha na hora; se a mesa recusar, sai o aviso comum. Com outra alteração esperando confirmação, nada é enviado e o texto fica.
 - O campo é `type="text"`: `number` descarta o "+", e o teclado numérico do iPhone não tem os sinais.
 - Durante o envio, só os comandos esperam (`CommandButton`). Não volte a envolver a janela num `<fieldset disabled>`: a busca perdia o foco a cada comando.
-- Fichas usa a mesma linha. Na ficha aberta pela mesa, `CombatantStateEditor` agrupa pontos de vida, condições, concentração e rolagens.
+- Fichas usa a mesma linha. Na ficha aberta pela mesa, `CombatantStateEditor` agrupa pontos de vida, condições e concentração. A seção **Rolagens**, com seletor de modo, existe só no NPC. A ficha de personagem usa o [próprio dado](#dados-da-ficha-de-personagem-dnd-206).
 
 ## Ficha na mesa (DND-165)
 
@@ -52,6 +52,20 @@ Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** a
 - **Fora da escala:** barra de ações, avisos e **Alterar retrato** (`data-sheet-aside`). O que abre sobre a ficha usa portal, em tamanho normal. A escala e a rolagem da janela não rolam a página: elas chamam `announceAnchorMove` (`rules/utils/anchor-move.ts`), e a lista de @ e o menu de tabela seguem o cursor por `onAnchorMove`. Camada nova ancorada em conteúdo da ficha faz o mesmo.
 - **Toque:** a ficha não recebe as regras de 44 px e de 16 px da mesa (`data-sheet-scale` em `globals.css`). No celular ela abre inteira na largura; ampliada, um dedo a desloca nos dois eixos.
 - **Medição:** [`campaigns.sheet.fit` e `campaigns.sheet.zoom`](telemetry.md#operações-do-navegador).
+
+## Dados da ficha de personagem (DND-206)
+
+Na ficha de personagem aberta pela mesa, por jogador ou mestre, cada dado abre dois botões: **Desvantagem** à esquerda e **Vantagem** à direita. O do centro é a rolagem normal e nunca se move. O modo vale só para aquele clique. Dano é sempre um botão só.
+
+- **Quem decide é o contexto.** `SheetRoll` é o único componente usado nas fichas. O `CombatProvider` fornece `SheetRollSet` só para personagem; sem ele (NPC e fora da mesa), o dado é um botão só. Não crie outro botão de rolagem na ficha.
+- **Modo explícito:** `launch` do `CombatProvider` recebe sempre o modo. O seletor do NPC não vale para personagem.
+- **Os lados ficam em portal**, na camada da janela (`[data-window-group]`): dentro da ficha, os cartões e a área rolável os cortariam. `placeRollSet` calcula o lugar pela medida do dado na tela, já com o zoom. Sem espaço, o lado muda de linha. Com o dado cortado pela área rolável, basta um pedaço à vista para abrir, e os lados ficam junto dele.
+- **Ponteiro:** passar o mouse só abre. As áreas encostam umas nas outras, e há 80 ms de tolerância ao sair. O zoom por gesto sobre um lado é repetido no dado do centro (`repeatZoom`), porque o portal fica fora da área que o escuta.
+- **Teclado:** o foco abre, ←/→ andam entre os três e Esc recolhe. Tab a partir de um lado devolve antes o foco ao centro: assim a ordem segue pela ficha, e não pelo fim da janela.
+- **Toque:** tocar rola; segurar 400 ms abre os três, com as dicas à vista, e nunca lança.
+- **Espera:** com `dice.waiting`, os botões ficam à vista com `aria-disabled`. Se sumissem, o conjunto fecharia a cada clique. Nos outros bloqueios, saem da ficha.
+- **Dica de cálculo:** `CalcTooltip` se esconde por `SheetRollQuiet` enquanto o conjunto está aberto.
+- **Destino, aviso de falta de token público e erro** ficam na barra de ações, sem título.
 
 ## Entrega e recuperação
 
