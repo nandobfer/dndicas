@@ -7,6 +7,9 @@ services:
       # O estágio final da imagem não herda os argumentos do build.
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:?Informe o projeto Compose}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://dndicas.com.br}
+      # Versão no ar, gravada pelo deploy. Vazias, o diagnóstico detalhado da mesa não é enviado.
+      DNDICAS_RELEASE_COMMIT: ${DNDICAS_RELEASE_COMMIT:-}
+      DNDICAS_RELEASE_DEPLOYMENT: ${DNDICAS_RELEASE_DEPLOYMENT:-}
     networks:
       - prometheus-network
 

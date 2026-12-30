@@ -15,7 +15,7 @@ import { initialOptions } from "@/features/campaigns/tools/measurements"
 import type { Visual } from "@/features/campaigns/tools/schema"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import { EngineFailure, type EngineCore } from "@/features/vtt-engine/contracts"
-import { setEnginePreference } from "@/features/vtt-engine/preferences"
+import { enginePreferences, setEnginePreference } from "@/features/vtt-engine/preferences"
 import { createWasmCore } from "@/features/vtt-engine/wasm-adapter"
 import { fakeExports } from "../../backend/vtt-engine/fake-wasm"
 
@@ -545,11 +545,21 @@ it("quadros da mesa: a comparação do quadro inteiro separa o que o Rust não p
     frames(ENOUGH, 9, "classic", { kinds: { light: "classic", compose: "classic" } })
     frames(ENOUGH, 4, "rust", { kinds: { light: "rust", compose: "rust" } })
     frames(2, 4, "rust")
-    frames(1, 4, "rust", { kinds: { light: "mixed", compose: "mixed" } })
+    frames(1, 4, "rust", { kinds: { light: "recovery", compose: "recovery" } })
     await open()
     const compared = () => document.querySelector("[data-frame-comparison]")?.textContent
     expect(compared()).toContain("Quadro inteiro planejado em Rust, sem a conferência")
     expect(compared()).toContain("Rust escolhido, refeito sem planejar (2)")
     expect(compared()).toContain("Voltou ao Clássico no meio do quadro (1)")
-    expect(frameRow("light-mixed")).toContain("Iluminação e sombras · Misto")
+    expect(frameRow("light-recovery")).toContain("Iluminação e sombras · Recuperação pelo Clássico")
+})
+it("outra janela que troca de motor não muda a escolha desta, nem perde a dela no aparelho", async () => {
+    await open()
+    fireEvent.click(resource("light").getByText("Rust"))
+    localStorage.setItem("dndicas:vtt-engine", JSON.stringify({ light: "classic", fog: "classic" }))
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "dndicas:vtt-engine" })))
+    expect(enginePreferences()).toMatchObject({ light: "rust", fog: "auto" })
+    fireEvent.click(resource("sight").getByText("Clássico"))
+    expect(enginePreferences()).toMatchObject({ light: "rust", fog: "auto", sight: "classic" })
+    expect(JSON.parse(localStorage.getItem("dndicas:vtt-engine")!)).toMatchObject({ light: "classic", fog: "classic", sight: "classic" })
 })

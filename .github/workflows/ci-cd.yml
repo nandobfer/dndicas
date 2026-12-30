@@ -200,6 +200,8 @@ jobs:
         env:
           DEPLOY_PATH: /home/dndicas
           DIGEST: ${{ needs.build.outputs.digest }}
+          DNDICAS_RELEASE_COMMIT: ${{ github.sha }}
+          DNDICAS_RELEASE_DEPLOYMENT: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
           cd "$DEPLOY_PATH"

@@ -4,6 +4,8 @@ import { getIntegrationConfig, getInternalBaseUrl } from "@/lib/integrations/con
 import type { IntegrationId } from "@/lib/integrations/catalog"
 import { MCP_ENDPOINT_PATH } from "@/lib/public-api/paths"
 import { TELEMETRY_SERIES_LIMIT } from "@/features/telemetry/budget"
+import type { TargetProblem } from "@/features/telemetry/server/diagnostic-target"
+import type { DiagnosticIssue } from "@/features/telemetry/server/epic-diagnostics"
 import { testOpex } from "@/features/opex-feedback/server/tester"
 
 /**
@@ -74,7 +76,49 @@ const testTelemetry: IntegrationTester = async ({ emit }) => {
     const { lastSignalAt, series } = (await import("@/features/telemetry/server/telemetry")).telemetry.status()
     emit("info", `${series} séries publicadas de ${TELEMETRY_SERIES_LIMIT}`)
     emit("info", lastSignalAt ? `Última medição do navegador às ${new Date(lastSignalAt).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : "Nenhuma medição do navegador desde que o servidor iniciou")
-    return `Coleta ligada em ${environment}, com ${Math.round(sampleRate * 100)}% das interações do navegador`
+    const summary = `Coleta ligada em ${environment}, com ${Math.round(sampleRate * 100)}% das interações do navegador`
+    if (telemetryEnvironment() !== "production") return summary
+    const problem = await detailProblem(emit)
+    return problem ? warnResult(`${summary}. ${problem}`) : summary
+}
+
+/** Situação do diagnóstico detalhado da mesa (DND-208). Só lê o que o processo já sabe: nada é enviado para testar. */
+async function detailProblem(emit: Parameters<IntegrationTester>[0]["emit"]): Promise<string | null> {
+    const { detailEnabled } = await import("@/features/telemetry/server/detail")
+    if (!detailEnabled()) {
+        emit("info", "Diagnóstico detalhado da mesa desligado")
+        return null
+    }
+    const { productionTarget } = await import("@/features/telemetry/server/diagnostic-target")
+    const target = productionTarget()
+    if (typeof target === "string") {
+        const problem = `Diagnóstico detalhado da mesa sem envio: ${TARGET_PROBLEMS[target]}`
+        emit("warn", problem)
+        return problem
+    }
+    const state = (await import("@/features/telemetry/server/epic-diagnostics")).epicDiagnostics()?.diagnosis()
+    if (state?.issue) {
+        const problem = `Diagnóstico detalhado da mesa: ${DETAIL_ISSUES[state.issue]}`
+        emit("warn", problem)
+        return problem
+    }
+    emit("info", state?.confirmedAt ? `Último diagnóstico da mesa confirmado pelo Opex às ${new Date(state.confirmedAt).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : "Diagnóstico detalhado da mesa ligado, ainda sem confirmação do Opex")
+    return null
+}
+const TARGET_PROBLEMS: Record<TargetProblem, string> = {
+    identity: "a identidade da produção não foi confirmada.",
+    absent: "faltam no servidor o endereço, a credencial ou a versão do contrato. Gere-os no Opex e grave no .env.",
+    version: "a versão do contrato configurada não é a que este app envia.",
+    address: "o endereço configurado não é o da telemetria de produção do Opex.",
+    credential: "a credencial configurada não é de telemetria de produção.",
+    release: "a versão no ar não informou o commit. Publique de novo pelo GitHub Actions.",
+}
+const DETAIL_ISSUES: Record<DiagnosticIssue, string> = {
+    credential: "o Opex recusou a credencial, e o envio parou. Gere outra no Opex, grave no .env e recrie o serviço.",
+    contract: "o Opex não aceita a versão do contrato que este app envia.",
+    pending: "o Opex ainda não comprovou o deploy desta versão. Os dados seguem na fila.",
+    offline: "o Opex não respondeu à última tentativa. O envio tenta de novo sozinho.",
+    refused: "o Opex recusou o último envio. Confira a recepção do projeto no Opex.",
 }
 
 const testTranslation: IntegrationTester = async ({ emit, signal }) => {

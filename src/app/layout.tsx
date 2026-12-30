@@ -22,7 +22,7 @@ import { PusherConfigBridge } from "@/lib/pusher/PusherConfigBridge"
 import { getPusherPublicConfig } from "@/lib/pusher/public-config"
 import { getAnalyticsConfig } from "@/lib/integrations/analytics"
 import { AppTelemetry } from "@/features/telemetry/components/AppTelemetry"
-import { epicTarget } from "@/features/telemetry/server/epic-diagnostics"
+import { diagnosticTarget } from "@/features/telemetry/server/diagnostic-target"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 
 /**
@@ -60,7 +60,7 @@ export default async function RootLayout({
                 <ScrollToTop />
                 <AppProvider>
                     <AuthSessionProvider>
-                        <AppTelemetry {...telemetry.settings()} publication={epicTarget()?.publication ?? null}>
+                        <AppTelemetry {...telemetry.settings()} publication={diagnosticTarget()?.publication ?? null}>
                             <GlassTooltipProvider>
                                 <WindowProvider>
                                     {children}

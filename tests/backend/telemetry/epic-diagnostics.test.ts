@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { dimensions, FRAME, limits, operations, stageOperation } from "@/features/campaigns/engine/diagnostic-catalog"
-import { EpicDiagnostics, epicTarget } from "@/features/telemetry/server/epic-diagnostics"
+import { epicTarget } from "@/features/telemetry/server/diagnostic-target"
+import { EpicDiagnostics } from "@/features/telemetry/server/epic-diagnostics"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 import { observed, type Series } from "@/features/telemetry/series"
 import empty from "../../fixtures/opex-test-telemetry/v1/empty.json"
@@ -23,7 +24,7 @@ const send = vi.fn<typeof fetch>()
 const accept = async (_url: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as Sent
     sent.push(body)
-    return Response.json({ success: true, data: { status: "accepted", batch: body.batch } })
+    return Response.json({ success: true, data: { status: "accepted", batch: body.batch, receivedAt: new Date().toISOString() } })
 }
 const refuse = (status: number, code: string, headers: Record<string, string> = {}) => async () => Response.json({ success: false, code }, { status, headers })
 /** O relógio anda como no processo: um ciclo a cada 5 s. */
@@ -35,7 +36,7 @@ async function pass(emitter: EpicDiagnostics, ms: number) {
     }
 }
 const create = () => new EpicDiagnostics(epicTarget(env)!)
-const add = (emitter: EpicDiagnostics, series: Series[], from = Date.now(), to = from) => emitter.accept(series, { from, to })
+const add = (emitter: EpicDiagnostics, series: Series[], from = Date.now(), to = from) => emitter.accept(series, { from, to }, telemetry.settings().sampleRate)
 
 beforeEach(() => {
     vi.useFakeTimers({ now: new Date("2026-12-29T18:04:00.000Z") })
@@ -274,4 +275,17 @@ it("religar a coleta antes da resposta não reenvia o que estava no ar, e os env
         expect(posted().filter((id) => id === batch)).toHaveLength(1)
         expect(emitter.status().confirmed).toContain(next.batch)
     }
+})
+
+it("contrato de teste: nada do de produção aparece, e a espera pela publicação não é falha", async () => {
+    const emitter = create(),
+        { batch } = add(emitter, [light(3)])
+    send.mockImplementationOnce(refuse(409, "PUBLICATION_PENDING"))
+    await pass(emitter, 60_000)
+    expect(emitter.status()).toMatchObject({ available: true, confirmed: [] })
+    await pass(emitter, 10_000)
+    expect(emitter.status().confirmed).toEqual([batch])
+    expect(sent[0]).toMatchObject({ schema: "opex.test-telemetry", version: 1 })
+    expect(sent[0]).not.toHaveProperty("release")
+    for (const dimension of sent[0].dimensions) expect(Object.keys(dimension).sort()).toEqual(["comparable", "id", "label"])
 })

@@ -6,14 +6,14 @@ import { observed } from "@/features/telemetry/series"
 import { APP_VERSION } from "@/lib/config/version"
 import { DomainError } from "@/lib/api/route"
 
-const m = vi.hoisted(() => ({ person: "", permission: vi.fn(), member: vi.fn(), emitter: null as null | { enabled: boolean; accept: ReturnType<typeof vi.fn>; refuse: ReturnType<typeof vi.fn>; status: () => object } }))
+const m = vi.hoisted(() => ({ person: "", permission: vi.fn(), member: vi.fn(), emitter: null as null | { enabled: boolean; accept: ReturnType<typeof vi.fn>; refuse: ReturnType<typeof vi.fn>; outdated: ReturnType<typeof vi.fn>; status: () => object } }))
 vi.mock("@/features/auth/server/actor", async (original) => ({ ...(await original<object>()), requirePermissionActor: m.permission }))
 vi.mock("@/features/campaigns/server/access", async (original) => ({ ...(await original<object>()), requireCampaignMember: m.member }))
 vi.mock("@/features/telemetry/server/epic-diagnostics", () => ({ epicDiagnostics: () => m.emitter }))
 
 const by = { gesture: "camera", complexity: "medium", quality: "high", platform: "browser" }
 const draw = observed({ operation: FRAME, metric: "draw", dimensions: by }, 8, limits.ms)
-const lot = (over: object = {}) => ({ version: 1, id: crypto.randomUUID(), publication: "pub", release: APP_VERSION, window: { from: Date.now() - 1, to: Date.now() - 1 }, series: [draw], ...over })
+const lot = (over: object = {}) => ({ version: 1, id: crypto.randomUUID(), publication: "pub", release: APP_VERSION, sampling: 0.5, window: { from: Date.now() - 1, to: Date.now() - 1 }, series: [draw], ...over })
 const params = { params: Promise.resolve({ id: "c1" }) }
 const post = (body: unknown, headers: Record<string, string> = {}) =>
     POST(new NextRequest("http://localhost/api/campaigns/c1/table/diagnostics", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost", Host: "localhost", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }), params)
@@ -23,17 +23,17 @@ beforeEach(() => {
     m.person = crypto.randomUUID()
     m.permission.mockReset().mockImplementation(async () => ({ id: m.person }))
     m.member.mockReset().mockResolvedValue({ campaign: { status: "active", kind: "campaign" } })
-    m.emitter = { enabled: true, accept: vi.fn(() => ({ batch: "envio-1", accepted: 1, discarded: 2 })), refuse: vi.fn(), status: () => ({ enabled: true, publication: "pub", available: true, confirmed: ["envio-0"], lost: [] }) }
+    m.emitter = { enabled: true, accept: vi.fn(() => ({ batch: "envio-1", accepted: 1, discarded: 2 })), refuse: vi.fn(), outdated: vi.fn(), status: () => ({ enabled: true, publication: "pub", available: true, confirmed: ["envio-0", "envio-1"], lost: ["envio-9"] }) }
 })
 
 it("aceita o lote de quem joga a campanha e soma o reenvio uma vez só", async () => {
     const own = lot(),
         first = await post(own)
     expect(first.status).toBe(200)
-    expect((await first.json()).data).toMatchObject({ enabled: true, publication: "pub", now: expect.any(Number), batch: "envio-1", accepted: 1, discarded: 2, confirmed: ["envio-0"] })
+    expect((await first.json()).data).toMatchObject({ enabled: true, publication: "pub", now: expect.any(Number), batch: "envio-1", accepted: 1, discarded: 2, confirmed: ["envio-1"], lost: [] })
     expect((await (await post(own)).json()).data).toMatchObject({ batch: "envio-1", accepted: 1, discarded: 2 })
     expect(m.emitter!.accept).toHaveBeenCalledTimes(1)
-    expect(m.emitter!.accept).toHaveBeenCalledWith([draw], own.window)
+    expect(m.emitter!.accept).toHaveBeenCalledWith([draw], own.window, 0.5)
     expect(m.permission).toHaveBeenCalledWith("campaigns.play")
 })
 
@@ -65,6 +65,8 @@ it("recusa o que não está no catálogo, os totais que não fecham e o lote gra
         { ...draw, max: 1 },
         { ...draw, sum: 900 },
         { ...draw, buckets: [1] },
+        // A faixa não é a do valor.
+        { ...draw, buckets: draw.buckets.map((_, i) => Number(i === 0)) },
         { operation: FRAME, metric: "reused_area", dimensions: by, kind: "ratio", numerator: 2, denominator: 1 },
     ]
     for (const each of wrong) expect((await post(lot({ series: [each] }))).status).toBe(400)
@@ -112,4 +114,42 @@ it("sem Content-Length, para de ler no trecho que passa do limite", async () => 
     expect((await POST(request, params)).status).toBe(413)
     expect(read).toBeLessThan(10)
     expect(cancel).toHaveBeenCalled()
+})
+
+it("cada pessoa só recebe o desfecho dos envios que levam medições dela", async () => {
+    const own = m.person
+    await post(lot())
+    m.person = crypto.randomUUID()
+    expect((await (await get()).json()).data).toMatchObject({ enabled: true, confirmed: [], lost: [] })
+    m.person = own
+    expect((await (await get()).json()).data).toMatchObject({ confirmed: ["envio-1"], lost: [] })
+})
+
+it("o mesmo identificador com outro conteúdo é conflito e não soma", async () => {
+    const own = lot()
+    await post(own)
+    const again = await post({ ...own, series: [{ ...draw, dimensions: { ...by, gesture: "zoom" } }] })
+    expect(again.status).toBe(409)
+    expect((await again.json()).code).toBe("DIAGNOSTICS_CONFLICT")
+    expect(m.emitter!.accept).toHaveBeenCalledTimes(1)
+})
+
+it("página de outra implantação conta como vencida, mesmo com o formato de outra versão", async () => {
+    const old = await post(lot({ publication: "antiga" }))
+    expect((await old.json()).code).toBe("DIAGNOSTICS_STALE")
+    expect(m.emitter!.outdated).toHaveBeenCalledWith(1)
+    expect((await post({ version: 0, publication: "antiga" })).status).toBe(409)
+    expect(m.emitter!.refuse).not.toHaveBeenCalled()
+    expect(m.emitter!.accept).not.toHaveBeenCalled()
+})
+
+it("o navegador não declara projeto, commit nem taxa inválida", async () => {
+    for (const extra of [{ commit: "a".repeat(40) }, { project: "dndicas" }, { sampling: 0 }, { sampling: 2 }, { sampling: undefined }]) expect((await post(lot(extra))).status).toBe(400)
+    expect(m.emitter!.accept).not.toHaveBeenCalled()
+})
+
+it("as consultas também têm limite, separado do dos envios", async () => {
+    for (let i = 0; i < 30; i++) expect((await get()).status).toBe(200)
+    expect((await get()).status).toBe(429)
+    expect((await post(lot())).status).toBe(200)
 })

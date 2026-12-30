@@ -13,8 +13,8 @@ export type RuntimeOptions = {
     classic: EngineCore
     load: () => Promise<EngineCore>
     preference: (capability: Capability) => Preference
-    /** Uma operação respondida, com o custo em ms. */
-    onOperation?: (capability: Capability, kind: EngineKind, ms: number) => void
+    /** Uma operação respondida, com o custo em ms. `recovered`: o Rust falhou nela, e o clássico a refez. */
+    onOperation?: (capability: Capability, kind: EngineKind, ms: number, recovered: boolean) => void
     /** Um núcleo entrou ou saiu da memória. */
     onCore?: () => void
     /** O Rust falhou. `loading`: não chegou a carregar, e a mesma falha vale para todas as capacidades. `fallback`: já respondia. */
@@ -125,13 +125,13 @@ export class EngineRuntime {
             if (this.pinned[capability]) this.pinned[capability] = this.options.classic
             this.set([capability], { phase: "failed", reason: failureReason(error) })
             this.options.onFailure?.({ capabilities: [capability], loading: false, fallback: true })
-            return this.timed(capability, this.options.classic, run)
+            return this.timed(capability, this.options.classic, run, true)
         }
     }
-    private timed<T>(capability: Capability, core: EngineCore, run: (core: EngineCore) => T) {
+    private timed<T>(capability: Capability, core: EngineCore, run: (core: EngineCore) => T, recovered = false) {
         const start = performance.now(),
             result = run(core)
-        this.options.onOperation?.(capability, core.kind, performance.now() - start)
+        this.options.onOperation?.(capability, core.kind, performance.now() - start, recovered)
         if (this.state[capability].effective !== core.kind) this.set([capability], { effective: core.kind })
         return result
     }

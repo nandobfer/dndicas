@@ -29,8 +29,19 @@ const capabilityLabels: Record<Capability, string> = {
     compose: "Motor da composição",
 }
 
-/** `idle`: Rust escolhido, em um quadro refeito sem planejar. `none`: a etapa não usou motor. */
-const engines = ["classic", "rust", "mixed", "none", "idle"] as const
+/**
+ * Motor que respondeu. `side`: só estes formam o par da comparação. `mixed`: os dois trabalharam. `recovery`: o Rust falhou e o clássico refez
+ * a conta. `idle`: Rust escolhido, em um quadro refeito sem planejar. `none`: a etapa não usou motor.
+ */
+export const engineSides = [
+    { id: "classic", label: "Clássico", side: true },
+    { id: "rust", label: "Rust", side: true },
+    { id: "mixed", label: "Misto", side: false },
+    { id: "recovery", label: "Recuperação pelo Clássico", side: false },
+    { id: "none", label: "Sem motor", side: false },
+    { id: "idle", label: "Sem planejamento", side: false },
+] as const
+const engines = ["classic", "rust", "mixed", "recovery", "none", "idle"] as const satisfies readonly (typeof engineSides)[number]["id"][]
 export const platforms = ["browser", "pwa", "desktop"] as const
 export type Platform = (typeof platforms)[number]
 export const dimensions = {

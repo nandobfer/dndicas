@@ -1,0 +1,117 @@
+/** @vitest-environment happy-dom */
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { NextRequest } from "next/server"
+import { GET, POST } from "@/app/api/campaigns/[id]/table/diagnostics/route"
+import { DiagnosticCollection } from "@/features/campaigns/engine/diagnostic-transport"
+import type { FrameRecord } from "@/features/campaigns/engine/frame-profiler"
+import { setDetail } from "@/features/telemetry/server/detail"
+import { EpicDiagnostics } from "@/features/telemetry/server/epic-diagnostics"
+import { telemetry } from "@/features/telemetry/server/telemetry"
+
+const m = vi.hoisted(() => ({ person: "ana", desktop: false, emitter: null as unknown }))
+vi.mock("@/features/desktop/runtime", async (original) => ({ ...(await original<object>()), isDesktop: () => m.desktop }))
+vi.mock("@/features/auth/server/actor", async (original) => ({ ...(await original<object>()), requirePermissionActor: async () => ({ id: m.person }) }))
+vi.mock("@/features/campaigns/server/access", async (original) => ({ ...(await original<object>()), requireCampaignMember: async () => ({ campaign: { status: "active", kind: "campaign" } }) }))
+// O happy-dom não deixa o pedido levar Origin e Host. A regra é conferida em engine-diagnostics-route.test.ts.
+vi.mock("@/features/external-apps/server/request-origin", () => ({ crossOriginRefusal: () => null }))
+vi.mock("@/features/telemetry/server/epic-diagnostics", async (original) => ({ ...(await original<object>()), epicDiagnostics: () => m.emitter }))
+
+/** Da mesa ao Opex, com a rota e o emissor de verdade. Só o Opex é de mentira. */
+type Sent = { batch: string; release: object; measurements: { operation: string; metric: string; count?: number; dimensions: Record<string, string> }[] }
+const OPEX = "https://opex.example/api/v1/production-telemetry/batches",
+    CAMPAIGN = "campanha-secreta",
+    received: Sent[] = []
+let emitter: EpicDiagnostics
+const network = async (url: string, init?: RequestInit) => {
+    if (url === OPEX) {
+        const body = JSON.parse(String(init!.body)) as Sent
+        received.push(body)
+        return Response.json({ success: true, data: { status: "accepted", batch: body.batch, receivedAt: new Date().toISOString() } })
+    }
+    const params = { params: Promise.resolve({ id: CAMPAIGN }) },
+        headers = { "Content-Type": "application/json", Origin: "http://localhost", Host: "localhost" }
+    return init?.method === "POST" ? POST(new NextRequest(`http://localhost${url}`, { method: "POST", headers, body: String(init.body) }), params) : GET(new NextRequest(`http://localhost${url}`, { headers }), params)
+}
+const record = (engine: "classic" | "rust"): FrameRecord => ({
+    activity: "camera",
+    complexity: "medium",
+    quality: "high",
+    scene: 1,
+    waited: 1,
+    draw: 8,
+    spent: new Map([["light", 5], ["other", 3]]),
+    bridge: new Map(),
+    kinds: { light: engine, compose: engine },
+    interval: 16,
+    surfaces: [{ full: true, area: 100, reused: 0, regions: 1 }] as unknown as FrameRecord["surfaces"],
+})
+const table = (person: string) => {
+    m.person = person
+    const collection = new DiagnosticCollection()
+    return { collection, stop: collection.start(CAMPAIGN, { enabled: true, sampleRate: 1, publication: "implantacao" }) }
+}
+async function pass(ms: number) {
+    for (let at = 0; at < ms; at += 5_000) {
+        await vi.advanceTimersByTimeAsync(5_000)
+        emitter.tick()
+        await vi.advanceTimersByTimeAsync(0)
+    }
+}
+beforeEach(() => {
+    vi.useFakeTimers({ now: new Date("2026-12-29T18:04:00.000Z") })
+    vi.stubGlobal("fetch", vi.fn(network))
+    telemetry.configure({ enabled: true, sampleRate: 1 })
+    setDetail(true)
+    m.emitter = emitter = new EpicDiagnostics({ kind: "production", url: OPEX, token: "segredo", publication: "implantacao", commit: "c".repeat(40) })
+    m.desktop = false
+    received.length = 0
+})
+afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    setDetail(false)
+    telemetry.configure({ enabled: false, sampleRate: 1 })
+})
+
+it("com o painel fechado, um minuto de mesa chega ao Opex e volta como confirmado, sem dizer de quem", async () => {
+    const { collection, stop } = table("ana")
+    await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < 30; i++) collection.window.frame(record("rust"))
+    await pass(4 * 60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "on", waiting: false, confirmedAt: expect.any(Number), lost: 0 })
+    const work = received.flatMap(({ measurements }) => measurements).find(({ metric }) => metric === "work")
+    expect(work).toMatchObject({ count: 30, dimensions: { engine: "rust", platform: "browser" } })
+    const all = JSON.stringify(received)
+    for (const secret of ["ana", CAMPAIGN, "segredo"]) expect(all).not.toContain(`"${secret}"`)
+    expect(received[0].release).toEqual({ commit: "c".repeat(40) })
+    stop()
+})
+
+it("cada janela sai pelo motor e pela plataforma dela, em séries que não se misturam", async () => {
+    const run = async (desktop: boolean, engine: "classic" | "rust") => {
+        m.desktop = desktop
+        const { collection, stop } = table(`${engine}-${desktop}`)
+        await vi.advanceTimersByTimeAsync(0)
+        collection.window.frame(record(engine))
+        stop()
+        await vi.advanceTimersByTimeAsync(0)
+    }
+    await run(false, "classic")
+    await run(false, "rust")
+    await run(true, "rust")
+    await pass(60_000)
+    const work = received.flatMap(({ measurements }) => measurements).filter(({ metric }) => metric === "work")
+    expect(work.map(({ count, dimensions: { engine, platform } }) => [engine, platform, count]).sort()).toEqual([["classic", "browser", 1], ["rust", "browser", 1], ["rust", "desktop", 1]])
+})
+
+it("a implantação trocou: a página aberta antes para de enviar e nada dela entra na nova", async () => {
+    const { collection, stop } = table("ana")
+    await vi.advanceTimersByTimeAsync(0)
+    collection.window.frame(record("rust"))
+    m.emitter = emitter = new EpicDiagnostics({ kind: "production", url: OPEX, token: "segredo", publication: "seguinte", commit: "c".repeat(40) })
+    await pass(3 * 60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "stale", waiting: false })
+    expect(collection.snapshot().lost).toBeGreaterThan(0)
+    expect(received.every(({ measurements }) => !measurements.length)).toBe(true)
+    stop()
+})

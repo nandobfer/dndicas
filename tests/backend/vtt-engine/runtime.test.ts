@@ -216,6 +216,8 @@ describe("escolha do motor", () => {
         expect(onFailure.mock.calls).toEqual([[{ capabilities: ["grid"], loading: false, fallback: true }]])
         expect(runtime.snapshot()).toMatchObject({ grid: { phase: "failed", reason: "execution", effective: "classic" }, measurement: { phase: "ready" } })
         expect(onOperation.mock.calls.map(([c, kind]) => [c, kind])).toEqual([["grid", "classic"], ["grid", "classic"]])
+        // Só a conta em que o Rust falhou é recuperação.
+        expect(onOperation.mock.calls.map(([, , , recovered]) => recovered)).toEqual([true, false])
     })
     it("depois de falhar, só tenta de novo quando pedem", async () => {
         const first = runtime.request()

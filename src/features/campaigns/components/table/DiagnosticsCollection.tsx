@@ -8,8 +8,8 @@ function sending({ phase, waiting, confirmedAt, lost, unknown, failing }: Collec
     if (phase === "off" && (unknown || lost || confirmedAt !== null)) return "Envio ao Opex desativado. As novas medições ficam só neste aparelho."
     if (phase === "off") return "Envio ao Opex desativado aqui. Os dados ficam só neste aparelho."
     if (phase === "unsampled") return "Esta abertura da mesa ficou fora da amostragem. Os dados ficam só neste aparelho."
-    if (phase === "stale") return "A mesa foi atualizada. Recarregue a página para voltar a enviar os dados."
-    if (failing) return "Envio ao Opex temporariamente indisponível."
+    if (phase === "stale") return "A mesa foi atualizada. Recarregue a página quando for conveniente para voltar a enviar os dados."
+    if (failing) return "Envio ao Opex temporariamente indisponível. A mesa tenta de novo sozinha."
     if (phase === "checking") return "Verificando o envio ao Opex."
     if (waiting) return "Aguardando a confirmação do Opex."
     return confirmedAt === null ? "Envio ao Opex ativo, uma vez por minuto de uso." : null

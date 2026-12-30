@@ -424,7 +424,17 @@ const TELEMETRY_BASE = telemetriaIntegration({ description: "Medição de uso, f
 /** DND-108: o dndicas só coleta. Quem lê o Prometheus e o Umami é o Opex, então os endereços e as credenciais deles ficam de fora. */
 const TELEMETRY_DEFINITION: IntegrationDefinition = {
     ...TELEMETRY_BASE,
-    publicFields: TELEMETRY_BASE.publicFields.filter((field) => ["productionEnabled", "previewEnabled", "developmentEnabled", "samplePercent"].includes(field.key)),
+    publicFields: [
+        ...TELEMETRY_BASE.publicFields.filter((field) => ["productionEnabled", "previewEnabled", "developmentEnabled", "samplePercent"].includes(field.key)),
+        {
+            key: "productionDetailEnabled",
+            kind: "boolean",
+            label: "Enviar diagnóstico detalhado da mesa em produção",
+            description:
+                "Envia ao Opex quanto tempo cada etapa da mesa leva, por motor, para o Prognóstico comparar Clássico e Rust. São só somas por minuto: nada identifica pessoas, campanhas ou o que está na cena. Depende de Coletar em produção, da amostragem e do destino configurado no servidor.",
+            defaultValue: false,
+        },
+    ],
     secretFields: [],
 }
 

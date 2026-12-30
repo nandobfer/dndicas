@@ -1,0 +1,137 @@
+{
+  "schema": "opex.production-telemetry",
+  "version": 1,
+  "release": {
+    "commit": "c1bb1fa600000000000000000000000000000000"
+  },
+  "batch": "0b8f6c1e-4a53-4f0e-9d0a-5b1f6f1f2a10",
+  "emitter": "5d0c2f7a-93b1-4c55-8a6e-0e6b7a1f9c33",
+  "sequence": 42,
+  "window": {
+    "from": "2026-12-29T18:04:00.000Z",
+    "to": "2026-12-29T18:05:00.000Z"
+  },
+  "collection": {
+    "received": 130,
+    "discarded": {
+      "invalid": 2,
+      "limit": 0,
+      "expired": 0,
+      "transport": 0
+    },
+    "sampling": 1
+  },
+  "dimensions": [
+    {
+      "id": "engine",
+      "label": "Motor",
+      "comparable": true,
+      "values": [
+        {
+          "id": "classic",
+          "label": "Clássico",
+          "side": true
+        },
+        {
+          "id": "rust",
+          "label": "Rust",
+          "side": true
+        },
+        {
+          "id": "mixed",
+          "label": "Misto",
+          "side": false
+        },
+        {
+          "id": "none",
+          "label": "Sem motor",
+          "side": false
+        }
+      ]
+    },
+    {
+      "id": "gesture",
+      "label": "Gesto",
+      "comparable": false
+    },
+    {
+      "id": "complexity",
+      "label": "Complexidade",
+      "comparable": false
+    }
+  ],
+  "operations": [
+    {
+      "id": "campaigns.table.compose",
+      "feature": "campaigns",
+      "label": "Composição da mesa",
+      "parent": null
+    },
+    {
+      "id": "campaigns.table.compose.light",
+      "feature": "campaigns",
+      "label": "Luz e sombras",
+      "parent": "campaigns.table.compose"
+    }
+  ],
+  "measurements": [
+    {
+      "operation": "campaigns.table.compose.light",
+      "metric": "duration",
+      "kind": "distribution",
+      "unit": "ms",
+      "dimensions": {
+        "engine": "rust",
+        "gesture": "pan",
+        "complexity": "high"
+      },
+      "count": 120,
+      "sum": 840,
+      "min": 2,
+      "max": 31,
+      "limits": [
+        4,
+        8,
+        16,
+        33
+      ],
+      "buckets": [
+        30,
+        60,
+        25,
+        5,
+        0
+      ],
+      "outcomes": {
+        "ok": 120,
+        "error": 0,
+        "cancelled": 0
+      }
+    },
+    {
+      "operation": "campaigns.table.compose",
+      "metric": "pauses",
+      "kind": "total",
+      "unit": "count",
+      "dimensions": {
+        "engine": "rust",
+        "gesture": "pan",
+        "complexity": "high"
+      },
+      "total": 3
+    },
+    {
+      "operation": "campaigns.table.compose",
+      "metric": "reused_area",
+      "kind": "ratio",
+      "unit": "ratio",
+      "dimensions": {
+        "engine": "rust",
+        "gesture": "pan",
+        "complexity": "high"
+      },
+      "numerator": 720000,
+      "denominator": 1000000
+    }
+  ]
+}

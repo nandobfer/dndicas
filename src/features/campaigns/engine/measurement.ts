@@ -52,7 +52,7 @@ type Step = Partial<Record<Capability, EngineKind>> & { painted?: boolean }
  * acompanham cada conta. O que o motor não resolve (Livre, sem grade, valor inválido) segue direto pela função clássica, sem contar.
  */
 export class TableEngine {
-    /** Envio dos agregados ao Opex, só no ambiente de teste do épico. Parado até a mesa ligá-lo. */
+    /** Envio dos agregados ao Opex, onde houver destino. Parado até a mesa ligá-lo. */
     readonly collection = new DiagnosticCollection()
     private readonly checked = (capability: Capability, agreed: boolean) => {
         this.collection.window.checked(capability, "compared")
@@ -137,14 +137,14 @@ export class TableEngine {
             load,
             preference: (capability) => enginePreferences()[capability],
             // A colisão e a movimentação se registram sozinhas: a conferência com o clássico não entra no custo. A luz, a visão, a névoa e a composição também.
-            onOperation: (capability, kind, ms) => {
+            onOperation: (capability, kind, ms, recovered) => {
                 // A composição diz sozinha quando planeja: começar um quadro só escolhe o motor.
-                if (capability !== "compose") this.profiler.operated(capability, kind, ms)
+                if (capability !== "compose") this.profiler.operated(capability, recovered ? "recovery" : kind, ms)
                 if (!["collision", "movement", "light", "sight", "fog", "compose"].includes(capability)) this.diagnostics.operation(capability, kind, ms)
             },
             onCore: () => this.diagnostics.remeasure(),
             onFailure: (failure) => {
-                if (failure.fallback) for (const capability of failure.capabilities) this.profiler.ran(capability, "rust")
+                if (failure.fallback) for (const capability of failure.capabilities) this.profiler.ran(capability, "recovery")
                 for (const capability of failure.capabilities) {
                     this.collection.window.checked(capability, "failures")
                     if (failure.fallback) this.collection.window.checked(capability, "fallbacks")
@@ -186,6 +186,8 @@ export class TableEngine {
     }
     /** Entrada na mesa. Devolve a saída. Nada é baixado aqui: o Rust só vem com a primeira medição, um mapa grande, o primeiro arraste de token, a primeira luz acesa do mestre, a primeira visão de jogador, a primeira lembrança, o primeiro movimento da câmera ou o Diagnóstico. */
     enter() {
+        // Fixa a escolha desta janela: outra aberta depois não a troca.
+        enginePreferences()
         const leave = this.diagnostics.enter(),
             unprofile = this.profiler.enter()
         this.resources.enter()

@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { dimensions, limits, operations, type Dimension } from "./diagnostic-catalog"
 
-/** Entre a página da mesa e o servidor do Dndicas. O contrato com o Opex é outro (`telemetry/server/epic-diagnostics.ts`). */
+/** Entre a página da mesa e o servidor do Dndicas. O contrato com o Opex é outro (`telemetry/server/production-diagnostics-contract.ts`). */
 export const LOT_BYTES = 16 * 1024
 /** Maior intervalo observado em um lote. */
 export const SPAN_MS = 5 * 60_000
@@ -37,12 +37,19 @@ const series = z
         if (item.kind === "total") return item.total <= MOST[metric.unit]
         if (item.kind === "ratio") return item.numerator <= item.denominator
         // A soma vem de números quebrados: a folga é só a do arredondamento.
-        const slack = 1e-6 * (1 + item.sum)
+        const slack = 1e-6 * (1 + item.sum),
+            edges: readonly number[] = limits[metric.unit as keyof typeof limits],
+            bandOf = (value: number) => {
+                const at = edges.findIndex((limit) => value <= limit)
+                return at < 0 ? edges.length : at
+            }
         return (
             item.min <= item.max &&
             item.sum >= item.min * item.count - slack &&
             item.sum <= item.max * item.count + slack &&
-            item.buckets.length === limits[metric.unit as keyof typeof limits].length + 1 &&
+            item.buckets.length === edges.length + 1 &&
+            item.buckets.findIndex(Boolean) === bandOf(item.min) &&
+            item.buckets.findLastIndex(Boolean) === bandOf(item.max) &&
             item.buckets.reduce((sum, count) => sum + count, 0) === item.count
         )
     })
@@ -53,6 +60,8 @@ export const lotSchema = z.strictObject({
     id: z.uuid(),
     publication: z.string().min(1).max(40),
     release: z.string().max(40),
+    /** Taxa com que esta abertura da mesa foi sorteada. */
+    sampling: z.number().gt(0).max(1),
     /** Da primeira à última observação, no relógio do servidor. Não atravessa a hora cheia, e o reenvio mantém o mesmo. */
     window: z.strictObject({ from: z.int().min(0), to: z.int().min(0) }).refine(({ from, to }) => from <= to && to - from <= SPAN_MS && hourOf(from) === hourOf(to)),
     series: z.array(series).min(1).max(200),
@@ -73,11 +82,11 @@ export type CollectionReply = Receipt & {
     enabled: boolean
     /** Relógio do servidor. A página data as observações por ele. */
     now: number
-    /** Versão de teste no ar. Muda a cada publicação, e uma página aberta antes não soma na seguinte. */
+    /** Implantação no ar. Muda a cada publicação, e uma página aberta antes não soma na seguinte. */
     publication: string | null
     /** O Opex está respondendo. */
     available: boolean
-    /** Últimos envios que o Opex confirmou ter gravado, e os que se perderam. */
+    /** Dos envios que levam medições desta pessoa, os que o Opex confirmou ter gravado e os que se perderam. */
     confirmed: string[]
     lost: string[]
 }

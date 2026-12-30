@@ -1,9 +1,9 @@
 import { observeBridge, type BridgeCost } from "@/features/vtt-engine/bridge"
-import type { Capability, EngineKind } from "@/features/vtt-engine/contracts"
+import type { Capability } from "@/features/vtt-engine/contracts"
 import { IDLE_MS } from "@/features/vtt-engine/diagnostics"
 import type { Camera } from "../maps/geometry"
 import type { Composed } from "../maps/composition"
-import { activityOf, complexityOf, joined, moving, type Activity, type Content, type Kinds, type Marked, type Stage } from "./frame-context"
+import { activityOf, complexityOf, joined, moving, type Activity, type Content, type Kinds, type Marked, type Served, type Stage } from "./frame-context"
 import type { SceneSize } from "./memory-telemetry"
 
 /** Um quadro da mesa publicada, medido por inteiro. */
@@ -31,7 +31,7 @@ export type ProfileObserver = {
     frame(record: FrameRecord): void
     ground(record: GroundRecord): void
     /** Uma conta do motor fora do desenho: entrada do ponteiro, resposta que chegou da rede. */
-    outside(capability: Capability, kind: EngineKind, ms: number): void
+    outside(capability: Capability, kind: Served, ms: number): void
     /** Quadro fora da amostra: aba oculta, erro no desenho ou falha da própria medição. */
     dropped(): void
     /** Tempo gasto para fechar e guardar um quadro. */
@@ -161,10 +161,10 @@ export class FrameProfiler {
         this.content = { ...this.content, ...content }
     }
     /** Este motor trabalhou no quadro em curso, mesmo que tenha falhado. */
-    ran(capability: Capability, kind: EngineKind) {
+    ran(capability: Capability, kind: Served) {
         if (current) current.kinds[capability] = joined(current.kinds[capability], kind)
     }
-    operated(capability: Capability, kind: EngineKind, ms: number) {
+    operated(capability: Capability, kind: Served, ms: number) {
         if (current) this.ran(capability, kind)
         else if (!aside) {
             const own = checked.at >= performance.now() - ms ? ms - checked.ms : ms

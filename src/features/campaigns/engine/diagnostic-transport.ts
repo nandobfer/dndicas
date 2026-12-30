@@ -1,6 +1,7 @@
 import { withBasePath } from "@/lib/base-path"
 import { APP_VERSION } from "@/lib/config/version"
 import { isDesktop } from "@/features/desktop/runtime"
+import { optedOut } from "@/features/telemetry/opt-out"
 import { amountsOf, type Series } from "@/features/telemetry/series"
 import type { Platform } from "./diagnostic-catalog"
 import { LOT_BYTES, type CollectionReply, type Lot } from "./diagnostic-contract"
@@ -77,7 +78,7 @@ export class DiagnosticCollection {
     start(campaignId: string, { enabled, sampleRate, publication }: { enabled: boolean; sampleRate: number; publication: string | null }): () => void {
         this.set(idle)
         this.halting = () => {}
-        if (!enabled || !publication) return () => {}
+        if (!enabled || !publication || optedOut()) return () => {}
         if (Math.random() >= sampleRate) {
             this.set({ phase: "unsampled" })
             return () => {}
@@ -103,6 +104,21 @@ export class DiagnosticCollection {
             pending.clear()
             release()
             settle({ phase })
+        }
+        /** A página não pode mais enviar: nada do que falta sair vai entrar, e do que já saiu não haverá notícia. */
+        const cease = (phase: "off" | "stale") => {
+            const lost = this.state.lost + this.window.expire(-Infinity) + queue.reduce((sum, { amount }) => sum + amount, 0),
+                unknown = this.state.unknown + [...pending.values()].reduce((sum, { amount }) => sum + amount, 0)
+            end(phase)
+            this.set({ lost, unknown })
+        }
+        /** DNT ou GPC, conferidos antes de cada pedido: ligados no meio da mesa, o que falta enviar é apagado. */
+        const allowed = () => {
+            if (over) return false
+            if (!optedOut()) return true
+            cut.abort()
+            end("off")
+            return false
         }
         const halt = () => {
             if (over || closing) return
@@ -136,7 +152,7 @@ export class DiagnosticCollection {
         }
         const learn = (reply: CollectionReply, asked: number, received: number) => {
             // Outra versão está no ar: o código desta página não é o dela. Sem publicação, ninguém mais responde pelos envios.
-            if (reply.publication !== publication) return end(reply.enabled ? "stale" : "off")
+            if (reply.publication !== publication) return cease(reply.enabled ? "stale" : "off")
             this.window.sync(reply.now, asked, received)
             answered = true
             if (reply.batch && reply.accepted) pending.set(reply.batch, { at: Date.now(), amount: (pending.get(reply.batch)?.amount ?? 0) + reply.accepted })
@@ -161,13 +177,18 @@ export class DiagnosticCollection {
         }
         /** `null`: vale tentar de novo. */
         const ask = async (init?: RequestInit): Promise<"done" | "refused" | null> => {
+            if (!allowed()) return "done"
             const asked = Date.now()
             try {
                 const response = await fetch(url, { cache: "no-store", ...init }),
                     received = Date.now()
                 if (over || init?.signal?.aborted) return "done"
                 if ([401, 403, 404, 409].includes(response.status)) {
-                    end(response.status === 409 ? "stale" : "off")
+                    const { code } = ((await response.json().catch(() => null)) ?? {}) as { code?: unknown }
+                    if (over || init?.signal?.aborted) return "done"
+                    // Só este lote foi recusado.
+                    if (code === "DIAGNOSTICS_CONFLICT") return "refused"
+                    cease(code === "DIAGNOSTICS_STALE" ? "stale" : "off")
                     return "done"
                 }
                 if (response.ok) {
@@ -202,11 +223,12 @@ export class DiagnosticCollection {
             miss(this.window.doubts())
             for (const { window, series: all } of this.window.take())
                 for (const series of lots(all, LOT_BYTES - 512))
-                    queue.push({ lot: { version: 1, id: crypto.randomUUID(), publication, release: APP_VERSION, window, series: series as Lot["series"] }, at: Date.now(), attempts: 0, busy: false, amount: amountsOf(series) })
+                    queue.push({ lot: { version: 1, id: crypto.randomUUID(), publication, release: APP_VERSION, sampling: sampleRate, window, series: series as Lot["series"] }, at: Date.now(), attempts: 0, busy: false, amount: amountsOf(series) })
             for (const entry of [...queue]) if (!entry.busy && Date.now() - entry.at > VALID_MS) lose(entry)
             while (queue.length > WAITING) lose(queue[0])
         }
         const flush = (keepalive = false) => {
+            if (!allowed()) return 0
             pack()
             const ready = queue.filter(({ busy, attempts }) => !busy && (keepalive || !attempts))
             for (const entry of ready) void send(entry, keepalive)
@@ -216,6 +238,7 @@ export class DiagnosticCollection {
             if ((await ask()) !== "done" && !over) settle({ failing: true })
         }
         const timer = setInterval(() => {
+            if (!allowed()) return
             if (closing && !queue.length && [...pending.values()].every(({ at }) => Date.now() - at > CONFIRM_MS)) {
                 settle({ unknown: [...pending.values()].reduce((sum, { amount }) => sum + amount, this.state.unknown) })
                 return end("off")

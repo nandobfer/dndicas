@@ -1,10 +1,10 @@
 import type { NativeCost } from "@/features/vtt-engine/bridge"
-import type { Capability, EngineKind } from "@/features/vtt-engine/contracts"
+import type { Capability } from "@/features/vtt-engine/contracts"
 import { PAUSE_MS } from "@/features/vtt-engine/diagnostics"
 import { amountsOf, observed, SeriesSet, type Series } from "@/features/telemetry/series"
 import { COLLECTION, engineOperation, FRAME, GROUND, limits, MEMORY, NATIVE, stageOperation, type Platform } from "./diagnostic-catalog"
 import { hourOf, SPAN_MS, type Interval } from "./diagnostic-contract"
-import { engineOf } from "./frame-context"
+import { engineOf, type Served } from "./frame-context"
 import type { MemorySource } from "./frame-memory"
 import type { FrameRecord, GroundRecord, ProfileObserver } from "./frame-profiler"
 
@@ -120,7 +120,7 @@ export class DiagnosticWindow implements ProfileObserver {
                 area += surface.area
                 reused += surface.reused
             }
-            this.part("reused_area", by, reused, area)
+            if (area > 0) this.part("reused_area", by, reused, area)
             for (const [stage, ms] of spent) this.time(stageOperation(stage), "duration", { engine: engineOf(stage, kinds), ...by }, ms)
             const place = { complexity, platform }
             for (const [stage, cost] of bridge) {
@@ -137,7 +137,7 @@ export class DiagnosticWindow implements ProfileObserver {
     ground({ draw }: GroundRecord) {
         this.each((by) => this.time(GROUND, "draw", by, draw))
     }
-    outside(capability: Capability, engine: EngineKind, ms: number) {
+    outside(capability: Capability, engine: Served, ms: number) {
         this.each((by) => this.time(engineOperation(capability), "duration", { engine, ...by }, ms))
     }
     native({ outcome, compute, total }: NativeCost) {

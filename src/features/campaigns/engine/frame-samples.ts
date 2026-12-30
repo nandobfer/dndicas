@@ -1,7 +1,7 @@
 import type { BridgeCost, NativeCost, NativeOutcome } from "@/features/vtt-engine/bridge"
 import type { Capability, EngineKind } from "@/features/vtt-engine/contracts"
 import { Feed, FRAME_30, FRAME_60, PAUSE_MS, Sample, type Stats } from "@/features/vtt-engine/diagnostics"
-import { engineOf, stages, type Activity, type Stage, type StageEngine } from "./frame-context"
+import { engineOf, stages, type Activity, type Served, type Stage, type StageEngine } from "./frame-context"
 import type { FrameRecord, GroundRecord, ProfileObserver } from "./frame-profiler"
 import type { SceneSize } from "./memory-telemetry"
 import type { QualityLevel } from "../table/quality"
@@ -42,7 +42,7 @@ class Group {
     readonly intervals = new Sample()
     readonly costs = new Costs()
     /** Quadro inteiro sem a conferência, por quem o compôs. `idle`: Rust escolhido, sem nada para planejar. */
-    readonly composers = { classic: new Sample(), rust: new Sample(), mixed: new Sample(), idle: new Sample() }
+    readonly composers = { classic: new Sample(), rust: new Sample(), mixed: new Sample(), recovery: new Sample(), idle: new Sample() }
     private readonly since = performance.now()
     private until = this.since
     frames = 0
@@ -89,7 +89,7 @@ class Group {
             waits: this.waits.stats()!,
             intervals,
             fps: intervals && intervals.total > 0 ? (intervals.count * 1000) / intervals.total : null,
-            composers: { classic: this.composers.classic.stats(), rust: this.composers.rust.stats(), mixed: this.composers.mixed.stats(), idle: this.composers.idle.stats() },
+            composers: { classic: this.composers.classic.stats(), rust: this.composers.rust.stats(), mixed: this.composers.mixed.stats(), recovery: this.composers.recovery.stats(), idle: this.composers.idle.stats() },
             costs: this.costs.report(draws.total),
         }
     }
@@ -100,7 +100,7 @@ export type FramesReport = {
     groups: GroupReport[]
     /** Quadros só do fundo em vídeo. Não contam como movimento. */
     ground: { draws: Stats; costs: GroupReport["costs"] } | null
-    outside: { capability: Capability; kind: EngineKind; stats: Stats }[]
+    outside: { capability: Capability; kind: Served; stats: Stats }[]
     native: { outcomes: Record<NativeOutcome, number>; compute: Stats | null; total: Stats | null }
     dropped: number
     overhead: Stats | null
@@ -128,7 +128,7 @@ export class FrameSamples implements ProfileObserver {
         return {
             groups: new Map<string, Group>(),
             ground: { draws: new Sample(), costs: new Costs() },
-            outside: new Map<string, { capability: Capability; kind: EngineKind; sample: Sample }>(),
+            outside: new Map<string, { capability: Capability; kind: Served; sample: Sample }>(),
             native: { outcomes: { used: 0, late: 0, compared: 0, different: 0, failed: 0 }, compute: new Sample(), total: new Sample() },
             dropped: 0,
             overhead: new Sample(),
@@ -156,7 +156,7 @@ export class FrameSamples implements ProfileObserver {
         ground.costs.add(record)
         this.feed.changed()
     }
-    outside(capability: Capability, kind: EngineKind, ms: number) {
+    outside(capability: Capability, kind: Served, ms: number) {
         const { outside } = this.data,
             key = `${capability}:${kind}`
         let own = outside.get(key)

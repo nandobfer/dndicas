@@ -36,7 +36,10 @@ beforeEach(() => {
     collection = new DiagnosticCollection()
     stop = () => {}
 })
+const signal = (name: "doNotTrack" | "globalPrivacyControl", value: unknown) => Object.defineProperty(navigator, name, { configurable: true, value })
 afterEach(() => {
+    signal("doNotTrack", null)
+    signal("globalPrivacyControl", undefined)
     stop()
     vi.useRealTimers()
     vi.unstubAllGlobals()
@@ -56,7 +59,7 @@ it("junta os quadros de um minuto em um envio, com o que o servidor aceita e sem
     expect(of("campaigns.table.frame", "pauses")).toMatchObject({ total: 100 })
     expect(of("campaigns.table.frame", "reused_area")).toMatchObject({ numerator: 6000, denominator: 10000 })
     expect(of("campaigns.table.frame.light", "wasm_sent")).toMatchObject({ total: 10000 })
-    expect(Object.keys(lot).sort()).toEqual(["id", "publication", "release", "series", "version", "window"])
+    expect(Object.keys(lot).sort()).toEqual(["id", "publication", "release", "sampling", "series", "version", "window"])
     for (const { dimensions } of lot.series) for (const name of Object.keys(dimensions)) expect(["engine", "gesture", "complexity", "quality", "platform"]).toContain(name)
     expect(JSON.stringify(lot)).not.toContain(CAMPAIGN)
 })
@@ -108,9 +111,10 @@ it("desligada, fora do sorteio ou em outro ambiente, não guarda nem envia quadr
 it("página aberta antes de outra publicação para de enviar", async () => {
     await start()
     collection.window.frame(record)
-    send.mockImplementation(async () => Response.json({ success: false }, { status: 409 }))
+    send.mockImplementation(async () => Response.json({ success: false, code: "DIAGNOSTICS_STALE" }, { status: 409 }))
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(collection.snapshot()).toMatchObject({ phase: "stale", waiting: false })
+    expect(collection.snapshot()).toMatchObject({ phase: "stale", waiting: false, lost: expect.any(Number) })
+    expect(collection.snapshot().lost).toBeGreaterThan(0)
     await vi.advanceTimersByTimeAsync(5 * 60_000)
     expect(posts()).toHaveLength(1)
 })
@@ -298,4 +302,62 @@ it("o POST pendurado não impede de saber o desfecho dos outros envios, e a conf
     const calls = send.mock.calls.length
     await vi.advanceTimersByTimeAsync(5 * 60_000)
     expect(send).toHaveBeenCalledTimes(calls)
+})
+
+it.each([["doNotTrack", "1"], ["globalPrivacyControl", true]] as const)("%s ligado no meio da mesa apaga o que falta e impede envio, consulta e nova tentativa", async (name, value) => {
+    await start()
+    collection.window.frame(record)
+    send.mockRejectedValue(new Error("rede"))
+    await vi.advanceTimersByTimeAsync(60_000)
+    const calls = send.mock.calls.length
+    signal(name, value)
+    collection.window.frame(record)
+    // Vencem a nova tentativa e o minuto seguinte.
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: false })
+    collection.window.frame(record)
+    expect(collection.window.take()).toEqual([])
+    window.dispatchEvent(new Event("pagehide"))
+    stop()
+    await start()
+    expect(send).toHaveBeenCalledTimes(calls)
+})
+
+it("ocultar a aba, fechar a página e sair da mesa entregam a mesma janela uma vez só", async () => {
+    await start()
+    collection.window.frame(record)
+    Object.defineProperty(document, "hidden", { configurable: true, value: true })
+    document.dispatchEvent(new Event("visibilitychange"))
+    window.dispatchEvent(new Event("pagehide"))
+    stop()
+    Reflect.deleteProperty(document, "hidden")
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(posts()).toHaveLength(1)
+    expect(posts()[0].series.find(({ metric }) => metric === "draw")).toMatchObject({ count: 1 })
+})
+
+it("a resposta atrasada de uma mesa que já fechou não muda a seguinte", async () => {
+    await start()
+    collection.window.frame(record)
+    let late: (response: Response) => void = () => {}
+    send.mockImplementation(async (_url, init) => (init?.method === "POST" ? new Promise<Response>((resolve) => (late = resolve)) : answer()()))
+    stop()
+    await start()
+    const before = collection.snapshot()
+    late(Response.json({ success: false, code: "DIAGNOSTICS_STALE" }, { status: 409 }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(collection.snapshot()).toEqual(before)
+    expect(before.phase).toBe("on")
+})
+
+it("conflito descarta só aquele lote, e a coleta segue", async () => {
+    await start()
+    collection.window.frame(record)
+    send.mockImplementationOnce(async () => Response.json({ success: false, code: "DIAGNOSTICS_CONFLICT" }, { status: 409 }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "on", waiting: false })
+    expect(collection.snapshot().lost).toBeGreaterThan(0)
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts()).toHaveLength(2)
 })

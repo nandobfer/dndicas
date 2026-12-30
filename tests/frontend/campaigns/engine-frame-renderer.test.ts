@@ -142,14 +142,14 @@ it("o motor do quadro é o que trabalhou: Rust escolhido e refeito inteiro não 
     renderer.draw(moved(1), still())
     expect(composed()).toEqual([[["rust", 1]]])
 })
-it("o Rust que falha no meio do quadro o deixa como misto, e o seguinte é do Clássico", async () => {
+it("o Rust que falha no meio do quadro o deixa como recuperação, e o seguinte é do Clássico", async () => {
     await engine.runtime.request()
     const { renderer } = table(true)
     renderer.draw(view, everything())
     engine.clear()
     broken = true
     renderer.draw(moved(1), still())
-    expect(composed()).toEqual([[["mixed", 1]]])
+    expect(composed()).toEqual([[["recovery", 1]]])
     engine.clear()
     renderer.draw(moved(2), still())
     expect(composed()).toEqual([[["classic", 1]]])
@@ -194,4 +194,18 @@ it("erro no fundo em vídeo chega intacto e conta como perda", () => {
     expect(() => renderer.drawBack(view)).toThrow(failure)
     expect(engine.samples.snapshot()).toMatchObject({ groups: [], ground: null, dropped: 1 })
     expect(stage("map", () => 1)).toBe(1)
+})
+it("fora do quadro, a conta que o Rust falhou vai para o envio como recuperação, e a seguinte como Clássico", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: false }, { status: 503 })))
+    leave()
+    engine = new TableEngine(async () => createWasmCore(fakeExports({ meridiano_grid_cell: () => 0 })))
+    leave = engine.enter()
+    await engine.runtime.request()
+    const stop = engine.collection.start("c1", { enabled: true, sampleRate: 1, publication: "pub" }),
+        cell = () => engine.runtime.use("grid", (core) => core.grid.cell(initialGrid, { x: 1, y: 1 }))
+    cell()
+    cell()
+    const served = engine.collection.window.take().flatMap(({ series }) => series).flatMap((each) => (each.operation === "campaigns.table.engine.grid" && each.kind === "distribution" ? [[each.dimensions.engine, each.count]] : []))
+    expect(served).toEqual([["recovery", 1], ["classic", 1]])
+    stop()
 })
