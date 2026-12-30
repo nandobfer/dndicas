@@ -1,9 +1,12 @@
 import { expect, it } from "vitest"
 import { dimensions, engineSides } from "@/features/campaigns/engine/diagnostic-catalog"
 import { confirms, productionContract, testContract } from "@/features/telemetry/server/production-diagnostics-contract"
+import empty from "../../fixtures/opex-production-telemetry/v1/empty.json"
 import invalid from "../../fixtures/opex-production-telemetry/v1/invalid.json"
 import responses from "../../fixtures/opex-production-telemetry/v1/responses.json"
 import valid from "../../fixtures/opex-production-telemetry/v1/valid.json"
+import { BatchRefused } from "../../fixtures/opex-production-telemetry/v1/receiver/contract"
+import { parseProductionBatch } from "../../fixtures/opex-production-telemetry/v1/receiver/production-contract"
 
 const contract = productionContract(valid.release.commit),
     id = responses.accepted.body.data.batch
@@ -48,4 +51,17 @@ it("só o recibo do Opex para este lote confirma", () => {
     const { data } = responses.accepted.body
     for (const answer of [null, "<html>", {}, { success: true }, { success: true, data: null }, { success: false, data }, { success: true, data: { ...data, status: "queued" } }, { success: true, data: { ...data, batch: "outro" } }, { success: true, data: { status: data.status, batch: data.batch } }])
         expect(confirms(answer, id)).toBe(false)
+})
+
+it("o receptor copiado para os testes responde como os exemplos oficiais", () => {
+    for (const batch of [valid, empty]) expect(parseProductionBatch(batch)).toEqual(batch)
+    let refusal: unknown
+    try {
+        parseProductionBatch(invalid.batch)
+    } catch (error) {
+        refusal = error
+    }
+    expect(refusal).toBeInstanceOf(BatchRefused)
+    expect(refusal).toMatchObject({ code: invalid.response.code, status: invalid.response.status })
+    expect((refusal as BatchRefused).details.map(({ path }) => path).sort()).toEqual([...invalid.response.paths].sort())
 })

@@ -7,6 +7,8 @@ import type { FrameRecord } from "@/features/campaigns/engine/frame-profiler"
 import { setDetail } from "@/features/telemetry/server/detail"
 import { EpicDiagnostics } from "@/features/telemetry/server/epic-diagnostics"
 import { telemetry } from "@/features/telemetry/server/telemetry"
+import { receive } from "../../fixtures/opex-production-telemetry/v1/receiver"
+import type { ProductionBatch } from "../../fixtures/opex-production-telemetry/v1/receiver/production-contract"
 
 const m = vi.hoisted(() => ({ person: "ana", desktop: false, emitter: null as unknown }))
 vi.mock("@/features/desktop/runtime", async (original) => ({ ...(await original<object>()), isDesktop: () => m.desktop }))
@@ -17,10 +19,10 @@ vi.mock("@/features/external-apps/server/request-origin", () => ({ crossOriginRe
 vi.mock("@/features/telemetry/server/epic-diagnostics", async (original) => ({ ...(await original<object>()), epicDiagnostics: () => m.emitter }))
 
 /** Da mesa ao Opex, com a rota e o emissor de verdade. Só o Opex é de mentira. */
-type Sent = { batch: string; release: object; collection: object; measurements: { operation: string; metric: string; count?: number; dimensions: Record<string, string> }[] }
 const OPEX = "https://opex.example/api/v1/production-telemetry/batches",
     CAMPAIGN = "campanha-secreta",
-    received: Sent[] = []
+    received: ProductionBatch[] = [],
+    refusals: string[] = []
 let emitter: EpicDiagnostics,
     /** A rota atende, e a resposta não chega à página. */
     mute = false
@@ -31,12 +33,13 @@ async function restart() {
     delete (globalThis as { __engineDiagnostics?: unknown }).__engineDiagnostics
     deploy()
 }
-const frames = () => received.flatMap(({ measurements }) => measurements).reduce((sum, { metric, count }) => sum + (metric === "draw" ? (count ?? 0) : 0), 0)
+const frames = () => received.flatMap(({ measurements }) => measurements).reduce((sum, item) => sum + (item.metric === "draw" && item.kind === "distribution" ? item.count : 0), 0)
 const network = async (url: string, init?: RequestInit) => {
     if (url === OPEX) {
-        const body = JSON.parse(String(init!.body)) as Sent
-        received.push(body)
-        return Response.json({ success: true, data: { status: "accepted", batch: body.batch, receivedAt: new Date().toISOString() } })
+        const answer = receive(String(init!.body), received)
+        // Lote fora do contrato da OPE-294 derruba o teste, e não só o envio.
+        if (!answer.ok) refusals.push(await answer.clone().text())
+        return answer
     }
     const params = { params: Promise.resolve({ id: CAMPAIGN }) },
         headers = { "Content-Type": "application/json", Origin: "http://localhost", Host: "localhost" }
@@ -78,8 +81,10 @@ beforeEach(() => {
     mute = false
     m.desktop = false
     received.length = 0
+    refusals.length = 0
 })
 afterEach(() => {
+    expect(refusals).toEqual([])
     vi.useRealTimers()
     vi.unstubAllGlobals()
     setDetail(false)
@@ -116,7 +121,7 @@ it("cada janela sai pelo motor e pela plataforma dela, em séries que não se mi
     await run(false, "rust")
     await pass(60_000)
     const work = received.flatMap(({ measurements }) => measurements).filter(({ metric }) => metric === "work")
-    expect(work.map(({ count, dimensions: { engine, platform } }) => [engine, platform, count]).sort()).toEqual([["classic", "browser", 1], ["rust", "browser", 1], ["rust", "desktop", 1], ["rust", "pwa", 1]])
+    expect(work.map(({ dimensions: { engine, platform }, ...item }) => [engine, platform, item.kind === "distribution" && item.count]).sort()).toEqual([["classic", "browser", 1], ["rust", "browser", 1], ["rust", "desktop", 1], ["rust", "pwa", 1]])
 })
 
 it("a implantação trocou: a página aberta antes para de enviar e nada dela entra na nova", async () => {
@@ -173,5 +178,55 @@ it("o administrador desliga antes do envio e religa na mesma partida: a perda ap
     await pass(4 * 60_000)
     expect(frames()).toBe(1)
     expect(collection.snapshot()).toMatchObject({ waiting: false, confirmedAt: expect.any(Number), lost, unknown: 0 })
+    stop()
+})
+
+it("desligado e religado entre dois envios, sem a página saber: nada do que foi medido na pausa chega ao Opex", async () => {
+    const { collection, stop } = table("ana")
+    await pass(10_000)
+    collection.window.frame(record("rust"))
+    const calls = vi.mocked(fetch).mock.calls.length
+    setDetail(false)
+    emitter.observe()
+    collection.window.frame(record("rust"))
+    await pass(20_000)
+    collection.window.frame(record("rust"))
+    setDetail(true)
+    emitter.observe()
+    collection.window.frame(record("rust"))
+    await pass(20_000)
+    // Nenhuma resposta chegou à página durante a pausa.
+    expect(vi.mocked(fetch).mock.calls.length).toBe(calls)
+    await pass(10_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "on", waiting: false, unknown: 0 })
+    expect(collection.snapshot().lost).toBeGreaterThan(0)
+    collection.window.frame(record("rust"))
+    await pass(5 * 60_000)
+    expect(frames()).toBe(1)
+    expect(received.flatMap(({ measurements }) => measurements).some(({ metric }) => metric === "lost")).toBe(false)
+    expect(collection.snapshot().confirmedAt).not.toBeNull()
+    stop()
+})
+
+it("a taxa mudou e o servidor reiniciou: a mesa aberta com a antiga pede para recarregar em vez de perder tudo calada", async () => {
+    const { collection, stop } = table("ana")
+    await vi.advanceTimersByTimeAsync(0)
+    collection.window.frame(record("rust"))
+    await pass(60_000)
+    telemetry.configure({ enabled: true, sampleRate: 0.5 })
+    collection.window.frame(record("rust"))
+    await pass(3 * 60_000)
+    // Sem reinício, a taxa antiga ainda vale, e cada lote sai com a dele.
+    expect(collection.snapshot()).toMatchObject({ phase: "on", lost: 0 })
+    expect(frames()).toBe(2)
+    await restart()
+    collection.window.frame(record("rust"))
+    await pass(60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "resampled", waiting: false })
+    const calls = received.length
+    collection.window.frame(record("rust"))
+    await pass(5 * 60_000)
+    expect(frames()).toBe(2)
+    expect(received.slice(calls).every(({ collection: { received } }) => received === 0)).toBe(true)
     stop()
 })

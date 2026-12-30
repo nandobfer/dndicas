@@ -45,7 +45,7 @@ const nothing: Receipt = { batch: null, accepted: 0, discarded: 0 }
 /** Quem pede para não ser medido não é, mesmo que a página envie. */
 const refused = ({ headers }: NextRequest) => headers.get("dnt") === "1" || headers.get("sec-gpc") === "1"
 const answer = (reply: Omit<CollectionReply, "now">) => ok<CollectionReply>({ ...reply, now: Date.now() }, { headers: { "Cache-Control": "no-store" } })
-const off = () => answer({ enabled: false, publication: null, generation: null, result: null, available: false, confirmed: [], lost: [], ...nothing })
+const off = () => answer({ enabled: false, publication: null, generation: null, period: null, rates: [], result: null, available: false, confirmed: [], lost: [], ...nothing })
 /** Só sai o que venceu: esquecer antes deixaria um reenvio somar de novo. */
 function remembered() {
     const { known } = memory(),
@@ -123,7 +123,9 @@ export const diagnosticsRoute = withRoute<{ id: string }>(async ({ req, params }
     if (before) return reply(person, before.result, before.receipt)
     // Sem lugar para o recibo, um reenvio somaria de novo.
     if (known.size >= MAX_KNOWN) throw new DomainError(429, "Muitos envios de diagnóstico. Aguarde um minuto.", "DIAGNOSTICS_FULL")
-    const result = emitter.enabled ? "received" : "refused",
+    const { period } = emitter.status(),
+        // A página pode não ter sabido de uma pausa entre dois envios: o que ela mediu desde outro período não entra.
+        result = period !== null && lot.period === period && lot.window.from >= period ? "received" : "refused",
         receipt = result === "received" ? emitter.accept(lot.series as Series[], lot.window, lot.sampling) : nothing
     // A recusa também fica: religar a coleta antes do reenvio não muda a resposta.
     known.set(key, { at: Date.now(), person, hash, receipt, result })

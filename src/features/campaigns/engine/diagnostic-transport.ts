@@ -15,14 +15,14 @@ const ATTEMPTS = 3
 const RETRY_MS = 5_000
 /** Confirmação que não veio neste tempo não é mais esperada. */
 const CONFIRM_MS = 20 * 60_000
-/** Com a coleta desligada, um envio sem resposta do servidor só é esperado por este tempo. */
-const CLOSE_MS = 60_000
+/** Pedido sem resposta neste tempo é abandonado. */
+const ATTEMPT_MS = 20_000
 
 export const platformOf = (): Platform => (isDesktop() ? "desktop" : window.matchMedia?.("(display-mode: standalone)")?.matches ? "pwa" : "browser")
 
 export type CollectionStatus = {
-    /** `off`: este ambiente não coleta agora, ou a pessoa pediu para não ser medida. `unsampled`: fora do sorteio. `stale`: a página é de outra versão. */
-    phase: "off" | "unsampled" | "checking" | "on" | "stale"
+    /** `off`: este ambiente não coleta agora, ou a pessoa pediu para não ser medida. `unsampled`: fora do sorteio. `stale`: a página é de outra versão. `resampled`: o servidor não aceita mais a taxa com que ela foi sorteada. */
+    phase: "off" | "unsampled" | "checking" | "on" | "stale" | "resampled"
     /** Há dados sem confirmação do Opex. */
     waiting: boolean
     /** Última confirmação de dados deste aparelho. */
@@ -37,6 +37,8 @@ export type CollectionStatus = {
 const idle: CollectionStatus = { phase: "off", waiting: false, confirmedAt: null, lost: 0, unknown: 0, failing: false }
 /** `unsure`: uma tentativa ficou sem resposta, e o servidor pode ter somado o lote. */
 type Waiting = { lot: Lot; at: number; attempts: number; busy: boolean; unsure: boolean; amount: number; cut: AbortController }
+
+type Answer = "done" | "refused" | "again" | null
 
 /** Separa as séries em lotes que cabem no limite. */
 function lots(series: readonly Series[], room: number) {
@@ -90,12 +92,14 @@ export class DiagnosticCollection {
             pending = new Map<string, { at: number; amount: number }>()
         let queue: Waiting[] = [],
             answered = false,
-            /** A coleta foi desligada nesta página: só falta saber o que houve com o que já saiu. */
+            /** Esta página não mede mais: só falta saber o que houve com o que já saiu. */
             closing = false,
+            closed: "off" | "resampled" = "off",
             /** Desligada no servidor: nada é medido nem enviado, e a consulta por minuto diz quando ela volta. */
             paused = false,
             over = false,
             generation: string | null = null,
+            period: number | null = null,
             /** Pedidos feitos, e o mais novo já respondido: a resposta atrasada de um anterior não muda a situação. */
             asks = 0,
             heard = 0
@@ -103,7 +107,7 @@ export class DiagnosticCollection {
         this.window.open(platformOf())
 
         const settle = (change: Partial<CollectionStatus> = {}) => this.set({ ...change, waiting: queue.length + pending.size > 0 })
-        const end = (phase: "off" | "stale") => {
+        const end = (phase: "off" | "stale" | "resampled") => {
             over = true
             this.window.close()
             for (const { cut } of queue) cut.abort()
@@ -153,22 +157,14 @@ export class DiagnosticCollection {
             return false
         }
         const finish = () => {
-            if (!over && closing && !queue.length && !pending.size) end("off")
+            if (!over && closing && !queue.length && !pending.size) end(closed)
         }
         /** Para de medir e desiste do que não está no ar. `known`: a coleta já esteve ligada, e o que foi medido até aqui era para ir. */
         const rest = (known: boolean) => {
             if (known) miss(this.window.expire(-Infinity))
             this.window.close()
             lose(queue.filter(({ busy }) => !busy))
-            settle({ phase: "off" })
-            const flying = queue
-            if (!flying.length) return
-            const limit = setTimeout(() => {
-                retries.delete(limit)
-                lose(flying)
-                finish()
-            }, CLOSE_MS)
-            retries.add(limit)
+            settle({ phase: closed })
         }
         this.halting = () => {
             if (over || closing) return
@@ -216,22 +212,54 @@ export class DiagnosticCollection {
             }
             settle({ confirmedAt, lost, unknown, failing: fresh ? !reply.available || missed : this.state.failing || missed })
             if (fresh && !closing) {
-                if (!reply.enabled && !paused) rest(known)
-                else if (reply.enabled && paused) this.window.open(platformOf())
-                paused = !reply.enabled
-                settle({ phase: paused ? "off" : "on" })
+                const resampled = reply.enabled && !reply.rates.includes(sampleRate)
+                if (resampled) {
+                    closing = true
+                    closed = "resampled"
+                }
+                if (resampled || !reply.enabled) {
+                    if (!paused) rest(known)
+                    paused = true
+                } else if (paused) {
+                    this.window.open(platformOf())
+                    paused = false
+                } else if (reply.period !== period) {
+                    // Houve uma pausa que esta página não viu. Não vai nem como perda: o servidor não deve saber do que se fez nela.
+                    const gone = this.window.expire(known ? -Infinity : reply.now - (reply.period ?? reply.now))
+                    settle({ lost: this.state.lost + gone })
+                }
+                period = reply.period
+                settle({ phase: paused ? closed : "on" })
             }
             finish()
         }
         /** `again`: o servidor não olhou o lote. `null`: não dá para saber. Nos dois, vale tentar de novo. */
-        const ask = async (entry?: Waiting, keepalive = false): Promise<"done" | "refused" | "again" | null> => {
+        const ask = async (entry?: Waiting, keepalive = false): Promise<Answer> => {
             if (!allowed()) return "done"
+            const cut = new AbortController()
+            if (entry) entry.cut = cut
+            let limit: ReturnType<typeof setTimeout> | undefined
+            const late = new Promise<null>((resolve) => {
+                limit = setTimeout(() => {
+                    resolve(null)
+                    cut.abort()
+                }, ATTEMPT_MS)
+                retries.add(limit)
+            })
+            try {
+                return await Promise.race([exchange(cut.signal, entry, keepalive), late])
+            } finally {
+                clearTimeout(limit)
+                retries.delete(limit!)
+            }
+        }
+        const exchange = async (signal: AbortSignal, entry: Waiting | undefined, keepalive: boolean): Promise<Answer> => {
             const asked = Date.now(),
                 turn = ++asks,
-                init: RequestInit | undefined = entry && { method: "POST", keepalive, signal: entry.cut.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(entry.lot) }
-            const gone = () => over || !!entry?.cut.signal.aborted
+                init: RequestInit | undefined = entry && { method: "POST", keepalive, headers: { "Content-Type": "application/json" }, body: JSON.stringify(entry.lot) }
+            const gone = () => over || signal.aborted
             try {
-                const response = await fetch(url, { cache: "no-store", ...init }),
+                const response = await fetch(url, { cache: "no-store", signal, ...init }),
                     received = Date.now()
                 if (gone()) return "done"
                 if ([401, 403, 404, 409].includes(response.status)) {
@@ -273,11 +301,11 @@ export class DiagnosticCollection {
             retries.add(retry)
         }
         const pack = () => {
-            if (!generation) return miss(this.window.expire(VALID_MS))
+            if (!generation || period === null) return miss(this.window.expire(VALID_MS))
             miss(this.window.doubts())
             for (const { window, series: all } of this.window.take())
                 for (const series of lots(all, LOT_BYTES - 512))
-                    queue.push({ lot: { version: 1, id: crypto.randomUUID(), publication, generation, release: APP_VERSION, sampling: sampleRate, window, series: series as Lot["series"] }, at: Date.now(), attempts: 0, busy: false, unsure: false, amount: amountsOf(series), cut: new AbortController() })
+                    queue.push({ lot: { version: 1, id: crypto.randomUUID(), publication, generation, period, release: APP_VERSION, sampling: sampleRate, window, series: series as Lot["series"] }, at: Date.now(), attempts: 0, busy: false, unsure: false, amount: amountsOf(series), cut: new AbortController() })
             lose(queue.filter(({ busy, at }) => !busy && Date.now() - at > VALID_MS))
             lose(queue.slice(0, Math.max(0, queue.length - WAITING)))
         }
@@ -295,7 +323,7 @@ export class DiagnosticCollection {
             if (!allowed()) return
             if (closing && !queue.length && [...pending.values()].every(({ at }) => Date.now() - at > CONFIRM_MS)) {
                 forsake()
-                return end("off")
+                return end(closed)
             }
             // Sem saber se há coleta, com ela pausada ou só à espera da confirmação, basta perguntar.
             if ((!flush() && pending.size) || !answered || closing || paused) void hello()

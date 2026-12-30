@@ -36,7 +36,7 @@ Precisa de tudo isto:
 - De uma página aberta em outra implantação, nada entra nem conta como perda da atual.
 - Até 200 séries por envio e 500 por hora. O que passa conta em `discarded.limit`.
 - Falha de rede, 429, 5xx e publicação pendente reenviam o mesmo lote em 5, 15, 60 e 300 s. Até 60 lotes ou 5 MB em memória.
-- Desligar a coleta descarta o que ainda não saiu. O envio no ar termina, sem nova tentativa, mesmo que a coleta volte antes da resposta. A mesa aberta segue perguntando uma vez por minuto e volta a medir quando a coleta voltar. Um envio dela sem resposta do servidor é esperado por 1 minuto, e a confirmação do Opex, por 20; depois, o painel mostra **Desfecho indisponível**.
+- Desligar a coleta descarta o que ainda não saiu. O envio no ar termina, sem nova tentativa, mesmo que a coleta volte antes da resposta. A mesa aberta segue perguntando uma vez por minuto e volta a medir quando a coleta voltar. Cada envio dela espera a resposta do servidor por 20 segundos, e a confirmação do Opex, por 20 minutos; depois, o painel mostra **Desfecho indisponível**.
 - 401, 403 e 410 encerram o envio. As demais recusas contam como perda.
 - Ao encerrar o processo, tenta entregar o que falta, no tempo que o Next leva para sair.
 

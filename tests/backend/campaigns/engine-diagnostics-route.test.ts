@@ -13,8 +13,10 @@ vi.mock("@/features/telemetry/server/epic-diagnostics", () => ({ epicDiagnostics
 
 const by = { gesture: "camera", complexity: "medium", quality: "high", platform: "browser" }
 const draw = observed({ operation: FRAME, metric: "draw", dimensions: by }, 8, limits.ms)
-const lot = (over: object = {}) => ({ version: 1, id: crypto.randomUUID(), publication: "pub", generation, release: APP_VERSION, sampling: 0.5, window: { from: Date.now() - 1, to: Date.now() - 1 }, series: [draw], ...over })
-let generation = ""
+const lot = (over: object = {}) => ({ version: 1, id: crypto.randomUUID(), publication: "pub", generation, period: PERIOD, release: APP_VERSION, sampling: 0.5, window: { from: Date.now() - 1, to: Date.now() - 1 }, series: [draw], ...over })
+let generation = "",
+    period: number | null
+const PERIOD = Date.now() - 3_600_000
 /** O processo recomeça: a mesma implantação, sem lembrar de nada. */
 const restart = () => delete (globalThis as { __engineDiagnostics?: unknown }).__engineDiagnostics
 const params = { params: Promise.resolve({ id: "c1" }) }
@@ -23,11 +25,12 @@ const post = (body: unknown, headers: Record<string, string> = {}) =>
 const get = () => GET(new NextRequest("http://localhost/api/campaigns/c1/table/diagnostics"), params)
 
 beforeEach(async () => {
+    period = PERIOD
     restart()
     m.person = crypto.randomUUID()
     m.permission.mockReset().mockImplementation(async () => ({ id: m.person }))
     m.member.mockReset().mockResolvedValue({ campaign: { status: "active", kind: "campaign" } })
-    m.emitter = { enabled: true, accept: vi.fn(() => ({ batch: "envio-1", accepted: 1, discarded: 2 })), refuse: vi.fn(), status: () => ({ enabled: true, publication: "pub", available: true, confirmed: ["envio-0", "envio-1"], lost: ["envio-9"] }) }
+    m.emitter = { enabled: true, accept: vi.fn(() => ({ batch: "envio-1", accepted: 1, discarded: 2 })), refuse: vi.fn(), status: () => ({ enabled: true, period: m.emitter!.enabled ? period : null, rates: [0.5], publication: "pub", available: true, confirmed: ["envio-0", "envio-1"], lost: ["envio-9"] }) }
     generation = (await (await get()).json()).data.generation
     m.person = crypto.randomUUID()
 })
@@ -175,6 +178,20 @@ it("desligada, recusa o lote novo, mesmo reenviado depois de religar, e devolve 
     expect((await (await post(after)).json()).data.result).toBe("refused")
     expect(m.emitter!.accept).toHaveBeenCalledTimes(1)
     expect(m.emitter!.refuse).not.toHaveBeenCalled()
+})
+
+it("o que foi medido em outro período de coleta, ou começou antes deste, não entra", async () => {
+    const accepted = lot()
+    await post(accepted)
+    period = Date.now() - 1_000
+    const result = async (over: object) => (await (await post(lot(over))).json()).data.result
+    expect(await result({})).toBe("refused")
+    expect(await result({ period, window: { from: period - 1, to: period + 1 } })).toBe("refused")
+    expect(m.emitter!.accept).toHaveBeenCalledTimes(1)
+    expect(await result({ period, window: { from: period, to: period + 1 } })).toBe("received")
+    // O que já tinha entrado antes da pausa mantém o recibo.
+    expect((await (await post(accepted)).json()).data).toMatchObject({ result: "received", batch: "envio-1" })
+    expect(m.emitter!.accept).toHaveBeenCalledTimes(2)
 })
 
 it("com a memória cheia, recusa lotes novos em vez de esquecer os que ainda podem voltar", async () => {

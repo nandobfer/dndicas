@@ -8,7 +8,10 @@ import { observed, SeriesSet, type Series } from "@/features/telemetry/series"
 import { getIntegrationConfig } from "@/lib/integrations/config"
 import { APP_TESTERS } from "@/features/integrations/testers/app-testers"
 import empty from "../../fixtures/opex-production-telemetry/v1/empty.json"
+import pairs from "../../fixtures/opex-production-telemetry/v1/pairs.json"
 import valid from "../../fixtures/opex-production-telemetry/v1/valid.json"
+import { read, receive } from "../../fixtures/opex-production-telemetry/v1/receiver"
+import type { ProductionBatch } from "../../fixtures/opex-production-telemetry/v1/receiver/production-contract"
 
 vi.mock("@/lib/integrations/config", () => ({ getIntegrationConfig: vi.fn(), getInternalBaseUrl: vi.fn() }))
 
@@ -33,14 +36,9 @@ const preview = {
     OPEX_TELEMETRY_TOKEN: "mt_pub_abc.segredo",
     OPEX_TELEMETRY_VERSION: "1",
 }
-type Sent = Omit<typeof valid, "measurements"> & { measurements: Record<string, unknown>[] }
-const sent: Sent[] = [],
+const sent: ProductionBatch[] = [],
     send = vi.fn<typeof fetch>()
-const accept = async (_url: unknown, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body)) as Sent
-    sent.push(body)
-    return Response.json({ success: true, data: { status: "accepted", batch: body.batch, receivedAt: new Date().toISOString() } })
-}
+const accept = async (_url: unknown, init?: RequestInit) => receive(String(init?.body), sent)
 const refuse = (status: number, code: string) => async () => Response.json({ success: false, code }, { status })
 const by = { gesture: "camera", complexity: "medium", quality: "high", platform: "browser" }
 const light = (ms: number, engine = "rust"): Series => observed({ operation: stageOperation("light"), metric: "duration", dimensions: { engine, ...by } }, ms, limits.ms)
@@ -189,7 +187,7 @@ it("mudar a amostragem separa as janelas: cada medição sai com a fração com 
     await pass(emitter, 2 * 60_000)
     const of = (id: string | null) => sent.find(({ batch }) => batch === id)!
     expect([before, after, old].map(({ batch }) => of(batch).collection.sampling)).toEqual([1, 0.25, 1])
-    expect([before, after, old].map(({ batch }) => of(batch).measurements[0].sum)).toEqual([3, 4, 5])
+    expect([before, after, old].map(({ batch }) => of(batch).measurements[0]).map((item) => item.kind === "distribution" && item.sum)).toEqual([3, 4, 5])
     for (const { window } of sent) expect(Date.parse(window.to)).toBeGreaterThan(Date.parse(window.from))
 })
 
@@ -202,32 +200,43 @@ it("medições antigas demais desta implantação contam como vencidas", async (
     expect(sent[0].collection).toMatchObject({ received: 3, discarded: { expired: 2 } })
 })
 
-it("30 observações iguais em tudo de cada motor formam um par; 29, outra condição ou outra métrica, não", async () => {
-    /** A regra do receptor: mesma série em tudo, menos no motor, só entre lados declarados e com 30 de cada. */
-    const pairs = ({ measurements, dimensions }: Sent) => {
-        const sides = new Set(dimensions.find(({ id }) => id === "engine")!.values!.filter(({ side }) => side).map(({ id }) => id)),
-            groups = new Map<string, number>()
-        for (const { operation, metric, unit, limits, count, dimensions } of measurements as { operation: string; metric: string; unit: string; limits: number[]; count: number; dimensions: Record<string, string> }[]) {
-            const { engine, ...context } = dimensions
-            if (!sides.has(engine) || count < 30) continue
-            const key = JSON.stringify([operation, metric, unit, limits, context])
-            groups.set(key, (groups.get(key) ?? 0) + 1)
-        }
-        return [...groups.values()].filter((count) => count === 2).length
-    }
-    const many = (count: number, engine: string, change: object = {}): Series[] => Array.from({ length: count }, () => ({ ...light(5, engine), dimensions: { engine, ...by, ...change } }))
-    const run = async (series: Series[]) => {
-        sent.length = 0
-        const emitter = create()
-        add(emitter, series)
+type Part = { engine: string; count: number; stage?: string; platform?: string; quality?: string; gesture?: string; complexity?: string }
+it.each(pairs as { name: string; lots: Part[][]; pairs: number[][]; missing: number[][] }[])("na leitura do Prognóstico, com os lotes somados: $name", async ({ lots, pairs, missing }) => {
+    const emitter = create(),
+        used = new Set<string | null>()
+    for (const lot of lots) {
+        const { batch, discarded } = add(emitter, lot.flatMap(({ count, engine, stage = "light", ...change }) => Array.from({ length: count }, () => observed({ operation: stageOperation(stage as "light"), metric: "duration", dimensions: { engine, ...by, ...change } }, 5, limits.ms))))
+        expect(discarded).toBe(0)
+        used.add(batch)
         await pass(emitter, 60_000)
-        return pairs(sent[0])
     }
-    expect(await run([...many(30, "classic"), ...many(30, "rust")])).toBe(1)
-    expect(await run([...many(29, "classic"), ...many(30, "rust")])).toBe(0)
-    for (const change of [{ platform: "desktop" }, { quality: "low" }, { gesture: "zoom" }, { complexity: "large" }]) expect(await run([...many(30, "classic", change), ...many(30, "rust")])).toBe(0)
-    for (const other of ["mixed", "recovery", "none", "idle"]) expect(await run([...many(30, "classic"), ...many(30, other)])).toBe(0)
-    expect(await run([...many(29, "classic"), ...many(30, "rust"), ...many(60, "classic").map((each) => ({ ...each, operation: stageOperation("sight") }))])).toBe(0)
+    expect(used.size).toBe(lots.length)
+    const result = read(sent),
+        sorted = (all: number[][]) => all.map((each) => each.join()).sort()
+    expect(sorted(result.pairs.map(({ a, b }) => [a.sample, b.sample]))).toEqual(sorted(pairs))
+    expect(sorted(result.missing.map(({ sides }) => sides.map(({ sample }) => sample)))).toEqual(sorted(missing))
+})
+
+it("religar abre outro período, mesmo entre duas verificações do emissor", () => {
+    const emitter = create(),
+        first = emitter.status().period!
+    expect(first).toBe(Date.now())
+    vi.setSystemTime(Date.now() + 1_000)
+    expect(emitter.status().period).toBe(first)
+    setDetail(false)
+    emitter.observe()
+    expect(emitter.status().period).toBeNull()
+    setDetail(true)
+    emitter.observe()
+    expect(emitter.status().period).toBeGreaterThan(first)
+})
+
+it("informa as taxas que aceita, e um processo novo só conhece a atual", () => {
+    const emitter = create()
+    add(emitter, [light(3)])
+    telemetry.configure({ enabled: true, sampleRate: 0.5 })
+    expect(emitter.status().rates).toEqual([1, 0.5])
+    expect(create().status().rates).toEqual([0.5])
 })
 
 it("uma soma que perderia a exatidão fica de fora em vez de estragar o envio", () => {

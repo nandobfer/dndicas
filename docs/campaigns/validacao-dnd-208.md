@@ -69,6 +69,7 @@ Com relógio simulado e o Opex de mentira. Nenhuma tela foi aberta.
 |---|---|
 | Destinos separados, identidade da versão e opção desligada por padrão | `production-diagnostics.test.ts`, `settings.test.ts`, `deployment.test.ts` |
 | Lote e respostas conforme os exemplos oficiais | `production-contract.test.ts` |
+| Lotes emitidos aceitos pela validação do Opex, e pares formados pela soma deles | `production-diagnostics.test.ts`, `engine-production-telemetry.test.ts` |
 | Resposta perdida e reinício: o lote não soma duas vezes | `engine-production-telemetry.test.ts`, `engine-diagnostics-route.test.ts` |
 | Memória de recibos cheia não esquece os válidos | `engine-diagnostics-route.test.ts` |
 | Desligar e religar com a mesa aberta, sem levar o que foi medido na pausa | `engine-production-telemetry.test.ts`, `engine-diagnostic-transport.test.ts`, `engine-telemetry-hook.test.tsx` |

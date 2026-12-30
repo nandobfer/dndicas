@@ -63,19 +63,31 @@ export class EpicDiagnostics {
     private confirmedAt: number | null = null
     private retryAt = 0
     private stopped = false
+    private period: number | null = null
+    private lastPeriod = 0
     private readonly confirmed: string[] = []
     private readonly lost: string[] = []
 
     constructor(private readonly target: DiagnosticTarget) {
         this.contract = target.kind === "production" ? productionContract(target.commit) : testContract
+        this.observe()
     }
 
     get enabled() {
         const { enabled, sampleRate } = telemetry.settings()
         return !this.stopped && enabled && sampleRate > 0 && (this.target.kind === "test" || detailEnabled())
     }
+    /** Anota se a coleta está ligada. Chamado a cada mudança da configuração, para nenhuma pausa passar sem abrir outro período. */
+    observe() {
+        if (!this.enabled) {
+            this.period = null
+            this.rest()
+        } else this.period ??= this.lastPeriod = Math.max(Date.now(), this.lastPeriod + 1)
+        return this.period !== null
+    }
     status() {
-        return { enabled: this.enabled, publication: this.target.publication, available: !this.failing, confirmed: [...this.confirmed], lost: [...this.lost] }
+        this.observe()
+        return { enabled: this.enabled, period: this.period, rates: [...new Set([...this.rates, telemetry.settings().sampleRate])], publication: this.target.publication, available: !this.failing, confirmed: [...this.confirmed], lost: [...this.lost] }
     }
     /** Para o teste da integração: sem endereço, credencial nem identificador de lote. */
     diagnosis() {
@@ -122,7 +134,7 @@ export class EpicDiagnostics {
         this.open.discarded.expired += amount
     }
     tick() {
-        if (!this.enabled) return this.rest()
+        if (!this.observe()) return
         this.turn()
         void this.flush()
     }

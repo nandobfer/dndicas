@@ -66,9 +66,11 @@ Os servidores leem a opção a cada 30 s. A mesa aberta pergunta uma vez por min
 | `null` | Só consultou a situação | Nada |
 
 - **Recibos:** até 5.000, por 25 minutos, em memória. Cheia, a rota recusa lotes novos com 429 (`DIAGNOSTICS_FULL`) e nunca esquece um recibo válido.
-- **Falha de rede ou 5xx nas três tentativas:** o servidor pode ter somado, então o desfecho é indisponível. Com 429, é perda.
+- **Pausa que a página não viu:** religar a coleta abre outro **período**, e cada lote leva o que a página conhecia. O servidor recusa (`refused`) lote de outro período ou que começou antes do atual, e a página descarta o que mediu desde a última notícia. É perda só no painel: o Opex não recebe nem a contagem.
+- **Falha de rede, 5xx ou 20 segundos sem resposta nas três tentativas:** o servidor pode ter somado, então o desfecho é indisponível. Com 429, é perda.
 - **Outra implantação:** 409 (`DIAGNOSTICS_STALE`), conferido antes do formato. Nada muda nos totais da atual, e a página para de enviar.
 - **Vencidas da implantação atual**, com mais de 10 minutos ou de uma taxa de amostragem que o servidor não conhece mais: contam em `discarded.expired`.
+- **Taxa que deixou de valer:** o servidor informa as que aceita. A página com outra para de medir, espera o desfecho do que já saiu e pede para recarregar. Acontece quando a amostragem mudou e o processo reiniciou depois.
 - **Distribuição impossível:** a soma precisa caber nas faixas declaradas, com o mínimo e o máximo ocorrendo ao menos uma vez. Senão, 400.
 
 **Limite aceito:** um reinício pode perder as medições que ainda não tinham recibo entregue. Elas aparecem como desfecho indisponível, e nunca em dobro.
@@ -116,6 +118,6 @@ A fila guarda até 60 envios ou 5 MiB, por até 24 horas, só em memória.
 
 ## Exemplos
 
-`tests/fixtures/opex-production-telemetry/v1` tem os quatro arquivos oficiais da OPE-294: `valid.json`, `invalid.json`, `empty.json` e `responses.json`. Copie de novo quando o contrato mudar lá.
+`tests/fixtures/opex-production-telemetry/v1` tem os quatro arquivos oficiais da OPE-294: `valid.json`, `invalid.json`, `empty.json` e `responses.json`. A pasta `receiver` tem a validação e a leitura do Prognóstico copiadas do Opex (commit `b6065a9c`), com só os imports trocados. Os testes passam por ela os lotes que o emissor produz. `pairs.json` é daqui: lotes separados e os pares que a soma deles deve ou não formar. Copie os arquivos do Opex de novo quando o contrato mudar lá.
 
 Nunca vai o que o [contrato de teste](../dnd-207/contrato-agregados.md#nunca-vai) já proíbe.

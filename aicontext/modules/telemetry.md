@@ -67,7 +67,7 @@ nem outra instância: a chave do SDK é uma só por processo.
 DND-208. Os agregados da mesa vão ao Opex pelo [contrato da OPE-294](../../docs/campaigns/dnd-208/contrato-producao.md); o [roteiro](../../docs/campaigns/validacao-dnd-208.md) diz como comparar os motores em uma partida real.
 
 - **Liga com** `productionDetailEnabled` (desligada por padrão), **Coletar em produção**, amostragem acima de zero, as três variáveis `OPEX_PRODUCTION_TELEMETRY_*` e a versão informada pelo deploy. `diagnostic-target.ts` escolhe o destino: teste e produção nunca se misturam.
-- **Desligar é uma pausa:** a mesa aberta não mede para envio, pergunta uma vez por minuto e volta sozinha, com o mesmo sorteio. DNT, GPC, outra implantação ou a telemetria geral desligada encerram.
+- **Desligar é uma pausa:** a mesa aberta não mede para envio, pergunta uma vez por minuto e volta sozinha, com o mesmo sorteio. Cada volta abre outro período (`observe()` do emissor, chamado a cada mudança da configuração), e lote de período anterior é recusado. Se a taxa do sorteio não é mais aceita, o painel pede para recarregar. DNT, GPC, outra implantação ou a telemetria geral desligada encerram.
 - **Sem soma dupla:** a rota guarda os recibos em memória (5.000, por 25 minutos) e nunca esquece um válido. Cada lote leva a geração do processo; a de outro processo é recusada como desfecho desconhecido.
 - **Perda e desfecho desconhecido são contas separadas.** Só é perda o que com certeza não entrou.
 - **Página de outra implantação** não altera nenhum total da atual.

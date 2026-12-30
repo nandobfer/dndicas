@@ -19,7 +19,7 @@ const record: FrameRecord = {
 }
 const GENERATION = "5b0c8f0e-6a53-4c0e-9d57-0d3f1f1b7a01",
     RESTARTED = "5b0c8f0e-6a53-4c0e-9d57-0d3f1f1b7a02"
-const reply = (over: Partial<CollectionReply> = {}): CollectionReply => ({ result: null, enabled: true, publication: "pub", generation: GENERATION, available: true, now: Date.now(), batch: null, accepted: 0, discarded: 0, confirmed: [], lost: [], ...over })
+const reply = (over: Partial<CollectionReply> = {}): CollectionReply => ({ result: null, enabled: true, publication: "pub", generation: GENERATION, period: 0, rates: [1, 0.5], available: true, now: Date.now(), batch: null, accepted: 0, discarded: 0, confirmed: [], lost: [], ...over })
 const send = vi.fn<typeof fetch>()
 const answer = (over: Partial<CollectionReply> = {}) => async (_url?: unknown, init?: RequestInit) => Response.json({ success: true, data: reply({ result: init?.method === "POST" ? "received" : null, ...over }) })
 const posts = () => send.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(String(init!.body)) as Lot)
@@ -61,7 +61,7 @@ it("junta os quadros de um minuto em um envio, com o que o servidor aceita e sem
     expect(of("campaigns.table.frame", "pauses")).toMatchObject({ total: 100 })
     expect(of("campaigns.table.frame", "reused_area")).toMatchObject({ numerator: 6000, denominator: 10000 })
     expect(of("campaigns.table.frame.light", "wasm_sent")).toMatchObject({ total: 10000 })
-    expect(Object.keys(lot).sort()).toEqual(["generation", "id", "publication", "release", "sampling", "series", "version", "window"])
+    expect(Object.keys(lot).sort()).toEqual(["generation", "id", "period", "publication", "release", "sampling", "series", "version", "window"])
     for (const { dimensions } of lot.series) for (const name of Object.keys(dimensions)) expect(["engine", "gesture", "complexity", "quality", "platform"]).toContain(name)
     expect(JSON.stringify(lot)).not.toContain(CAMPAIGN)
 })
@@ -279,7 +279,7 @@ it("coleta desligada com um POST que nunca responde: encerra no prazo e diz que 
     await vi.advanceTimersByTimeAsync(60_000)
     expect(collection.snapshot()).toMatchObject({ phase: "on", unknown: 0 })
     collection.halt()
-    await vi.advanceTimersByTimeAsync(59_000)
+    await vi.advanceTimersByTimeAsync(19_000)
     expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: true, unknown: 0 })
     await vi.advanceTimersByTimeAsync(1_000)
     const sent = amount(posts()[0]),
@@ -306,7 +306,7 @@ it("o POST pendurado não impede de saber o desfecho dos outros envios, e a conf
     expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: true })
     await vi.advanceTimersByTimeAsync(20 * 60_000)
     expect(collection.snapshot()).toMatchObject({ waiting: false, lost: 0, unknown: unknown + 5 })
-    expect(posts()).toHaveLength(2)
+    expect(new Set(posts().map(({ id }) => id)).size).toBe(2)
 })
 
 it.each([["doNotTrack", "1"], ["globalPrivacyControl", true]] as const)("%s ligado no meio da mesa apaga o que falta e impede envio, consulta e nova tentativa", async (name, value) => {
@@ -451,23 +451,81 @@ it("o servidor reiniciou: o reenvio mantém a geração e fica com desfecho desc
 it("a resposta atrasada não religa a coleta nem traz de volta a geração anterior", async () => {
     await start()
     collection.window.frame(record)
-    let late: (response: Response) => void = () => {}
-    send.mockImplementation(async (_url, init) => (init?.method === "POST" ? new Promise<Response>((resolve) => (late = resolve)) : answer({ enabled: false, generation: RESTARTED })()))
-    await vi.advanceTimersByTimeAsync(2 * 60_000)
-    expect(collection.snapshot().phase).toBe("on")
-    late(Response.json({ success: true, data: reply({ result: "received", batch: "e1", accepted: 5 }) }))
-    await vi.advanceTimersByTimeAsync(0)
+    send.mockImplementation(answer({ batch: "e1", accepted: 5 }))
+    await vi.advanceTimersByTimeAsync(60_000 + 50_000)
     collection.window.frame(record)
-    await vi.advanceTimersByTimeAsync(60_000)
-    const older = late
+    let late: (response: Response) => void = () => {}
+    send.mockImplementation(async (_url, init) => (init?.method === "POST" ? new Promise<Response>((resolve) => (late = resolve)) : answer({ enabled: false, period: null, generation: RESTARTED })()))
     window.dispatchEvent(new Event("pagehide"))
-    await vi.advanceTimersByTimeAsync(60_000)
+    // A consulta feita depois responde antes.
+    await vi.advanceTimersByTimeAsync(10_000)
     expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: true, unknown: 5 })
-    older(Response.json({ success: true, data: reply({ result: "received", batch: "e2", accepted: 3 }) }))
+    late(Response.json({ success: true, data: reply({ result: "received", batch: "e2", accepted: 3 }) }))
     await vi.advanceTimersByTimeAsync(0)
     expect(collection.snapshot()).toMatchObject({ phase: "off", waiting: false, unknown: 8 })
     collection.window.frame(record)
     expect(collection.window.take()).toEqual([])
+})
+
+it("um único POST sem resposta, com a mesa parada: tenta de novo o mesmo lote e termina com desfecho indisponível", async () => {
+    await start()
+    collection.window.frame(record)
+    const signals: AbortSignal[] = []
+    send.mockImplementation(async (_url, init) => {
+        if (init?.method !== "POST") return answer()()
+        signals.push(init.signal!)
+        return new Promise<Response>(() => {})
+    })
+    await vi.advanceTimersByTimeAsync(60_000 + 19_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "on", failing: false })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(collection.snapshot()).toMatchObject({ waiting: true, failing: true, unknown: 0 })
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    const tries = posts()
+    expect(tries).toHaveLength(3)
+    for (const each of tries) expect(each).toEqual(tries[0])
+    expect(signals.every(({ aborted }) => aborted)).toBe(true)
+    expect(collection.snapshot()).toMatchObject({ phase: "on", waiting: false, lost: 0, unknown: amount(tries[0]) })
+})
+
+it("uma pausa que a página não viu descarta o que ela mediu desde a última notícia", async () => {
+    await start()
+    collection.window.frame(record)
+    send.mockImplementation(async (_url, init) => answer({ period: 9, result: init?.method === "POST" ? "refused" : null })())
+    await vi.advanceTimersByTimeAsync(50_000)
+    window.dispatchEvent(new Event("pagehide"))
+    // Medido com o pedido no ar: ainda é do período que a página conhecia.
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(0)
+    const [first] = posts()
+    expect(first.period).toBe(0)
+    expect(collection.snapshot()).toMatchObject({ phase: "on", lost: 2 * amount(first), unknown: 0 })
+    send.mockImplementation(answer({ period: 9 }))
+    collection.window.frame(record)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts()).toHaveLength(2)
+    expect(posts()[1]).toMatchObject({ period: 9 })
+    // Nem a perda conta ao servidor o que houve na pausa.
+    expect(posts()[1].series.some(({ metric }) => metric === "lost")).toBe(false)
+    expect(amount(posts()[1])).toBe(amount(first))
+})
+
+it("a taxa da abertura deixou de valer: para de enviar, espera o que já saiu e pede para recarregar", async () => {
+    await start()
+    collection.window.frame(record)
+    send.mockImplementation(answer({ batch: "e1", accepted: 5 }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    send.mockImplementation(answer({ rates: [0.5] }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "resampled", waiting: true })
+    collection.window.frame(record)
+    send.mockImplementation(answer({ rates: [0.5], confirmed: ["e1"] }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(collection.snapshot()).toMatchObject({ phase: "resampled", waiting: false, confirmedAt: expect.any(Number), lost: 0, unknown: 0 })
+    const calls = send.mock.calls.length
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(send).toHaveBeenCalledTimes(calls)
+    expect(posts()).toHaveLength(1)
 })
 
 it.each([["doNotTrack", "1"], ["globalPrivacyControl", true]] as const)("%s ligado durante a pausa encerra também a consulta", async (name, value) => {

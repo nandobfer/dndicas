@@ -74,6 +74,8 @@ export const lotSchema = z.strictObject({
     publication: z.string().min(1).max(40),
     /** A do servidor quando o lote foi montado. O reenvio mantém a mesma. */
     generation: z.uuid(),
+    /** O período de coleta que a página conhecia ao medir. */
+    period: z.int().min(0),
     release: z.string().max(40),
     /** Taxa com que esta abertura da mesa foi sorteada. */
     sampling: z.number().gt(0).max(1),
@@ -93,7 +95,8 @@ export type Receipt = {
 }
 
 /**
- * O que houve com o lote deste pedido. `received`: somado agora ou antes, e vale o recibo. `refused`: a coleta está desligada, e nada dele entrou.
+ * O que houve com o lote deste pedido. `received`: somado agora ou antes, e vale o recibo. `refused`: a coleta está desligada, ou esteve em
+ * parte do que ele mediu, e nada dele entrou.
  * `unknown`: foi montado antes de o servidor reiniciar, e não dá para saber se já tinha entrado. `null`: o pedido só perguntou a situação.
  */
 export type LotResult = "received" | "refused" | "unknown" | null
@@ -108,6 +111,10 @@ export type CollectionReply = Receipt & {
     publication: string | null
     /** Muda quando o servidor reinicia e esquece os lotes que já somou, mesmo sem publicação nova. Não segue para o Opex. */
     generation: string | null
+    /** Desde quando a coleta está ligada sem interrupção, no relógio do servidor. Religar abre outro período. `null`: desligada. */
+    period: number | null
+    /** Taxas de amostragem aceitas. Fora delas, a página precisa recarregar para sortear de novo. */
+    rates: number[]
     /** O Opex está respondendo. */
     available: boolean
     /** Dos envios que levam medições desta pessoa, os que o Opex confirmou ter gravado e os que se perderam. */

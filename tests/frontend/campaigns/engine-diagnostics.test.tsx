@@ -478,7 +478,7 @@ it("quadros da mesa: sem atividade, perdas, envio desligado e Zerar", async () =
     expect(state()).not.toContain("Coleta parcial")
 })
 it("quadros da mesa: o recebimento só aparece com a confirmação do Opex, e Zerar não o apaga", async () => {
-    const reply = { result: null as string | null, enabled: true, publication: "pub", generation: "5b0c8f0e-6a53-4c0e-9d57-0d3f1f1b7a01", available: true, now: Date.now(), batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
+    const reply = { result: null as string | null, enabled: true, publication: "pub", generation: "5b0c8f0e-6a53-4c0e-9d57-0d3f1f1b7a01", period: 0, rates: [1], available: true, now: Date.now(), batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
         send = vi.fn(async () => Response.json({ success: true, data: reply }))
     vi.stubGlobal("fetch", send)
     let stop = () => {}
@@ -551,6 +551,7 @@ it("quadros da mesa: desligado depois de enviar, não diz que tudo ficou só no 
         expect(text).not.toContain("Os dados ficam só neste aparelho.")
     }
     expect(shown({})).toContain("Os dados ficam só neste aparelho.")
+    expect(shown({ phase: "resampled", waiting: true })).toContain("A amostragem da coleta mudou. Recarregue a página quando for conveniente para voltar a enviar os dados.")
 })
 it("quadros da mesa: só com o vídeo andando, mostra o custo do fundo em vez de dizer que não houve atividade", async () => {
     act(() => engine.samples.ground({ draw: 12, spent: new Map([["map", 12]]), bridge: new Map(), kinds: {} }))

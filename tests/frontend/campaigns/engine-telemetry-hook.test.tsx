@@ -9,7 +9,7 @@ const settings = vi.hoisted(() => ({ enabled: true, sampleRate: 1 }))
 vi.mock("@nandobfer/integracoes/telemetria/react", () => ({ useTelemetry: () => ({ settings: () => ({ ...settings }) }) }))
 vi.mock("@/features/telemetry/components/AppTelemetry", () => ({ usePublication: () => "pub" }))
 
-const reply = { result: null, enabled: true, publication: "pub", generation: "5b0c8f0e-6a53-4c0e-9d57-0d3f1f1b7a01", available: true, now: 0, batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
+const reply = { result: null, enabled: true, publication: "pub", generation: "5b0c8f0e-6a53-4c0e-9d57-0d3f1f1b7a01", period: 0, rates: [1], available: true, now: 0, batch: null as string | null, accepted: 0, discarded: 0, confirmed: [] as string[], lost: [] as string[] },
     send = vi.fn(async () => Response.json({ success: true, data: { ...reply, now: Date.now() } }))
 beforeEach(() => {
     vi.useFakeTimers({ now: new Date("2026-12-29T17:30:00.000Z") })
