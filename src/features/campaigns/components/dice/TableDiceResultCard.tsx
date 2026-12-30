@@ -4,12 +4,16 @@ import { DiceResultTooltip } from "@/features/dice-roller/components/dice-result
 import { diceFormula } from "@/features/dice-roller/dice-breakdown"
 import { resultPresentation } from "../../dice/result-presentation"
 import type { Roll } from "../../dice/schema"
+import type { DiceLevel } from "../../engine/dice-effects"
 import { authorStyle } from "./author-style"
 import { SecrecyBadge } from "./RollDestination"
 
-type Props = { entry: Roll; rolling: boolean; reduced: boolean; secrecy?: string }
+type Props = { entry: Roll; rolling: boolean; reduced: boolean; level?: DiceLevel; secrecy?: string }
 
-export function TableDiceResultCard({ entry, rolling, reduced, secrecy }: Props) {
+export function TableDiceResultCard({ entry, rolling, reduced: still, level = "full", secrecy }: Props) {
+    const reduced = still || level === "numeric",
+        // O brilho do crítico anima sem fim, e o desfoque refaz a área do cartão a cada quadro do mapa.
+        rich = !reduced && level === "full"
     const { author, label, result } = entry
     const { critical, modeColor, modeLabel, pair } = resultPresentation(result, rolling)
     const badge = critical && CRITICAL_STAGE_CONFIG[critical]
@@ -29,9 +33,9 @@ export function TableDiceResultCard({ entry, rolling, reduced, secrecy }: Props)
                 boxShadow: color ? (badge ? criticalBoxShadow(color) : `inset 0 0 32px ${color}16, 0 0 42px ${color}12`) : "0 4px 12px #0003",
             }}
             transition={reduced ? { duration: 0 } : { duration: 0.18, borderColor: { duration: 0.5 }, boxShadow: { duration: 0.5 } }}
-            className={`pointer-events-none relative isolate max-w-full overflow-hidden rounded-2xl border border-white/20 bg-slate-950/90 text-sm shadow-xl backdrop-blur-lg ${rolling || reduced ? "" : "animate-out fade-out duration-200 [animation-delay:4.8s]"}`}
+            className={`pointer-events-none relative isolate max-w-full overflow-hidden rounded-2xl border border-white/20 bg-slate-950/90 text-sm shadow-xl ${rich ? "backdrop-blur-lg" : ""} ${rolling || reduced ? "" : "animate-out fade-out duration-200 [animation-delay:4.8s]"}`}
         >
-            {critical && !reduced && (
+            {critical && rich && (
                 <div className="pointer-events-none absolute -inset-2">
                     <CriticalHighlight state={critical} rounded={{ inner: "rounded-2xl", border: "rounded-xl" }} />
                 </div>

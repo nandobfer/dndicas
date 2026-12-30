@@ -38,6 +38,11 @@ export async function register() {
             .then(({ startTelemetry }) => startTelemetry())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao iniciar a coleta da telemetria"))
 
+        // DND-207 e DND-208: agregados do motor da mesa para o Opex, no ambiente de teste do épico ou em produção, se houver destino.
+        void import("@/features/telemetry/server/epic-diagnostics")
+            .then(({ startEpicDiagnostics }) => startEpicDiagnostics())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao iniciar o envio dos agregados do motor"))
+
         // DND-75: preparações de combate do Maddox que o reinício deixou sem job (a fila vive só na memória) voltam à fila.
         void import("@/features/maddox/server/combat-prep-recovery")
             .then(({ recoverCombatPreps }) => recoverCombatPreps())

@@ -24,6 +24,7 @@ import { OpexFilesCard } from "./OpexFilesCard"
 import { OpexAnonymousCard } from "./OpexAnonymousCard"
 import { OpexToolsCard } from "./OpexToolsCard"
 import { AgentMemoriesLink } from "@/features/engramind/components/AgentMemoriesLink"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 type OpexSection = "geral" | "ferramentas"
 const SECTIONS: IntegrationTabDef<OpexSection>[] = [
@@ -45,6 +46,7 @@ export function OpexAgentTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean
     const { providers } = useAiProviderStatuses()
     const form = useForm<OpexAgentSettings>({ resolver: zodResolver(opexAgentSettingsSchema), mode: "onChange", defaultValues: DEFAULT_OPEX_AGENT_SETTINGS })
     const dirty = form.formState.isDirty
+    useUpdateHold("editing", dirty)
 
     useEffect(() => {
         if (query.data) form.reset(query.data.settings)

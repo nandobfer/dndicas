@@ -1,0 +1,236 @@
+name: Dndicas Desktop (release)
+
+# Publica uma versão do aplicativo em um canal. Só manual, só a partir da main e desligado por padrão: nada roda sem
+# `vars.DESKTOP_RELEASE_ENABLED = true`. Não tem relação com o deploy do site. Preparo e recuperação: docs/desktop/distribuicao.md.
+on:
+  workflow_dispatch:
+    inputs:
+      canal:
+        description: Canal
+        type: choice
+        options: [beta, estavel]
+        required: true
+      versao:
+        description: Versão, igual à do Cargo.toml
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ inputs.canal }}
+  cancel-in-progress: false
+
+env:
+  CANAL: ${{ inputs.canal }}
+  VERSAO: ${{ inputs.versao }}
+
+jobs:
+  check:
+    name: Conferir e autorizar
+    if: vars.DESKTOP_RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    # Este ambiente precisa de revisores: a aprovação vem antes de qualquer arquivo existir.
+    environment: desktop-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Conferir canal, versão e novidades
+        run: node scripts/desktop/release.mjs "$CANAL" "$VERSAO"
+
+      - name: Recusar versão já publicada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/desktop-$CANAL-v$VERSAO" --jq '.[].ref')"
+          if grep -qxF "refs/tags/desktop-$CANAL-v$VERSAO" <<< "$tags"; then
+            echo "::error::A versão $VERSAO já foi publicada no canal $CANAL."
+            exit 1
+          fi
+
+  build:
+    name: Compilar
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Instalar pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Configurar Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Instalar dependências
+        run: pnpm install --frozen-lockfile
+
+      - name: Preparar o Rust
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          version="$(sed -n 's/^channel = "\([^"]*\)".*$/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$version" --profile minimal --target x86_64-pc-windows-msvc
+
+      - name: Testar as políticas nativas
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
+
+      - name: Compilar o instalador
+        shell: bash
+        env:
+          DNDICAS_DESKTOP_CHANNEL: ${{ inputs.canal }}
+          DNDICAS_DESKTOP_UPDATE_KEY: ${{ inputs.canal == 'estavel' && vars.DESKTOP_UPDATE_KEY_ESTAVEL || vars.DESKTOP_UPDATE_KEY_BETA }}
+        run: |
+          node scripts/desktop/distribution.mjs "$CANAL" "$VERSAO" "$RUNNER_TEMP/canal.json"
+          pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis --config "$RUNNER_TEMP/canal.json" -- --locked
+          node scripts/desktop/verify.mjs "$RUNNER_TEMP/canal.json"
+
+      # Authenticode, se aprovado, entra aqui: ele muda os bytes, e a assinatura de atualização cobre os bytes finais.
+
+      - name: Separar o instalador
+        id: pack
+        shell: bash
+        run: |
+          mkdir -p desktop-installer
+          mv desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe desktop-installer/instalador.exe
+          echo "sha256=$(sha256sum desktop-installer/instalador.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Entregar para a assinatura
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-instalador
+          path: desktop-installer/instalador.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    name: Assinar
+    needs: build
+    # Único lugar com a chave privada do canal.
+    environment: desktop-release-${{ inputs.canal }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Instalar pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Configurar Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Instalar dependências
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Preparar o Rust
+        working-directory: desktop/src-tauri
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel = "\([^"]*\)".*$/\1/p' rust-toolchain.toml)" --profile minimal
+          cargo test --locked --test update_package --no-run
+
+      - name: Receber o instalador
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-instalador
+          path: desktop-installer
+
+      - name: Conferir os bytes recebidos
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+        run: echo "$EXPECTED  desktop-installer/instalador.exe" | sha256sum --check --strict
+
+      - name: Assinar o pacote e o manifesto
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DESKTOP_UPDATE_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.DESKTOP_UPDATE_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "::error::Falta a chave privada do canal."; exit 1; }
+          node scripts/desktop/manifest.mjs "$CANAL" "$VERSAO" desktop-installer/instalador.exe "desktop/novidades/$VERSAO.md" desktop-signed
+
+      - name: Conferir com a chave pública que está no aplicativo
+        env:
+          DNDICAS_DESKTOP_CHANNEL: ${{ inputs.canal }}
+          DNDICAS_DESKTOP_UPDATE_KEY: ${{ inputs.canal == 'estavel' && vars.DESKTOP_UPDATE_KEY_ESTAVEL || vars.DESKTOP_UPDATE_KEY_BETA }}
+          DNDICAS_OTHER_UPDATE_KEY: ${{ inputs.canal == 'estavel' && vars.DESKTOP_UPDATE_KEY_BETA || vars.DESKTOP_UPDATE_KEY_ESTAVEL }}
+        run: DNDICAS_UPDATE_FOLDER="$GITHUB_WORKSPACE/desktop-signed" cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --test update_package -- --ignored
+
+      - name: Entregar para a publicação
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-assinado
+          path: desktop-signed
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publicar
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Receber os arquivos assinados
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-assinado
+          path: desktop-signed
+
+      - name: Conferir a versão de novo
+        run: node scripts/desktop/release.mjs "$CANAL" "$VERSAO"
+
+      - name: Criar o rascunho
+        run: |
+          tag="desktop-$CANAL-v$VERSAO"
+          if gh release list --limit 200 --json tagName --jq '.[].tagName' | grep -qxF "$tag"; then
+            echo "::error::Já existe uma release ou um rascunho $tag. Confira antes de repetir."
+            exit 1
+          fi
+          options=()
+          if [ "$CANAL" = beta ]; then options+=(--prerelease); fi
+          gh release create "$tag" --draft --latest=false "${options[@]}" --target "$GITHUB_SHA" \
+            --title "Dndicas Desktop $VERSAO" --notes-file "desktop/novidades/$VERSAO.md" desktop-signed/*
+
+      - name: Conferir o rascunho e publicar
+        run: |
+          tag="desktop-$CANAL-v$VERSAO"
+          gh release download "$tag" --dir desktop-check
+          diff -r desktop-signed desktop-check
+          gh release edit "$tag" --draft=false --latest=false
+          (cd desktop-signed && sha256sum --check --strict SHA256SUMS)
+          curl --fail --silent --show-error --location --proto '=https' --retry 5 --retry-all-errors \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/dndicas-desktop-$CANAL-$VERSAO-x64-setup.exe" | cmp - "desktop-signed/dndicas-desktop-$CANAL-$VERSAO-x64-setup.exe"
+
+      # Por último: só agora os aplicativos e o site passam a ver a versão.
+      - name: Atualizar o canal
+        run: |
+          channel="desktop-canal-$CANAL"
+          gh release view "$channel" > /dev/null 2>&1 || gh release create "$channel" --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "Dndicas Desktop: canal $CANAL" --notes "Referência usada pelo aplicativo. Os instaladores ficam nas releases de cada versão."
+          gh release upload "$channel" desktop-signed/atualizacao.json --clobber

@@ -9,10 +9,13 @@ import { postWithRecovery, UnconfirmedOperation, useRoom } from "../table/realti
 import type { DrawingResult } from "./useCampaignDrawings"
 import { syncHeaders } from "../telemetry-catalog"
 import { MoveBlocked } from "../barriers/blocked"
+import { moveOutcome } from "../table/realtime/outcome"
+import { useMeasureEngine } from "./useTableEngine"
 export function useTableCommands(c: Campaign, version: number, select: (refs: Ref[]) => void) {
     const client = useQueryClient(),
         room = useRoom(),
-        base = `/campaigns/${c.id}/table`
+        base = `/campaigns/${c.id}/table`,
+        settle = useMeasureEngine()?.movementUsage.settle
     const pendingPastes = useMemo(
         () => new Map<string, { operation: string; cmd: Group }>(),
         [c.id, c.me.id, version, c.accessVersion],
@@ -68,6 +71,7 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
             else if (cmd.action === "delete") select([])
         },
         async onError(error, cmd) {
+            settle?.(cmd, moveOutcome(error))
             // Parede no caminho de uma seleção mista: volta à posição oficial em silêncio.
             if (error instanceof MoveBlocked) return void (await reconcile())
             toast.error(

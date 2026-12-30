@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+import { usePortalHost } from "@/components/ui/portal-host"
 import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useReactFlow, useStore, ViewportPortal, type Connection, type Edge, type Node } from "@xyflow/react"
 import { randomId } from "@/lib/random-id"
 import { cn } from "@/lib/utils"
@@ -63,6 +64,7 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
     const [active, setActive] = useState<string | null>(null)
     const [spoken, say] = useState("")
     const [drag, setDrag] = useState<Drag | null>(null)
+    const host = usePortalHost()
 
     const shown = useMemo(() => tree.sequence.filter((node) => kindsAt(level).includes(node.kind)), [tree, level])
     const nodes = useReused(
@@ -264,7 +266,7 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
                         {tree.byId.get(drag.id)?.title}
                         <span className="block text-xs text-white/60">{drag.drop ? (drag.drop.parentId ? `Em ${tree.byId.get(drag.drop.parentId)?.title}` : "Entre os capítulos") : "Não cabe aqui"}</span>
                     </div>,
-                    document.body,
+                    host ?? document.body,
                 )}
             {children}
         </div>

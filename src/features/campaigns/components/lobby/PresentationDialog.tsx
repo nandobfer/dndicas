@@ -16,6 +16,7 @@ import type { MasterPresentation, PresentationForecast } from "../../presentatio
 import { presentationOf, sameDraft } from "../../presentation/view"
 import { CheckboxField } from "../CheckboxField"
 import { AdventurePresentation } from "./AdventurePresentation"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 const notice = "rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
 const factValue = (fact: PresentationFact, { level, players, ...time }: PresentationForecast) => (fact === "duration" ? playTimeText(time) : fact === "level" ? level && `nível ${level}` : players && String(players))
@@ -44,6 +45,7 @@ export function PresentationDialog({ state, master, close }: { state: Presentati
     const { generation, suggestion, unavailable, forecast } = master
     const draft = edit?.draft ?? master.draft
     const dirty = !!edit && !sameDraft(edit.draft, master.draft)
+    useUpdateHold("editing", dirty || busy)
     const preview = presentationOf(draft, forecast)
     const offered = !generation && suggestion && (suggestion.synopsis !== draft.synopsis.trim() || suggestion.style !== draft.style.trim()) ? suggestion : null
     const change = (part: Partial<PresentationDraft>) => write({ draft: { ...draft, ...part }, base: edit?.base ?? master.revision })

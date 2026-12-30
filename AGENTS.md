@@ -138,9 +138,9 @@ Antes de implementar, leia nesta ordem:
   `--maxWorkers=50%` se a suíte completa pressionar a memória.
 - O CI roda a suíte em **4 shards paralelos** (`pnpm test --shard=i/4`, matriz em
   `.github/workflows/ci-cd.yml`) e o `next typegen` + `tsc --noEmit` em job próprio; o grupo de `concurrency` inclui o
-  shard para um não cancelar o outro, e o build/deploy (`needs: [vitest, typecheck]`) espera todos.
+  shard para um não cancelar o outro, e o build/deploy (`needs: [vitest, typecheck, engine, build]`) espera todos.
   Para mudar a quantidade, edite só a lista `matrix.shard`. Os checks aparecem como
-  "Vitest (1/4)"…"Vitest (4/4)" e "TypeScript": a proteção da `main` deve exigir esses nomes.
+  "Vitest (1/4)"…"Vitest (4/4)", "TypeScript" e "Motor da mesa (Rust)": a proteção da `main` deve exigir esses nomes.
 
 ### Rodando os testes
 

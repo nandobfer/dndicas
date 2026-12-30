@@ -1,18 +1,15 @@
 import type { Dimensions } from "../maps/schema"
+import { isProgressive, type MapSource } from "../maps/map-source"
+import { darken } from "../exploration/mask"
 import type { Rect } from "./light-channels"
-
-/** O mapa desenhado sob a luz: imagem estática ou vídeo, sempre inteiro. */
-export type MapSource = HTMLImageElement | HTMLVideoElement
 
 /** Cor do que não é visto. */
 export const VEIL = "#060811"
-/** Lembrança: mapa sem cor, a 31% da claridade, sobre um tom frio. */
-const memoryTone = [14, 18, 28]
 
 export function context(canvas: HTMLCanvasElement) {
     return canvas.getContext("2d")!
 }
-export const nativeSize = (source: MapSource): Dimensions =>
+export const nativeSize = (source: HTMLImageElement | HTMLVideoElement): Dimensions =>
     "videoWidth" in source ? { width: source.videoWidth, height: source.videoHeight } : { width: source.naturalWidth, height: source.naturalHeight }
 
 /** Tira a cor onde `night` é opaco e multiplica pela luz. `from` recorta os Canvas de luz; `to` é o trecho do mapa. */
@@ -25,7 +22,7 @@ export function shade(ctx: CanvasRenderingContext2D, light: CanvasImageSource, n
     ctx.drawImage(light, ...from, ...to)
     ctx.globalCompositeOperation = "source-over"
 }
-/** Trecho do mapa em pixels do próprio arquivo. */
+/** Trecho do mapa em pixels do próprio arquivo, da melhor imagem que houver. */
 export function drawRegion(
     ctx: CanvasRenderingContext2D,
     source: MapSource,
@@ -34,22 +31,18 @@ export function drawRegion(
     width = w,
     height = h,
 ) {
-    const size = nativeSize(source),
+    const image = isProgressive(source) ? source.image : source
+    if (!image) return
+    const size = nativeSize(image),
         kx = (size.width || map.width) / map.width,
         ky = (size.height || map.height) / map.height
-    ctx.drawImage(source, x * kx, y * ky, w * kx, h * ky, 0, 0, width, height)
+    ctx.drawImage(image, x * kx, y * ky, w * kx, h * ky, 0, 0, width, height)
 }
-/** Escurece os pontos lembrados de um bloco e apaga os demais. `pixels` traz o mapa; `mask`, os pontos no alfa. */
-export function darken(pixels: Uint8ClampedArray, mask: Uint8ClampedArray) {
-    for (let i = 0; i < pixels.length; i += 4) {
-        const seen = mask[i + 3] > 127,
-            gray = Math.floor((pixels[i] * 0.3 + pixels[i + 1] * 0.59 + pixels[i + 2] * 0.11) * 0.31)
-        for (let c = 0; c < 3; c++) pixels[i + c] = seen ? memoryTone[c] + gray : 0
-        pixels[i + 3] = seen ? 255 : 0
-    }
-}
-/** Bloco de lembrança a partir da imagem estática do mapa, na resolução da máscara recebida. */
-export function remember(source: MapSource, map: Dimensions, x: number, y: number, mask: HTMLImageElement) {
+export { darken }
+/** Lembrança de um bloco: recebe o mapa e a máscara dele em RGBA, sem alterar nenhum dos dois. */
+export type Darken = (pixels: Uint8ClampedArray, mask: Uint8ClampedArray) => Uint8ClampedArray
+/** Bloco de lembrança a partir da imagem estática do mapa, na resolução da máscara recebida. Sem `engine`, vale o TypeScript direto. */
+export function remember(source: MapSource, map: Dimensions, x: number, y: number, mask: HTMLImageElement, engine?: Darken) {
     const canvas = document.createElement("canvas"),
         w = (canvas.width = mask.naturalWidth),
         h = (canvas.height = mask.naturalHeight),
@@ -61,7 +54,8 @@ export function remember(source: MapSource, map: Dimensions, x: number, y: numbe
     ctx.fillRect(0, 0, w, h)
     drawRegion(ctx, source, map, [x, y, Math.min(256, map.width - x), Math.min(256, map.height - y)], w, h)
     const pixels = ctx.getImageData(0, 0, w, h)
-    darken(pixels.data, bits.data)
+    if (engine) pixels.data.set(engine(pixels.data, bits.data))
+    else darken(pixels.data, bits.data)
     ctx.putImageData(pixels, 0, 0)
     return canvas
 }

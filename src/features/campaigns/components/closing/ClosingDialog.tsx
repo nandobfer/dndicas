@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/ui/error-state"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { useCloseGuard } from "@/features/desktop/windows/close-guard"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { Skeleton } from "@/core/ui/skeleton"
 import { apiErrorMessage } from "@/lib/api"
@@ -17,6 +18,7 @@ import { campaignRoutes } from "../../routes"
 import { StoryAfterPlay } from "../conclusion/StoryChoice"
 import { PreparationLoading } from "../preparation/PreparationSkeletons"
 import { ClosingSources } from "./ClosingSources"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /** O que veio depois de salvar: a revisão, que pode ainda estar esperando as transcrições. */
 export function ReviewStep({ campaignId, dto, newTab, ended, onClose }: { campaignId: string; dto: ClosingDto; /** Na mesa, a revisão abre em outra aba do navegador. */ newTab?: boolean; /** A partida acabou de terminar: também é a hora de decidir sobre a história. */ ended?: boolean; onClose: () => void }) {
@@ -52,6 +54,7 @@ export const FormError = ({ children }: { children: ReactNode }) => (
 /** Só fecha com o que foi escrito já salvo ou descartado de propósito. */
 export function GuardedModal({ title, description, dirty, busy, size = "lg", onClose, children }: { title: string; description: string; dirty: boolean; busy: boolean; size?: "lg" | "full"; onClose: () => void; /** Recebe o fechar que confere antes. */ children: (close: () => void) => ReactNode }) {
     const [leaving, leave] = useState(false)
+    const [closing, setClosing] = useCloseGuard(dirty)
     const close = () => {
         if (busy) return
         if (dirty) leave(true)
@@ -68,7 +71,7 @@ export function GuardedModal({ title, description, dirty, busy, size = "lg", onC
                     <div className="mt-4 space-y-4">{children(close)}</div>
                 </GlassModalContent>
             </GlassModal>
-            <ConfirmDialog open={leaving} onOpenChange={leave} title="Descartar o que você escreveu?" description="O que ainda não foi salvo se perde." confirmLabel="Descartar" variant="destructive" onConfirm={onClose} />
+            <ConfirmDialog open={leaving || !!closing} onOpenChange={(open) => !open && (leave(false), setClosing(null))} title="Descartar o que você escreveu?" description="O que ainda não foi salvo se perde." confirmLabel="Descartar" variant="destructive" onConfirm={() => (onClose(), closing?.())} />
         </>
     )
 }
@@ -136,6 +139,7 @@ function ClosingForm({ campaignId, dto, selection, recheck, notesStatus, newTab,
     const { id } = dto.play
     const busy = actions.isPending
     const dirty = !saved && !same(value, inputOf(base, base.elapsed))
+    useUpdateHold("editing", dirty || busy)
     useEffect(() => onGuard({ dirty, busy }), [onGuard, dirty, busy])
     const live = dto.recordings.some((recording) => !recording.endedAt)
     const disabled = busy || !dto.canEdit

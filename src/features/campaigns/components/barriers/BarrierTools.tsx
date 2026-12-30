@@ -7,6 +7,7 @@ import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { discardLines } from "../../barriers/discard"
 import type { Control } from "../maps/MapViewport"
 import { barrierInteraction, type Mode, type Inputs } from "../../barriers/interaction"
+import { everywhere } from "../../maps/invalidation"
 import { drawBarriers } from "../../barriers/renderer"
 import { graph, type Door, type DraftCommand, type Graph, type Portal, type Projection } from "../../barriers/schema"
 import { contoursOf, removeElement, validateBarrierGraph } from "../../barriers/graph"
@@ -185,19 +186,19 @@ export function BarrierTools({
     const latest = useRef(inputs)
     useLayoutEffect(() => {
         latest.current = inputs
-        control.invalidate()
+        control.invalidate("described")
     })
     const highlight = useRef(marked)
     useLayoutEffect(() => {
         highlight.current = marked
-        control.invalidate()
+        control.invalidate("described")
     }, [marked, control])
     useLayoutEffect(() => {
         if (!available) return
         const editor = barrierInteraction(
             () => latest.current,
             () => control.camera().zoom,
-            control.invalidate,
+            () => control.invalidate("described"),
             onDraft,
         )
         const unregister = control.addTool({ ...editor.tool, priority: true }),
@@ -213,6 +214,11 @@ export function BarrierTools({
                     state.points,
                     active ? highlight.current : undefined,
                 )
+            }, () => {
+                const { preview, points } = editor.state(),
+                    { view, selected } = latest.current
+                // Um traço só para tudo: mudar uma parede refaz a frente, e o resto do tempo ela é aproveitada.
+                return { traces: [{ id: "barriers", parts: [view, preview, selected, active && highlight.current, ...points.flatMap(({ x, y }) => [x, y])], box: everywhere }] }
             })
         control.invalidate()
         return () => {

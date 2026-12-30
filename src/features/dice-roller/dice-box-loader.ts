@@ -270,6 +270,11 @@ export function releaseSharedDiceBox(shared: SharedDiceBox, invalid = false) {
     pool.idle.push(shared)
 }
 
+/** Falta de memória: solta os motores parados. A próxima rolagem monta um novo. */
+export function trimDiceBoxPool() {
+    for (const shared of pool.idle.splice(0)) disposeDiceBox(shared)
+}
+
 /** Estado do pool para os testes (contagens, sem expor as instâncias). */
 export function getDiceBoxPoolStats() {
     return { idle: pool.idle.length, warming: pool.warming.length, inUse: pool.inUse.size }

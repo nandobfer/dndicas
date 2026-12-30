@@ -1,4 +1,4 @@
-import { beginSelection, type Editor } from "../table/editor/interaction"
+import { beginSelection, type Carrier, type Editor } from "../table/editor/interaction"
 import { marquee, selectHit, tokenRef } from "../table/editor/selection"
 import { add, type Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
@@ -16,14 +16,17 @@ import {
     touchToken,
     transformLabel,
 } from "./geometry"
-import { validPrefix, type spatialIndex } from "../barriers/collision"
-import { followers, leaders } from "./groups"
+import { classicMovement, type Movement } from "../engine/classic-movement"
+import type { Walls } from "../engine/collision"
+import { leaders } from "./groups"
 import { newToken, references, type Command, type Origin, type Transform, type View } from "./schema"
 export type Actions = {
     draft?: boolean
     stamp?: string
-    /** Paredes e portas fechadas do andar, já indexadas. Ausentes para o mestre. */
-    walls?: ReturnType<typeof spatialIndex>
+    /** Paredes e portas fechadas do andar. Ausentes para o mestre. */
+    walls?: Walls
+    /** Motor da movimentação. Sem ele, vale a conta clássica. */
+    movement?: Movement
     privateTool?: boolean
     warnPath?: () => void
     editor?: Editor
@@ -82,7 +85,23 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         local: [],
         destination: [],
     }
+    /** Paredes já consultadas neste gesto: o motor fica preso até ele acabar. */
+    let checking: Walls | undefined
+    /** Movimento em curso, já passado o limiar do arraste. */
+    let driving: Movement | undefined
+    const drive = () => {
+        if (!driving) (driving = read().movement ?? classicMovement).begin()
+        return driving
+    }
+    /** Solta o motor preso ao gesto, sem redesenhar. */
+    const release = () => {
+        driving?.end()
+        driving = undefined
+        checking?.end()
+        checking = undefined
+    }
     const reset = () => {
+        release()
         last = undefined
         streaming = undefined
         measuring = false
@@ -109,12 +128,27 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
     }
     const near = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y) * zoom() < 10
     // Os tokens pegos e os demais membros visíveis dos grupos deles, com o mesmo deslocamento.
-    const carry = (delta: Point) =>
-        [...group, ...followers(read().items, group)].map((t) => ({ ...t, position: add(t.position, delta) }))
+    const carry = (delta: Point) => (group.length ? drive().carry(read().items, group, delta) : [])
+    /** Onde o token pego para se for solto em `p`. */
+    const land = (p: Point, free: boolean) => drive().land(read().grid, read().items, group, p, free)
+    const selection: Carrier = {
+        carry(tokens, delta) {
+            drive().aim()
+            return drive().carry(read().items, tokens, delta)
+        },
+        land: (tokens, p, free) => drive().land(read().grid, read().items, tokens, p, free),
+        sent: (saved) => driving?.sent(saved),
+    }
+    function save(...args: Parameters<Actions["commit"]>) {
+        driving?.sent(args[0])
+        read().commit(...args)
+    }
     /** A sala confere o mesmo trecho; aqui o token (e a visão dele) para na parede sem esperar a resposta. */
     function clear(tokens: View[], from: Point, to: Point) {
         const { walls, owner, grid } = read()
-        return !walls || !stamp || owner || validPrefix(tokens, [to], grid.size, walls, from) === 1
+        if (!walls || !stamp || owner) return true
+        if (!checking) (checking = walls).begin()
+        return walls.prefix(tokens, [to], grid.size, from) === 1
     }
     /**
      * Parada na parede depois de `count` pontos: o encaixe pode cair de volta na célula de origem ou do outro lado da
@@ -124,7 +158,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         const t = group[0],
             offset = path[count - 1],
             position = add(t.position, offset),
-            end = snapTokenPosition(read().grid, position, t.size, free)
+            end = land(position, free)
         return sameDrop(t, read().grid, end, free) || !clear(group, offset, add(end, t.position, -1))
             ? { position, end: position, raw: true }
             : { position, end, raw: false }
@@ -204,6 +238,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             if (mode === "box") state.box = [start, p]
             if (mode === "move" && (cmd || Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)) {
                 let position = add(t.position, add(p, start, -1))
+                drive().aim()
                 if (stamp && !a.owner) {
                     if (path.length >= 900) {
                         if (!full) a.warnPath?.()
@@ -218,7 +253,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                     following = carry(add(position, t.position, -1))
                     if (!held) state.local = following
                 } else state.local = carry(add(position, t.position, -1))
-                goal = !walled ? snapTokenPosition(a.grid, position, t.size, free) : path.length ? stopped(free, path.length).end : t.position
+                goal = !walled ? land(position, free) : path.length ? stopped(free, path.length).end : t.position
                 state.destination = carry(add(goal, t.position, -1))
                 cmd = { action: "move", position, free, targets: references(group), ...(stamp ? { stamp, path: [...path] } : {}) }
                 if (e.type !== "pointerup") a.send({ ...cmd, free: true })
@@ -321,7 +356,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             const drag = e.intent === "drag",
                 multiple = e.ctrlKey || e.metaKey
             if (a.editor) {
-                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), multiple && !drag, stamp, a.owner, e.intent, clear, a.hand)
+                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), multiple && !drag, stamp, a.owner, e.intent, clear, a.hand, selection)
                 if (mixed) return true
             }
             const reach = TOUCH_REACH / zoom()
@@ -378,7 +413,10 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             const a = read()
             if (mixed) {
                 // Mesmo com recusa conhecida ou em trânsito, a soltura grava: a sala para o grupo no último ponto válido.
-                if (!a.blocked && !mixed.click) mixed.move(p, e.shiftKey, true)
+                if (!a.blocked && !mixed.click) {
+                    mixed.move(p, e.shiftKey, true)
+                    if (!mixed.full) driving?.end("unchanged")
+                }
                 if (cmd) a.send(cmd, true)
                 return reset()
             }
@@ -393,13 +431,15 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                     const origin = group[0].position,
                         { position, end, raw } = stopped(cmd.free, count)
                     const truncated = { ...cmd, position, path: path.slice(0, count) }
-                    if (!raw) a.commit(truncated, end)
-                    else if (position.x !== origin.x || position.y !== origin.y) a.commit({ ...truncated, free: true }, position)
+                    if (!raw) save(truncated, end)
+                    else if (position.x !== origin.x || position.y !== origin.y) save({ ...truncated, free: true }, position)
                 }
+                if (!full && !a.blocked) driving?.end("unchanged")
                 a.send(cmd, true)
                 return reset()
             }
             if (cmd?.action === "move" && !full && sameDrop(group[0], a.grid, state.destination[0].position, cmd.free)) {
+                driving?.end("unchanged")
                 a.send(cmd, true)
                 return reset()
             }
@@ -408,8 +448,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 return reset()
             }
             if (cmd && !a.blocked) {
-                if (cmd.action === "move" && cmd.stamp) a.commit(cmd, state.destination[0].position)
-                else a.commit(cmd.action === "move" && !cmd.stamp ? { ...cmd, position: state.destination[0].position } : cmd)
+                if (cmd.action === "move" && cmd.stamp) save(cmd, state.destination[0].position)
+                else save(cmd.action === "move" && !cmd.stamp ? { ...cmd, position: state.destination[0].position } : cmd)
                 a.send(cmd, true)
                 if (cmd.action === "create") a.escape()
             } else if (streaming) a.send(streaming, true)
@@ -436,6 +476,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         tool,
         state,
         reset,
+        release,
         /** Há um gesto de token em curso, e não um arraste da câmera. */
         engaged: () => !!start,
         /** Gesto das alças em curso: a luz e a visão seguem a forma confirmada até soltar. */

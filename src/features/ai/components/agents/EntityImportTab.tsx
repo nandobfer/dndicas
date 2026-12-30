@@ -16,6 +16,7 @@ import { FeatureFormShell } from "../FeatureFormShell"
 import { AgentMemoriesLink } from "@/features/engramind/components/AgentMemoriesLink"
 import { ProviderModelCard } from "./ProviderModelCard"
 import { InstructionsCard } from "./InstructionsCard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /**
  * Aba "Importador 5etools": provedor e modelo de texto que traduzem as entidades importadas (tela de
@@ -27,6 +28,7 @@ export function EntityImportTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
     const { providers } = useAiProviderStatuses()
     const form = useForm<EntityImportSettings>({ resolver: zodResolver(entityImportSettingsSchema), mode: "onChange", defaultValues: DEFAULT_ENTITY_IMPORT_SETTINGS })
     const dirty = form.formState.isDirty
+    useUpdateHold("editing", dirty)
     const enabled = useWatch({ control: form.control, name: "enabled" })
     const provider = useWatch({ control: form.control, name: "provider" })
 

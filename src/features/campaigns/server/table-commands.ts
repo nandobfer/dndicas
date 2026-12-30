@@ -37,7 +37,7 @@ import { resolveActing } from "./acting"
 import { tokenAccess } from "./token-access"
 import { visibilityMeter } from "./token-metrics"
 import { SYNC_REASON_HEADER, syncReason } from "../telemetry-catalog"
-import { countCommand, countRecovery, measureCampaign, measureResend, tableSignal } from "./telemetry"
+import { countCommand, countRecovery, firstOutcome, measureCampaign, measureResend, tableSignal } from "./telemetry"
 import { liveSceneMeter } from "./attempt-meter"
 import { reservedTokens } from "./encounters/reserved"
 import { invalidatePreviews, publishTokens } from "./token-realtime"
@@ -450,7 +450,17 @@ export async function commitTable(
             throw e
         })
     const transport = live ? "ws" : syncReason(headers.get(SYNC_REASON_HEADER))
-    const result = await measureCampaign(tableSignal(kind, cmd.action), () => measure(attempt, (r) => r.repeat), { skip: (r) => r.repeat })
+    const result = await measureCampaign(tableSignal(kind, cmd.action), () => measure(attempt, (r) => r.repeat), {
+        skip: (r) => r.repeat,
+        // A recusa não grava a operação: se a resposta se perde, o mesmo pedido volta e é recusado de novo. Conta uma vez,
+        // sem esperar o banco: a sala segura os quadros de todos até a recusa sair.
+        once: (error) => {
+            if (!(error instanceof DomainError)) return undefined
+            if (error.code === MOVE_BLOCKED) return firstOutcome("move-blocked", campaignId, operation)
+            // Sem a confirmação do banco, a névoa perde a amostra em vez de contar o reenvio de novo.
+            return kind === "exploration" ? firstOutcome("explore", campaignId, operation, false) : undefined
+        },
+    })
     countCommand(transport, result.repeat)
     if (transport === "fallback") await countRecovery({ headers, campaignId, operation }, result.repeat ? "confirmed" : "resent")
     if (result.repeat)

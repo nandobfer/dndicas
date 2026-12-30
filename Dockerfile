@@ -15,6 +15,16 @@ COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml* ./
 # Montando o cache do pnpm para acelerar a instalação
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --ignore-scripts
 
+# Motor da mesa (Rust → WASM). O compilador fica só neste estágio.
+FROM rust:1.98.0-alpine AS engine
+WORKDIR /engine
+# Quem baixa o alvo é o próprio Docker, com a soma conferida: o passo não depende do DNS de dentro do build (ver o corepack abaixo).
+# Ao trocar a versão do Rust, troque também a imagem, `engine/rust-toolchain.toml` e a soma publicada em `channel-rust-<versão>.toml`.
+ADD --checksum=sha256:d2443b4da8d168f152875416ab204fea42f2ed7d9dcce92725d579722e0bdaa5 https://static.rust-lang.org/dist/2026-08-20/rust-std-1.98.0-wasm32-unknown-unknown.tar.gz /tmp/target.tar.gz
+COPY engine ./
+RUN tar -xzf /tmp/target.tar.gz --strip-components=2 -C "$(rustc --print sysroot)" \
+    && cargo build --locked --release --package meridiano-wasm --target wasm32-unknown-unknown
+
 # Stage 2: Builder
 FROM node:22-alpine AS builder
 WORKDIR /app
@@ -48,6 +58,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # Heap do Node para o `next build` (o TypeScript roda dentro dele). A memória do Turbopack é nativa e não entra neste limite:
 # precisa do Next >= 16.5, porque no 16.4 a compilação passava de 13 GB e o runner do GitHub (16 GB) matava o processo.
 ENV NODE_OPTIONS="--max-old-space-size=8192"
+
+# Antes do build: o Next publica o que encontra em `public/`.
+COPY --from=engine /engine/target/wasm32-unknown-unknown/release/meridiano_wasm.wasm /tmp/meridiano.wasm
+RUN node scripts/engine/build-wasm.mjs --from /tmp/meridiano.wasm
 
 # O cache do build (~2,8 GB) só serve a um próximo build e iria inteiro para a imagem final.
 RUN pnpm run build && rm -rf .next/cache

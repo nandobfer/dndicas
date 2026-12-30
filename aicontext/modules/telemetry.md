@@ -56,8 +56,22 @@ nem outra instância: a chave do SDK é uma só por processo.
   A DND-179 (jogar novamente) pediu 8 na Preparação, e o limite subiu para 1.613, com 4.447 das 4.500 amostras no teste.
   A DND-180 (duração real das execuções) pediu 13 na Preparação, e o limite subiu para 1.626, com 4.471 das 4.500 amostras no teste.
   A DND-181 (o que a rodada resolveu e o que falta) pediu 3 na Preparação, e o limite subiu para 1.629, com 4.474 das 4.500 amostras no teste. **A folga é pequena.**
+  A DND-190, a DND-191 e a DND-194 (motor da mesa) não publicaram nada: com um lote do navegador, as séries do SDK completam as 1.629. A contagem fica no [Diagnóstico](vtt-engine.md). A DND-195 (luz do mestre) também: `engine.light` é só local, e o Prognóstico ainda não tem agregados dela; `campaigns.table.render`, `table.edit` e `table.move` seguem valendo. A DND-192 (mapas grandes) seguiu o mesmo caminho: `engine.map` é só local. A DND-199 (visão do jogador) também: `engine.sight` fica no Diagnóstico. A DND-201 (névoa) também: `engine.fog` fica no Diagnóstico, e a ação do mestre segue em `table.explore`, em que a recusa agora conta uma vez por operação, mesmo reenviada; se o banco não confirma que é a primeira, a amostra é perdida. A DND-200 (memória da mesa) também: `engine.memory` fica no Diagnóstico. A DND-203 (composição) também: `engine.compose` fica no Diagnóstico, e `campaigns.table.render` continua sendo o quadro mais lento de cada minuto, sem os quadros só de vídeo, agora com o planejamento incluído. A DND-205 (dados 3D) também: `engine.dice` fica no Diagnóstico, e `dice.roll` continua sendo a gravação oficial no servidor. `campaigns.table.open` e `campaigns.table.scene` continuam valendo com o mapa utilizável, agora possível já com a miniatura; o refinamento não gera outra abertura.
+  A DND-207 (custo por etapa da mesa) também não publicou série nem operação: o SDK leva operações, e não distribuições. Os agregados vão ao Opex por outro caminho: `engine/diagnostic-*.ts` na página, `POST /api/campaigns/[id]/table/diagnostics` e `telemetry/server/epic-diagnostics.ts` no servidor ([contrato](../../docs/campaigns/dnd-207/contrato-agregados.md)). Seguem a opção de telemetria do ambiente, a amostragem, DNT e GPC. A DND-208 abriu o envio em produção, que continua sem publicar série: ver [Diagnóstico detalhado em produção](#diagnóstico-detalhado-em-produção).
+  A DND-193 (Dndicas Desktop), a DND-196 (`desktop.update`), a DND-197 (`desktop.audio`), a DND-198 (`desktop.windows`) e a DND-202 (`desktop.cache`) também não publicaram nada, pelo mesmo motivo. Os indicadores ficam no computador ([desktop.md](desktop.md)).
 
 `tests/backend/telemetry/budget.test.ts` trava os limites. Se faltar espaço, reduza operações de navegador antes de pedir aumento no SDK.
+
+## Diagnóstico detalhado em produção
+
+DND-208. Os agregados da mesa vão ao Opex pelo [contrato da OPE-294](../../docs/campaigns/dnd-208/contrato-producao.md); o [roteiro](../../docs/campaigns/validacao-dnd-208.md) diz como comparar os motores em uma partida real.
+
+- **Liga com** `productionDetailEnabled` (desligada por padrão), **Coletar em produção**, amostragem acima de zero, as três variáveis `OPEX_PRODUCTION_TELEMETRY_*` e a versão informada pelo deploy. `diagnostic-target.ts` escolhe o destino: teste e produção nunca se misturam.
+- **Desligar é uma pausa:** a mesa aberta não mede para envio, pergunta uma vez por minuto e volta sozinha, com o mesmo sorteio. Cada volta abre outro período (`observe()` do emissor, chamado a cada mudança da configuração), e lote de período anterior é recusado. Se a taxa do sorteio não é mais aceita, o painel pede para recarregar. DNT, GPC, outra implantação ou a telemetria geral desligada encerram.
+- **Sem soma dupla:** a rota guarda os recibos em memória (5.000, por 25 minutos) e nunca esquece um válido. Cada lote leva a geração do processo; a de outro processo é recusada como desfecho desconhecido.
+- **Perda e desfecho desconhecido são contas separadas.** Só é perda o que com certeza não entrou.
+- **Página de outra implantação** não altera nenhum total da atual.
+- **Privacidade:** pessoa e campanha só autorizam. Nem elas nem a geração seguem para o Opex, e nada é gravado no banco ou no navegador.
 
 ## Resultados do servidor
 
@@ -89,7 +103,7 @@ O tempo vai do início do comando ao commit, ou à recusa, em segundos. O denomi
 | `npc.save` | Salvar NPC ou pet | Criar, editar, excluir e delegar o controle | `preparation.ts` | DND-85 |
 | `pregen.release` | Liberar personagem preparado | Vaga solta por devolução, troca, liberação do mestre, saída ou remoção. Sem tempo | `preparation.ts`, `members.ts` | DND-168 |
 | `table.join` | Entrar na mesa | Sala entregue à pessoa. Reconectar conta de novo | `realtime/room.ts` | DND-87, DND-107, DND-110 |
-| `table.move` | Mover tokens | Soltura confirmada. Quadros do arraste não contam | `table-commands.ts` | DND-88, DND-95 |
+| `table.move` | Mover tokens | Soltura confirmada ou recusada. Quadros do arraste não contam, e a mesma recusa por parede reenviada conta uma vez | `table-commands.ts` | DND-88, DND-95, DND-191 |
 | `table.draw` | Desenhar na mesa | Mudança em desenhos | `table-commands.ts` | DND-89, DND-110 |
 | `table.edit` | Editar a mesa | Demais mudanças: token, parede, porta, luz | `table-commands.ts` | DND-88, DND-95, DND-96 |
 | `table.history` | Desfazer e refazer | Os dois comandos | `table-commands.ts` | DND-109 |

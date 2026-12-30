@@ -122,3 +122,17 @@ it("resume o desenho pelo quadro mais lento de cada janela, sem um sinal por qua
     signals.leave()
     expect(sent()).toEqual([["campaigns.table.render", "ok", 21], ["campaigns.table.render", "ok", 3]])
 })
+it("o coletor fora do ar não interrompe o desenho, e a janela seguinte começa limpa", () => {
+    table()
+    signals.usable()
+    record.mockClear()
+    signals.drawn(40)
+    vi.advanceTimersByTime(RENDER_EVERY)
+    record.mockImplementationOnce(() => {
+        throw Error("fora do ar")
+    })
+    expect(() => signals.drawn(3)).not.toThrow()
+    vi.advanceTimersByTime(RENDER_EVERY)
+    signals.drawn(1)
+    expect(sent()).toEqual([["campaigns.table.render", "ok", 40], ["campaigns.table.render", "ok", 3]])
+})

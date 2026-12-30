@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
+import { usePortalHost } from "@/components/ui/portal-host"
 import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
@@ -21,8 +22,10 @@ export function useOpenerFocus(root: RefObject<HTMLElement | null>, leaving: boo
 const positions = { side: { x: 28, y: WINDOW_OPEN_TOP }, front: { x: 72, y: WINDOW_OPEN_TOP } }
 const sizes = {
     call: { width: "min(440px,92vw)", height: "min(640px,80dvh)" },
+    screen: { width: "min(960px,92vw)", height: "min(620px,82dvh)" },
     recording: { width: "min(420px,92vw)", height: "min(360px,82dvh)" },
     sessions: { width: "min(480px,92vw)", height: "min(560px,82dvh)" },
+    diagnostics: { width: "min(460px,92vw)", height: "min(620px,82dvh)" },
     confirm: { width: "min(420px,92vw)", height: "min(280px,82dvh)" },
 }
 
@@ -49,6 +52,7 @@ export function TableWindow({
 }) {
     const docked = useCompactWindows(),
         leaving = !useIsPresent()
+    const host = usePortalHost()
     const root = useRef<HTMLDivElement>(null),
         body = useRef<HTMLDivElement>(null)
     const [mini, minimize] = useState(false),
@@ -124,6 +128,6 @@ export function TableWindow({
                 </div>
             </GlassWindow>
         </div>,
-        document.body,
+        host ?? document.body,
     )
 }

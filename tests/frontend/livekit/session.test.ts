@@ -18,9 +18,9 @@ vi.mock("livekit-client", () => ({
     supportsAudioOutputSelection: mock.output,
     RemoteAudioTrack: mock.audio,
     RoomEvent: new Proxy({}, { get: (_, k) => k }),
-    ConnectionState: { Reconnecting: "reconnecting" },
+    ConnectionState: { Reconnecting: "reconnecting", SignalReconnecting: "signalReconnecting" },
     DisconnectReason: {},
-    Track: { Source: { Microphone: "mic", Camera: "camera" } },
+    Track: { Source: { Microphone: "mic", Camera: "camera", ScreenShare: "screen" } },
     Room: class extends EventEmitter {
         constructor(options: unknown) {
             super()
@@ -39,7 +39,7 @@ vi.mock("livekit-client", () => ({
                     identity: "a",
                     isSpeaking: true,
                     isCameraEnabled: true,
-                    getTrackPublication: (kind: string) => (kind === "mic" ? { track: this.audio } : this.video),
+                    getTrackPublication: (kind: string) => (kind === "mic" ? { track: this.audio } : kind === "camera" ? this.video : undefined),
                 },
             ],
         ])
@@ -70,7 +70,7 @@ it("sincroniza participantes presentes e interrompe câmera obtida depois da sa�
     expect(mock.subscribe).toHaveBeenLastCalledWith(true)
     const media = Promise.withResolvers<unknown>()
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => media.promise } })
-    const pending = s.toggle("câmera")
+    const pending = s.toggleCamera()
     await Promise.resolve()
     ac.abort()
     media.resolve({ getTracks: () => [{ stop }] })
@@ -180,4 +180,76 @@ it("só comprova TURN com mídia e par selecionado relay", () => {
     stats.set("l", { candidateType: "prflx", protocol: "udp" })
     expect(transport(stats, true)).toBeUndefined()
     expect(transport(stats, false)).toBe("ICE/UDP")
+})
+it("a queda fecha o microfone antes de o SDK republicar, e falar durante ela não abre nada", async () => {
+    const media = vi.fn()
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: media } })
+    const ac = new AbortController(),
+        interrupted = vi.fn(),
+        s = session(ac.signal, vi.fn(), vi.fn(), interrupted)
+    await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
+    const room = mock.room.mock.lastCall![0]
+    const raw = { enabled: true, readyState: "live" },
+        pub = { track: { mediaStreamTrack: raw }, mute: vi.fn(async () => {}) }
+    room.localParticipant.getTrackPublication = (source: string) => (source === "mic" ? pub : undefined)
+    room.state = "signalReconnecting"
+    room.emit("SignalReconnecting")
+    expect(interrupted).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(pub.mute).toHaveBeenCalledOnce())
+    await s.microphone(true)
+    await s.share(true)
+    expect(media).not.toHaveBeenCalled()
+    ac.abort()
+    vi.unstubAllGlobals()
+})
+
+it("Somente áudio fecha a porta da tela antes de a câmera terminar, e reabre ao voltar", async () => {
+    const camera = Promise.withResolvers<unknown>(),
+        display = vi.fn()
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(() => camera.promise), getDisplayMedia: display } })
+    const ac = new AbortController(),
+        s = session(ac.signal, vi.fn(), vi.fn())
+    await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
+    const { localParticipant } = mock.room.mock.lastCall![0]
+    localParticipant.publishTrack = vi.fn()
+    const opening = s.toggleCamera()
+    await vi.waitFor(() => expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalled())
+    const choice = Promise.withResolvers<unknown>()
+    display.mockReturnValueOnce(choice.promise)
+    const early = s.share(true)
+    await vi.waitFor(() => expect(display).toHaveBeenCalledOnce())
+    const only = s.audioOnly(true)
+    await s.share(true)
+    await s.toggleCamera()
+    const stop = vi.fn()
+    choice.resolve({ getVideoTracks: () => [{ stop }] })
+    await early
+    camera.resolve({ getTracks: () => [{ stop }] })
+    await Promise.all([opening, only])
+    await s.share(true)
+    expect(stop).toHaveBeenCalledTimes(2)
+    expect(display).toHaveBeenCalledOnce()
+    expect(localParticipant.publishTrack).not.toHaveBeenCalled()
+    await s.audioOnly(false)
+    display.mockRejectedValueOnce({ name: "NotAllowedError" })
+    await s.share(true)
+    expect(display).toHaveBeenCalledTimes(2)
+    ac.abort()
+    vi.unstubAllGlobals()
+})
+it("fonte calada pelo sistema não aparece como transmissão", async () => {
+    const update = vi.fn(),
+        ac = new AbortController(),
+        s = session(ac.signal, update, vi.fn())
+    await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
+    const room = mock.room.mock.lastCall![0]
+    const raw = { muted: false }
+    room.localParticipant.isMicrophoneEnabled = true
+    room.localParticipant.getTrackPublication = (source: string) => (source === "mic" ? { track: { mediaStreamTrack: raw } } : undefined)
+    room.emit("TrackUnmuted")
+    expect(update.mock.lastCall![0].peers[0].mic).toBe(true)
+    raw.muted = true
+    room.emit("TrackUnmuted")
+    expect(update.mock.lastCall![0].peers[0].mic).toBe(false)
+    ac.abort()
 })

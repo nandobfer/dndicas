@@ -38,6 +38,7 @@ import {
 } from "../types/races.types"
 import { createRaceSchema, CreateRaceSchema } from "../api/validation"
 import { useCreateRace, useUpdateRace } from "../api/races-queries"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 // ── Shared Constants ─────────────────────────────────────────────────────────
 
@@ -416,6 +417,7 @@ export function RaceFormModal({ race, isOpen, onClose, onSuccess }: RaceFormModa
             variations: race?.variations ?? []
         }
     })
+    useUpdateHold("editing", isOpen && isDirty)
 
     const {
         fields: traitFields,

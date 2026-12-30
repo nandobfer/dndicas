@@ -14,6 +14,7 @@ import { Trait, CreateTraitInput, UpdateTraitInput } from "../types/traits.types
 import { RichTextEditor } from "@/features/rules/components/rich-text-editor"
 import { z } from "zod";
 import { ChargesFormSection } from "@/features/shared/charges/charges-form-section";
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 export interface TraitFormModalProps {
     isOpen: boolean
@@ -48,6 +49,7 @@ export function TraitFormModal({ isOpen, onClose, onSubmit, trait, isSubmitting 
             status: trait?.status || "active"
         }
     })
+    useUpdateHold("editing", isOpen && isDirty)
 
     const watchedStatus = useWatch({ control, name: "status" })
 

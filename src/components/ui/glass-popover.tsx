@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from "framer-motion"
 import { cn } from "@/core/utils"
 import { glassConfig } from "@/lib/config/glass-config"
 import { GlassBackdrop } from "./glass-backdrop"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 const GlassPopover = PopoverPrimitive.Root
 const GlassPopoverTrigger = PopoverPrimitive.Trigger
@@ -23,7 +24,7 @@ const GlassPopoverContent = React.forwardRef<
     React.ElementRef<typeof PopoverPrimitive.Content>,
     React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
 >(({ className, align = "center", sideOffset = 4, children, ...props }, ref) => (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={usePortalHost()}>
         <PopoverPrimitive.Content
             ref={ref}
             align={align}

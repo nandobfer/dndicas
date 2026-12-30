@@ -12,7 +12,7 @@ import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
 import { TokenWorkspace } from "@/features/campaigns/components/tokens/TokenWorkspace"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import { fragments } from "@/features/campaigns/vision/reconciliation"
-import { drawnTokens } from "@/features/campaigns/tokens/reconciliation"
+import { DrawnTokens } from "@/features/campaigns/tokens/reconciliation"
 import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
 import type { Glimpse } from "@/features/campaigns/vision/scene"
 import type { Board } from "@/features/campaigns/tokens/schema"
@@ -119,7 +119,7 @@ it.each(["sem arraste", "novo arraste", "cancelar", "porta aberta"])("troca quad
         room.beginFrame(later)
         const { items } = vi.mocked(useTokenInteraction).mock.lastCall![1]
         return {
-            tokens: Object.fromEntries(drawnTokens(items, room.motion(), [], room.glimpse).map((t) => [t.id, t.position.x])),
+            tokens: Object.fromEntries(new DrawnTokens().compose(items, room.motion(), [], room.glimpse).map((t) => [t.id, t.position.x])),
             light: room.movedSources().get("tocha")?.x,
         }
     }

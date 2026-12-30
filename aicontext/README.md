@@ -39,6 +39,7 @@
 - [Análise das sessões](modules/campaign-session-analysis.md): resumo, análise, feitos, ilustrações, propostas para o diário, revisão e publicação (DND-103).
 
 - [Aplicativo instalável (PWA)](modules/pwa.md): manifesto, ícones, atualizações, áreas seguras e reconexão.
+- [Dndicas Desktop](modules/desktop.md): aplicativo Tauri para Windows, contrato nativo, login pelo navegador, atualizações, janelas, atalho global da chamada, cache de mapas e distribuição. **Leia ao mexer em login, saída, links externos ou service worker, e ao criar tela com alteração não salva** (DND-193, DND-196, DND-197, DND-202).
 
 - [Combate de campanhas humanas](modules/campaign-combat.md): fichas na mesa, iniciativa, indicadores, permissões e confirmação dos comandos.
 
@@ -46,10 +47,11 @@
 - [LiveKit](modules/livekit.md): voz e vídeo entre lobby e mesa, dispositivos, moderação, revogação e diagnósticos de mídia.
 
 - [Editor da mesa publicada](modules/campaign-table-editor.md): seleção mista, encaixe, atalhos, comandos e histórico.
-- [Dados da mesa](modules/campaign-dice.md): composição, lançamento multiplayer, quem vê cada rolagem, recuperação e histórico de rolagens.
+- [Dados da mesa](modules/campaign-dice.md): composição, lançamento multiplayer, quem vê cada rolagem, recuperação, histórico de rolagens e efeito 3D conforme a capacidade do aparelho (DND-205).
 - [Som da mesa](modules/campaign-sound.md): acervo, música, ambiente e efeitos compartilhados, volumes pessoais e importação do acervo (DND-105).
 - [Pedidos de teste](modules/campaign-checks.md): o mestre pede perícia, atributo ou salvaguarda aos jogadores na mesa.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
+- [Motor da mesa em Rust](modules/vtt-engine.md): Meridiano, grade, régua, colisão e movimentação dos tokens, regiões de mapas grandes, luz do mestre, visão do jogador, névoa de guerra e composição incremental em WASM, memória e descarte dos recursos da mesa, volta ao clássico, Diagnóstico e distribuição. **Leia ao mexer em encaixe, medição, colisão, arraste de tokens, abertura de mapas, luz do mestre, visão do jogador, névoa de guerra, camadas do Canvas ou qualquer recurso que ocupe memória no mapa** (DND-190, DND-191, DND-192, DND-194, DND-195, DND-199, DND-200, DND-201, DND-203, DND-207).
 - [Paredes e portas por cena](modules/campaign-barriers.md): edição privada e publicada, colisão contínua, trajetória de grupos e sigilo.
 - [Iluminação e visão](modules/campaign-vision.md): percepção, luz calculada no navegador, percepção durante o arraste e entrega por conexão.
 - [Andares e passagens](modules/campaign-floors.md): lugares com vários andares, travessia de tokens, pedidos ao mestre e salas por andar (DND-107).

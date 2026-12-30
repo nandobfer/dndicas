@@ -142,13 +142,15 @@ export interface MeasureOptions<T, O> {
     result?: (value: T) => CampaignResult
     as?: (value: T) => O
     ignore?: (error: unknown) => Promise<boolean>
+    once?: (error: unknown) => Promise<boolean> | undefined
 }
 /**
  * Mede `run` e devolve o resultado, ou relança o erro, sem alteração. `skip` tira da conta o que não é uso novo, como a repetição do
  * mesmo pedido; `result` classifica um retorno que não é sucesso; `as` troca a operação pelo que o commit fez; `ignore` tira da conta
- * a recusa de um pedido que já foi contado.
+ * a recusa de um pedido que já foi contado. `once` faz o mesmo sem segurar o erro: ele segue na hora, e a conta entra quando a resposta
+ * chegar. Sem promessa, a recusa conta como as outras.
  */
-export async function measured<T, O>(count: (operation: O, result: CampaignResult, seconds: number) => void, operation: O, run: () => Promise<T>, { skip, result, as, ignore }: MeasureOptions<T, O>): Promise<T> {
+export async function measured<T, O>(count: (operation: O, result: CampaignResult, seconds: number) => void, operation: O, run: () => Promise<T>, { skip, result, as, ignore, once }: MeasureOptions<T, O>): Promise<T> {
     const start = performance.now()
     const seconds = () => (performance.now() - start) / 1000
     let value: T
@@ -156,7 +158,10 @@ export async function measured<T, O>(count: (operation: O, result: CampaignResul
         value = await run()
     } catch (error) {
         const took = seconds()
-        if (measuring() && !(await ignore?.(error))) count(operation, campaignFailure(error), took)
+        const refused = () => count(operation, campaignFailure(error), took)
+        const first = measuring() ? once?.(error) : undefined
+        if (first) void first.then((yes) => yes && refused()).catch(() => undefined)
+        else if (measuring() && !(await ignore?.(error))) refused()
         throw error
     }
     safely(() => {
@@ -171,7 +176,7 @@ export const measureCampaign = <T>(operation: CampaignOperation, run: () => Prom
  * qualquer processo: quem decide é o banco. Sem ele, conta: é melhor um desfecho a mais do que esconder a falha. Desligada, `false`.
  * `unsure`: o que responder quando o banco não confirma, para o sinal que prefere perder um desfecho a repeti-lo.
  */
-export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "pace-adapt" | "pace-stale" | "time-refused" | "time-error" | "time-cancelled" | "encounter" | "pregen-approve" | "timing", campaignId: string, operation: string, unsure = true): Promise<boolean> {
+export async function firstOutcome(scope: "scene" | "expose" | "sync" | "sync-failed" | "pace" | "pace-adapt" | "pace-stale" | "time-refused" | "time-error" | "time-cancelled" | "encounter" | "pregen-approve" | "timing" | "move-blocked" | "explore", campaignId: string, operation: string, unsure = true): Promise<boolean> {
     if (!measuring()) return false
     if (mongoose.connection.readyState !== 1) return unsure
     const _id = `${scope}:${campaignId}:${operation}`.toLowerCase()

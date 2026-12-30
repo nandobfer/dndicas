@@ -1,0 +1,39 @@
+[[set]]
+identifier = "site"
+description = "Comandos do Dndicas Desktop disponíveis para o site"
+permissions = [
+    "allow-desktop-info",
+    "allow-desktop-external-auth",
+    "allow-desktop-external-auth-end",
+    "allow-desktop-external-link",
+    "allow-desktop-diagnostics",
+    "allow-desktop-diagnostics-mark",
+    "allow-desktop-window-prepare",
+    "allow-desktop-window-control",
+    "allow-desktop-window-saved",
+    "allow-desktop-window-save",
+    "allow-desktop-window-reset",
+    "allow-desktop-window-leave",
+    "allow-desktop-audio-register",
+    "allow-desktop-audio-unregister",
+    "allow-desktop-audio-status",
+    "allow-desktop-update-status",
+    "allow-desktop-update-check",
+    "allow-desktop-update-activity",
+    "allow-desktop-update-request",
+    "allow-desktop-update-cancel-schedule",
+    "allow-desktop-update-cancel-exit",
+    "allow-desktop-update-acknowledge",
+    "allow-desktop-cache-find",
+    "allow-desktop-cache-read",
+    "allow-desktop-cache-write",
+    "allow-desktop-cache-forget",
+    "allow-desktop-cache-clear",
+    "allow-desktop-cache-status",
+    "allow-desktop-engine-plan",
+]
+
+[[set]]
+identifier = "bootstrap"
+description = "Nova tentativa pela tela local de inicialização"
+permissions = ["allow-desktop-retry"]

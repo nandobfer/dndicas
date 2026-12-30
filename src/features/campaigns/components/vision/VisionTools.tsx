@@ -9,6 +9,7 @@ import type { Board } from "../../tokens/schema"
 import { daylight, type Ambient } from "../../vision/schema"
 import { ColorField, DraftFooter, SliderField, SwitchRow, ToolPanel, WindowSection } from "../window"
 import { ExplorationSettings } from "./ExplorationSettings"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 const tones = [
     ["#ffffff", "Neutra"],
@@ -117,6 +118,7 @@ function VisionPanel({
         latest.current = saved
     }, [saved])
     const dirty = Object.keys(pending(draft, saved)).length > 0
+    useUpdateHold("preparation", dirty)
     const set = (patch: Partial<Ambient>) => {
         fail("")
         // Campo que volta ao valor salvo sai do rascunho e acompanha as mudanças dos outros. Durante o envio ele fica:

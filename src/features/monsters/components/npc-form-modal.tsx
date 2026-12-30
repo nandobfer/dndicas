@@ -23,6 +23,7 @@ import { MonsterAttributeBlock } from "./monster-attribute-block"
 import { MonsterDefenseSelector, type DamageDefenseState } from "./monster-defense-selector"
 import { SKILL_ATTRIBUTE_MAP } from "@/features/character-sheets/utils/dnd-calculations"
 import type { DamageTypeKey } from "@/lib/config/damage-types-hex"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 const DEFAULT_ATTRIBUTES = {
     strength: 10,
@@ -267,6 +268,7 @@ export function NpcFormModal({
             regionalEffects: [],
         },
     })
+    useUpdateHold("editing", isOpen && isDirty)
 
     React.useEffect(() => {
         if (!isOpen) return

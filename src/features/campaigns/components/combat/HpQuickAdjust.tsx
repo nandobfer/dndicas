@@ -13,7 +13,7 @@ type Props = {
     size: number
     items: View[]
     /** Tokens como estão desenhados agora, com os arrastes em curso. */
-    drawn: () => View[] | undefined
+    drawn: () => readonly View[] | undefined
 }
 
 /** Ajuste rápido de PV sobre o token, aberto pelo menu dele. */

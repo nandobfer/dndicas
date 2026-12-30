@@ -5,6 +5,7 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { cn } from "@/core/utils";
 import { buttonVariants } from "@/core/ui/button";
 import { GlassBackdrop } from "./glass-backdrop";
+import { usePortalHost } from "@/components/ui/portal-host"
 
 const GlassAlertDialog = AlertDialogPrimitive.Root;
 const GlassAlertDialogTrigger = AlertDialogPrimitive.Trigger;
@@ -29,7 +30,7 @@ const GlassAlertDialogContent = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content> & { overlayClassName?: string }
 >(({ className, overlayClassName, ...props }, ref) => (
-  <GlassAlertDialogPortal>
+  <GlassAlertDialogPortal container={usePortalHost()}>
     <GlassAlertDialogOverlay className={overlayClassName} />
     <AlertDialogPrimitive.Content
       ref={ref}

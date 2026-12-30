@@ -32,6 +32,7 @@ import { MaddoxOpencodeMcpCard, MaddoxOpencodePolicyCard, MaddoxOpencodeSessions
 import { MaddoxSceneImagesCard } from "./MaddoxSceneImagesCard"
 import { MaddoxScriptCard } from "./MaddoxScriptCard"
 import { MaddoxOpexMemoriesCard, NPC_OPEX_MEMORIES_COPY } from "./MaddoxOpexMemoriesCard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 type MaddoxSection = "geral" | "entrevista-cenario" | "entrevista-personagem" | "personagem-opex" | "imagens" | "jev" | "opencode"
 const SECTIONS: IntegrationTabDef<MaddoxSection>[] = [
@@ -74,6 +75,7 @@ export function MaddoxTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
     const formDirty = form.formState.isDirty
     const scriptsDirty = scripts ? MADDOX_SCRIPT_KINDS.some((kind) => isScriptDraftDirty(scripts[kind].draft, scripts[kind].baseline)) : false
     const dirty = formDirty || scriptsDirty
+    useUpdateHold("editing", dirty)
 
     useEffect(() => {
         if (query.data) form.reset(query.data.settings)

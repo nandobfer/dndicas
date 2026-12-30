@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useId } from "react"
 import { createPortal } from "react-dom"
+import { usePortalHost } from "@/components/ui/portal-host"
 import { Hand, MousePointer2, Scan, Grid2X2, Magnet, SlidersHorizontal, Undo2, Redo2 } from "lucide-react"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
@@ -20,6 +21,7 @@ import { GridSettings } from "./GridSettings"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { CoveredWindows } from "../table/CoveredWindows"
 import { reveal, showWindow, useCoverable, useWindowLayer } from "../table/window-layer"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 export type { Control } from "./MapViewport"
 const tools = [
@@ -92,6 +94,7 @@ export default function MapEditorWindow({
     const invalidFields = Object.keys(invalid)
     const changed = JSON.stringify(grid) !== JSON.stringify(base.grid)
     const dirty = name !== base.name || changed || approve || invalidFields.length > 0
+    useUpdateHold("map", dirty || busy)
     const displayed = current ?? base
     function report(key: string, text?: string) {
         validate((prev) => {
@@ -186,6 +189,7 @@ export default function MapEditorWindow({
         }
     }
     const docked = useCompactWindows()
+    const host = usePortalHost()
     const restore = () => {
         restored.current = true
         reveal(root.current, () => minimize(false))
@@ -292,7 +296,7 @@ export default function MapEditorWindow({
                                     map={displayed}
                                     grid={compare && current ? current.grid : grid}
                                     tool={compare ? "move" : tool}
-                                    ready={ready}
+                                    whole={ready}
                                     onControl={mount}
                                     change={change}
                                     camera={camera}
@@ -400,6 +404,6 @@ export default function MapEditorWindow({
                 />
             )}
         </>,
-        document.body,
+        host ?? document.body,
     )
 }

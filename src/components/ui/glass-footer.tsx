@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import { ExternalLink } from "lucide-react";
 import { cn } from "@/core/utils";
@@ -39,6 +40,10 @@ export function GlassFooter() {
                             <ExternalLink className="w-3 h-3 opacity-50 group-hover:opacity-100 transition-opacity" />
                         </motion.a>
                     </div>
+
+                    <Link href="/desktop" className="text-[13px] text-white/40 transition-colors hover:text-white/70">
+                        Baixar para Windows
+                    </Link>
 
                     {/* Linha 3: Chip de Versão & Copyright */}
                     <div className="flex items-center justify-center gap-2.5 mt-0.5">

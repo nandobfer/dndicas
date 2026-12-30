@@ -1,10 +1,12 @@
 /** @vitest-environment happy-dom */
 import { it, expect, afterEach, vi } from "vitest"
-import { screen, cleanup, fireEvent, waitFor } from "@testing-library/react"
+import { act, screen, cleanup, fireEvent, waitFor } from "@testing-library/react"
+import { setQuality } from "@/features/campaigns/table/quality"
 import { click, mount, update, view, openManual } from "./dice-fixture"
 afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    update.mockClear()
 })
 it("preserva as identidades ao remover o dado do meio e oferece a mesma ação sem WebGL", async () => {
     const send = mount()
@@ -99,4 +101,15 @@ it.each([
     expect(origin()).toBe(expected)
     click("Expandir dados")
     expect(origin()).toBe(expected)
+})
+it("na qualidade Baixa ficam as miniaturas, sem pedir modelos, e voltam com a qualidade", () => {
+    act(() => setQuality("low"))
+    mount()
+    click("Adicionar d6")
+    expect(document.querySelector('[style*="d6-body.png"]')).toBeTruthy()
+    expect(update).not.toHaveBeenCalled()
+    act(() => setQuality("medium"))
+    // Na Média os modelos aparecem sem transição.
+    expect(update).toHaveBeenLastCalledWith([expect.objectContaining({ type: "d6" })], "#00ff00", true)
+    act(() => setQuality("auto"))
 })

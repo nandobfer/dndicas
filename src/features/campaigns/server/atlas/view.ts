@@ -158,6 +158,9 @@ export const readMap = (viewer: JournalViewer, nodeId: string): Promise<AtlasMap
         return mapDto(viewer, atlas, place, marks, await loadEntries(viewer, marks.flatMap((mark) => mark.entryId ?? []), session))
     })
 
+/** A referência da imagem que sai para o leitor. Só muda quando a imagem muda, e não é o id da versão. */
+export const imageRef = (versionId: string) => createHash("sha256").update(versionId).digest("hex").slice(0, 16)
+
 function mapDto(viewer: Reader, { places, hidden, withheld, images, journeys }: LoadedAtlas, { id: nodeId, node }: LoadedAtlas["places"][number], stored: readonly AtlasMarkDoc[], entries: ReadonlyMap<string, EntryRow>): AtlasMapDto {
     const image = imageOf(node, viewer, images)
     if (!image) return { placeId: nodeId, image: null, marks: [], routes: [] }
@@ -185,8 +188,7 @@ function mapDto(viewer: Reader, { places, hidden, withheld, images, journeys }: 
     const tree = new Map(places.map(({ id, parentId, entryId }) => [id, { id, parentId, entryId }]))
     return {
         placeId: nodeId,
-        // A chave só muda quando a imagem muda: não é o id da versão.
-        image: { width: image.asset.width, height: image.asset.height, key: createHash("sha256").update(image.versionId).digest("hex").slice(0, 16) },
+        image: { width: image.asset.width, height: image.asset.height, key: imageRef(image.versionId) },
         marks,
         routes: journeys.flatMap(({ id, journey, stops }) => {
             const route = projectRoute({ nodeId, places: tree, points, stops, traces: journey.traces, order: journey.stops.map((stop) => stop.id) })
@@ -213,11 +215,11 @@ export async function playerViews(campaignId: string, session: ClientSession): P
     return views
 }
 
-/** O arquivo que o leitor pode abrir agora. */
-export async function imageKey(viewer: JournalViewer, nodeId: string, thumbnail: boolean) {
+/** O arquivo que o leitor pode abrir agora. `ref` é a imagem que ele conhece: trocada, não vale mais, para nunca juntar duas versões na tela. */
+export async function imageKey(viewer: JournalViewer, nodeId: string, ref: string | null, thumbnail: boolean) {
     const { places, images } = await atOnce((session) => loadAtlas(viewer, session))
     const place = places.find(({ id }) => id === nodeId)
     const image = place && imageOf(place.node, viewer, images)
-    if (!image) throw placeMissing()
+    if (!image || imageRef(image.versionId) !== ref) throw placeMissing()
     return thumbnail ? { key: image.asset.thumbnailKey, type: "image/webp" } : { key: image.asset.storageKey, type: image.asset.mimeType }
 }

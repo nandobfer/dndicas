@@ -3,16 +3,15 @@ import { createHash } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { Memories, Parts } from "../models/exploration"
 import { TableOps } from "../models/table-operations"
-import { emptyMask, mark, merge, type Masks } from "../exploration/mask"
+import { emptyMask, type Masks } from "../exploration/mask"
 import type { FogCommand, Manifest } from "../exploration/schema"
 import type { Ambient } from "../vision/schema"
-import { rasterShape } from "../exploration/geometry"
+import { outlineOf } from "../exploration/geometry"
 import { changed, loadBarriers, type Scope } from "./barrier-scenes"
 import { floorsOf } from "./floors/access"
 import { snapshot } from "./maps"
 import { roomScene, type RoomScene } from "./realtime/vision-scene"
-import { rasterVisibility } from "../vision/raster"
-import type { Perspective } from "./vision-projection"
+import { officialFog, type Observed } from "./engine/fog"
 import type { Grid } from "../maps/schema"
 
 type Source = { mapId: string; mapVersionId: string }
@@ -20,30 +19,27 @@ type Identity = Scope & { assetId: string; memberId: string }
 export function unpack(data?: Buffer) {
     return data?.length ? inflateRawSync(data, { maxOutputLength: 8192 }) : emptyMask()
 }
-export function pack(data: Buffer) {
+export function pack(data: Uint8Array) {
     return data.some(Boolean) ? deflateRawSync(data, { level: 1 }) : Buffer.alloc(0)
 }
 
 /** O bloco pode ter algum ponto visto. Os demais nem são calculados. */
-function reached(view: Perspective, x: number, y: number, size: number) {
-    const touches = ({ origin, radius }: { origin: Perspective["observers"][number]["origin"]; radius: number }) =>
+function reached(view: Observed, x: number, y: number, size: number) {
+    const touches = ({ origin, radius }: { origin: Observed["observers"][number]["origin"]; radius: number }) =>
         origin.x + radius >= x && origin.x - radius < x + size && origin.y + radius >= y && origin.y - radius < y + size
     const observers = view.observers.filter(touches)
     return !!observers.length && (!!view.base || observers.some((o) => o.dark) || view.lights.some(touches))
 }
-export function discover(view: Perspective, width: number, height: number) {
-    const result: Masks = new Map()
+export function discover(view: Observed, width: number, height: number, fog = officialFog) {
+    const result: Masks = new Map(),
+        seen = fog.perspective(view)
     for (let y = 0; y < height; y += 256)
         for (let x = 0; x < width; x += 256) {
             if (!reached(view, x, y, 256)) continue
-            const w = Math.min(256, width - x),
-                h = Math.min(256, height - y)
-            const { mask } = rasterVisibility(view, [x, y, w, h])
-            if (!mask.some(Boolean)) continue
-            const bits = emptyMask()
-            for (let i = 0; i < mask.length; i++) if (mask[i]) mark(bits, Math.floor(i / w) * 256 + (i % w))
-            result.set(`${x}:${y}`, bits)
+            const bits = seen.tile([x, y, Math.min(256, width - x), Math.min(256, height - y)])
+            if (bits.some(Boolean)) result.set(`${x}:${y}`, bits)
         }
+    seen.close()
     return result
 }
 
@@ -68,11 +64,12 @@ export async function applyMasks(identity: Identity, action: FogCommand["action"
         for (const { x, y } of coords) {
             const key = `${x}:${y}`,
                 old = byKey.get(key),
-                bits = masks.get(key)!
-            const automatic = unpack(old?.automatic),
-                manual = unpack(old?.manual)
-            const a = action !== "reveal" && merge(automatic, bits, action === "hide")
-            const m = action !== "discover" && merge(manual, bits, action === "hide")
+                bits = masks.get(key)!,
+                // Ocultar mexe nas duas camadas; descobrir e revelar, só na própria.
+                layer = (data: Buffer | undefined, own: boolean) =>
+                    own ? officialFog.merge(unpack(data), bits, action === "hide") : { tile: unpack(data), changed: false }
+            const { tile: automatic, changed: a } = layer(old?.automatic, action !== "reveal"),
+                { tile: manual, changed: m } = layer(old?.manual, action !== "discover")
             if (!a && !m) continue
             const filter = { explorationId, generation, x, y }
             writes.push(
@@ -135,7 +132,7 @@ export async function explore(scope: Scope, source: Source, scene: RoomScene, se
             cmd.shape.points.some((p) => p.x > width || p.y > height)
         )
             throw changed()
-        masks = rasterShape(cmd.shape, width, height)
+        masks = officialFog.shape(outlineOf(cmd.shape), width, height)
         if (!masks.size) throw changed()
     }
     for (const id of target === "all" ? [...members, "shared"] : target === "players" ? members : [target]) await save(id, action, masks)

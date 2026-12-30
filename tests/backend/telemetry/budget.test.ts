@@ -140,3 +140,16 @@ it("só valores do catálogo viram rótulo", () => {
 it("toda origem de custo publicada existe no painel de consumo", () => {
     for (const origin of Object.keys(CAMPAIGN_AI_ORIGINS)) expect(Object.keys(AI_CONSUMPTION_ORIGIN_LABELS)).toContain(origin)
 })
+
+// Por último: o lote altera os contadores que os casos acima leem.
+it("com o transporte do navegador em uso, o limite do processo fica cheio: medir outra coisa exige abrir espaço antes", async () => {
+    // Um lote com perdas cria as séries do próprio SDK. Foi por isso que o `engine.grid` (DND-190) ficou só no aparelho.
+    const loss = { dropped: 1, failed: 1, refused: 1, sends: 1, sendMs: 5 },
+        signals = [{ operation: "campaigns.table.open", outcome: "ok", durationMs: 1, sampleRate: 1 }]
+    const body = JSON.stringify({ v: 1, id: crypto.randomUUID(), release: { version: "1", buildId: null }, loss, signals })
+    const headers = { "Content-Type": "application/json", Origin: "http://localhost", Host: "localhost" }
+    expect((await telemetry.ingest(new Request("http://localhost/api/telemetry", { method: "POST", headers, body }), { session: "p" })).status).toBe(200)
+    expect(telemetry.status().series).toBe(TELEMETRY_SERIES_LIMIT)
+    expect(samples(new HttpMetrics().render() + telemetry.render()).length).toBeLessThan(TELEMETRY_SCRAPE_SAMPLES_BUDGET)
+    expect(TELEMETRY_CATALOG.names.filter((name) => name.includes("engine"))).toEqual([])
+})

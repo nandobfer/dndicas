@@ -75,4 +75,18 @@ describe("adaptadores 3D", () => {
         expect(Math.hypot(second.position.x, second.position.y)).toBeGreaterThanOrEqual(90)
         expect(second.position).toEqual(second.body.position)
     })
+
+    it("troca as sombras só quando muda e devolve o motor com elas", () => {
+        const box = { initialize: vi.fn(), roll: vi.fn(), enableShadows: vi.fn(), disableShadows: vi.fn() }
+        const visual = adapter("lambersond", box, true)
+        visual.shadows(true)
+        visual.shadows(false)
+        visual.shadows(false)
+        expect(box.disableShadows).toHaveBeenCalledOnce()
+        expect(box.enableShadows).not.toHaveBeenCalled()
+        visual.shadows(true)
+        expect(box.enableShadows).toHaveBeenCalledOnce()
+        // Os outros motores não têm esse ajuste.
+        expect(() => adapter("iagows", { initialize: vi.fn(), roll: vi.fn() }).shadows(false)).not.toThrow()
+    })
 })

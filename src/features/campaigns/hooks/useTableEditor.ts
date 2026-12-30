@@ -24,6 +24,8 @@ import type { Portal } from "../barriers/schema"
 import { TOUCH_REACH } from "../table/touch"
 import { useTableCommands } from "./useTableCommands"
 import { useRoom } from "../table/realtime/session"
+import { useMeasureEngine } from "./useTableEngine"
+import { CONFIRM_WITHIN } from "../table/realtime/errors"
 
 const front = (refs: Ref[]) => refs.find((r) => r.type === "token")?.id
 /** Devolve o foco ao mapa, sem tirá-lo de um campo, menu ou janela. */
@@ -78,6 +80,9 @@ export function useTableEditor(
         [confirm, ask] = useState<Group>(),
         [preview, show] = useState<Drawing[]>([])
     const [held, hold] = useState<Group>()
+    /** Movimento enviado que ainda não teve desfecho na medição. Sobrevive à projeção, que some antes se a pessoa perde o controle. */
+    const [sent, follow] = useState<{ cmd: Group; view?: number }>()
+    const settle = useMeasureEngine()?.movementUsage.settle
     const invalid = held && ((held.stamp && held.stamp !== actions.stamp) || held.targets.some(r =>
         r.type === "token" && !items.some(t => t.id === r.id && t.canMove)))
     const moving = invalid ? undefined : held
@@ -85,7 +90,9 @@ export function useTableEditor(
         placeAt = useRef<Point | undefined>(undefined),
         [paste, copy] = useState<ReturnType<typeof copySelection>>()
     const { owner, selection, select } = tools
-    const room = useRoom()
+    const room = useRoom(),
+        /** Conexão e perspectiva dos quadros que chegam agora. Muda já na queda: `admission` só muda no roster, depois do primeiro lote. */
+        view = room?.presentation
     useEffect(() => {
         copy(undefined)
         setMenu(undefined)
@@ -93,6 +100,7 @@ export function useTableEditor(
         select([])
         show([])
         hold(undefined)
+        follow(undefined)
         cursor.current = placeAt.current = undefined
         // Na preparação a versão muda a cada gravação, e a seleção continua a mesma.
     }, [c.id, c.me.id, c.accessVersion, actions.draft ? 0 : version, select]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -123,6 +131,33 @@ export function useTableEditor(
     useEffect(() => {
         if (held && !waiting) hold(undefined)
     }, [held, waiting])
+    // O comando gravado só vale como confirmado quando o quadro oficial traz todas as revisões novas. Alvo ausente não prova nada, a não
+    // ser num quadro que já inclui o comando (a sequência do andar vem no ACK e em cada lote), na mesma conexão e perspectiva do envio.
+    const answered = !!sent && mutation.isSuccess && mutation.variables === sent.cmd,
+        shown = sent?.cmd.targets.map((r) => (r.type === "token" ? items : drawings.items).find((i) => i.id === r.id)?.revision) ?? [],
+        stale = shown.some((revision, i) => revision === sent!.cmd.targets[i].revision),
+        absent = shown.includes(undefined),
+        left = !!sent && sent.view !== view,
+        included = (drawings.data?.sequence ?? -1) >= (mutation.data?.revision ?? Infinity),
+        behind = stale || (absent && !left && !included),
+        outcome = !answered || behind ? undefined : absent && left ? "uncertain" : "confirmed"
+    useEffect(() => {
+        if (sent && outcome) settle?.(sent.cmd, outcome)
+    }, [sent, outcome, settle])
+    // Sem o quadro no prazo, a projeção sai e a mesa é relida, em vez de travar a edição.
+    const overdue = answered && behind
+    useEffect(() => {
+        if (!sent || !overdue) return
+        const timer = setTimeout(() => {
+            follow(undefined)
+            hold(undefined)
+            toast.error("Sem confirmação da mesa. Confira a seleção antes de mover de novo.")
+            room?.resync()
+        }, CONFIRM_WITHIN)
+        return () => clearTimeout(timer)
+    }, [sent, overdue, room])
+    // Vencer o prazo, trocar de cena, sair da mesa ou enviar outro movimento antes do desfecho deixa este sem confirmação. Depois de um desfecho, não faz nada.
+    useEffect(() => () => void (sent && settle?.(sent.cmd, "uncertain")), [sent, settle])
     const blocked = busy || mutation.isPending || waiting
     const editor: Editor = {
         items: drawings.items,
@@ -135,9 +170,15 @@ export function useTableEditor(
         commit: (cmd) => {
             if (cmd.action === "move") {
                 hold(cmd)
+                follow({ cmd, view })
                 room?.drop()
             }
-            mutation.mutate(cmd, { onError: () => hold(undefined) })
+            mutation.mutate(cmd, {
+                onError: () => {
+                    hold(undefined)
+                    follow(undefined)
+                },
+            })
         },
         edit: (d, shape) => drawings.commit({ action: "edit", id: d.id, revision: d.revision, shape }),
         warn: () =>

@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { api } from "@/lib/api"
 import { memoryLayer } from "../exploration/renderer"
+import type { FogScene } from "../engine/fog"
+import { mark, stage } from "../engine/frame-profiler"
 import { gesture } from "../exploration/interaction"
 import type { Draft } from "../table/touch"
 import type { FogShape, Manifest } from "../exploration/schema"
@@ -16,9 +18,11 @@ export type FogProps = {
     map: Preview & { name?: string }
     board: Board
     onDraft?: (draft: Draft | undefined) => void
+    /** Motor das lembranças da prévia. Sem ele, vale o TypeScript direto. */
+    fog?: { open: () => FogScene }
 }
 export function useCampaignExploration(
-    { room, control, map, board, onDraft }: FogProps,
+    { room, control, map, board, onDraft, fog }: FogProps,
     active: boolean,
     target: string,
     kind: FogShape["kind"],
@@ -62,7 +66,7 @@ export function useCampaignExploration(
     useLayoutEffect(() => {
         if (!editing || !as || as === "players") return
         const abort = new AbortController(),
-            preview = memoryLayer(room, control.invalidate, { width, height }, control.still)
+            preview = memoryLayer(room, () => control.invalidate("described"), { width, height }, control.still, control.track, fog?.open())
         layer.current = preview
         void api
             .get(`${room.base}/exploration`, {
@@ -81,10 +85,10 @@ export function useCampaignExploration(
             })
         return () => {
             abort.abort()
-            preview.reset()
+            preview.destroy()
             layer.current = null
         }
-    }, [editing, room, control, as, id, revision, stamp, width, height])
+    }, [editing, room, control, as, id, revision, stamp, width, height, fog])
     useLayoutEffect(() => {
         if (!editing) return
         // O primeiro ponto fixa a revisão para que um reinício durante o gesto continue invalidando a edição.
@@ -92,7 +96,10 @@ export function useCampaignExploration(
             kind,
             radius,
             { width, height },
-            control.invalidate,
+            () => {
+                mark("exploration")
+                control.invalidate("described")
+            },
             () => {
                 const sendAtStart = latestSend.current
                 return (shape) => void sendAtStart(target, shape)
@@ -102,14 +109,16 @@ export function useCampaignExploration(
         complete.current = edit.complete
         const off = control.addTool(edit.tool),
             remove = control.register("self", (ctx, frame) => {
-                if (as && as !== "players") {
-                    ctx.fillStyle = "#03061566"
-                    ctx.fillRect(0, 0, map.width, map.height)
-                    ctx.globalCompositeOperation = "screen"
-                    layer.current?.draw(ctx, frame)
-                    ctx.globalCompositeOperation = "source-over"
-                }
-                edit.draw(ctx, hide)
+                stage("fog", () => {
+                    if (as && as !== "players") {
+                        ctx.fillStyle = "#03061566"
+                        ctx.fillRect(0, 0, map.width, map.height)
+                        ctx.globalCompositeOperation = "screen"
+                        layer.current?.draw(ctx, frame)
+                        ctx.globalCompositeOperation = "source-over"
+                    }
+                    edit.draw(ctx, hide)
+                })
             })
         return () => {
             edit.tool.cancel()

@@ -16,6 +16,8 @@ import { JournalMarkdownEditor } from "./editor/JournalMarkdownEditor"
 import { StackedDetails } from "./entity/entity-context"
 import { JournalBody } from "./JournalBody"
 import { CampaignJournalTargetLink } from "./journal-navigation"
+import { useCloseGuard } from "@/features/desktop/windows/close-guard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /**
  * Situação atual publicada (um único estado para o grupo) e as missões ativas; o mestre edita o rascunho e publica.
@@ -116,6 +118,8 @@ function StateForm({ campaignId, draft, mentions, catalogImages, onClose }: Stat
     const [conflict, setConflict] = useState(false)
     const [discard, setDiscard] = useState(false)
     const changed = JOURNAL_STATE_FIELDS.some((field) => form[field.key] !== initial[field.key])
+    useUpdateHold("journal", changed)
+    const [leaving, setLeaving] = useCloseGuard(changed)
     const close = () => (changed ? setDiscard(true) : onClose())
     const save = (publish: boolean) =>
         actions.saveState.mutate(
@@ -160,7 +164,7 @@ function StateForm({ campaignId, draft, mentions, catalogImages, onClose }: Stat
                     </Button>
                 </GlassModalFooter>
             </GlassModalContent>
-            <ConfirmDialog open={discard} onOpenChange={setDiscard} title="Descartar alterações?" description="O que você mudou na situação atual será perdido." confirmLabel="Descartar" variant="destructive" onConfirm={onClose} />
+            <ConfirmDialog open={discard || !!leaving} onOpenChange={(open) => !open && (setDiscard(false), setLeaving(null))} title="Descartar alterações?" description="O que você mudou na situação atual será perdido." confirmLabel="Descartar" variant="destructive" onConfirm={() => (onClose(), leaving?.())} />
         </GlassModal>
     )
 }

@@ -32,6 +32,7 @@ import { cn } from "@/core/utils"
 import { glassConfig } from "@/lib/config/glass-config"
 import { motionConfig } from "@/lib/config/motion-configs"
 import { GlassBackdrop } from "./glass-backdrop"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 const GlassModal = DialogPrimitive.Root
 
@@ -41,7 +42,7 @@ const GlassModalTrigger = DialogPrimitive.Trigger
  * Portal wrapper that centers modal content.
  */
 const GlassModalPortal = ({ children, ...props }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Portal>) => (
-    <DialogPrimitive.Portal {...props}>
+    <DialogPrimitive.Portal container={usePortalHost()} {...props}>
         <div className="safe-frame fixed inset-0 z-50 flex items-center justify-center">{children}</div>
     </DialogPrimitive.Portal>
 )

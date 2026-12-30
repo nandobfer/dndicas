@@ -1,11 +1,12 @@
 import type { Frame } from "../maps/renderer"
 import type { Point } from "../maps/geometry"
-import { drawShape } from "../drawings/renderer"
-import { evaluateMeasurement, measurementPolygons } from "./measurements"
+import { drawShape, shapeBox } from "../drawings/renderer"
+import { boxOf, type Box } from "../maps/invalidation"
+import { evaluateMeasurement, measurementPolygons, type PathMeasure } from "./measurements"
 import type { Visual } from "./schema"
 
 export type VisualMeta = { memberId: string; name: string; color: string; stroke?: number; opacity?: number; rotation?: number }
-export type VisualEntry = { memberId: string; visual: Visual; at: number; name?: string }
+export type VisualEntry = { memberId: string; visual: Visual; at: number; name?: string; measure?: PathMeasure }
 
 export function drawLabel(ctx: CanvasRenderingContext2D, text: string, at: Point, color: string, zoom: number) {
     if (!text) return
@@ -56,6 +57,21 @@ function drawMarker(ctx: CanvasRenderingContext2D, at: Point, color: string, zoo
     ctx.restore()
 }
 
+/** Até onde vai um rótulo em volta do ponto dele, em pixels de tela: a largura é o máximo possível para a fonte. */
+const labelReach = (text: string) => Math.max(32, 8 * text.length + 16)
+/** Tudo o que `drawVisual` pinta. A medida é conferida pelo caminho clássico, sem contar como operação de motor. */
+export function visualBox({ grid, camera }: Pick<Frame, "grid" | "camera">, { visual, name }: VisualEntry, meta: VisualMeta): Box {
+    const u = 1 / camera.zoom
+    if (visual.kind === "preview") return shapeBox(visual.shape)
+    if (visual.kind !== "measure") return boxOf([visual.at], (48 + labelReach(`Atenção · ${name ?? meta.name}`)) * u)
+    const g = evaluateMeasurement(grid, visual.points, visual.options, meta.rotation),
+        { center: c, radius: r = 0 } = g,
+        points = [...visual.points, ...g.paths.flatMap((p) => p.points), ...(g.cone ?? []), ...measurementPolygons(grid, g).flat(), ...g.labels.map(({ at }) => at)]
+    if (c) points.push({ x: c.x - r, y: c.y - r }, { x: c.x + r, y: c.y + r })
+    // O traço dos cantos agudos passa da largura dele.
+    return boxOf(points, 5 * (visual.style?.stroke ?? meta.stroke ?? 2.5 * u) + Math.max(8, ...g.labels.map(({ text }) => labelReach(text))) * u)
+}
+
 /** Desenha um gesto temporário (apontador, ping, medição, foco ou prévia de desenho). */
 export function drawVisual(ctx: CanvasRenderingContext2D, frame: Frame, entry: VisualEntry, meta: VisualMeta, now = Date.now()) {
     const { visual, at } = entry,
@@ -75,7 +91,7 @@ export function drawVisual(ctx: CanvasRenderingContext2D, frame: Frame, entry: V
     } else if (visual.kind === "preview") {
         drawShape(ctx, visual.shape, true)
     } else if (visual.kind === "measure") {
-        const g = evaluateMeasurement(frame.grid, visual.points, visual.options, meta.rotation)
+        const g = evaluateMeasurement(frame.grid, visual.points, visual.options, meta.rotation, entry.measure)
         ctx.save()
         ctx.fillStyle = color
         ctx.strokeStyle = color

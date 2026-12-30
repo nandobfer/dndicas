@@ -48,3 +48,11 @@ next-env.d.ts
 
 # Exports contain private user data
 /backups/feedback-*.json
+
+# Motor em Rust: compilação e artefato gerados (`pnpm engine:build`, CI e Dockerfile)
+/engine/target/
+/public/engine/
+
+# Dndicas Desktop: compilação e esquemas gerados pelo Tauri
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/

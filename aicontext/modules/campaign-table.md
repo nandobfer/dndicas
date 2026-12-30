@@ -81,13 +81,17 @@ Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a 
 - **Cabeçalho compacto:** a mesma faixa do desktop, com os participantes num botão de avatares. As ações são o painel `more`, logo abaixo dela. Mantenha os nós `campaign-combat-controls` e `campaign-history-controls`, que recebem portais.
 - **Faixa de modo** (`TableModeBar`): ferramenta ativa, **Livre**, **Múltipla** e só as ações do momento. Aparece no compacto e no toque.
 - **Teclado virtual:** `useKeyboardInset` publica `--keyboard`. O editor de texto e as janelas sobem; o mapa não muda de tamanho, para a câmera não saltar.
-- **Qualidade** (`table/quality.ts`): Automática, Alta, Média ou Baixa, salva só no aparelho. Muda a densidade do canvas, os desfoques e a animação dos dados. Nunca use o nível para câmera, acerto, encaixe, visão ou comandos.
+- **Qualidade** (`table/quality.ts`): Automática, Alta, Média ou Baixa, salva só no aparelho. Muda a densidade do canvas, os desfoques e a animação dos dados ([três níveis](campaign-dice.md#efeito-conforme-a-capacidade-dnd-205)). Nunca use o nível para câmera, acerto, encaixe, visão ou comandos. Com pouca memória, `limitQuality` reduz o efeito por um tempo, avisa no menu e não altera a escolha salva ([memória](vtt-engine.md)).
+- **Diagnóstico** (`EngineDiagnostics`): motor da grade, da régua, da colisão, dos mapas e da luz, aberturas, quadros, custo de cada etapa do desenho e memória deste aparelho ([motor da mesa](vtt-engine.md)).
+- **Dndicas Desktop:** a mesa é a mesma. `useTableTelemetry` também avisa o aplicativo da primeira ação possível e das quedas ([desktop.md](desktop.md)).
 
 [Validação e roteiro em aparelhos](../../docs/campaigns/validacao-dnd-106.md)
 
 ## Preparação e publicação
 
 O cabeçalho do mestre tem **Preparação** ([central](campaign-preparation.md), volta onde parou) e **Cenas** (a mesma janela, direto em Cenas). Se a janela já está aberta ou minimizada, os botões a trazem de volta sem remontar (`attention` no `PreparationWindow`). **Escudo** abre o [Escudo do Mestre](campaign-shield.md), numa janela à parte.
+
+No Dndicas Desktop, as janelas de `PreparationWindow` com `detach` podem ser [destacadas](desktop.md#janelas-destacadas) (DND-198).
 
 As janelas e os painéis da mesa usam as [peças comuns](../use-componentes-ui.md) de `components/window/` (DND-148). O tamanho vem de `size` em `PreparationWindow`; perda de acesso ou reconexão tira a janela da tela sem transição. Veja a [validação](../../docs/campaigns/validacao-dnd-148.md).
 
@@ -97,7 +101,7 @@ Se a cena da mesa guarda outro nome ou mapa, `active` e `live` trazem o que os j
 
 Envie UUID em `X-Operation`, revisão do item em `If-Match` e `X-Table-Version` na ativação, na exclusão, em `apply`, em `discard-pending` e ao editar a cena da mesa. `X-Revision` retorna a revisão da cena. Conflito 409 exige revisão humana do rascunho. `campaign_scene_operations` registra a combinação campanha/operação e o resultado, inclusive de exclusão. A transação escreve `campaign.revision` para serializar com as demais mutações. Auditoria e notificações acontecem após a confirmação.
 
-`campaign_scenes` guarda as cenas. A mesa lê a cópia em `campaign.table` (`activeScene` e, num lugar com vários andares, `floors[]`), com `version` crescente; campo ausente equivale à mesa vazia v0. `GET /table` expõe por lista permitida o nome, id da cena, grade, dimensões, URL e `imageRevision` (versão pública da última troca de imagem ou cena). `GET /table/image/:version` e `GET /table/video/:version` verificam a versão atual, o andar e o vínculo antes e depois de abrir o objeto. A resposta fica no cache privado do navegador, que confere o acesso a cada uso (`ETag`, 304). Não repasse IDs da biblioteca, chaves de storage ou dados de preparação a jogadores.
+`campaign_scenes` guarda as cenas. A mesa lê a cópia em `campaign.table` (`activeScene` e, num lugar com vários andares, `floors[]`), com `version` crescente; campo ausente equivale à mesa vazia v0. `GET /table` expõe por lista permitida o nome, id da cena, grade, dimensões, URL e `imageRevision` (versão pública da última troca de imagem ou cena). `GET /table/image/:version`, `GET /table/thumbnail/:version` (DND-192) e `GET /table/video/:version` verificam a versão atual, o andar e o vínculo antes e depois de abrir o objeto. A resposta fica no cache privado do navegador, que confere o acesso a cada uso (`ETag`, 304), com um `ETag` por tipo de arquivo. `thumbnail` só vem no DTO quando o mapa tem miniatura guardada, e a mesa já aceita interação com ela ([abertura por etapas](campaign-maps.md)). Com `X-Map-Cache: <cena>:<imageRevision>`, que só o aplicativo envia, `image` e `thumbnail` conferem também se a cena esperada é a publicada (409 se não for) e devolvem a chave do arquivo em `X-Map-Key` ([cache do desktop](desktop.md#cache-de-mapas-e-motor-nativo)). Não repasse IDs da biblioteca, chaves de storage ou dados de preparação a jogadores.
 
 ## Sincronização e presença
 
@@ -109,6 +113,6 @@ O [worker global do PWA](pwa.md) atende a navegação `/campanhas/<ObjectId>?mes
 
 `gestureScope.cancel` encerra o gesto uma vez e conserva a sequência, o horário e o limite de frequência até a expiração. Continue a sequência no próximo gesto do mesmo membro e tipo.
 
-Cada `SceneViewport` possui câmera própria. O controle de `attachMap` permite `register` nas camadas `objects`, `tokens`, `vision`, `tools`, `selection`, além de `invalidate`, `camera`, `toWorld`, `toScreen` e `registerTool`. Registre pelo `onControl` e libere na troca; `destroy` também cancela interação e ouvintes. `data-map-overlay="dice"` recebe a camada 3D sem interceptar o mapa. Comunicação futura deve ficar em `CampaignPage`, acima da alternância lobby/mesa.
+Cada `SceneViewport` possui câmera própria. O controle de `attachMap` permite `register` nas camadas de `maps/renderer.ts` (com a descrição do que pintam, para a [composição incremental](vtt-engine.md#composição-da-mesa-dnd-203)), além de `invalidate`, `camera`, `toWorld`, `toScreen` e `registerTool`. Registre pelo `onControl` e libere na troca; `destroy` também cancela interação e ouvintes. `data-map-overlay="dice"` recebe a camada 3D sem interceptar o mapa. Comunicação futura deve ficar em `CampaignPage`, acima da alternância lobby/mesa.
 
 Instancie `gestureScope` por execução da publicação. Use tempo sincronizado em ms e sequência crescente por membro/tipo, até 20 Hz e validade de 1,5 s. Cancele ao interromper o gesto e destrua ao desconectar ou trocar de cena. Pan e zoom são locais. O transporte de gestos concretos fica para as próximas tarefas.

@@ -93,7 +93,7 @@ export function sweepToken(token: Body, from: Point, to: Point, size: number, se
 }
 // Deslocamentos relativos à origem oficial, compartilhados pelo grupo. `start` é o
 // deslocamento já validado de onde o trecho parte (a origem, por padrão).
-export function validPrefix(tokens: Body[], path: Point[], size: number, segments: Segment[] | Node, start: Point = zero) {
+export function validPrefix(tokens: readonly Body[], path: readonly Point[], size: number, segments: Segment[] | Node, start: Point = zero) {
     if (Array.isArray(segments) && !segments.length) return path.length
     const index = Array.isArray(segments) ? spatialIndex(segments) : segments
     for (let i = 0; i < path.length; i++) {
@@ -105,7 +105,7 @@ export function validPrefix(tokens: Body[], path: Point[], size: number, segment
     }
     return path.length
 }
-export function validateGroupMovement(tokens: Body[], path: Point[], size: number, segments: Segment[] | Node) {
+export function validateGroupMovement(tokens: readonly Body[], path: readonly Point[], size: number, segments: Segment[] | Node) {
     return validPrefix(tokens, path, size, segments) === path.length
 }
 /** Token parado em cima de uma parede. Encostar não conta. */

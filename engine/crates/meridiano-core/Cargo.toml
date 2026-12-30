@@ -1,0 +1,10 @@
+[package]
+name = "meridiano-core"
+description = "Matemática do motor da mesa: grade, encaixe, medição, colisão e movimentação"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }

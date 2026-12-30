@@ -163,7 +163,8 @@ export function CampaignSheetEditor({
 }) {
     const client = useQueryClient(),
         [error, report] = useState(""),
-        [discard, setDiscard] = useState(false)
+        /** O fechamento à espera de a pessoa descartar o rascunho. */
+        [discard, setDiscard] = useState<(() => void) | null>(null)
     const guard = useContext(PreparationCloseGuard),
         writer = useRef(apply)
     useLayoutEffect(() => {
@@ -180,7 +181,7 @@ export function CampaignSheetEditor({
             kind,
         ),
     )
-    useLayoutEffect(() => editor.pause(paused || discard, card.revision), [editor, paused, discard, card.revision])
+    useLayoutEffect(() => editor.pause(paused || !!discard, card.revision), [editor, paused, discard, card.revision])
     useEffect(() => {
         editor.start()
         return () => {
@@ -192,7 +193,8 @@ export function CampaignSheetEditor({
         void client.invalidateQueries({ queryKey: editor.scope })
     }, [client, editor, card.revision])
     const editable = campaign.status === "active" && !readOnly
-    const requestClose = () => {
+    /** `done` é o fechamento da janela que envolve o editor: é ela que se despede da organização salva. */
+    const requestClose = (done: () => void = close) => {
         if (discard) return
         // SheetInput só emite o texto no blur. Mantenha o editor montado até o autosave concluir.
         const active = document.activeElement
@@ -201,8 +203,8 @@ export function CampaignSheetEditor({
             return
         }
         if (editor.busy() && !paused) return
-        if (error || editor.busy() || editor.hasDraft()) setDiscard(true)
-        else close()
+        if (error || editor.busy() || editor.hasDraft()) setDiscard(() => done)
+        else done()
     }
     useLayoutEffect(() => {
         if (guard && apply) {
@@ -227,22 +229,22 @@ export function CampaignSheetEditor({
                 </CharacterSheetClientProvider>
             </div>
             <ConfirmDialog
-                open={discard}
-                onOpenChange={setDiscard}
+                open={!!discard}
+                onOpenChange={(open) => !open && setDiscard(null)}
                 title="Descartar alterações não salvas?"
                 description="Se fechar agora, as alterações que não foram salvas serão perdidas."
                 confirmLabel="Descartar e fechar"
                 variant="destructive"
                 onConfirm={() => {
                     editor.stop()
-                    close()
+                    discard?.()
                 }}
             />
         </>
     )
     if (apply) return form
     return (
-        <GlassModal open onOpenChange={requestClose}>
+        <GlassModal open onOpenChange={() => requestClose()}>
             <GlassModalContent size="full" className="max-w-[96vw] space-y-4">
                 <GlassModalTitle>{card.name}</GlassModalTitle>
                 <GlassModalDescription>

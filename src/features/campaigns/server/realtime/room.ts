@@ -6,7 +6,8 @@ import { sceneDelta, type Glimpse, type Revealed } from "../../vision/scene"
 import { encodeDrawings } from "./vision-drawings"
 import { performance } from "node:perf_hooks"
 import { readBarrierGeometry } from "../barrier-scenes"
-import { spatialIndex, validPrefix } from "../../barriers/collision"
+import type { Segment } from "../../barriers/schema"
+import { RoomCollision } from "../engine/collision"
 import { commitTable } from "../table-commands"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { resolveAccess, requirePermissions } from "@/features/perfix/server/access"
@@ -52,6 +53,8 @@ const GLIMPSE_INTERVAL = 100
 type Peer = {
     /** Gesto que este destinatário acompanha de cada membro. `drag`: arraste de tokens, que um lote pode encerrar. */
     gesturesSeen?: Map<string, { session: string; drag: boolean }>
+    /** Quadros de gesto já enviados a este destinatário, por autor: a ordem que ele usa para descartar os atrasados. */
+    deliveries?: Map<string, number>
     /** Percepção com os arrastes em curso, refeita quando a perspectiva ou algum arraste muda. */
     sight?: { base: Perspective; version: number; view: Sight }
     /** O que este destinatário recebeu por causa de um arraste ainda não gravado. */
@@ -152,8 +155,8 @@ export function allowedPositions(known: { id: string }[], items: Position[]) {
 async function open(s: Scope, first: Identity, remove: () => void) {
     const log = loggerFor({ module: "campaign-vision", campaignId: s.id })
     let scale = 0,
-        stamp = "",
-        solid = spatialIndex([])
+        stamp = ""
+    const solid = new RoomCollision()
     async function syncGeometry(board: Board) {
         const next = board.barriers?.stamp ?? ""
         if (stamp === next) return
@@ -165,10 +168,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
      * Troca as paredes da colisão e confere de novo o caminho de cada arraste de jogador. O que não passa mais deixa de
      * valer na hora, sem esperar o cancelamento. Informa se algum saiu.
      */
-    function setGeometry(next: string, segments: Parameters<typeof spatialIndex>[0]) {
-        solid = spatialIndex(segments)
+    function setGeometry(next: string, segments: Segment[]) {
+        solid.set(segments)
         stamp = next
-        return drags.prune((_, { route }) => !route || validPrefix(route.group, route.path, scale, solid) === route.path.length)
+        return drags.prune((_, { route }) => !route || solid.prefix(route.group, route.path, scale) === route.path.length)
     }
     const peers = new Map<string, Peer>(),
         gestures = new Gestures(),
@@ -482,6 +485,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         },
         (reason: CampaignRoomClose = "failure") => {
             closed = true
+            solid.close()
             if (counted) countRoomClosed(reason)
             listeners.delete(refresh)
             presentations.delete(present)
@@ -606,13 +610,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (closed || campaignId !== s.id || sceneId === s.sceneId) return
         for (const [id, q] of [...peers]) if (q.member === memberId) drop(id)
     }
+    /** Só o que sai conta: a numeração não denuncia um gesto que este destinatário não vê. */
+    function sendFrame(id: string, q: Peer, frame: { member: string; session: string; sequence: number } & Record<string, unknown>) {
+        const delivery = (q.deliveries?.get(frame.member) ?? 0) + 1
+        ;(q.deliveries ??= new Map()).set(frame.member, delivery)
+        link.send(id, { type: "frame", ...frame, delivery, generation: q.generation })
+    }
     function releaseEnds(id: string, p: Peer) {
         const ends = p.heldEnds
         p.heldEnds = undefined
         for (const [member, end] of ends ?? []) {
             if (p.gesturesSeen?.get(member)?.session !== end.session) continue
             p.gesturesSeen.delete(member)
-            link.send(id, { type: "frame", member, session: end.session, sequence: end.sequence })
+            sendFrame(id, p, { member, session: end.session, sequence: end.sequence })
         }
     }
     /**
@@ -1207,7 +1217,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 const verdict = advance(
                     gesture,
                     { from: frame?.from ?? 0, sent: value.path ?? [], delta, context, cut: frame?.cut },
-                    (path, start) => validPrefix(group, path, scale, solid, start),
+                    (path, start) => solid.prefix(group, path, scale, start),
                 )
                 if (!verdict) return
                 if (verdict.blocked) {
@@ -1267,8 +1277,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (value && "kind" in value && ((view && !visibleVisual(view, value)) || (from && !visibleVisual(from, value)))) continue
             if (!pulse && value && shows) (q.gesturesSeen ??= new Map()).set(p.member, { session, drag: !!dragging })
             const name = gestures.current.get(p.member)?.name
-            link.send(peer, {
-                type: "frame",
+            sendFrame(peer, q, {
                 member: p.member,
                 session,
                 sequence: m.sequence,

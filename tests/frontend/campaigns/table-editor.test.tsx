@@ -3,11 +3,17 @@ import { render, screen, fireEvent, renderHook, act, waitFor } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { DrawingOptions } from "@/features/campaigns/components/tools/DrawingOptions"
 import { useTableEditor } from "@/features/campaigns/hooks/useTableEditor"
+import { MeasureEngineContext } from "@/features/campaigns/hooks/useTableEngine"
+import { TableEngine } from "@/features/campaigns/engine/measurement"
+import { classicCore } from "@/features/campaigns/engine/classic"
 import { useTableTools } from "@/features/campaigns/hooks/useTableTools"
 import { TableContext, TableSession, UnconfirmedOperation } from "@/features/campaigns/table/realtime/session"
+import { CommandRefused, CONFIRM_WITHIN } from "@/features/campaigns/table/realtime/errors"
 import { api } from "@/lib/api"
 import { newShape } from "@/features/campaigns/drawings/geometry"
-import { newToken } from "@/features/campaigns/tokens/schema"
+import { newToken, type Board } from "@/features/campaigns/tokens/schema"
+import { fragments } from "@/features/campaigns/vision/reconciliation"
+import type { DrawingBoard } from "@/features/campaigns/hooks/useCampaignDrawings"
 import { drawingRef, tokenRef } from "@/features/campaigns/table/editor/selection"
 import type { Campaign } from "@/features/campaigns/types"
 import { expect, it, vi } from "vitest"
@@ -31,6 +37,7 @@ it.each(["draw", "text", "note"] as const)("oferece um único encaixe em %s", (m
     expect(screen.getAllByText("Arestas")).toHaveLength(1)
 })
 
+type Message = Parameters<TableSession["receive"]>[0]
 function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTableEditor>[8]["doors"]>) {
     const client = new QueryClient(),
         canvas = document.createElement("canvas")
@@ -45,21 +52,34 @@ function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTa
     type Args = Parameters<typeof useTableEditor>
     const control = { element: () => canvas, toWorldClient, cancel: vi.fn(), discard: vi.fn(), camera: () => ({ zoom: 1 }) } as unknown as Args[3]
     const state = {} as { tools: ReturnType<typeof useTableTools> }
+    /** O que o último lote oficial trouxe. */
+    const lot = { tokens: [token], drawings: [drawing], sequence: 1 }
+    const engine = new TableEngine(async () => classicCore)
     const h = renderHook(
         () => {
             const tools = useTableTools(!stamp, "#fff", "pan")
             state.tools = tools
-            return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, { stamp, doors, leave: (run: () => void) => run() } as Args[8])
+            return useTableEditor(c, 1, initialGrid, control, tools, [...lot.tokens], { items: [...lot.drawings], data: { sequence: lot.sequence } } as Args[6], false, { stamp, doors, leave: (run: () => void) => run() } as Args[8])
         },
         {
             wrapper: ({ children }) => (
                 <QueryClientProvider client={client}>
-                    <TableContext.Provider value={room}>{children}</TableContext.Provider>
+                    <MeasureEngineContext.Provider value={engine}>
+                        <TableContext.Provider value={room}>{children}</TableContext.Provider>
+                    </MeasureEngineContext.Provider>
                 </QueryClientProvider>
             ),
         },
     )
-    return { ...h, canvas, room, command, toWorldClient, token, drawing, control, state }
+    /** Solta a seleção mista, como no fim de um arraste. */
+    const drop = (delta = { x: 30, y: 40 }) => {
+        const cmd = { action: "move" as const, targets: [tokenRef(token), drawingRef(drawing)], delta }
+        engine.movementUsage.begin("classic")
+        engine.movementUsage.sent(cmd, "classic")
+        act(() => h.result.current.editor.commit(cmd))
+    }
+    const outcomes = () => engine.movementUsage.snapshot().classic
+    return { ...h, lot, drop, outcomes, canvas, room, command, toWorldClient, token, drawing, control, state }
 }
 it.each(["pan", "draw", "measure"] as const)("em %s, o menu e a colagem não trocam a ferramenta", async (mode) => {
     const { result, canvas, command, state, control, drawing } = setupEditor()
@@ -227,6 +247,129 @@ it.each([true, false])("mantém o destino até as duas projeções ou recusa (su
     await waitFor(() => expect(result.current.working).toBe(false))
     expect(result.current.preview).toHaveLength(0)
     expect(result.current.tokenItems[0].position).toEqual(ok ? delta : { x: 0, y: 0 })
+})
+it("gravado sem quadro oficial, solta a projeção no prazo e relê a mesa", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+        const { result, room, token, drawing, drop, outcomes, rerender } = setupEditor()
+        const resync = vi.spyOn(room, "resync").mockImplementation(() => {})
+        drop()
+        await act(async () => vi.advanceTimersByTimeAsync(CONFIRM_WITHIN - 1000))
+        expect(result.current.tokenItems[0].position).toEqual({ x: 30, y: 40 })
+        expect(resync).not.toHaveBeenCalled()
+        await act(async () => vi.advanceTimersByTimeAsync(2000))
+        expect(result.current.tokenItems[0].position).toEqual({ x: 0, y: 0 })
+        expect(resync).toHaveBeenCalledOnce()
+        expect(outcomes()).toMatchObject({ started: 1, confirmed: 0, uncertain: 1 })
+        // O quadro que chega depois não conta outro desfecho.
+        token.revision = drawing.revision = 2
+        rerender()
+        await act(async () => vi.advanceTimersByTimeAsync(CONFIRM_WITHIN))
+        expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 })
+        expect(resync).toHaveBeenCalledOnce()
+    } finally {
+        vi.useRealTimers()
+    }
+})
+it("a seleção mista só conta como confirmada quando as duas revisões chegam", async () => {
+    const { result, token, drawing, drop, outcomes, rerender } = setupEditor()
+    drop()
+    await waitFor(() => expect(result.current.tokenItems[0].position).toEqual({ x: 30, y: 40 }))
+    token.revision = 2
+    rerender()
+    await act(async () => {})
+    expect(outcomes()).toMatchObject({ started: 1, confirmed: 0 })
+    drawing.revision = 2
+    rerender()
+    await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 1, uncertain: 0 }))
+})
+it.each(["Ver como", "nova conexão"])("alvo que some por %s não confirma a seleção mista", async (cause) => {
+    const { result, room, token, lot, drop, outcomes, rerender } = setupEditor()
+    drop()
+    await waitFor(() => expect(result.current.working).toBe(true))
+    // O ACK chegou e só o token tem revisão nova.
+    token.revision = 2
+    rerender()
+    await act(async () => {})
+    expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 0 })
+    const { admission } = room
+    if (cause === "Ver como") {
+        room.campaign.me.role = "owner"
+        room.observe("outro")
+    } else room.disconnect()
+    // O primeiro lote chega, e é desenhado, antes do roster.
+    const board = { version: 1, revision: 5, sequence: 5, conflicts: [], items: [token], vision: { as: room.observing } } as unknown as Board
+    for (const part of fragments({ replace: true, board, document: "AAA=", revision: 5 }, 1)) room.receive(part as unknown as Message)
+    const read = <T,>(key: readonly unknown[]) => room.client.getQueryData<T>(key)!
+    const drawings = read<DrawingBoard>(room.drawingKey)
+    expect([room.admission, read<Board>(room.key).items.length, drawings.items, drawings.sequence]).toEqual([admission, 1, [], 5])
+    Object.assign(lot, { drawings: drawings.items, sequence: drawings.sequence })
+    rerender()
+    await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 }))
+    // Nem o roster nem a volta à própria visão mudam o desfecho já dado.
+    if (cause === "Ver como") room.observe(undefined)
+    else room.receive({ type: "roster", members: [], diceSince: 0 } as unknown as Message)
+    rerender()
+    await act(async () => {})
+    expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 })
+})
+it("ir e voltar do Ver como antes do ACK não confirma pelo quadro da outra pessoa", async () => {
+    const { room, command, token, lot, drop, outcomes, rerender } = setupEditor()
+    const ack = Promise.withResolvers<{ revision: number; synced: boolean }>()
+    command.mockReturnValueOnce(ack.promise)
+    drop()
+    room.campaign.me.role = "owner"
+    room.observe("outro")
+    token.revision = 2
+    Object.assign(lot, { drawings: [], sequence: 2 })
+    rerender()
+    // O quadro da própria visão ainda não voltou.
+    room.observe(undefined)
+    rerender()
+    await act(async () => ack.resolve({ revision: 2, synced: true }))
+    await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 }))
+})
+it("alvo ausente espera o quadro que inclui o comando", async () => {
+    const { token, lot, drop, outcomes, rerender } = setupEditor()
+    drop()
+    token.revision = 2
+    lot.drawings = []
+    rerender()
+    await act(async () => {})
+    expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 0 })
+    // O lote do próprio comando retirou o desenho: foi solto onde a pessoa não vê.
+    lot.sequence = 2
+    rerender()
+    await waitFor(() => expect(outcomes()).toMatchObject({ confirmed: 1, uncertain: 0 }))
+})
+it("alvo que some sem o quadro do comando vence o prazo e relê a mesa", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+        const { room, token, lot, drop, outcomes, rerender } = setupEditor()
+        const resync = vi.spyOn(room, "resync").mockImplementation(() => {})
+        drop()
+        token.revision = 2
+        lot.drawings = []
+        rerender()
+        await act(async () => vi.advanceTimersByTimeAsync(CONFIRM_WITHIN + 1000))
+        expect(outcomes()).toMatchObject({ confirmed: 0, uncertain: 1 })
+        expect(resync).toHaveBeenCalledOnce()
+    } finally {
+        vi.useRealTimers()
+    }
+})
+it("a recusa e a saída da mesa dão um só desfecho à seleção mista", async () => {
+    const refused = setupEditor()
+    refused.command.mockRejectedValueOnce(new CommandRefused())
+    refused.drop()
+    await waitFor(() => expect(refused.outcomes()).toMatchObject({ refused: 1 }))
+    refused.unmount()
+    expect(refused.outcomes()).toMatchObject({ refused: 1, uncertain: 0, confirmed: 0 })
+    const left = setupEditor()
+    left.drop()
+    await act(async () => {})
+    left.unmount()
+    expect(left.outcomes()).toMatchObject({ uncertain: 1, confirmed: 0 })
 })
 it("projeta o grupo do jogador sem prévia e retira tudo ao perder controle", async () => {
     const { result, command, token, drawing, rerender } = setupEditor("v1")

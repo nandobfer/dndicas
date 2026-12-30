@@ -26,6 +26,7 @@ import { useAiImageModels, useAiProviderStatuses, useImageGeneratorSettings, use
 import { FeatureFormShell } from "../FeatureFormShell"
 import { AgentMemoriesLink } from "@/features/engramind/components/AgentMemoriesLink"
 import { InstructionsCard } from "./InstructionsCard"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 const ASPECT_LABELS: Record<(typeof IMAGE_ASPECT_RATIOS)[number], string> = {
     "1:1": "Quadrada (1:1)",
@@ -50,6 +51,7 @@ export function ImageGeneratorTab({ onDirtyChange }: { onDirtyChange: (dirty: bo
         defaultValues: DEFAULT_IMAGE_GENERATOR_SETTINGS,
     })
     const dirty = form.formState.isDirty
+    useUpdateHold("editing", dirty)
     const enabled = useWatch({ control: form.control, name: "enabled" })
     const provider = useWatch({ control: form.control, name: "provider" })
     const modelId = useWatch({ control: form.control, name: "model" })

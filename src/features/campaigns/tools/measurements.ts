@@ -41,6 +41,12 @@ function diagonalSteps(grid: Grid, a: Point, b: Point) {
     return Math.min(Math.abs(q.x - p.x), Math.abs(q.y - p.y))
 }
 
+export type PathMeasure = (grid: Grid, points: Point[]) => { segments: { a: Point; b: Point; length: number }[]; total: number }
+/** Um trecho. `prior` são as diagonais dos trechos anteriores; volta com as deste somadas. */
+export function measureStep(grid: Grid, a: Point, b: Point, prior: number) {
+    const length = distanceInGrid(grid, a, b, prior)
+    return { length, prior: grid.enabled && grid.diagonal === "alternating" ? prior + diagonalSteps(grid, a, b) : prior }
+}
 /** Mede uma sequência de pontos transportando a paridade das diagonais alternadas. */
 export function measurePath(grid: Grid, points: Point[]) {
     const segments: { a: Point; b: Point; length: number }[] = []
@@ -49,10 +55,10 @@ export function measurePath(grid: Grid, points: Point[]) {
     for (let i = 1; i < points.length; i++) {
         const a = points[i - 1],
             b = points[i],
-            length = distanceInGrid(grid, a, b, prior)
-        segments.push({ a, b, length })
-        total += length
-        if (grid.enabled && grid.diagonal === "alternating") prior += diagonalSteps(grid, a, b)
+            step = measureStep(grid, a, b, prior)
+        segments.push({ a, b, length: step.length })
+        total += step.length
+        prior = step.prior
     }
     return { segments, total }
 }
@@ -114,14 +120,24 @@ const fail = (mode: MeasureMode): MeasurementGeometry => ({
     labels: [],
 })
 
-/** Avalia a forma de medição em coordenadas do mundo a partir da resposta visual compartilhada. */
-export function evaluateMeasurement(grid: Grid, points: Point[], options: Options, rotation = 0): MeasurementGeometry {
+/**
+ * Avalia a forma de medição em coordenadas do mundo a partir da resposta visual compartilhada. `measure` troca quem soma a régua e a
+ * trajetória; as áreas ficam sempre aqui.
+ */
+export function evaluateMeasurement(
+    grid: Grid,
+    points: Point[],
+    options: Options,
+    rotation = 0,
+    measure: PathMeasure = measurePath,
+): MeasurementGeometry {
     const mode = options.mode
     if (points.length < 2) return fail(mode)
     const origin = points[0]
     const last = points[points.length - 1]
     if (mode === "ruler") {
-        const p = measurePath(grid, [origin, last])
+        const ends = points.length === 2 ? points : [origin, last],
+            p = measure(grid, ends)
         const label = formatLength(grid, p.total)
         return {
             mode,
@@ -133,7 +149,7 @@ export function evaluateMeasurement(grid: Grid, points: Point[], options: Option
         }
     }
     if (mode === "path") {
-        const p = measurePath(grid, points),
+        const p = measure(grid, points),
             labels = p.segments.map((s) => ({
                 at: midpoint(s.a, s.b),
                 text: formatLength(grid, s.length),

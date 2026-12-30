@@ -5,7 +5,7 @@ import type { Exposure } from "../scene-prep/constants"
 export const objectId = z.string().regex(/^[a-f0-9]{24}$/)
 export const sceneInput = z.strictObject({ name: z.string().trim().min(1).max(120), mapId: objectId, mapVersionId: objectId })
 export type SceneInput = z.infer<typeof sceneInput>
-export type Preview = Dimensions & { image: string; grid: Grid; video?: MapVideo }
+export type Preview = Dimensions & { image: string; /** Miniatura da mesma versão, mostrada enquanto a imagem carrega. */ thumbnail?: string; grid: Grid; video?: MapVideo }
 /** `active`: a cena da mesa. `floor`: outro andar que está na mesa com ela. `ready` e `pending`: fora da mesa. */
 export type SceneState = "active" | "floor" | "ready" | "pending"
 /** O que impede a cena de ir para a mesa. `floor`: o problema é de outro andar do lugar. */

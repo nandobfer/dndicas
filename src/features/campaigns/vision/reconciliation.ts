@@ -8,6 +8,8 @@ export function memoryDelta(before: Manifest | undefined, next: Manifest | undef
 }
 export function mergeMemory(before: Manifest | undefined, next: Manifest | undefined) {
     if (!before || !next || before.scope !== next.scope) return next
+    // Dentro do mesmo escopo a exploração só cresce: uma revisão anterior chegou atrasada.
+    if (next.revision < before.revision) return before
     return { ...next, parts: { ...before.parts, ...next.parts } }
 }
 export type Batch = {

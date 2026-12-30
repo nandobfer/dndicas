@@ -1,4 +1,5 @@
 import { withBasePath } from '@/lib/base-path'
+import { isDesktop } from '@/features/desktop/runtime'
 import { LEGACY, READY, WORKER } from './constants'
 
 // O script de push anterior tinha o mesmo endereço. Só o novo confirma a migração.
@@ -34,6 +35,11 @@ export function registerPwa() {
         !navigator.serviceWorker || location.pathname.startsWith(withBasePath('/owlbear/')) ||
         new URLSearchParams(location.search).has('owlbearCatalogEmbed')) return
     const container = navigator.serviceWorker
+    if (isDesktop()) {
+        // O aplicativo tem a própria tela de recuperação: com o aviso do worker, ele tomaria a queda por página carregada.
+        void container.getRegistration(withBasePath('/')).then(value => value?.unregister()).catch(() => undefined)
+        return
+    }
     let disposed = false
     let registration: ServiceWorkerRegistration | undefined
     const migrate = () => {

@@ -19,11 +19,17 @@ it("isola sala e versão e concede somente mídia com prazo curto", async () => 
         roomJoin: true,
         canSubscribe: true,
         canPublish: true,
-        canPublishSources: ["microphone", "camera"],
+        canPublishSources: ["microphone", "camera", "screen_share"],
         canPublishData: false,
         canUpdateOwnMetadata: false,
     })
     expect(Date.parse(g.expiresAt) - Date.now()).toBeLessThanOrEqual(60000)
     await expect(issue(c, "prod:abc", "opaque", Date.now() + 10000)).rejects.toThrow()
     await expect(issue(c, room, "opaque", Date.now())).rejects.toThrow()
+})
+it("o ingresso de diagnóstico só publica microfone", async () => {
+    vi.stubEnv("LIVEKIT_SIGNAL_LOGS_SAFE", "1")
+    const { token } = await issue(c, c.prefix + "diagnostico", "opaque", Date.now() + 60000, true)
+    const { video } = await new sdk.TokenVerifier(c.key, c.secret).verify(token)
+    expect(video?.canPublishSources).toEqual(["microphone"])
 })

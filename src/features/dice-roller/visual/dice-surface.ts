@@ -10,10 +10,20 @@ export interface Lease {
 export interface VisualOptions {
     color?: string
     dwellMs?: number
+    /** Menos custo por quadro, com as mesmas cores e faces. Vale quando nenhum outro lançamento está no ar. */
+    economic?: boolean
 }
 
 export interface SurfaceEvents {
     table?: boolean
+    /** Pega o motor só na primeira rolagem e o devolve depois deste tempo sem nada no palco. Sem valor, o motor fica com o palco. */
+    idleMs?: number
+    /** Os dados deste resultado entraram no palco. Antes disso o motor ainda estava a caminho. */
+    appeared?: (rollId: string) => void
+    /** Os modelos deste resultado saíram do palco. Pode chegar mais de uma vez. */
+    removed?: (rollId: string) => void
+    /** Bytes estimados do Canvas do palco. Zero sem motor. */
+    held?: (bytes: number) => void
     ready?: (ms: number) => void
     started?: (result: DiceRollResponse) => void
     settled: (result: DiceRollResponse, elapsed: number, faces?: number[]) => void
@@ -44,14 +54,30 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
     let generation = 0
     let loadTimer: number | undefined
     let standbySize = ""
+    let idleTimer: number | undefined
 
     function release(invalid: boolean) {
         generation++
         window.clearTimeout(loadTimer)
+        window.clearTimeout(idleTimer)
         loading = false
         const previous = lease
+        try { if (!invalid) visual?.shadows(true) } catch { invalid = true }
         lease = visual = undefined
         previous?.release(invalid)
+        for (const id of launches.keys()) events.removed?.(id)
+        events.held?.(0)
+    }
+
+    function awaitIdle() {
+        window.clearTimeout(idleTimer)
+        if (events.idleMs === undefined || disposed || launches.size || !lease) return
+        idleTimer = window.setTimeout(() => {
+            const busy = !!visual?.isPreparing()
+            // Também devolve à fábrica as cores do motor, que outro palco vai usar.
+            clear()
+            if (lease) release(busy)
+        }, events.idleMs)
     }
 
     function remove(id: string) {
@@ -59,7 +85,9 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
         if (!launch) return
         window.clearTimeout(launch.timer)
         launches.delete(id)
+        events.removed?.(id)
         try { visual?.remove(id) } catch { fail() }
+        awaitIdle()
     }
 
     function settle(launch: Launch, faces?: number[]) {
@@ -98,9 +126,11 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
                 if (previous.start !== undefined && !previous.settled) settle(previous)
             }
         }
+        const alone = ![...launches.values()].some(other => other.start !== undefined && !other.settled)
+        try { if (alone) visual.shadows(!launch.options.economic) } catch { fail(); return }
         launch.start = performance.now()
         events.started?.(launch.result)
-        visual.roll(launch.result, launch.options.color).then(faces => settle(launch, faces), () => failLaunch(launch))
+        visual.roll(launch.result, launch.options.color, () => events.appeared?.(launch.result.rollId)).then(faces => settle(launch, faces), () => failLaunch(launch))
     }
 
     function resize() {
@@ -114,6 +144,7 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
                 showStandby()
             }
             standbySize = size
+            events.held?.(4 * bounds.clientWidth * bounds.clientHeight)
         } catch { fail() }
     }
 
@@ -142,6 +173,7 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
             events.ready?.(performance.now() - before)
             showStandby()
             for (const launch of launches.values()) start(launch)
+            awaitIdle()
         }
         try {
             const next = acquire()
@@ -151,15 +183,25 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
     }
 
     function clear() {
-        for (const launch of launches.values()) window.clearTimeout(launch.timer)
+        for (const [id, launch] of launches) {
+            window.clearTimeout(launch.timer)
+            events.removed?.(id)
+        }
         launches.clear()
         standby = null
         try { visual?.clear() } catch { fail() }
     }
+
+    /** Falta memória: descarta o motor, mesmo a caminho, se nada está no ar. Os resultados já revelados perdem só os modelos. */
+    function rest() {
+        if ((!lease && !loading) || standby || [...launches.values()].some(launch => !launch.settled)) return false
+        release(true)
+        return true
+    }
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null
     observer?.observe(host)
     host.addEventListener("webglcontextlost", fail, true)
-    load()
+    if (events.idleMs === undefined) load()
     return {
         roll(result: DiceRollResponse, options: VisualOptions = {}) {
             if (disposed || launches.has(result.rollId)) return
@@ -167,8 +209,9 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
             const launch: Launch = { result, options }
             launch.timer = window.setTimeout(() => failLaunch(launch), timeoutMs)
             launches.set(result.rollId, launch)
-            if (failed) load()
-            else start(launch)
+            window.clearTimeout(idleTimer)
+            if (visual) start(launch)
+            else load()
         },
         standby(notation: string | null) {
             if (standby === notation && !launches.size) return
@@ -176,7 +219,12 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
             standby = notation
             showStandby()
         },
-        remove, clear, resize,
+        remove, clear, resize, rest,
+        /** Revela já o número de tudo o que está no ar e solta o motor. */
+        conclude() {
+            for (const launch of [...launches.values()]) failLaunch(launch)
+            rest()
+        },
         dispose() {
             disposed = true
             observer?.disconnect()

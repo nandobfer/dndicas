@@ -12,6 +12,7 @@ import { X } from 'lucide-react';
 import { cn } from '@/core/utils';
 import { glassConfig } from '@/lib/config/glass-config';
 import { GlassBackdrop } from "./glass-backdrop"
+import { usePortalHost } from "@/components/ui/portal-host"
 
 const GlassSheet = SheetPrimitive.Root
 const GlassSheetTrigger = SheetPrimitive.Trigger
@@ -61,7 +62,7 @@ export interface GlassSheetContentProps extends React.ComponentPropsWithoutRef<t
  */
 const GlassSheetContent = React.forwardRef<React.ElementRef<typeof SheetPrimitive.Content>, GlassSheetContentProps>(
     ({ side = "right", className, children, hideCloseButton = false, ...props }, ref) => (
-        <GlassSheetPortal>
+        <GlassSheetPortal container={usePortalHost()}>
             <GlassSheetOverlay />
             <SheetPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className, 'safe-sheet')} {...props} data-side={side}>
                 <GlassBackdrop />

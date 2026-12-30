@@ -117,8 +117,15 @@ export class TableSignals {
         this.frames.slowest = Math.max(this.frames.slowest, ms)
     }
     private summarize() {
-        if (this.frames) this.client.record("campaigns.table.render", { outcome: "ok", durationMs: this.frames.slowest })
+        const { frames } = this
+        // Antes de enviar: com o coletor fora do ar, a janela seguinte começa limpa.
         this.frames = undefined
+        if (!frames) return
+        try {
+            this.client.record("campaigns.table.render", { outcome: "ok", durationMs: frames.slowest })
+        } catch {
+            // Medir nunca pode interromper o desenho.
+        }
     }
     leave() {
         this.settle("cancelled")

@@ -1,8 +1,8 @@
+import type { LightRect } from "@/features/vtt-engine/contracts"
 import type { Point } from "../maps/geometry"
 import { falloff } from "./perception"
 
-/** Recorte em pixels inteiros do mapa: `[x, y, largura, altura]`. */
-export type Rect = [number, number, number, number]
+export type Rect = LightRect
 export type Raster = (
     left: number,
     top: number,
@@ -11,7 +11,7 @@ export type Raster = (
     visit: (i: number, r2: number) => void,
     step?: number,
 ) => void
-export type LightSource = { raster: Raster; origin: Point; radius: number; bright: number; power: number; color: number[] }
+export type LightSource = { raster: Raster; origin: Point; radius: number; bright: number; power: number; color: readonly number[] }
 
 /** Tamanho da grade reduzida de um recorte. */
 export function reduced([, , width, height]: Rect, step: number) {

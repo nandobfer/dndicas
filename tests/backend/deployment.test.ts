@@ -36,6 +36,16 @@ function deploy(env: Record<string, string> = {}, ref = digest, cwd = process.cw
 }
 
 describe('publicação do Dndicas', () => {
+    it('reserva os nomes de produção para o overlay e aceita a origem HTTPS do teste atrás do proxy', () => {
+        const base = readFileSync('docker-compose.yaml', 'utf8');
+        const production = readFileSync(overlay, 'utf8');
+        expect(base).not.toMatch(/^\s*(container_name|image):/m);
+        expect(base).toContain('OPEX_PREVIEW_URL=${DNDICAS_PREVIEW_ORIGIN:-${OPEX_PREVIEW_URL:-}}');
+        expect(production).toContain('container_name: dndicas');
+        expect(production).toContain('image: nandoburgos/dndicas:latest');
+        expect(readFileSync('.dockerignore', 'utf8').split(/\r?\n/)).toContain('.env');
+    });
+
     it('usa a base do servidor e o overlay do checkout em todos os comandos Compose', () => {
         const host = mkdtempSync(join(tmpdir(), 'dndicas deploy-'));
         try {
@@ -92,6 +102,39 @@ describe('publicação do Dndicas', () => {
         expect(result.stderr).not.toContain('docker tag');
     });
 
+    it('entrega ao processo a versão deste job, e publica sem ela quando não a conhece', () => {
+        const script = (env: Record<string, string>) => {
+            // O Docker de mentira mostra o que o Compose leria do ambiente.
+            const result = spawnSync('/bin/bash', ['-c', `
+                docker() {
+                    [[ "$1 $2" == 'compose up' ]] && /usr/bin/env | /bin/grep ^DNDICAS_RELEASE >&2
+                    case "$1 $2" in 'image inspect'|'inspect --format') echo expected ;; 'compose ps') echo container ;; esac
+                    return 0
+                }
+                curl() { echo 200; }
+            ` + readFileSync('scripts/deploy-production.sh', 'utf8'), 'deploy', digest, overlay], { env: { NODE_ENV: 'test', PATH: '/nonexistent', ...env }, encoding: 'utf8', timeout: 20_000 });
+            expect(result.status, result.stderr).toBe(0);
+            return result.stderr;
+        };
+        const commit = 'b'.repeat(40);
+        const known = script({ DNDICAS_RELEASE_COMMIT: commit, DNDICAS_RELEASE_DEPLOYMENT: '123-2' });
+        expect(known).toContain(`DNDICAS_RELEASE_COMMIT=${commit}\n`);
+        expect(known).toContain('DNDICAS_RELEASE_DEPLOYMENT=123-2\n');
+        for (const env of [{}, { DNDICAS_RELEASE_COMMIT: 'bbbbbbb', DNDICAS_RELEASE_DEPLOYMENT: '123-2' }, { DNDICAS_RELEASE_COMMIT: commit }]) {
+            const unknown = script(env as Record<string, string>);
+            expect(unknown).toContain('Versão não identificada');
+            expect(unknown).toMatch(/DNDICAS_RELEASE_COMMIT=\n/);
+            expect(unknown).toMatch(/DNDICAS_RELEASE_DEPLOYMENT=\n/);
+        }
+        const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
+        expect(workflow).toContain('DNDICAS_RELEASE_COMMIT: ${{ github.sha }}');
+        expect(workflow).toContain('DNDICAS_RELEASE_DEPLOYMENT: ${{ github.run_id }}-${{ github.run_attempt }}');
+        const production = readFileSync(overlay, 'utf8');
+        expect(production).toContain('DNDICAS_RELEASE_COMMIT: ${DNDICAS_RELEASE_COMMIT:-}');
+        // Credencial e destino ficam só no .env do servidor.
+        for (const file of [production, workflow, readFileSync('Dockerfile', 'utf8')]) expect(file).not.toContain('OPEX_PRODUCTION_TELEMETRY');
+    });
+
     it('rejeita um container de outra versão mesmo com HTTP disponível', () => {
         const result = deploy({ ACTIVE: 'old' });
         expect(result.status).toBe(1);
@@ -115,6 +158,20 @@ describe('publicação do Dndicas', () => {
         expect(typecheck).toMatch(/run: pnpm exec next typegen[\s\S]*run: pnpm exec tsc --noEmit/);
     });
 
+    it('confere o motor em Rust com o binário real e o leva para a imagem antes do build do Next', () => {
+        const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
+        const engine = workflow.split('\n  engine:\n')[1].split('\n  build:\n')[0];
+        expect(engine).toMatch(/cargo test --locked[\s\S]*pnpm engine:build[\s\S]*MERIDIANO_REQUIRED: "1"\s+run: pnpm exec vitest run tests\/backend\/vtt-engine\/wasm\.test\.ts/);
+        const dockerfile = readFileSync('Dockerfile', 'utf8');
+        expect(dockerfile).toMatch(/build-wasm\.mjs --from[\s\S]*RUN pnpm run build/);
+        // O compilador não chega à imagem final.
+        expect(dockerfile.split(' AS runner')[1]).not.toMatch(/--from=engine|cargo|rust/);
+        // Uma versão só: a do arquivo do Rust, a da imagem e a do alvo baixado.
+        const version = readFileSync('engine/rust-toolchain.toml', 'utf8').match(/^channel = "(.+)"$/m)![1];
+        expect(dockerfile).toContain(`FROM rust:${version}-alpine AS engine`);
+        expect(dockerfile).toContain(`rust-std-${version}-wasm32-unknown-unknown.tar.gz`);
+    });
+
     it('faz o deploy no runner do servidor, sem SSH, e só promove latest depois dele', () => {
         const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
         const [build, rest] = workflow.split('\n  deploy:\n');
@@ -122,7 +179,7 @@ describe('publicação do Dndicas', () => {
         // O build corre em paralelo com os testes; só o deploy espera tudo verde.
         expect(build).not.toMatch(/\n  build:[\s\S]*needs:/);
         expect(build).toContain('tags: nandoburgos/dndicas:${{ github.sha }}');
-        expect(release).toContain('needs: [vitest, typecheck, build]');
+        expect(release).toContain('needs: [vitest, typecheck, engine, build]');
         expect(release).toContain('runs-on: [self-hosted, deploy-srv]');
         expect(release).toContain('needs.build.outputs.digest');
         expect(release).toContain('DEPLOY_PATH: /home/dndicas');

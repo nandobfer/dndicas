@@ -1,0 +1,7 @@
+{
+    "identifier": "bootstrap",
+    "description": "Tela local. A capacidade do site é criada em execução, com o endereço definido na compilação.",
+    "local": true,
+    "windows": ["main"],
+    "permissions": ["bootstrap"]
+}

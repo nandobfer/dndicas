@@ -1,10 +1,15 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react"
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { WINDOW_OPEN_TOP, type WindowLayout } from "@/components/ui/glass-window-bounds"
 import { Button } from "@/components/ui/opex/button"
 import { useMinimizedWindow } from "@/core/context/minimized-windows"
+import { PortalHostContext } from "@/components/ui/portal-host"
+import { CloseGuardContext, type CloseGuard } from "@/features/desktop/windows/close-guard"
+import { focusDetached, type WindowTarget } from "@/features/desktop/windows/coordinator"
+import { DetachButton } from "@/features/desktop/windows/DetachButton"
+import { useDetachable } from "@/features/desktop/windows/useDetachable"
 import { useCompactWindows } from "../../hooks/useTableShell"
 import { useOpenerFocus } from "../window/TableWindow"
 import { CoveredWindows } from "./CoveredWindows"
@@ -23,8 +28,7 @@ const sizes = {
     sound: { width: "min(460px,92vw)", min: 320 },
     shield: { width: "min(480px,92vw)", min: 320 },
 }
-type CloseGuard = (close: () => void) => void
-export const PreparationCloseGuard = createContext<RefObject<CloseGuard | null> | null>(null)
+export const PreparationCloseGuard = CloseGuardContext
 export const PreparationVisible = createContext(true)
 
 export function PreparationWindow({
@@ -37,9 +41,12 @@ export function PreparationWindow({
     size = wide ? "wide" : compact ? "sound" : editor ? "editor" : "preparation",
     hidden = false,
     attention = 0,
+    aside = 0,
     layout,
     onLayoutChange,
     actions,
+    detach,
+    onZoom,
 }: {
     title: string
     children: ReactNode
@@ -52,11 +59,17 @@ export function PreparationWindow({
     hidden?: boolean
     /** Muda quando alguém pede a janela de novo: ela volta à frente de todas e, minimizada, sai da barra com tudo o que estava aberto. */
     attention?: number
+    /** Muda quando outra tarefa precisa da mesa: a janela que está nela vai para a barra. */
+    aside?: number
     /** Onde a janela estava da última vez, lido só ao abrir. */
     layout?: WindowLayout
     onLayoutChange?: (layout: WindowLayout) => void
     /** Controles próprios no cabeçalho da janela. */
     actions?: ReactNode
+    /** No aplicativo, a janela pode ir para outro monitor. */
+    detach?: WindowTarget
+    /** Zoom da última vez em que ela esteve destacada. */
+    onZoom?: (zoom: number) => void
 }) {
     const group: WindowGroup = compact ? "sound" : size === "shield" ? "shield" : "preparation"
     const [mini, minimize] = useState(false)
@@ -72,22 +85,44 @@ export function PreparationWindow({
     const guard = useRef<CloseGuard | null>(null)
     const root = useRef<HTMLDivElement>(null)
     const id = useId()
+    const finish = () => {
+        detachable?.forget()
+        close()
+    }
+    const leave = () => (guard.current ? guard.current(finish) : finish())
+    // Uma janela aberta de dentro de outra acompanha a primeira.
+    const parent = useContext(PortalHostContext)
+    const detachable = useDetachable(detach, { title, hidden: hidden || leaving, close: leave, onZoom, onCollapse: () => minimize(true) })
+    const detached = detachable?.detached ?? false
+    const [stepped, step] = useState(aside)
+    if (stepped !== aside) {
+        step(aside)
+        if (!detached) minimize(true)
+    }
+    if (detached && mini) minimize(false)
+    // Recolhida, ela e os diálogos dela esperam fora da mesa até sair da barra.
+    useLayoutEffect(() => {
+        if (!mini) detachable?.reveal()
+    }, [mini]) // eslint-disable-line react-hooks/exhaustive-deps
+    const detachedKey = detached ? detach?.key : undefined
+    useEffect(() => {
+        if (attention && detachedKey) focusDetached(detachedKey)
+    }, [attention, detachedKey])
     const { layer } = useWindowLayer(group, id)
     const { preparation: covered } = useCovered(id),
         docked = useCompactWindows()
     const answered = useRef(attention),
         restored = useRef(false)
     useEffect(() => {
-        if (!visible) return
+        if (!visible || detached) return
         // Voltar da barra também é pedir a janela pelo nome: ela não pode reaparecer atrás de outra do grupo.
         const again = answered.current !== attention || restored.current
         restored.current = false
         answered.current = attention
         return showWindow(group, again ? id : null)
-    }, [visible, group, attention, id])
+    }, [visible, detached, group, attention, id])
     useOpenerFocus(root, leaving)
-    useCoverable(root, id, title, visible, group)
-    const leave = () => (guard.current ? guard.current(close) : close())
+    useCoverable(root, id, title, visible && !detached, group)
     const restore = () => {
         restored.current = true
         reveal(root.current, () => minimize(false))
@@ -104,17 +139,19 @@ export function PreparationWindow({
             leave()
         },
     })
-    return createPortal(
+    const content = (
         <div ref={root} inert={leaving} data-window-group={group} data-window-id={id} data-touch-targets hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
             <GlassWindow
                 docked={docked}
+                framed={detached}
                 id={wide ? "battlemap-editor" : editor ? "scene-editor" : group}
                 layout={layout}
                 onLayoutChange={onLayoutChange}
                 actions={
                     <>
                         {actions}
-                        <CoveredWindows id={id} group={group} />
+                        {!detached && <CoveredWindows id={id} group={group} />}
+                        {detachable && <DetachButton window={detachable} title={title} />}
                     </>
                 }
                 title={title}
@@ -132,7 +169,7 @@ export function PreparationWindow({
                             <div>
                                 {children}
                                 {/* Em tela estreita o som encobre a outra janela e o botão dela no cabeçalho. */}
-                                {covered && (
+                                {covered && !detached && (
                                     <div className="sticky -bottom-4 z-10 bg-background px-3 py-2">
                                         <Button variant="outline" className="w-full" onClick={() => bringForward(covered)}>
                                             <span className="truncate">Mostrar · {covered.title}</span>
@@ -146,7 +183,8 @@ export function PreparationWindow({
                     </PreparationCloseGuard.Provider>
                 </PreparationVisible.Provider>
             </GlassWindow>
-        </div>,
-        document.body,
+        </div>
     )
+    if (!detachable) return createPortal(content, parent ?? document.body)
+    return createPortal(<PortalHostContext.Provider value={detachable.host}>{content}</PortalHostContext.Provider>, detachable.host)
 }

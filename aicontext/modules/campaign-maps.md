@@ -20,6 +20,31 @@ Toda mutação usa `X-Operation` (UUID de `randomId` mantido na repetição) e, 
 
 `server/map-assets.ts`: PNG/JPEG/WebP estáticos, até 32 MiB, 8192 por lado e 32 milhões de pixels; dimensão após orientação EXIF. O proxy passante do Next exclui o caminho de mapas para evitar a cópia limitada do corpo. Sharp gera WebP de até 512 × 384; original intacto. Objetos privados `campaigns/<id>/maps/<assetId>/{original,thumbnail}`. A operação é consultada antes do upload e dentro da transação serializada pela escrita na campanha. Tentativas simultâneas podem preparar arquivos distintos; só a vencedora confirma o asset. Compensação disputa `pending` com a confirmação `ready`. No próximo upload da campanha, recuperar até cinco sobras de mais de 24 h. Nunca apagar assets confirmados. Índices em `ensureCampaignIndexes`.
 
+## Abertura por etapas (DND-192)
+
+`MapViewport` abre pelo `MapEngine` ([motor](vtt-engine.md)) e só chama `attachMap` uma vez por abertura. A partir daí a fonte melhora sozinha e pede `invalidate`: câmera, gesto, foco e camadas não são refeitos.
+
+| Estado | O que a pessoa vê |
+|---|---|
+| `loading` | "Carregando mapa…" |
+| `preview` | Miniatura no tamanho do mapa, já utilizável |
+| `refining` | O original chegou; "Refinando mapa…" até a tela ficar na qualidade certa |
+| `ready` | Mapa pronto. Mudar a câmera refina sem voltar a avisar |
+| `degraded` | O original falhou: fica a miniatura, com **Tentar novamente** |
+| `failed` | Nada abriu: "Não foi possível abrir o mapa." |
+
+- **Quem desenha o terreno usa `drawMap`** (`maps/map-source.ts`), nunca `ctx.drawImage` direto: a fonte pode ser imagem, vídeo ou progressiva.
+- **`ready` e `whole` são diferentes.** `ready` diz que há imagem utilizável; `whole`, que o original foi lido. O editor só salva e adota revisão com `whole`: a miniatura não confirma calibração. `whole` volta a `false` se o original for solto por falta de memória, até ser lido de novo.
+- **Regiões** (`maps/region-cache.ts`): blocos de 512 px por nível, feitos com `createImageBitmap`. O espaço é reservado antes de decodificar, com teto de 64 blocos (24 em tela de toque ou aparelho com até 4 GB) para **todos** os mapas abertos juntos ([memória](vtt-engine.md)). Região visível que não cabe é desenhada do original, e isso não é falha. Erro de região só leva ao desenho direto se o quadro seguinte, já com a câmera atual, ainda pedir aquela região; senão é descartado, como o resultado dela. No nível nativo não há cópia: o original é recortado direto.
+- **Sem worker:** `createImageBitmap` já é assíncrono, e levar o original a um worker duplicaria a imagem.
+- **Volta ao original inteiro** se o navegador não tem `createImageBitmap`, ignora o tamanho pedido, falha num recorte, ou se o arquivo não tem as dimensões registradas.
+- **Troca de mapa:** `destroy` cancela as leituras, fecha os bitmaps (na mesa, `retain` guarda as regiões prontas para a volta rápida, que exige um 304 do servidor) e descarta o que chegar depois, mesmo que o endereço volte a ser o mesmo.
+- **De onde vêm os arquivos** (`maps/map-file-loader.ts`): do navegador, ou do [cache do aplicativo](desktop.md#cache-de-mapas-e-motor-nativo) quando `published` diz qual mapa a mesa publicou. Preparação e vídeo não passam `published` e nunca vão ao disco. `usePublishedMap` devolve um objeto estável: um novo reabre o mapa.
+- A densidade escolhe o nível e nunca move coordenada. A orientação EXIF é aplicada pelo navegador, uma vez; a miniatura já sai girada do servidor.
+- O original ainda precisa chegar inteiro para a qualidade máxima. Não há pirâmide guardada no S3.
+
+Todo DTO com `image` de mapa deve levar `thumbnail` da **mesma versão**. Sem ela, o mapa abre só pelo original.
+
 ## Mapas em vídeo (DND-107)
 
 `image` continua existindo em todo mapa: num vídeo, é a imagem estática do instante escolhido pelo mestre, usada em miniaturas, lembranças, IA e como reserva. `video` é opcional.
@@ -37,7 +62,7 @@ O editor envia só os campos alterados. Para concluir sem ajustar a grade padrã
 
 Ao aceitar a revisão sem ter editado a grade, o editor usa a grade salva pela outra aba. Se ela mudou e ainda está pendente, o mestre precisa confirmá-la de novo. Uma confirmação anterior só vale para a grade que o mestre conferiu. Se a grade é idêntica, o editor preserva o histórico de Desfazer e Refazer, inclusive quando a outra aba só renomeou o mapa.
 
-`MapEditorWindow.onControl` recebe o controle ao montar o canvas e `null` ao desmontá-lo. Trocar a função preserva o controle e suas camadas; a próxima notificação usa a função mais recente. No controle, `const remove = control.register('objects', (ctx, frame) => …)` agenda o desenho. `control.invalidate()` agenda a atualização mesmo com a câmera parada e `remove()` retira a camada e agenda novo desenho. Registrar novamente quando o controle mudar (restauração da janela ou troca de versão).
+`MapEditorWindow.onControl` recebe o controle ao montar o canvas e `null` ao desmontá-lo. Trocar a função preserva o controle e suas camadas; a próxima notificação usa a função mais recente. No controle, `const remove = control.register('objects', (ctx, frame) => …)` agenda o desenho. `control.invalidate()` agenda a atualização completa mesmo com a câmera parada e `remove()` retira a camada e agenda novo desenho. Registrar novamente quando o controle mudar (restauração da janela ou troca de versão).
 
 Os DTOs retornam `versionId` explicitamente. No PATCH, enviar somente `name` mantém a calibração atual, inclusive se estiver pendente; `grid` confirma a calibração. O servidor recusa repetição com 409 se outra operação já avançou a versão desde a primeira confirmação.
 
@@ -45,7 +70,7 @@ Os DTOs retornam `versionId` explicitamente. No PATCH, enviar somente `name` man
 
 `maps/geometry.ts`: mundo em pixels contínuos da imagem orientada; grade quadrada de origem x/y e rotação em graus no sentido horário. Coluna e linha usam piso após transformação inversa. Encaixe no centro; Shift libera. Desligar conserva escala e preferências. Distâncias em m ou ft; na alternada, transportar a paridade de diagonais entre segmentos. DPR se aplica apenas ao buffer de desenho.
 
-`MapEditorWindow` carrega sob demanda. Minimizada, a janela vai para a [barra de janelas](../use-componentes-ui.md) e continua montada, com rascunho, histórico e câmera (DND-183). `maps/interaction.ts` controla captura, pinça, zoom, resize e descarte. O Canvas desenha sob demanda. `maps/renderer.ts`: fundo → imagem → grade → `objects`, `tokens`, `vision`, `tools`, `selection` (registro retorna função de remoção; contexto em coordenadas mundiais) → seleção e guias em tela. Dados 3D usam `data-map-overlay="dice"` separado, sob os controles React. Sem dependência de PixiJS no editor.
+`MapEditorWindow` carrega sob demanda. Minimizada, a janela vai para a [barra de janelas](../use-componentes-ui.md) e continua montada, com rascunho, histórico e câmera (DND-183). `maps/interaction.ts` controla captura, pinça, zoom, resize e descarte. O Canvas desenha sob demanda. `onDraw` avisa cada quadro completo a todos os ouvintes (telemetria e [Diagnóstico](vtt-engine.md)). `maps/renderer.ts`: fundo → imagem → `terrain` → `vision` → grade → `objects` → `tokens` → `tools` → `selection` → `mask` → `self` (registro retorna função de remoção; contexto em coordenadas mundiais) → contorno do mapa e guias em tela. Na mesa publicada, o quadro pode ser [incremental](vtt-engine.md#composição-da-mesa-dnd-203) (DND-203). Dados 3D usam `data-map-overlay="dice"` separado, sob os controles React. Sem dependência de PixiJS no editor.
 
 [Comparação e reprodução](../../docs/campaigns/benchmark-dnd-86.md). Testes de mapas em `tests/{backend,frontend}/campaigns/`; MongoMemoryReplSet isolado, storage e Pusher simulados.
 

@@ -1,6 +1,9 @@
 import { Suspense } from "react"
 import { Analytics } from "@/lib/observability/Analytics"
 import type { Metadata, Viewport } from "next";
+import { DesktopIdentity } from '@/features/desktop/components/DesktopIdentity'
+import { DesktopProvider } from '@/features/desktop/components/DesktopProvider'
+import { DesktopUpdates } from '@/features/desktop/components/DesktopUpdates'
 import { ServiceWorkerRegistrar } from '@/features/pwa/components/ServiceWorkerRegistrar'
 import { BACKGROUND, NAME } from '@/features/pwa/constants'
 import { iconUrl } from '@/features/pwa/version'
@@ -19,6 +22,7 @@ import { PusherConfigBridge } from "@/lib/pusher/PusherConfigBridge"
 import { getPusherPublicConfig } from "@/lib/pusher/public-config"
 import { getAnalyticsConfig } from "@/lib/integrations/analytics"
 import { AppTelemetry } from "@/features/telemetry/components/AppTelemetry"
+import { diagnosticTarget } from "@/features/telemetry/server/diagnostic-target"
 import { telemetry } from "@/features/telemetry/server/telemetry"
 
 /**
@@ -50,15 +54,18 @@ export default async function RootLayout({
                 {analytics && <Suspense fallback={null}><Analytics {...analytics} /></Suspense>}
                 <PusherConfigBridge config={pusherConfig} />
                 <ChunkLoadRecovery />
+                <DesktopProvider />
                 <ServiceWorkerRegistrar />
                 <DiceBoxPreloader />
                 <ScrollToTop />
                 <AppProvider>
                     <AuthSessionProvider>
-                        <AppTelemetry {...telemetry.settings()}>
+                        <AppTelemetry {...telemetry.settings()} publication={diagnosticTarget()?.publication ?? null}>
                             <GlassTooltipProvider>
                                 <WindowProvider>
                                     {children}
+                                    <DesktopIdentity />
+                                    <DesktopUpdates />
                                     <Toaster mobileOffset={toastMobileOffset} />
                                 </WindowProvider>
                             </GlassTooltipProvider>

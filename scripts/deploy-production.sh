@@ -10,6 +10,12 @@ overlay=${2:-}
 }
 # O primeiro arquivo mantém a resolução do .env e dos caminhos relativos no servidor.
 export COMPOSE_FILE="$base:$overlay"
+# Identidade da versão para o processo, sempre pelo ambiente deste job: o .env do servidor não pode informar a de outra.
+export DNDICAS_RELEASE_COMMIT=${DNDICAS_RELEASE_COMMIT:-} DNDICAS_RELEASE_DEPLOYMENT=${DNDICAS_RELEASE_DEPLOYMENT:-}
+if [[ ! $DNDICAS_RELEASE_COMMIT =~ ^[0-9a-f]{40}$ || ! $DNDICAS_RELEASE_DEPLOYMENT =~ ^[0-9]{1,20}-[0-9]{1,6}$ ]]; then
+    echo 'Versão não identificada: o diagnóstico detalhado da mesa fica sem envio.' >&2
+    DNDICAS_RELEASE_COMMIT='' DNDICAS_RELEASE_DEPLOYMENT=''
+fi
 image="nandoburgos/dndicas@$1"
 command -v curl >/dev/null
 docker compose config --quiet

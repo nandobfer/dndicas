@@ -9,11 +9,11 @@ import type { Campaign } from "@/features/campaigns/types"
 import type { ReactNode } from "react"
 import type { Change } from "@/features/campaigns/hooks/useCampaignMaps"
 import { MapUploadDialog } from "@/features/campaigns/components/maps/MapUploadDialog"
-const m = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), update: vi.fn(), destroy: vi.fn(), fit: vi.fn() }))
+const m = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), update: vi.fn(), destroy: vi.fn(), fit: vi.fn(), invalidate: vi.fn() }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: m }))
 vi.mock("@/features/campaigns/components/preparation/CampaignCharacters", () => ({ CampaignCharacters: () => null }))
 vi.mock("@/features/campaigns/components/preparation/CampaignNpcs", () => ({ CampaignNpcs: () => null }))
-vi.mock("@/features/campaigns/maps/interaction", () => ({ attachMap: () => ({ ...m, cancel: () => false }) }))
+vi.mock("@/features/campaigns/maps/interaction", () => ({ attachMap: () => ({ ...m, cancel: () => false, onDraw: () => () => {} }) }))
 vi.mock("@/components/ui/glass-window", () => ({
     GlassWindow: ({ isMinimized, onMinimize, children }: { isMinimized: boolean; onMinimize: () => void; children: ReactNode }) => (
         <>

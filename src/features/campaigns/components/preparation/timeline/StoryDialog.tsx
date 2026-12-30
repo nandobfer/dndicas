@@ -12,6 +12,7 @@ import type { PlanStory } from "../../../plan/schema"
 import { EMPTY_STORY, STORY_PART_LABELS, STORY_PARTS, storyOrNull, storyTexts } from "../../../plan/story"
 import { JournalMarkdownEditor } from "../../journal/editor/JournalMarkdownEditor"
 import { useTimeline, useTimelineActions } from "./timeline-context"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 
 /** História da campanha (DND-128). Num conflito, o que o mestre escreveu continua aqui. */
 export function StoryDialog({ onClose }: { onClose: () => void }) {
@@ -25,6 +26,7 @@ export function StoryDialog({ onClose }: { onClose: () => void }) {
     const [discard, setDiscard] = useState(false)
     const [mentions] = useState(() => [...entries.values()])
     const changed = JSON.stringify(story) !== JSON.stringify(initial)
+    useUpdateHold("preparation", changed)
     const close = () => (changed ? setDiscard(true) : onClose())
     const ending = (id: string, change: Partial<PlanStory["endings"][number]>) => setStory((now) => ({ ...now, endings: now.endings.map((item) => (item.id === id ? { ...item, ...change } : item)) }))
     const save = async () => {

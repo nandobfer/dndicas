@@ -3,10 +3,11 @@ import { focusMap, useTableEditor } from "../../hooks/useTableEditor"
 import { BrickWall } from "lucide-react"
 import { useLayoutEffect } from "react"
 import { useRoom } from "../../table/realtime/session"
-import { mountVision } from "../../vision/renderer"
+import { mountVision, type MountedVision } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
-import { decodeWalls, solidWalls } from "../../vision/scene"
-import { spatialIndex } from "../../barriers/collision"
+import { classicWalls, segmentsOf } from "../../engine/collision"
+import { stage } from "../../engine/frame-profiler"
+import { useMeasureEngine } from "../../hooks/useTableEngine"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
@@ -20,6 +21,7 @@ import { useContext, useEffect, useId, useMemo, useRef, useState, type MouseEven
 import { PreparationVisible } from "../table/PreparationWindow"
 import { reveal } from "../table/window-layer"
 import type { Camera, Point } from "../../maps/geometry"
+import { fixed } from "../../maps/invalidation"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
 import { GlassWindow } from "@/components/ui/glass-window"
@@ -36,6 +38,7 @@ import { CheckProvider } from "../checks/CheckPrompt"
 import { CheckRequestDialog } from "../checks/CheckRequestDialog"
 import { CheckResults } from "../checks/CheckResults"
 import type { Control } from "../maps/MapViewport"
+import type { PublishedMap } from "@/features/desktop/map-cache"
 import type { Preview } from "../../scenes/schema"
 import type { Campaign } from "../../types"
 import { useCampaignTokens } from "../../hooks/useCampaignTokens"
@@ -46,7 +49,7 @@ import { TokenToolbar, type Panel } from "./TokenToolbar"
 import { useTableLayout } from "../../hooks/useTableLayout"
 import { useLocalPlayback, useMapPlayback } from "../../hooks/useMapPlayback"
 import { MapVideoControls, TableMapVideo } from "../maps/MapVideoControls"
-import { useQuality } from "../../table/quality"
+import { levelOf, useQuality } from "../../table/quality"
 import { closeDock, isWindow, useDock } from "../../table/dock"
 import { TableModeBar } from "../table/TableModeBar"
 import { TableToolbar } from "../tools/TableToolbar"
@@ -118,6 +121,7 @@ function Session({
     observe,
     usable,
     toolMemory,
+    published,
 }: {
     campaign: Campaign
     camera: RefObject<Camera | null>
@@ -125,6 +129,8 @@ function Session({
     map: Preview & { id: string }
     publication?: number
     draft?: boolean
+    /** Ver `MapViewport`. */
+    published?: PublishedMap
     /** No editor de Cenas, a versão da mesa quando a cena está nela: o que for salvo vale na hora (DND-159). */
     live?: number
     paused: boolean
@@ -278,7 +284,9 @@ function Session({
     })
     const blocked = saving || table.working || !!watch,
         snap = { value: tools.snap, change: tools.setSnap, enabled: map.grid.enabled }
+    const vision = useRef<MountedVision | null>(null)
     useTableToolCanvas({
+        vision,
         control,
         campaign,
         map,
@@ -409,8 +417,20 @@ function Session({
     }
     const segments = data?.vision?.walls,
         voids = data?.vision?.voids,
-        walls = useMemo(() => (owner || !segments ? undefined : spatialIndex(decodeWalls(solidWalls({ walls: segments, voids })))), [owner, segments, voids])
-    const vision = useRef<ReturnType<typeof mountVision> | null>(null)
+        engine = useMeasureEngine(),
+        walls = useMemo(
+            () => (owner || !segments ? undefined : engine ? engine.collision.walls(segments, voids) : classicWalls(segmentsOf(segments, voids))),
+            [owner, segments, voids, engine],
+        )
+    // Outra campanha, publicação, andar, pessoa, perspectiva, acesso ou conexão é outra cena para o motor: nada da anterior sobra.
+    const movementScope = [campaign.id, publication, map.id, campaign.me.id, watch, campaign.accessVersion, room?.admission, room?.presentation, draft].join(":"),
+        movement = useMemo(() => engine?.movement.view(movementScope), [engine, movementScope])
+    useLayoutEffect(() => () => movement?.discard(), [movement])
+    // O motor acompanha o quadro oficial mesmo de quem só observa, sem as posições que ainda esperam confirmação.
+    const settled = room && (room.switching || !room.ready) ? undefined : board
+    useLayoutEffect(() => {
+        if (settled) movement?.confirm(settled)
+    }, [movement, settled])
     const positions = useTokenInteraction(
         control,
         {
@@ -419,6 +439,7 @@ function Session({
             affected: table.affected,
             stamp: data?.barriers?.stamp,
             walls,
+            movement,
             draft,
             privateTool: draft || editingWalls,
             warnPath: () => toast.warning("Movimento longo demais. Faça o percurso em etapas."),
@@ -441,8 +462,15 @@ function Session({
         vision,
     )
     const graph = data?.barriers?.graph,
+        // Parede, porta e ambiente novos entram na luz já montada.
+        master = !!graph,
         view = data?.vision,
         hasVision = !!view
+    // Só quantidades, do que esta pessoa vê, e a qualidade em vigor: o que separa as amostras.
+    const crowd = items.length,
+        obstacles = graph ? graph.walls.length + graph.doors.length : (segments?.length ?? 0),
+        quality = levelOf(useQuality().effects)
+    useEffect(() => engine?.profiler.holds({ tokens: crowd, walls: obstacles, quality }), [engine, crowd, obstacles, quality])
     const admission = room?.admission
     const switching = room?.switching || room?.ready === false
     useLayoutEffect(() => {
@@ -455,22 +483,25 @@ function Session({
             map.height,
             () => positions?.current?.() ?? [],
             room,
+            engine?.light,
+            { sight: engine?.sight, fog: engine?.fog, gesturing: () => !!positions?.current?.gesturing?.() },
         ))
         return () => {
             current.destroy()
             vision.current = null
         }
-    }, [graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `graph` novo entra por `update`, sem remontar.
+    }, [master, control, map.id, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching, engine])
     useLayoutEffect(() => {
-        vision.current?.update(view)
-    }, [view, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+        vision.current?.update(view, graph)
+    }, [view, graph, control, map.id, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching, engine])
     const passages = data?.passages
     // Áreas do encontro (DND-137): só no mapa do mestre, nesta tela.
     const shownAreas = useShownAreas()
     const encounterAreas = owner && !draft && shownAreas?.campaignId === campaign.id && shownAreas.sceneId === map.id ? shownAreas.areas : null
     useLayoutEffect(() => {
         if (!control || !encounterAreas) return
-        const off = control.register("objects", (ctx, frame) => drawAreas(ctx, frame.camera.zoom, encounterAreas))
+        const off = control.register("objects", (ctx, frame) => stage("drawings", () => drawAreas(ctx, frame.camera.zoom, encounterAreas)), fixed)
         control.invalidate()
         return () => {
             off()
@@ -481,9 +512,10 @@ function Session({
         if (!control || !passages?.length || switching) return
         const reached = (id: string) => !!passages.find((p) => p.id === id)?.reach.length
         // Abaixo das criaturas: quem está sobre a passagem continua visível.
-        const off = control.register("objects", (ctx, f) => {
-            for (const p of passages) drawPassage(ctx, p, f, !owner && reached(p.id))
-        })
+        const off = control.register("objects", (ctx, f) =>
+            stage("drawings", () => {
+                for (const p of passages) drawPassage(ctx, p, f, !owner && reached(p.id))
+            }), fixed)
         control.invalidate()
         return () => {
             off()
@@ -538,7 +570,7 @@ function Session({
         light((now) => (open ? which : now === which ? undefined : now))
     const wallButton = owner && data?.barriers?.graph && (
         <>
-            {room && control && <FogTools mode={tools.mode} available={!editingWalls} host={panels} open={lighting === "fog"} show={showLighting("fog")} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} />}
+            {room && control && <FogTools mode={tools.mode} available={!editingWalls} host={panels} open={lighting === "fog"} show={showLighting("fog")} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} fog={engine?.fog} />}
             <VisionTools
                 host={panels}
                 open={lighting === "vision"}
@@ -685,13 +717,15 @@ function Session({
                 map={map}
                 veiled={!owner && !draft}
                 cover={!draft}
+                retain={draft ? undefined : `${campaign.id}:${map.id}`}
+                published={draft ? undefined : published}
                 onControl={attach}
                 retained={camera}
                 extra={draft && map.video && <MapVideoControls playback={playback} commands />}
                 dice={
                     !draft && (
                         <>
-                            <TableDiceOverlay />
+                            <TableDiceOverlay control={control} />
                             <CheckResults />
                         </>
                     )

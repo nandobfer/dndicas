@@ -1,10 +1,14 @@
 # Produção: GitHub Actions e Docker Hub
 
 Em `.github/workflows/ci-cd.yml`, somente o push na `main` publica. `Build image` roda em paralelo
-com os quatro shards do Vitest e o TypeScript e envia `nandoburgos/dndicas:<sha do commit>` ao
-Docker Hub; essa tag não é usada pelo servidor. `Deploy production` espera os shards, o TypeScript
-e o build verdes, recebe o digest do build, recusa revisões superadas da `main` e usa o grupo
+com os quatro shards do Vitest, o TypeScript e o motor em Rust e envia `nandoburgos/dndicas:<sha do commit>` ao
+Docker Hub; essa tag não é usada pelo servidor. `Deploy production` espera os shards, o TypeScript,
+o motor e o build verdes, recebe o digest do build, recusa revisões superadas da `main` e usa o grupo
 `deploy-production` para serializar a troca do container.
+
+O job **Motor da mesa (Rust)** testa o núcleo nativo, compila o WASM e confere o binário real; o artefato `meridiano-wasm` fica 7 dias
+no workflow. A imagem compila o próprio binário, no estágio `engine` do `Dockerfile`, e o estágio final não leva Rust
+([motor da mesa](vtt-engine.md)). A proteção da `main` deve exigir esse check.
 
 O job TypeScript roda `next typegen` antes do `tsc --noEmit`: sem os tipos gerados em `.next/types`, o `tsc` não confere os
 handlers contra o caminho da rota, e o PR passa verde com um erro que só derruba o `next build` da `main`. Para reproduzir
@@ -48,6 +52,28 @@ recria `dndicas` sem build nem outro pull e confere o ID da imagem do container.
 em `http://127.0.0.1:4005/` (30 tentativas, até 5 s por requisição, intervalo de 3 s).
 Só então o job `Promote latest` promove o mesmo digest a `latest` no Docker Hub. Se o healthcheck falhar,
 o job falha sem rollback automático: confira o container e seus logs antes de intervir.
+
+## Ambiente de teste de épico
+
+O Compose base usa os nomes de imagem e container gerados por projeto. O overlay de produção
+reserva `nandoburgos/dndicas:latest` e o container `dndicas` para o deploy por digest.
+O arquivo `.env` é lido em runtime e fica fora do contexto do build.
+
+Quando o Opex anuncia o endereço HTTP da porta reservada e há um proxy HTTPS na frente,
+configure `DNDICAS_PREVIEW_ORIGIN`, `AUTH_URL` e `NEXT_PUBLIC_APP_URL` com a mesma origem
+HTTPS de teste. O Compose usa essa origem em `OPEX_PREVIEW_URL` no container, sem mudar a
+porta de verificação do Opex. Sem a substituição, vale o marcador original. O banco e as chaves
+devem ser exclusivos do teste. A coleta exige habilitação na publicação e em Integrações →
+Telemetria no Dndicas ([contrato](../../docs/campaigns/dnd-207/contrato-agregados.md)).
+
+## Diagnóstico da mesa em produção
+
+O deploy passa `DNDICAS_RELEASE_COMMIT` (`github.sha`) e `DNDICAS_RELEASE_DEPLOYMENT` (`github.run_id`-`github.run_attempt`) ao script,
+que confere o formato e os entrega ao container pelo overlay. Vale sempre o do job, nunca o do `.env`. Sem eles, o deploy segue e só o
+diagnóstico detalhado fica sem envio. O mesmo commit publicado de novo é outra implantação para as páginas abertas.
+
+A credencial `OPEX_PRODUCTION_TELEMETRY_*` fica no `.env` do servidor. Publicar não liga nada: a coleta depende da opção em
+Integrações → Telemetria ([configuração e condições](../../docs/campaigns/dnd-208/contrato-producao.md#antes-de-ligar)).
 
 ## Prometheus em produção
 

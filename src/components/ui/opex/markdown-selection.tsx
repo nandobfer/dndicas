@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { createPortal } from "react-dom"
+import { usePortalHost, viewOf } from "@/components/ui/portal-host"
 import { AnimatePresence, motion } from "framer-motion"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/opex/popover"
 import { COMMENT_HIGHLIGHT, FLASH_HIGHLIGHT, setHighlightRanges } from "@/lib/markdown/highlights"
@@ -46,6 +47,7 @@ interface Hit {
 
 export function MarkdownSelectionLayer({ rootRef, action, source }: { rootRef: RefObject<HTMLDivElement | null>; action: MarkdownLineAction; source: string }) {
     const [current, setCurrent] = useState<Current | null>(null)
+    const host = usePortalHost()
     const [open, setOpen] = useState(false)
     const openRef = useRef(false)
     const pointerDown = useRef(false)
@@ -193,8 +195,8 @@ export function MarkdownSelectionLayer({ rootRef, action, source }: { rootRef: R
     if (typeof document === "undefined") return null
     const Icon = action.icon
     const label = (typeof action.selectionLabel === "string" && action.selectionLabel) || action.label
-    const top = Math.min(current ? current.rect.bottom + 6 : 0, window.innerHeight - 32)
-    const left = Math.max(8, Math.min(current ? current.rect.right - 12 : 0, window.innerWidth - 36))
+    const top = Math.min(current ? current.rect.bottom + 6 : 0, viewOf(host).innerHeight - 32)
+    const left = Math.max(8, Math.min(current ? current.rect.right - 12 : 0, viewOf(host).innerWidth - 36))
 
     return (
         <>
@@ -220,7 +222,7 @@ export function MarkdownSelectionLayer({ rootRef, action, source }: { rootRef: R
                         </motion.button>
                     )}
                 </AnimatePresence>,
-                document.body,
+                host ?? document.body,
             )}
             {action.renderPopover && (
                 <Popover open={open && Boolean(current)} onOpenChange={setOpenState}>

@@ -22,7 +22,9 @@ import type { TableSignals } from "../telemetry"
 import { SYNC_RECHECK, syncHeaders } from "../../telemetry-catalog"
 import { optedOut } from "@/features/telemetry/opt-out"
 import { Unsettled } from "./unsettled"
-import { CommandRefused, UnconfirmedOperation } from "./errors"
+import { CommandRefused, CONFIRM_WITHIN, UnconfirmedOperation } from "./errors"
+import { glideFrames, gliding, type MovePreview } from "./motion"
+import { FrameOrder } from "./ordering"
 
 type Sample = Extract<Command, { action: "move" }> | import("../../tokens/schema").Transform | Visual
 /** Tempo com a página oculta, em ms, a partir do qual o aparelho de toque renova a conexão ao voltar. */
@@ -30,6 +32,7 @@ export const STALE_AFTER = 15000
 /** Prazo da sala para confirmar o acesso e a cena na volta. Sem resposta, a conexão é refeita. */
 export const REVALIDATE_WITHIN = 5000
 export { UnconfirmedOperation }
+export { interpolate } from "./motion"
 
 /** O servidor respondeu e a resposta é definitiva. Queda, prazo e 5xx podem não ter passado por ele. */
 const answered = (error: unknown) => isAxiosError(error) && !!error.response && error.response.status < 500 && error.response.status !== 408
@@ -51,19 +54,8 @@ export async function postWithRecovery(kind: string, send: () => Promise<Drawing
     }
     throw new UnconfirmedOperation(`Confirmação pendente: ${kind}`)
 }
-type MovePreview = Preview & {
-    session: string
-    /** Tokens que saíram da visão neste arraste. */
-    gone?: string[]
-    /** Luzes que se movem sem que o token delas apareça. */
-    sources?: SourceMove[]
-    /** Onde cada item estava na tela quando este quadro chegou. */
-    from: Map<string, Point>
-}
 /** Tempo máximo, em ms, com o quadro anterior retido à espera do Canvas. */
 const HOLD = 1500
-/** Tempo, em ms, para alcançar a posição recebida. */
-const GLIDE = 65
 type Message = {
     chunk: string
     count: number
@@ -89,6 +81,8 @@ type Message = {
     first: boolean
     last: boolean
     sequence: number
+    delivery?: number
+    generation?: number
     visual: Visual
 }
 type Gesture = {
@@ -115,10 +109,6 @@ export function framePayload(value: Sample, acked = 0, cut = 0) {
     if (!acked || acked > value.path.length) return { cut, value }
     return { from: acked, cut, value: { ...value, path: value.path.slice(acked) } }
 }
-export function interpolate(a: Point, b: Point, elapsed: number) {
-    const t = Math.max(0, Math.min(1, elapsed / GLIDE))
-    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
-}
 export class TableSession {
     private presented = false
     /** Lote entregue ao React e ainda não aplicado pelo Canvas. Até lá, vale tudo o que está na tela. */
@@ -138,6 +128,8 @@ export class TableSession {
         this.glimpseData = ""
     }
     private assembly = new Assembly()
+    /** Ordem dos gestos alheios: um quadro atrasado não regride a posição nem ressuscita um gesto encerrado. */
+    private readonly arrivals = new FrameOrder()
     private memory?: import("../../exploration/schema").Manifest
     /** Paredes, luzes e observadores já recebidos: a sala só reenvia o que muda. */
     private scenery: ReturnType<typeof mergeScene> = {}
@@ -174,6 +166,7 @@ export class TableSession {
     provider?: HocuspocusProvider
     /** Medição da mesa. Nada do jogo depende dela. */
     signals?: TableSignals
+    private onDropped?: () => void
     ready = false
     hidden = false
     members = new Map<string, string>()
@@ -192,14 +185,22 @@ export class TableSession {
     moves = new Map<string, { frame: MovePreview }>()
     visual?: (v?: IncomingVisual, member?: string) => void
     paint?: () => void
-    bindCanvas(paint?: TableSession["paint"], movement?: TableSession["movement"]) {
+    /** Teste de parede do motor da mesa. Sem ele, vale o clássico. */
+    private crossing?: (walls: Wall[] | undefined, voids: Wall[] | undefined, a: Point, b: Point) => boolean
+    /** Posições dos arrastes alheios pelo motor da mesa. Sem ele, vale o clássico. */
+    private glide: (frames: MovePreview[], now: number) => MovePreview[] = glideFrames
+    bindCanvas(paint?: TableSession["paint"], movement?: TableSession["movement"], crossing?: TableSession["crossing"], glide = glideFrames) {
         this.paint = paint
         this.movement = movement
+        this.crossing = crossing
+        this.glide = glide
+        this.drawn = undefined
         // Sem Canvas não há o que reter.
         if (!paint) this.settle()
     }
-    bindSignals(signals?: TableSignals) {
+    bindSignals(signals?: TableSignals, onDropped?: () => void) {
         this.signals = signals
+        this.onDropped = onDropped
     }
     updateDisplay(campaign: Campaign, hidden: boolean) {
         this.campaign = campaign
@@ -319,21 +320,20 @@ export class TableSession {
     /** Chame no início de cada quadro. `true`: algum arraste alheio ainda não alcançou a posição recebida. */
     beginFrame(now = Date.now()) {
         this.drawnAt = now
-        return this.frames().some((f) => f.from.size && now - f.at < GLIDE)
+        return this.frames().some((f) => gliding(f, now))
     }
+    /** Última resposta de `motion`: as camadas do mesmo quadro usam a mesma lista. */
+    private drawn?: { now: number; frames: MovePreview[]; motion: MovePreview[] }
     /** Arrastes alheios na posição em que aparecem, sem saltar de um quadro recebido ao outro. */
     motion(now = this.drawnAt) {
-        return this.frames().map((frame) => {
-            const at = (id: string, position: Point) => {
-                const from = frame.from.get(id)
-                return from ? interpolate(from, position, now - frame.at) : position
-            }
-            return {
-                ...frame,
-                items: frame.items.map((i) => ({ ...i, position: at(i.id, i.position) })),
-                sources: frame.sources?.map((s) => ({ ...s, position: at(s.key, s.position) })),
-            }
-        })
+        const frames = this.frames(),
+            last = this.drawn
+        const kept = last && last.frames.length === frames.length && frames.every((f, i) => f === last.frames[i])
+        // Todos já chegaram: o instante não muda mais nada.
+        if (kept && (last.now === now || !frames.some((f) => gliding(f, now) || gliding(f, last.now)))) return last.motion
+        const motion = this.glide(frames, now)
+        this.drawn = { now, frames, motion }
+        return motion
     }
     /** Posição das fontes anônimas em movimento, por `key`. */
     movedSources() {
@@ -345,6 +345,7 @@ export class TableSession {
     private crosses(a: Point, b: Point) {
         const { walls, voids } = this.scenery
         if (!walls?.length && !voids?.length) return false
+        if (this.crossing) return this.crossing(walls, voids, a, b)
         if (!this.barriers || this.barriers.walls !== walls || this.barriers.voids !== voids) this.barriers = { walls, voids, crosses: wallTest(solidWalls({ walls, voids })) }
         return this.barriers.crosses(a, b)
     }
@@ -545,6 +546,7 @@ export class TableSession {
             if (!this.awaiting) this.held = this.presented && this.paint ? this.frames() : []
             this.nextGlimpse = batch.glimpse
             const current = [...board.items, ...(batch.glimpse?.items ?? [])]
+            for (const session of batch.ended ?? []) this.arrivals.end(session)
             for (const [member, { frame }] of this.moves)
                 if (
                     batch.ended?.includes(frame.session) ||
@@ -641,8 +643,11 @@ export class TableSession {
         }
         if (m.type === "frame") {
             const at = Date.now(),
-                memberId = m.member
-            if (m.items?.length || m.gone?.length || m.sources?.length) {
+                memberId = m.member,
+                moving = m.items?.length || m.gone?.length || m.sources?.length
+            // Lista vazia é um gesto que saiu da visão e ainda pode voltar.
+            if (!this.arrivals.accept(m, this.assembly.generation, !moving && !m.visual && !m.items)) return
+            if (moving) {
                 const items = m.items ?? []
                 this.moves.set(memberId, {
                     frame: {
@@ -686,17 +691,15 @@ export class TableSession {
                     : { ...b, sequence: m.cursor.sequence, undo: m.cursor.undo, redo: m.cursor.redo },
             )
         if (m.type === "move") {
+            const board = this.client.getQueryData<Board>(this.key)
+            // Uma revisão antiga não mexe no quadro nem na prévia de um arraste mais novo.
+            if (!board || board.revision >= m.revision) return
             this.moves.delete(m.member)
-            this.client.setQueryData<Board>(this.key, (b) =>
-                !b || b.revision >= m.revision
-                    ? b
-                    : {
-                          ...b,
-                          revision: m.revision,
-
-                          items: b.items.map((t) => ({ ...t, ...m.items.find((i) => i.id === t.id) })),
-                      },
-            )
+            this.client.setQueryData<Board>(this.key, {
+                ...board,
+                revision: m.revision,
+                items: board.items.map((t) => ({ ...t, ...m.items.find((i) => i.id === t.id) })),
+            })
             this.paint?.()
         }
         if (m.type === "ack" || m.type === "refused")
@@ -748,7 +751,7 @@ export class TableSession {
         }
         if (this.ready && new TextEncoder().encode(JSON.stringify(data)).length < 65000) {
             const result = await new Promise<DrawingResult | false | null | undefined>((resolve) => {
-                const timer = setTimeout(() => this.pending.get(operation)?.(undefined), 9000)
+                const timer = setTimeout(() => this.pending.get(operation)?.(undefined), CONFIRM_WITHIN)
                 this.pending.set(operation, (r) => {
                     clearTimeout(timer)
                     this.pending.delete(operation)
@@ -813,6 +816,8 @@ export class TableSession {
         this.presented = false
         this.occupants.clear()
         this.assembly = new Assembly()
+        this.arrivals.clear()
+        this.drawn = undefined
         this.visibleDrawings = []
         this.observing = undefined
         this.switching = false
@@ -895,6 +900,7 @@ export class TableSession {
                 cleanup()
                 if (this.ready && !stopped) {
                     this.signals?.dropped()
+                    this.onDropped?.()
                     // Uma revogação pode chegar sem aviso Pusher. Confira o acesso
                     // antes de conservar uma projeção durante a reconexão.
                     void this.client.invalidateQueries({ queryKey: this.key })

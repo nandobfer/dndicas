@@ -3,30 +3,17 @@ import type { Grid } from "../maps/schema"
 import type { Token, View } from "../tokens/schema"
 import { Tokens } from "../models/tokens"
 import { daylight, normal } from "../vision/schema"
-import { eligible, lightField, observerField, perceive, perception } from "../vision/perception"
+import { eligible, lampOf, lightField, observerField, perceive, perception, watcherOf } from "../vision/perception"
 import { spatialIndex } from "../barriers/collision"
 import { tokenAccess } from "./token-access"
 import { readBarrierGeometry, type Scope } from "./barrier-scenes"
 import { projectPointToSegment, resolveSightSegments, resolveVoidSegments, span, wallKind, wallsOf } from "../barriers/geometry"
 import type { Graph, Segment } from "../barriers/schema"
 import type { Portal } from "../barriers/schema"
-import { shapeWorldPoints, shapeBounds } from "../drawings/geometry"
-import type { Shape } from "../drawings/schema"
-import type { Visual } from "../tools/schema"
 import type { Point } from "../maps/geometry"
 import { followers, type Member } from "../tokens/groups"
 import { encodeWalls, litLamp, sceneView } from "../vision/scene"
-export function visibleShape(view: Pick<Perspective, "path" | "grid">, shape: Shape) {
-    if (!view.path(shape.points) || !view.path(shapeWorldPoints(shape))) return false
-    if (shape.kind === "circle" || shape.kind === "ellipse" || shape.kind === "measure" || shape.fill) {
-        const { min, max } = shapeBounds(shape, view.grid)
-        return view.path([min, { x: min.x, y: max.y }, max, { x: max.x, y: min.y }, min])
-    }
-    return true
-}
-export function visibleVisual(view: Pick<Perspective, "sees" | "path" | "grid">, value: Visual) {
-    return "at" in value ? view.sees(value.at) : "shape" in value ? visibleShape(view, value.shape) : view.path(value.points)
-}
+export { visibleShape, visibleVisual } from "../vision/visibility"
 export type Perspective = ReturnType<ReturnType<typeof projectScene>>
 type Previous = { dependencies: string; computed: ReturnType<typeof perception> }
 /** O que decide se um ponto, um traço ou um token chega ao destinatário, na percepção confirmada ou na de um arraste. */
@@ -168,6 +155,18 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
                 ).map(({ id, revision, position }) => ({ id, revision, position })),
             /** Luzes e observadores para o navegador do destinatário. `keyOf` troca o id por um código opaco. */
             scene: (keyOf: (id: string) => string) => sceneView(sources, ambient, v.ids, (id) => observes(byId.get(id)!), keyOf),
+            /** Paredes, observadores e luzes oficiais em números, para o motor que calcula a exploração. */
+            geometry: () => {
+                const unit = grid.size / grid.distance
+                return {
+                    segments,
+                    watchers: sources.filter(observes).map((t) => watcherOf(t, unit)),
+                    lamps: sources.flatMap((t) => {
+                        const lamp = litLamp(t)
+                        return lamp ? [lampOf(t, lamp, unit)] : []
+                    }),
+                }
+            },
             walls: () => (encoded ??= encodeWalls(segments)),
             /** Beiradas de vazio: o navegador do jogador para o token nelas, sem escurecer o outro lado. */
             voids: () => (edges ??= encodeWalls(resolveVoidSegments(graph))),

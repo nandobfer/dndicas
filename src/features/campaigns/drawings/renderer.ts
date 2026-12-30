@@ -2,6 +2,7 @@ import type { Frame } from "../maps/renderer"
 import type { Point } from "../maps/geometry"
 import { shapeBounds, shapeWorldPoints, textLines } from "./geometry"
 import type { Drawing, Shape } from "./schema"
+import { boxOf, type Box } from "../maps/invalidation"
 
 function strokePath(ctx: CanvasRenderingContext2D, pts: Point[], close = false) {
     if (!pts.length) return
@@ -74,6 +75,34 @@ function textBlock(ctx: CanvasRenderingContext2D, shape: Shape) {
         ctx.fillText(line, dx, y)
     })
     ctx.restore()
+}
+
+/** Tudo o que `drawShape` pinta. A largura do texto é o máximo possível, porque a fonte é a do aparelho. */
+export function shapeBox(shape: Shape): Box {
+    const { kind, points, font, stroke } = shape,
+        [a, b] = points
+    if (kind === "text" || kind === "note") {
+        const lines = textLines(shape.text),
+            right = font * (2 + 1.3 * Math.max(1, ...lines.map((line) => line.length))),
+            low = font * (2 + 1.2 * lines.length),
+            angle = (shape.rotation * Math.PI) / 180,
+            [cos, sin] = [Math.cos(angle), Math.sin(angle)]
+        const corners = [
+            [-font, -font],
+            [right, -font],
+            [right, low],
+            [-font, low],
+        ].map(([x, y]) => ({ x: a.x + x * cos - y * sin, y: a.y + x * sin + y * cos }))
+        return boxOf(corners, font / 4 + 2)
+    }
+    const margin = Math.max(8, stroke * 3) + stroke
+    if (kind === "circle") return boxOf([a], Math.hypot(b.x - a.x, b.y - a.y) + margin)
+    if (kind === "ellipse") return boxOf([{ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }], Math.hypot(b.x - a.x, b.y - a.y) / 2 + margin)
+    return boxOf(shapeWorldPoints(shape), margin)
+}
+export function drawingSelectionBox(shape: Shape, frame: Pick<Frame, "grid" | "camera">): Box {
+    const { min, max } = shapeBounds(shape, frame.grid)
+    return boxOf([min, max], 10 / frame.camera.zoom)
 }
 
 /** Renderiza uma forma persistente ou a prévia em elaboração, em coordenadas do mundo. */

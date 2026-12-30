@@ -41,7 +41,7 @@ const read = () => {
 function useStill() {
     const saved = useSyncExternalStore(subscribe, read, () => null),
         reduced = useReducedMotion(),
-        { effects } = useQuality()
+        { quality, effects } = useQuality()
     const set = useCallback((still: boolean) => {
         memory = String(still)
         try {
@@ -51,7 +51,7 @@ function useStill() {
         }
         listeners.forEach((notify) => notify())
     }, [])
-    return { still: !effects.video || (saved ? saved === "true" : !!reduced), forced: !effects.video, set }
+    return { still: !effects.video || (saved ? saved === "true" : !!reduced), forced: !effects.video, /** Quem tirou o vídeo foi a falta de memória, e não a escolha da pessoa. */ spared: !effects.video && quality !== "low", set }
 }
 function listen(room: TableSession, listener: NonNullable<TableSession["playback"]>) {
     room.playback = listener

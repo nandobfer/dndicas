@@ -64,7 +64,7 @@ export const atlasRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             const viewer = await reader(account.id)
             if (!section) return reply(await readAtlas(viewer))
             if (section === "nodes" && target && !action) return reply(await readMap(viewer, target))
-            if (section === "nodes" && target && action === "image") return await placeImage(viewer, target, query.get("thumbnail") === "1", async () => reader((await atlasAccount()).id))
+            if (section === "nodes" && target && action === "image") return await placeImage(viewer, target, query.get("v"), query.get("thumbnail") === "1", async () => reader((await atlasAccount()).id))
             if (section === "places" && target && !action) return reply(await readCard(viewer, target))
             throw missing()
         }

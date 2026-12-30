@@ -15,6 +15,13 @@ it("reutiliza o fragmento intacto apenas na mesma perspectiva e geração", () =
     expect(mergeMemory(next, memoryDelta(next, reset))).toEqual(reset)
     expect(mergeMemory(next, undefined)).toBeUndefined()
 })
+it("um lote atrasado do mesmo escopo não desfaz a exploração mais nova", () => {
+    const fresh = { scope: "a", revision: 5, parts: { "0:0": 5, "256:0": 4 } }
+    expect(mergeMemory(fresh, { scope: "a", revision: 3, parts: { "0:0": 3 } })).toBe(fresh)
+    expect(mergeMemory(fresh, { scope: "a", revision: 5, parts: {} })).toEqual(fresh)
+    // Depois de ocultar ou reiniciar, o escopo é outro, e a revisão não importa.
+    expect(mergeMemory(fresh, { scope: "b", revision: 1, parts: {} })).toEqual({ scope: "b", revision: 1, parts: {} })
+})
 it("cobre antes do primeiro fragmento e ignora a observação anterior", () => {
     const client = new QueryClient(),
         room = new TableSession({ id: "c", me: { role: "owner", userId: "u" } } as Campaign, "s", 1, client, vi.fn())

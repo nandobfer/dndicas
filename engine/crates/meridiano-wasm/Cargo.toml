@@ -1,0 +1,14 @@
+[package]
+name = "meridiano-wasm"
+description = "Interface numérica do Meridiano para WebAssembly"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# `rlib` só para os testes nativos chamarem as mesmas funções que o navegador chama.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+meridiano-core = { path = "../meridiano-core" }

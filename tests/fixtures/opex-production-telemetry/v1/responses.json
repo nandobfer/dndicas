@@ -1,0 +1,96 @@
+{
+  "accepted": {
+    "status": 200,
+    "body": {
+      "success": true,
+      "data": {
+        "status": "accepted",
+        "batch": "0b8f6c1e-4a53-4f0e-9d0a-5b1f6f1f2a10",
+        "receivedAt": "2026-12-29T18:05:02.120Z"
+      }
+    }
+  },
+  "duplicate": {
+    "status": 200,
+    "body": {
+      "success": true,
+      "data": {
+        "status": "duplicate",
+        "batch": "0b8f6c1e-4a53-4f0e-9d0a-5b1f6f1f2a10",
+        "receivedAt": "2026-12-29T18:05:02.120Z"
+      }
+    }
+  },
+  "errors": [
+    {
+      "status": 400,
+      "code": "INVALID_JSON",
+      "emitter": "discard"
+    },
+    {
+      "status": 401,
+      "code": "UNAUTHENTICATED",
+      "emitter": "stop"
+    },
+    {
+      "status": 403,
+      "code": "SERVER_ONLY",
+      "emitter": "stop"
+    },
+    {
+      "status": 409,
+      "code": "RELEASE_PENDING",
+      "emitter": "retry"
+    },
+    {
+      "status": 409,
+      "code": "BATCH_CONFLICT",
+      "emitter": "discard"
+    },
+    {
+      "status": 410,
+      "code": "RELEASE_ENDED",
+      "emitter": "discard"
+    },
+    {
+      "status": 413,
+      "code": "PAYLOAD_TOO_LARGE",
+      "emitter": "discard"
+    },
+    {
+      "status": 415,
+      "code": "UNSUPPORTED_MEDIA_TYPE",
+      "emitter": "discard"
+    },
+    {
+      "status": 422,
+      "code": "UNSUPPORTED_VERSION",
+      "emitter": "discard"
+    },
+    {
+      "status": 422,
+      "code": "INVALID_BATCH",
+      "emitter": "discard"
+    },
+    {
+      "status": 422,
+      "code": "WINDOW_INVALID",
+      "emitter": "discard"
+    },
+    {
+      "status": 422,
+      "code": "CARDINALITY_EXCEEDED",
+      "emitter": "discard"
+    },
+    {
+      "status": 429,
+      "code": "RATE_LIMITED",
+      "emitter": "retry"
+    },
+    {
+      "status": 503,
+      "code": "STORAGE_UNAVAILABLE",
+      "emitter": "retry"
+    }
+  ]
+}

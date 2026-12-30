@@ -4,6 +4,7 @@ import { Slider } from "@/components/ui/opex/slider"
 import { framedImage, normalizeFraming } from "../../tokens/geometry"
 import { rotate, add } from "../../maps/geometry"
 import { initialFrame, type View } from "../../tokens/schema"
+import { useUpdateHold } from "@/features/desktop/update-activity"
 export function TokenFramingEditor({
     item,
     save,
@@ -21,6 +22,7 @@ export function TokenFramingEditor({
     const [frame, set] = useState(item.framing),
         drag = useRef<{ x: number; y: number } | null>(null)
     const dirty = (Object.keys(initialFrame) as (keyof typeof frame)[]).some((key) => frame[key] !== item.framing[key])
+    useUpdateHold("editing", dirty)
     useEffect(() => {
         onDirty?.(dirty)
         return () => onDirty?.(false)

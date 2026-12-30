@@ -12,7 +12,7 @@ import { ATLAS_COLORS, ATLAS_LIMITS, MARK_SHAPE_LABELS, MARK_SHAPES, type MarkSh
 import type { AtlasPoint } from "../../atlas/schema"
 import { ancestorsOf, outline, trailOf } from "../../atlas/tree"
 import type { AtlasMarkDto, AtlasPlaceDto } from "../../atlas/types"
-import { placeImageUrl, useAtlasActions, useAtlasMap, useCampaignAtlas } from "../../hooks/useCampaignAtlas"
+import { placeImageUrl, useAtlasActions, useAtlasImageCheck, useAtlasMap, useCampaignAtlas } from "../../hooks/useCampaignAtlas"
 import { usePreparationView } from "../../hooks/usePreparationTelemetry"
 import { lostAccess } from "../../hooks/useCampaignWorld"
 import type { AtlasAssembly } from "../../hooks/useAtlasAssembly"
@@ -73,6 +73,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, journey = nul
     const current = openPlace(places, location)
     const mapQuery = useAtlasMap(campaignId, current?.hasMap ? current.id : null, as)
     const map = mapQuery.data?.placeId === current?.id ? mapQuery.data : undefined
+    const sameImage = useAtlasImageCheck(campaignId, current?.id ?? null, as)
     const actions = useAtlasActions(campaignId)
 
     const [mode, setMode] = useState<"map" | "list">("map")
@@ -103,9 +104,9 @@ export function AtlasView({ campaignId, as = null, location, onGo, journey = nul
     const trail = trailOf(byId, current?.id ?? null)
     const parentMap = current ? (ancestorsOf(byId, current.id).find((place) => place.hasMap) ?? null) : null
 
-    const src = current && map?.image ? placeImageUrl(campaignId, current.id, map.image.key, as) : null
+    const [src, thumbnail] = [false, true].map((small) => (current && map?.image ? placeImageUrl(campaignId, current.id, map.image.key, as, small) : null))
     const [width, height] = [map?.image?.width, map?.image?.height]
-    const image = useMemo(() => (src && width && height ? { src, width, height } : null), [src, width, height])
+    const image = useMemo(() => (src && thumbnail && width && height ? { src, thumbnail, width, height } : null), [src, thumbnail, width, height])
     /** A imagem do mapa: `null` enquanto carrega. */
     const [drawn, setDrawn] = useState<boolean | null>(null)
     usePreparationView(editor ? "atlas" : null, {
@@ -435,7 +436,7 @@ export function AtlasView({ campaignId, as = null, location, onGo, journey = nul
                 </div>
                 <div className={cn("min-h-0 min-w-0 @3xl:block", mode === "list" && "hidden")}>
                     {current && image && map ? (
-                        <AtlasMap ref={canvas} key={`${current.id}:${image.src}`} campaignId={campaignId} map={map} image={image} routes={routes} selected={selected} places={places} parent={parentMap} draft={active?.draft ?? null} onDraft={draw} onSelect={select} onOpen={open} onDrawn={setDrawn} />
+                        <AtlasMap ref={canvas} key={`${current.id}:${image.src}`} campaignId={campaignId} map={map} image={image} routes={routes} selected={selected} places={places} parent={parentMap} draft={active?.draft ?? null} onDraft={draw} onSelect={select} onOpen={open} onDrawn={setDrawn} refresh={() => sameImage(map.image?.key)} />
                     ) : current?.hasMap && mapQuery.isError ? (
                         <ErrorState card title="Não foi possível carregar este mapa." description="Os lugares continuam na lista." onRetry={() => void mapQuery.refetch()} isRetrying={mapQuery.isFetching} />
                     ) : current?.hasMap && !map ? (

@@ -1,0 +1,24 @@
+{
+  "schema": "opex.test-telemetry",
+  "version": 1,
+  "batch": "1c9a7d2f-5b64-4a1f-8e1b-6c2a7a2b3b21",
+  "emitter": "5d0c2f7a-93b1-4c55-8a6e-0e6b7a1f9c33",
+  "sequence": 43,
+  "window": {
+    "from": "2026-12-29T18:05:00.000Z",
+    "to": "2026-12-29T18:06:00.000Z"
+  },
+  "collection": {
+    "received": 0,
+    "discarded": {
+      "invalid": 0,
+      "limit": 0,
+      "expired": 0,
+      "transport": 0
+    },
+    "sampling": 1
+  },
+  "dimensions": [],
+  "operations": [],
+  "measurements": []
+}
