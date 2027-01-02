@@ -249,20 +249,21 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
                 { ordered: true },
             )
             const message = inserted.find((item) => item.kind === "narration")
-            if (message?.pendingReminders) await (await import("./reminders")).commitNarratedReminders(campaignId, jobId, message)
-            if (message?.pendingPublications) await commitPublications(campaign, message, jobId, token, round)
             if (planEvent?.closing && progression) {
                 await (await import("./level-ups")).recordChapter(campaignId, planEvent.closing.title, planEvent.closing.summary, turnNumber, { token, id: message!._id })
                 progression.chapter = null
             }
+            // A progressão só existe neste job. Grave-a antes das pendências que podem interromper
+            // o turno e ser retomadas em outro job com a mesma fala.
+            await (await import("./level-ups")).commitProgression(campaignId, jobId, turnNumber)
+            if (message?.pendingReminders) await (await import("./reminders")).commitNarratedReminders(campaignId, jobId, message)
+            if (message?.pendingPublications) await commitPublications(campaign, message, jobId, token, round)
             // DND-28: a narração aceita do terminal só vira concluída depois de gravada (senão a retomada a reaproveita).
             if (master.engine === "harness") await (await import("./harness-tasks")).confirmHarnessNarration(String(campaignId), jobId)
             if (combatModule && round === 0) await combatModule.countCombatNarration(campaignId, [...(combatBefore ? [combatBefore._id] : []), ...combat.touched])
             live.end({ messageId: String(message!._id), error: null })
             const restMessage = inserted.find((item) => item.kind === "rest")
             if (restMessage) await (await import("./rest")).afterRestCreated(campaign, restMessage)
-            // Progressão de nível (DND-56): capítulo, XP e declaração pedidos nesta geração, e a orientação do marco.
-            await (await import("./level-ups")).commitProgression(campaignId, jobId, turnNumber)
             // Imagens nas cenas (Maddox 10): a pedida nesta narração fica ligada a ela; os retratos marcados, aos NPCs.
             await scheduleDraftImages(campaignId, jobId, turnNumber, round, message!._id)
             if (drafts.length) log.info({ campaignId: String(campaignId), turnNumber, round, checks: drafts.length }, "[maddox] Maddox pediu testes")

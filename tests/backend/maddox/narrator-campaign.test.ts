@@ -702,6 +702,42 @@ describe("Maddox 4 — campanha narrativa de ponta a ponta", () => {
             expect(calls[1]!.toolNames).toContain("grant_experience")
         })
 
+        it("preserva uma única subida de nível quando a atualização da lembrança falha após gravar a fala sem plano", async () => {
+            const { id, owner, player } = await narrativeTable({ rigor: "rigoroso", progression: "marco" })
+            for (const character of await MaddoxCharacterModel.find({ campaignId: id }).lean()) {
+                const sheetId = new mongoose.Types.ObjectId()
+                await mongoose.connection.collection("charactersheets").insertOne({ _id: sheetId, slug: `f-${sheetId}`, userId: character.userId, name: character.name, level: 1, experience: 0 })
+                await MaddoxCharacterModel.updateOne({ _id: character._id }, { $set: { sheetId } })
+            }
+            script.push([{ text: "Abertura." }], [{ tools: [{ name: "declare_level_up", input: { motivo: "Farol salvo." } }], text: "A lanterna salva o farol. Vocês chegam ao nível 2." }])
+            await game.startCampaign(id, owner)
+            await waitForCampaignIdle(id)
+            const reminder = await MaddoxCampaignMessageModel.create({ campaignId: id, turnNumber: 1, phase: "players", kind: "reminder",
+                characterName: "Lyra", content: "Tenho uma lanterna.", reminder: { status: "pending", jobId: null } })
+            const update = MaddoxCampaignMessageModel.updateOne.bind(MaddoxCampaignMessageModel)
+            const failure = vi.spyOn(MaddoxCampaignMessageModel, "updateOne").mockImplementation(((filter: Record<string, unknown>, change: { $set?: Record<string, unknown> }, options: never) => {
+                if (change.$set?.["reminder.status"]) throw new Error("Falha ao resolver a lembrança")
+                return update(filter as never, change as never, options)
+            }) as never)
+            try { await playersTurn(id, owner, player, 1) } finally { failure.mockRestore() }
+            const narration = { campaignId: id, turnNumber: 2, kind: "narration" }
+            expect(await MaddoxCampaignMessageModel.findOne(narration).select("+pendingReminders").lean()).toMatchObject({
+                content: expect.stringContaining("nível 2"), pendingReminders: [{ id: String(reminder._id) }],
+            })
+            expect((await MaddoxCampaignModel.findById(id).lean())?.turn?.failedAt).toBeInstanceOf(Date)
+            await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "turn.failedAt": new Date(0) } })
+            await game.evaluateTurn(new mongoose.Types.ObjectId(id))
+            await waitForCampaignIdle(id)
+            const campaign = await MaddoxCampaignModel.findById(id).lean()
+            expect(campaign?.turn?.phase).toBe("players")
+            expect((await MaddoxCampaignMessageModel.findById(reminder._id).lean())?.reminder?.status).toBe("discarded")
+            expect(campaign?.progression?.declared).toEqual([expect.objectContaining({ level: 2, reason: "Farol salvo." })])
+            expect(campaign?.levelUps).toHaveLength(2)
+            expect(new Set(campaign?.levelUps?.map(step => String(step.characterId))).size).toBe(2)
+            expect(await MaddoxCampaignMessageModel.countDocuments({ campaignId: id, kind: "level-up" })).toBe(1)
+            expect(await MaddoxCampaignMessageModel.countDocuments(narration)).toBe(1)
+        })
+
         it("modo Marco: nem a narração nem a resposta recebem a pendência", async () => {
             const { id, owner, player } = await narrativeTable({ rigor: "rigoroso", progression: "marco" })
             await pendingBeast(id)
