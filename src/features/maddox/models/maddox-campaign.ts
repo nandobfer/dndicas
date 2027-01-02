@@ -31,6 +31,7 @@ import type { MaddoxMemoryChannelRef } from "./maddox-campaign-snapshot"
  * (Maddox 2) e segue em turnos do mestre e dos jogadores (Maddox 3+).
  */
 export interface IMaddoxCampaign {
+    plan?: import("../plan-types").PlanPointer
     _id: Types.ObjectId
     name: string
     ownerId: string
@@ -268,6 +269,7 @@ const MaddoxCampaignSchema = new Schema<IMaddoxCampaign>(
         status: { type: String, enum: MADDOX_CAMPAIGN_STATUSES, default: "lobby" },
         coverUrl: { type: String, default: null },
         setting: { type: String, default: "" },
+        plan: { type: Object, default: undefined },
         openingSituation: { type: String, default: "" },
         scenarioInterview: {
             status: { type: String, enum: MADDOX_SCENARIO_STATUSES, default: "pending" },

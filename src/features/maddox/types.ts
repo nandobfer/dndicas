@@ -22,6 +22,7 @@ export interface MaddoxScriptStateDto {
 }
 
 export interface MaddoxSettingsDto {
+    preparationAvailability?: AiFeatureAvailability
     settings: MaddoxSettings
     isDefault: boolean
     availability: AiFeatureAvailability

@@ -75,7 +75,7 @@ export async function resetCampaign(campaignId: string, userId: string): Promise
     const flipped = await MaddoxCampaignModel.updateOne(
         { _id: campaign._id, status: { $in: [...MADDOX_RESET_STATUSES] } },
         // DND-56: subidas, níveis declarados, marco pendente e capítulos recomeçam (o modo de progressão fica).
-        { $set: { status: "lobby", reset, turn: EMPTY_TURN, rewind: null, memoryRepair: null, state: EMPTY_STATE, startedAt: null, levelUps: [], chapters: [], progression: campaign.progression ? { mode: campaign.progression.mode ?? null, declared: [], pendingMilestone: null } : null } },
+        { $set: { status: "lobby", reset, turn: EMPTY_TURN, rewind: null, memoryRepair: null, state: EMPTY_STATE, startedAt: null, levelUps: [], chapters: [], ...(campaign.plan ? { plan: { ...campaign.plan, current: campaign.plan.original, links: {} } } : {}), progression: campaign.progression ? { mode: campaign.progression.mode ?? null, declared: [], pendingMilestone: null } : null } },
     )
     if (flipped.modifiedCount === 0) {
         // Outro reinício venceu a corrida: termina o dele.

@@ -86,6 +86,9 @@ export interface StageJob<S extends string> {
     /** O registro de consumo é comum a todos os agentes: a rodada e a etapa de cada chamada vão na chave, e o custo as lê de volta. */
     keyOf: (stage: S, hash: string) => string
     owns: () => Promise<boolean>
+    authorize?: () => Promise<boolean>
+    dispatching?: (id: string) => Promise<void>
+    received?: (id: string) => Promise<void>
     sending?: Ask["sending"]
     /** Uma resposta aproveitada zera a conta de falhas: só falhas seguidas param a rodada. */
     settled: () => Promise<void>
@@ -98,7 +101,7 @@ const stopped = ({ signal }: { signal: AbortSignal }) => {
 async function clearance<S extends string>(job: StageJob<S>) {
     stopped(job)
     if (!(await job.owns())) throw new LostLease()
-    if (!(await mayRead(job.campaignId, job.ownerId))) throw new StageError("access", true)
+    if (!(await (job.authorize ? job.authorize() : mayRead(job.campaignId, job.ownerId)))) throw new StageError("access", true)
     if (!(await structurerAvailability(job.settings)).available) throw new StageError("unavailable", true)
 }
 
@@ -121,6 +124,7 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         if (!kept.success) continue
         await structureStages().updateOne({ _id: row._id }, { $set: { updatedAt: Date.now() }, ...binding })
         countReusedAnswer(job.origin)
+        await job.received?.(id)
         return kept.data
     }
     if (request.divisible && paid.some((row) => row._id === id && row.refused)) throw new TooLong()
@@ -132,8 +136,10 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         throw new TooLong()
     }
     await clearance(job)
-    const answer = await askStructurer({ instructions: request.instructions, prompt: request.prompt, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal, sending: job.sending }).catch(async (error: unknown) => {
+    const answer = await askStructurer({ instructions: request.instructions, prompt: request.prompt, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal, sending: job.dispatching ? () => job.dispatching!(id) : job.sending }).catch(async (error: unknown) => {
         stopped(job)
+        if (error instanceof TooLong) await job.received?.(id)
+        if (job.dispatching && !(error instanceof TooLong)) throw error
         if (request.divisible && error instanceof TooLong) await mark({ refused: true })
         if (request.divisible && error instanceof StageError && error.code === "timeout") {
             const slow = (paid.find((row) => row._id === id)?.slow ?? 0) + 1
@@ -146,18 +152,20 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
     const raw = jsonOf(answer)
     const parsed = schema.safeParse(raw)
     if (!parsed.success) {
+        await job.received?.(id)
         logger.warn({ module: job.origin, stage, fields: parsed.error.issues.slice(0, 5).map((issue) => issue.path.join(".")) }, "Resposta da estruturação recusada.")
         throw new StageError("invalid")
     }
     await job.settled()
     if (request.unstored) return parsed.data
     await structureStages().updateOne({ _id: id }, { $set: { campaignId: job.campaignId, stage, output: raw, updatedAt: Date.now() }, $unset: { refused: 1, slow: 1 }, ...binding }, { upsert: true })
+    await job.received?.(id)
     return parsed.data
 }
 
 export const runStage = <T extends z.ZodType>(job: Job, stage: StructureStage, schema: T, request: StageRequest) =>
     payStage(
-        {
+        job.adapter ? { ...job.adapter.stage, budget: job.doc.budget } : {
             campaignId: job.doc._id,
             ownerId: job.doc.ownerId,
             settings: job.settings,
@@ -175,5 +183,6 @@ export const runStage = <T extends z.ZodType>(job: Job, stage: StructureStage, s
 
 export async function progress(job: Job, stage: StructureStage, done: number, total: number) {
     await commit(job, { progress: { stage, done, total } })
+    if (job.adapter) return
     await notifyStructure(job.doc._id, job.doc.ownerId)
 }

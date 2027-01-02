@@ -329,7 +329,16 @@ async function publishSheet(sheetId: string) {
 
 // ── Capítulos ──────────────────────────────────────────────────────────────────
 
-export async function recordChapter(campaignId: Types.ObjectId, title: string, summary: string, turnNumber: number): Promise<Types.ObjectId> {
+export async function recordChapter(campaignId: Types.ObjectId, title: string, summary: string, turnNumber: number, event?: { token: string; id: Types.ObjectId }): Promise<Types.ObjectId> {
+    if (event) {
+        const chapterId = event.id
+        const filter = { _id: campaignId, status: "active", "turn.generating.token": event.token }
+        await MaddoxCampaignModel.updateOne({ ...filter, "chapters._id": { $ne: chapterId } }, { $push: { chapters: { _id: chapterId, title, summary, turnNumber, createdAt: new Date() } } })
+        if (await MaddoxCampaignModel.exists(filter)) await MaddoxCampaignMessageModel.updateOne(
+            { campaignId, kind: "chapter", "chapter.chapterId": chapterId },
+            { $setOnInsert: { campaignId, turnNumber, phase: "master", kind: "chapter", content: "", chapter: { chapterId, title, summary } } }, { upsert: true })
+        return chapterId
+    }
     const chapterId = new Types.ObjectId()
     await MaddoxCampaignModel.updateOne({ _id: campaignId }, { $push: { chapters: { _id: chapterId, title, summary, turnNumber, createdAt: new Date() } } })
     await MaddoxCampaignMessageModel.create({ campaignId, turnNumber, phase: "master", kind: "chapter", content: "", chapter: { chapterId, title, summary } })

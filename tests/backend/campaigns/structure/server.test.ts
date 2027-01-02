@@ -117,6 +117,10 @@ describe("da fonte à proposta", () => {
         const dto = await run({ materials: [book, note] })
         expect(dto.run).toMatchObject({ state: "ready", outdated: 0, gaps: [], failure: null })
         expect(calls()).toEqual(["read", "read", "foundation", "cast", "outline", "milestones"])
+        for (const [call] of ai.generate.mock.calls) {
+            expect(call.consumptionKey).toMatch(/^structure:/)
+            expect(call.instructions).not.toContain("Maddox v1")
+        }
         expect(ai.generate.mock.calls[0]![0]).toMatchObject({ endUser: expect.anything(), consumption: { origin: "campaign-structure", subject: world.id } })
 
         const [known, invented] = item(dto, "Sinopse").content.segments

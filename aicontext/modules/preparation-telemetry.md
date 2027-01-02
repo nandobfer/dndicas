@@ -1,5 +1,7 @@
 # Telemetria da Preparação (DND-147)
 
+Na DND-209, `structure.run` inclui a [preparação do Maddox](maddox-plan.md). Para medir a conversão específica use os incrementos `applied / confirmed` de `dndicas_preparation_maddox_plan_total` na mesma janela. O denominador conta revisões, inclusive as substituídas. Não some esses indicadores aos totais técnicos.
+
 Mede uso, falha, retomada, custo e tempo da preparação do mestre para o Prognóstico do Opex. Usa a mesma instância, o mesmo exportador, os
 mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetry.md). **Leia as regras de lá antes daqui.**
 

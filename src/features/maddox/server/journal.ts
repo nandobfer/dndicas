@@ -104,7 +104,7 @@ function memoryDto(memory: MemoryDoc): MaddoxJournalMemoryDto {
  * Só os campos que o Maddox regravou desde que o estado passou a ser público (`publicFields`, Maddox 9); o que foi gravado
  * antes era rascunho interno do mestre e pode ter segredo, então fica vazio até ser regravado.
  */
-function stateDto(state: (Partial<MaddoxJournalStateDto> & { publicFields?: readonly string[] | null }) | null | undefined): MaddoxJournalStateDto {
+export function stateDto(state: (Partial<MaddoxJournalStateDto> & { publicFields?: readonly string[] | null }) | null | undefined): MaddoxJournalStateDto {
     const visible = new Set(state?.publicFields ?? [])
     const field = (key: MaddoxCampaignStateField) => (visible.has(key) ? (state?.[key] ?? "") : "")
     return { scene: field("scene"), location: field("location"), situation: field("situation"), pendingDecision: field("pendingDecision"), updatedTurn: visible.size ? (state?.updatedTurn ?? null) : null }

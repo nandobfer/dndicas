@@ -84,7 +84,7 @@ export function registerCampaignTools(server: McpServer, context: CampaignMcpCon
         context,
         "start_campaign",
         {
-            description: "Inicia a campanha (sai do lobby). Exige a entrevista de cenário concluída e a entrevista do seu personagem concluída. O turno 1 do mestre (a abertura) vira a primeira tarefa do mestre: chame `get_master_task`.",
+            description: "Inicia a campanha (sai do lobby). Exige cenário e personagem concluídos e, quando houver preparação, `preparation.ready`. O turno 1 do mestre (a abertura) vira a primeira tarefa do mestre: chame `get_master_task`.",
             input: { campaignId: campaignIdField },
         },
         async ({ campaignId }) => {

@@ -32,7 +32,6 @@ const SPLIT_STAGES: ReadonlySet<StructureStage> = new Set(["survey", "unify", "c
 /** O que a IA está fazendo agora. Dá para sair e voltar. */
 export function StructureProgress({ run, title, editable, actions }: { run: StructureRunDto; title: string | null; editable: boolean; actions: StructureActions }) {
     const { stage, done, total } = run.progress
-    const at = STRUCTURE_STAGES.indexOf(stage)
     // Um item refeito sozinho não passa pelas outras etapas.
     const stages = run.redoing || !run.config.materials.length ? [] : STRUCTURE_STAGES.filter((step) => !SPLIT_STAGES.has(step) || step === stage || run.round.stages[step])
     const label = run.redoing ? `Refazendo ${title ? `“${title}”` : "o item"}` : STRUCTURE_STAGE_LABELS[stage]
@@ -54,7 +53,16 @@ export function StructureProgress({ run, title, editable, actions }: { run: Stru
                 )}
             </div>
             {total > 1 && <ProgressBar value={Math.round((done / total) * 100)} label={label} />}
-            {stages.length > 0 && (
+            {stages.length > 0 && <StructureSteps stage={stage} stages={stages} />}
+            <StageCosts run={run} />
+        </section>
+    )
+}
+
+type Step = (typeof STRUCTURE_STAGES)[number]
+export function StructureSteps({ stage, stages }: { stage: Step; stages: readonly Step[] }) {
+    const at = STRUCTURE_STAGES.indexOf(stage)
+    return (
                 <ol className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                     {stages.map((step) => (
                         <li key={step} aria-current={step === stage ? "step" : undefined} className={cn("flex items-center gap-1", STRUCTURE_STAGES.indexOf(step) < at ? "text-emerald-200" : step === stage ? "font-medium text-white" : "text-white/45")}>
@@ -62,9 +70,6 @@ export function StructureProgress({ run, title, editable, actions }: { run: Stru
                         </li>
                     ))}
                 </ol>
-            )}
-            <StageCosts run={run} />
-        </section>
     )
 }
 

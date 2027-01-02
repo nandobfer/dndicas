@@ -146,6 +146,7 @@ export interface IMaddoxActionOptions {
  * sem limite). Declaração e "não fazer nada" (`turnAction: true`) são únicas por membro e turno.
  */
 export interface IMaddoxCampaignMessage {
+    planEvent?: { version: string; chapter?: string; reached: string[]; closing?: { title: string; summary: string } | null }
     _id: Types.ObjectId
     campaignId: Types.ObjectId
     turnNumber: number
@@ -266,6 +267,7 @@ const MaddoxCampaignMessageSchema = new Schema<IMaddoxCampaignMessage>(
         turnAction: { type: Boolean, default: false },
         error: { type: String, default: null },
         segment: { type: Number, default: 0 },
+        planEvent: { type: Schema.Types.Mixed, select: false },
         check: {
             type: new Schema<IMaddoxCheck>(
                 {

@@ -45,7 +45,7 @@ export interface IMaddoxCampaignSnapshot {
     excerpt: string
     state: Record<string, unknown> | null
     /** Progressão de nível (DND-56): `progression`, `levelUps` e `chapters` da campanha. Ausente em retratos antigos. */
-    progression?: { progression: unknown; levelUps: unknown[]; chapters: unknown[] } | null
+    progression?: { progression: unknown; levelUps: unknown[]; chapters: unknown[]; plan?: import("../plan-types").PlanPointer } | null
     /** Origem: o `turn` inteiro da campanha; turno: só a vez do combate tático. */
     turn: Record<string, unknown> | null
     npcs: Record<string, unknown>[]

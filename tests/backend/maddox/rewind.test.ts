@@ -147,6 +147,19 @@ const resume = (id: string, owner: string) => settle(id, rewind.resumeCurrentTur
 const campaignOf = (id: string) => MaddoxCampaignModel.findById(id).lean()
 const allMessages = (id: string) => MaddoxCampaignMessageModel.find({ campaignId: id }).setOptions(INCLUDE_DISCARDED).lean()
 
+it("voltar e desfazer restauram os vínculos privados da respectiva história", async () => {
+    const { id, owner, seats } = await playTo(1)
+    const revision = crypto.randomUUID()
+    await MaddoxCampaignModel.updateOne({ _id:id }, { $set: { plan: { revision, original: revision, current: revision, links: { npc: "antes" } } } })
+    await declareAll(id,seats,"Encontrar a guarda")
+    await MaddoxCampaignModel.updateOne({ _id:id }, { $set: { "plan.links.npc":"depois" } })
+    await declareAll(id,seats,"Partir")
+    await goto(id,owner,2)
+    expect((await campaignOf(id))?.plan?.links).toEqual({npc:"antes"})
+    await resume(id,owner)
+    expect((await campaignOf(id))?.plan?.links).toEqual({npc:"depois"})
+})
+
 beforeAll(async () => {
     mongo = await MongoMemoryServer.create()
     await mongoose.connect(mongo.getUri(), { dbName: "maddox_rewind_test" })

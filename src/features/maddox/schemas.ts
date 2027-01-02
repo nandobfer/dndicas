@@ -149,8 +149,10 @@ export const DEFAULT_MADDOX_SCENE_IMAGES: MaddoxSceneImagesSettings = {
 const instructionsField = z.string().trim().min(1, "Informe as instruções").max(MADDOX_INSTRUCTIONS_MAX, `Até ${MADDOX_INSTRUCTIONS_MAX.toLocaleString("pt-BR")} caracteres`)
 
 /** Configuração do Agente Maddox — mesmo schema na tela e na API. */
+import { campaignStructurerSettings } from "../ai/campaign-structurer"
 export const maddoxSettingsSchema = z
     .object({
+        preparation: campaignStructurerSettings.nullable().optional(),
         enabled: z.boolean({ error: "Informe se o Agente Maddox está ativo" }),
         main: maddoxMainModelSchema,
         interviewer: maddoxInterviewerModelSchema,

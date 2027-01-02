@@ -344,7 +344,8 @@ export function buildConsolidationInstructions(context: InterviewPromptContext, 
             ? ',\n  "startingLevel": <nível inicial combinado, de 1 a 20, ou null se não foi combinado>'
             : ',\n  "startingStage": "<estágio de experiência inicial combinado, em uma frase, adaptado ao cenário; ou null>"'
         base.push(
-            `Formato:\n{\n  "setting": {\n${keys}\n  },\n  "openingSituation": "<onde e quando a história começa, a condição inicial e o que coloca a narrativa em movimento>",\n  "campaignName": "<nome da campanha combinado na conversa, ou null se nenhum foi combinado>"${start}\n}`,
+            `Formato:\n{\n  "setting": {\n${keys}\n  },\n  "openingSituation": "<onde e quando a história começa, a condição inicial e o que coloca a narrativa em movimento>",\n  "agreements": ["<um acordo por linha: premissa, conflitos, limites, tom, condução, regras da casa e progressão efetivamente combinados>"],\n  "preference": null,\n  "campaignName": "<nome da campanha combinado na conversa, ou null se nenhum foi combinado>"${start}\n}`,
+            "Só substitua preference por tom, limites, progressão ou regras da casa se houver preferências declaradas incompatíveis nesse ponto e a decisão do grupo for indispensável. Resolva escolhas editoriais sozinho.",
         )
     } else {
         const keys = MADDOX_PROFILE_SECTIONS.map((item) => `    "${item.key}": "<${item.label}>"`).join(",\n")

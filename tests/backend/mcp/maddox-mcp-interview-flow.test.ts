@@ -182,6 +182,13 @@ describe("fluxo singleplayer pelo terminal", () => {
         expect(mine).toMatchObject({ ready: true, character: { name: "Lyra Ventobravo" } })
 
         // Início: a abertura vira tarefa do terminal, sem geração do servidor.
+        expect((await out("start_campaign", { campaignId: id })).error).toBeTruthy()
+        const { runs, versions } = await import("@/features/maddox/models/maddox-plan")
+        const revision = afterScenario.plan!.revision
+        const { EMPTY_PLAN } = await import("@/features/campaigns/plan/commands")
+        await versions().insertOne({ _id: revision, campaignId: id, source: "cenário", content: EMPTY_PLAN, agreements: ["SEGREDO-DO-PLANO"], opening: afterScenario.openingSituation })
+        await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "plan.current": revision, "plan.original": revision } })
+        await runs().updateOne({ _id: revision }, { $set: { state: "ready" }, $unset: { claim: 1 } })
         const started = await out("start_campaign", { campaignId: id })
         expect(started.error).toBeUndefined()
         let task = null as Record<string, unknown> | null
@@ -190,6 +197,7 @@ describe("fluxo singleplayer pelo terminal", () => {
             if (!task.taskId) await new Promise((resolve) => setTimeout(resolve, 20))
         }
         expect(task).toMatchObject({ kind: "narration" })
+        expect(JSON.stringify(task)).not.toContain("SEGREDO-DO-PLANO")
         expect(String(task!.instructions)).toContain("Aethra")
         await out("submit_narration", { campaignId: id, taskId: task!.taskId, content: "No cais, Lyra Ventobravo ouve o sino do farol. O que você faz?" })
         await waitForCampaignIdle(id)

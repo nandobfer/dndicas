@@ -194,6 +194,18 @@ beforeEach(async () => {
 })
 
 describe("reinício completo", () => {
+    it("preserva o original privado e apaga os vínculos da partida", async () => {
+        const { id, owner } = await playTo(1)
+        const revision = crypto.randomUUID()
+        await MaddoxCampaignModel.updateOne({ _id:id }, { $set: { plan: { revision, original: revision, current: "outra", links: { npc: "jogado" } } } })
+        const { versions, runs } = await import("@/features/maddox/models/maddox-plan")
+        const { EMPTY_PLAN } = await import("@/features/campaigns/plan/commands")
+        await versions().insertOne({ _id: revision, campaignId: id, content: EMPTY_PLAN, source: "entrevista", opening:"Abertura", agreements:[] })
+        await runs().updateOne({ _id: revision }, { $set: { state:"ready", campaignId:id, progress:{ stage:"outline", done:1, total:1 } } }, {upsert:true})
+        const detail = await settle(id, reset.resetCampaign(id,owner))
+        expect(detail.preparation?.ready).toBe(true)
+        expect((await campaignOf(id))?.plan).toMatchObject({original:revision, current:revision, links:{}})
+    })
     it("apaga a história jogada e devolve a campanha ao lobby do fim das entrevistas", async () => {
         const { id, owner, seats } = await playTo(3)
         const { npcId } = await seedPlayedTable(id, seats[1]!.characterId)

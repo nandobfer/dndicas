@@ -148,6 +148,7 @@ export const OPEX_FILES_CLEANUP_JOB_ID = "opex-files-cleanup"
 export const MADDOX_SESSIONS_CLEANUP_JOB_ID = "maddox-opencode-sessions-cleanup"
 /** Agente Maddox (DND-75): retoma as preparações de combate sem job vivo e encerra por tempo as travadas. */
 export const MADDOX_COMBAT_PREP_RECOVERY_JOB_ID = "maddox-combat-prep-recovery"
+export const MADDOX_PLAN_RECOVERY_JOB_ID = "maddox-plan-recovery"
 /** Agente Maddox (DND-28): tarefas do mestre pelo terminal órfãs ou paradas — expira, libera o lease e reverte ao servidor. */
 export const MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID = "maddox-harness-tasks"
 /** Materiais da campanha (DND-127): retoma as leituras paradas e limpa os envios abandonados. */
@@ -214,6 +215,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
         label: "Excluir as sessões do OpenCode pendentes do Agente Maddox",
         kind: "internal",
         schedule: { type: "interval", minutes: 60 },
+        enabled: true,
+    },
+    {
+        id: MADDOX_PLAN_RECOVERY_JOB_ID,
+        label: "Retomar a preparação de aventuras do Maddox",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
         enabled: true,
     },
     {

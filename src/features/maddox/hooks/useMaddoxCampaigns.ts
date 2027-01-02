@@ -59,9 +59,21 @@ export const useMaddoxCampaigns = () =>
 export const useMaddoxCampaign = (id: string) =>
     useQuery({
         queryKey: campaignKey(id),
+        refetchOnWindowFocus: "always",
+        refetchInterval: ({ state }) => state.data?.preparation && !state.data.preparation.ready ? 15000 : false,
         queryFn: async () => unwrapApi((await api.get<ApiResponse<MaddoxCampaignDetailDto>>(`${BASE}/${id}`)).data),
         retry: false,
     })
+
+export function usePlanCommand(id: string) {
+    const client = useQueryClient()
+    return useMutation({
+        mutationFn: async (input: { revision: string; answer?: string; confirmCharge?: boolean }) =>
+            api.post(`${BASE}/${id}/plan/${input.answer ? "preference" : "retry"}`, input),
+        onSettled: () => client.invalidateQueries({ queryKey: campaignKey(id) }),
+        onError: error => toast.error(apiErrorMessage(error, "Não foi possível retomar a preparação.")),
+    })
+}
 
 export const useMaddoxInviteLink = (id: string, enabled: boolean) =>
     useQuery({

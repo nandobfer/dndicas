@@ -57,7 +57,9 @@ export async function maddoxOpexAvailability(settings: MaddoxSettings, rigor: Ma
 
 export async function getMaddoxSettings(): Promise<MaddoxSettingsDto> {
     const [{ settings, isDefault, updatedAt }, scripts] = await Promise.all([loadMaddoxSettings(), getAllMaddoxScripts()])
-    return { settings, isDefault, availability: await maddoxAvailability(settings), updatedAt: updatedAt ? updatedAt.toISOString() : null, scripts }
+    const { loadCampaignStructurer, structurerAvailability } = await import("@/features/ai/server/campaign-structurer")
+    const preparationAvailability = await structurerAvailability(settings.preparation ?? (await loadCampaignStructurer()).settings)
+    return { settings, isDefault, preparationAvailability, availability: await maddoxAvailability(settings), updatedAt: updatedAt ? updatedAt.toISOString() : null, scripts }
 }
 
 /** Campos que não se aplicam ao provedor escolhido (agente fora do OpenCode, amostragem) são gravados vazios. */
@@ -88,6 +90,7 @@ export function normalizeMaddoxSettings(input: MaddoxSettings): MaddoxSettings {
 /** Salva conferindo no catálogo os modelos, variantes e agentes do OpenCode do Maddox, do entrevistador e de cada rigor. */
 export async function saveMaddoxSettings(input: MaddoxSettings, actorId: string): Promise<MaddoxSettingsDto> {
     const next = normalizeMaddoxSettings(input)
+    if (next.preparation) await assertCatalog(next.preparation.structurer)
     await assertCatalog({ enabled: next.enabled, ...next.main })
     if (next.interviewer.provider) await assertCatalog({ enabled: next.enabled, ...next.interviewer, temperature: null, maxOutputTokens: null })
     if (next.opexCharacter.provider) await assertCatalog({ enabled: next.enabled, ...next.opexCharacter, temperature: null, maxOutputTokens: null })

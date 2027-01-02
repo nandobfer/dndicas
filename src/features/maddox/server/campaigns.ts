@@ -4,7 +4,8 @@ import { AcaoAuditoria, dbConnect, recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { loggerFor } from "@/lib/logger"
 import { User } from "@/features/users/models/user"
-import { MADDOX_CAMPAIGN_AUDIT_ENTITY, MADDOX_COMBAT_DIFFICULTY_DEFAULT, MADDOX_DEFAULT_DENSITY, MADDOX_INVITE_CLOSED_STATUSES, MADDOX_OPEX_INTERVIEW_FAILED_MESSAGE, MADDOX_OPEX_LABEL, MADDOX_OPEX_STALE_MS, MADDOX_PROGRESSION_DEFAULT, MADDOX_SHEET_RIGORS, type MaddoxCampaignStatus } from "../constants"
+import { MADDOX_CAMPAIGN_AUDIT_ENTITY, MADDOX_COMBAT_DIFFICULTY_DEFAULT, MADDOX_DEFAULT_DENSITY, MADDOX_INVITE_CLOSED_STATUSES, MADDOX_OPEX_INTERVIEW_FAILED_MESSAGE, MADDOX_OPEX_LABEL, MADDOX_OPEX_STALE_MS, MADDOX_PROGRESSION_DEFAULT, type MaddoxCampaignStatus } from "../constants"
+import { hasLevels, progressionModeOf } from "./progression-mode"
 import { MaddoxCampaignMemberModel, MaddoxCampaignModel, MaddoxCharacterModel, MaddoxCombatModel, MaddoxSceneImageModel, type IMaddoxCampaign, type IMaddoxCampaignMember, type IMaddoxCharacter } from "../models"
 import type { CreateMaddoxCampaignInput, UpdateMaddoxCampaignInput } from "../campaign-schemas"
 import type {
@@ -218,7 +219,7 @@ async function buildDtos(campaigns: CampaignDoc[], userId: string): Promise<(Omi
             density: campaign.density ?? MADDOX_DEFAULT_DENSITY,
             combatDifficulty: campaign.combatDifficulty ?? MADDOX_COMBAT_DIFFICULTY_DEFAULT,
             startingLevel: campaign.startingLevel ?? null,
-            progression: MADDOX_SHEET_RIGORS.includes(campaign.rigor) ? (campaign.progression?.mode ?? MADDOX_PROGRESSION_DEFAULT) : null,
+            progression: progressionModeOf(campaign),
             startingStage: campaign.startingStage ?? "",
             worldCatalog: worldCatalogOf(campaign.worldCatalog),
             masterEngine: campaign.masterEngine ?? "server",
@@ -282,6 +283,7 @@ export async function getCampaignDetail(campaignId: string, userId: string): Pro
     return {
         ...dto!,
         myMemberId: dto!.myMemberId ?? "",
+        ...(campaign.plan ? { preparation: await (await import("./plan/service")).preparationOf(campaign, userId) } : {}),
         inviteOpen: inviteOpen(campaign.status),
         masterRevertedAt: iso(campaign.masterSeat?.revertedAt),
         setting: campaign.setting ?? "",
@@ -321,7 +323,7 @@ export async function createCampaign(input: CreateMaddoxCampaignInput, userId: s
 
     const harness = options.engine === "harness"
     // DND-56: modo de progressão e nível inicial só nos graus com ficha (o modo não muda depois).
-    const withSheet = MADDOX_SHEET_RIGORS.includes(input.rigor)
+    const withSheet = hasLevels(input.rigor)
     const progression = withSheet ? { mode: input.progression ?? MADDOX_PROGRESSION_DEFAULT, declared: [], pendingMilestone: null } : null
     const campaign = await MaddoxCampaignModel.create({ name: input.name, ownerId: userId, rigor: input.rigor, progression, startingLevel: withSheet ? (input.startingLevel ?? null) : null, showCheckDc: input.showCheckDc ?? false, sceneImages: input.sceneImages ?? true, hidePlayerActions: input.hidePlayerActions ?? false, showEnemyHp: input.showEnemyHp ?? false, showAllyHp: input.showAllyHp ?? false, density: input.density ?? MADDOX_DEFAULT_DENSITY, combatDifficulty: input.combatDifficulty ?? MADDOX_COMBAT_DIFFICULTY_DEFAULT, status: "lobby", ...(harness ? { invite: { token: null, rotatedAt: null }, masterEngine: "harness", masterSeat: (await import("./harness-seat")).harnessSeat(userId) } : { invite: { token: newToken(), rotatedAt: new Date() } }) })
     try {
@@ -347,7 +349,7 @@ export async function updateCampaign(campaignId: string, input: UpdateMaddoxCamp
         throw new DomainError(409, "O grau de rigor só pode mudar no lobby, antes da entrevista de cenário.", "RIGOR_LOCKED")
     }
     if (input.startingLevel !== undefined && input.startingLevel !== (campaign.startingLevel ?? null)) {
-        if (!MADDOX_SHEET_RIGORS.includes(input.rigor ?? campaign.rigor)) throw new DomainError(409, "O nível inicial só existe nos graus com ficha (Equilibrado, Rigoroso e Fiel ao D&D).", "LEVEL_DISABLED")
+        if (!hasLevels(input.rigor ?? campaign.rigor)) throw new DomainError(409, "O nível inicial só existe nos graus com ficha (Equilibrado, Rigoroso e Fiel ao D&D).", "LEVEL_DISABLED")
         if (campaign.status !== "lobby" && campaign.status !== "interview") throw new DomainError(409, "O nível inicial só pode mudar antes de a campanha começar.", "LEVEL_LOCKED")
     }
     const next = {
@@ -370,7 +372,16 @@ export async function updateCampaign(campaignId: string, input: UpdateMaddoxCamp
         // a partir do próximo combate.
         ...(input.combatDifficulty !== undefined ? { combatDifficulty: input.combatDifficulty } : {}),
     }
-    await MaddoxCampaignModel.updateOne({ _id: campaign._id }, { $set: next })
+    const level = input.startingLevel !== undefined && input.startingLevel !== (campaign.startingLevel ?? null)
+    const previous = campaign.plan
+    if (level && previous?.pending) throw new DomainError(409, "Aguarde a confirmação do cenário.", "PLAN_PENDING")
+    const plan = level && previous ? (await import("./plan/service")).revised(previous) : undefined
+    const saved = await MaddoxCampaignModel.updateOne({ _id: campaign._id, ...(input.startingLevel !== undefined ? { status: campaign.status, startingLevel: campaign.startingLevel ?? null, "plan.revision": previous?.revision ?? null } : {}) }, { $set: { ...next, ...(plan ? { plan } : {}) } })
+    if (!saved.matchedCount) throw new DomainError(409, "A campanha mudou. Atualize e tente novamente.", "CAMPAIGN_CHANGED")
+    if (plan && previous) {
+        await (await import("../models/maddox-plan")).runs().updateOne({ _id: previous.revision }, { $set: { state: "superseded" } })
+        await (await import("./plan/service")).auditPlan(userId, campaignId, previous.revision, "maddox.plan.superseded")
+    }
     await recordAudit({
         userId,
         entidade: MADDOX_CAMPAIGN_AUDIT_ENTITY,

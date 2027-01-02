@@ -155,7 +155,11 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
             await publishGameChanged(campaignId)
             return
         }
-        const existing = await MaddoxCampaignMessageModel.findOne({ campaignId, turnNumber, kind: "narration", ...segmentFilter(round) }).select("_id").lean()
+        const existing = await MaddoxCampaignMessageModel.findOne({ campaignId, turnNumber, kind: "narration", ...segmentFilter(round) }).select("_id +planEvent").lean<MessageDoc>()
+        if (existing?.planEvent?.closing && existing.planEvent.version === campaign.plan?.current) {
+            const { title, summary } = existing.planEvent.closing
+            await (await import("./level-ups")).recordChapter(campaignId, title, summary, turnNumber, { token, id: existing._id })
+        }
         if (!existing) {
             const actions = await MaddoxCampaignMessageModel.find({ campaignId, turnNumber: turnNumber - 1, turnAction: true }).sort({ _id: 1 }).lean<MessageDoc[]>()
             let declarations: MaddoxMasterDeclaration[] = actions.map((action) => ({
@@ -213,12 +217,17 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
             const tacticalMessages = tacticalRigor ? await (await import("./tactical-master")).commitTacticalWorkspace(campaignId, jobId) : []
             const combat = combatModule && combatEvents.length ? await combatModule.applyCombatDrafts(campaign, turnNumber, combatEvents, round) : { messages: [], touched: [], extraMessages: [] }
             const combatCard = (plan: { event: "start" | "end"; combatId: Types.ObjectId }) => ({ campaignId, turnNumber, phase: "master" as const, kind: "combat" as const, content: "", segment: round, combat: plan })
+            const { maddoxJobMeta, jobDraftProgression } = await import("./game-live")
+            const position = maddoxJobMeta(String(campaignId),jobId)?.plan
+            const progression = jobDraftProgression(String(campaignId),jobId)
+            const planEvent = campaign.plan?.current ? { version: campaign.plan.current, chapter: position?.chapter, reached: position?.reached ?? [], closing: progression?.chapter } : undefined
+            if (!isActiveMaddoxJob(String(campaignId), jobId)) throw new GenerationInterruptedError()
             const inserted = await MaddoxCampaignMessageModel.insertMany(
                 [
                     ...combat.messages.filter((plan) => plan.event === "start").map(combatCard),
                     // Bloco de um adversário (DND-25): os dados (cards das ações) vêm antes da narração dele.
                     ...(blockBefore?.kind === "npc" ? tacticalMessages : []),
-                    { campaignId, turnNumber, phase: "master", kind: "narration", content, segment: round, actionOptions, opexNpcFailures: opexNpcFailures.length ? opexNpcFailures : null },
+                    { campaignId, turnNumber, phase: "master", kind: "narration", content, segment: round, planEvent, actionOptions, opexNpcFailures: opexNpcFailures.length ? opexNpcFailures : null },
                     ...(restDoc ? [restDoc] : []),
                     ...drafts.map((draft) => draftCheckMessage(campaignId, turnNumber, round, draft)),
                     ...(blockBefore?.kind === "npc" ? [] : tacticalMessages),
@@ -228,6 +237,10 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
                 { ordered: true },
             )
             const message = inserted.find((item) => item.kind === "narration")
+            if (planEvent?.closing && progression) {
+                await (await import("./level-ups")).recordChapter(campaignId, planEvent.closing.title, planEvent.closing.summary, turnNumber, { token, id: message!._id })
+                progression.chapter = null
+            }
             // DND-28: a narração aceita do terminal só vira concluída depois de gravada (senão a retomada a reaproveita).
             if (master.engine === "harness") await (await import("./harness-tasks")).confirmHarnessNarration(String(campaignId), jobId)
             if (combatModule && round === 0) await combatModule.countCombatNarration(campaignId, [...(combatBefore ? [combatBefore._id] : []), ...combat.touched])
@@ -780,6 +793,8 @@ export async function startCampaign(campaignId: string, userId: string): Promise
     } else {
         throw new DomainError(409, "Esta campanha já foi iniciada.", "CAMPAIGN_ALREADY_STARTED")
     }
+    if (campaign.plan && !(await (await import("./plan/service")).preparationOf(campaign, userId))?.ready)
+        throw new DomainError(409, "Aguarde a preparação da aventura.", "PLAN_PENDING")
     await assertMemberCanPlay(campaignId, userId)
     // DND-28: o Maddox precisa estar disponível antes de qualquer escrita (a abertura — e a reversão do terminal — dependem
     // dele). Vale para a web e para o MCP.
@@ -798,7 +813,7 @@ export async function startCampaign(campaignId: string, userId: string): Promise
     const token = randomUUID()
     const now = new Date()
     const started = await MaddoxCampaignModel.updateOne(
-        { _id: campaign._id, status: "lobby", "scenarioInterview.status": "done", ...(campaign.reset ? { "reset.id": campaign.reset.id } : { reset: null }) },
+        { _id: campaign._id, status: "lobby", "scenarioInterview.status": "done", "plan.revision": campaign.plan?.revision ?? null, "plan.current": campaign.plan?.current ?? null, ...(campaign.reset ? { "reset.id": campaign.reset.id } : { reset: null }) },
         { $set: { status: "active", startedAt: now, reset: null, turn: { number: 1, phase: "master", startedAt: now, eligibleMemberIds: [], declaredMemberIds: [], generating: { token, startedAt: now }, failedAt: null, checkRound: 0, awaitingChecks: false } } },
     )
     if (started.modifiedCount === 0) throw new DomainError(409, "Esta campanha já foi iniciada.", "CAMPAIGN_ALREADY_STARTED")

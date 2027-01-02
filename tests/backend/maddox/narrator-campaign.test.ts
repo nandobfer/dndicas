@@ -151,6 +151,40 @@ beforeEach(async () => {
     savedSettings.current = null
 })
 
+it("abre com o conflito e os acordos, aceita um desvio e só registra o marco após a fala", async () => {
+    const { owner, player, id } = await narrativeTable()
+    const { applyPlan, EMPTY_PLAN } = await import("@/features/campaigns/plan/commands")
+    const { EMPTY_STORY } = await import("@/features/campaigns/plan/story")
+    const { versions, runs } = await import("@/features/maddox/models/maddox-plan")
+    const revision = crypto.randomUUID()
+    const chapter = crypto.randomUUID()
+    const mark = crypto.randomUUID()
+    const conflict = "Duas facções disputam a água."
+    const content = applyPlan({ ...EMPTY_PLAN, story: { ...EMPTY_STORY, conflict } }, [
+        { type: "add", kind: "chapter", id: chapter, parentId: null, index: null, changes: { title: "A seca" } },
+        { type: "add", kind: "milestone", id: mark, parentId: chapter, index: null, changes: { title: "Conselho" } },
+        { type: "add", kind: "chapter", id: crypto.randomUUID(), parentId: null, index: null, changes: { title: "SEGREDO-FUTURO" } },
+    ])
+    await versions().insertOne({ _id: revision, campaignId: id, source: "entrevista", opening: "No porto", agreements: ["Negociação, sem combate obrigatório."], content })
+    await runs().updateOne({ _id: revision }, { $set: { campaignId: id, state: "ready", progress: { stage: "milestones", done: 1, total: 1 } } }, { upsert: true })
+    await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { plan: { revision, current: revision, original: revision } } })
+    script.push([{ tools: [{ name: "get_narrative_plan", input: {} }, { name: "update_campaign_state", input: { reached: [mark], scene: "Conselho" } }], text: "Os dois líderes pedem água. Como vão negociar?" }], [{ text: "A cisterna resolve a disputa." }])
+    await game.startCampaign(id, owner)
+    await waitForCampaignIdle(id)
+    expect(calls[0]!.instructions).toContain(conflict)
+    expect(calls[0]!.instructions).toContain("sem combate obrigatório")
+    expect(calls[0]!.instructions).not.toContain("SEGREDO-FUTURO")
+    const message = await MaddoxCampaignMessageModel.findOne({ campaignId:id, kind:"narration" }).select("+planEvent").lean()
+    expect(message?.planEvent).toMatchObject({ chapter, reached: [mark] })
+    expect(message?.content).toContain("negociar")
+    await game.submitGameAction(id, {kind:"declaration", content:"Abrimos uma cisterna."}, owner)
+    await game.submitGameAction(id, {kind:"pass"}, player)
+    await waitForCampaignIdle(id)
+    expect(calls[1]!.instructions).toContain(`"reached":["${mark}"]`)
+    expect(calls[1]!.userText).toContain("cisterna")
+    expect(JSON.stringify(await game.getGameState(id, player))).not.toContain(mark)
+})
+
 describe("DND-81 — narrador com provedor customizado salvo", () => {
     it("a narração chega ao adaptador com o provedor, o modelo e a variante salvos", async () => {
         const { DEFAULT_MADDOX_SETTINGS, maddoxSettingsSchema } = await import("@/features/maddox/schemas")

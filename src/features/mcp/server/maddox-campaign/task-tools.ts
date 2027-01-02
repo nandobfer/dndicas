@@ -149,7 +149,7 @@ function registerNarratorTool(server: McpServer, context: CampaignMcpContext, to
             const { isActiveMaddoxJob } = await import("@/features/maddox/server/game-live")
             if (!task.jobId || !isActiveMaddoxJob(campaignId, task.jobId)) throw new DomainError(409, "Esta tarefa do mestre não vale mais. Chame get_master_task.", "TASK_EXPIRED")
             const { runMaddoxTool } = await import("@/features/maddox/server/master-tools")
-            const output = await runMaddoxTool(tool, { campaignId: new Types.ObjectId(campaignId), turnNumber: task.turnNumber, jobId: task.jobId }, input)
+            const output = await runMaddoxTool(tool, { campaignId: new Types.ObjectId(campaignId), turnNumber: task.turnNumber, jobId: task.jobId, personal: true }, input)
             // Mutações do mestre pelo terminal entram na trilha da campanha (com `via: "mcp"` e o token mascarado).
             if (!tool.readOnly) await auditMaster(context, campaignId, task, tool.name, { input })
             return output

@@ -81,6 +81,7 @@ import type { CampaignMemoryView } from "@/features/engramind/campaign-memory-fo
 const log = loggerFor({ module: "maddox", feature: "narrator-tools" })
 
 export interface MaddoxToolContext {
+    personal?: boolean
     campaignId: Types.ObjectId
     turnNumber: number
     /** Job da fila que está gerando (testes pedidos ficam nele até a narração ser gravada). */
@@ -179,6 +180,7 @@ async function saveNpc(context: MaddoxToolContext, input: SaveNpcInput): Promise
     if (input.status) set.status = input.status
     const existing = await MaddoxNpcModel.findOne({ campaignId: context.campaignId, nameKey }).select("_id name visibility").lean<{ _id: Types.ObjectId; name: string; visibility: (typeof MADDOX_VISIBILITIES)[number] }>()
     if (existing) {
+        if (context.personal && existing.visibility !== "players") throw new MaddoxToolError("Escolha outro nome para o NPC.")
         // A grafia gravada é a canônica: só muda com `newName` explícito.
         const newName = input.newName?.trim() ? clip(input.newName, MADDOX_TOOL_NAME_MAX) : null
         if (newName && keyOf(newName) !== nameKey) {
@@ -236,6 +238,13 @@ const coinsInput = z
     .describe("po = ouro, pp = prata, pe = electrum, pc = cobre, pl = platina")
 
 export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
+    ...(["get_narrative_plan", "get_planned_world"] as const).map(name => define({
+        name, readOnly: true, description: name === "get_narrative_plan" ? "Consulte os acordos, o capítulo atual e seus marcos. Avance de dez em dez." : "Consulte participantes do capítulo atual. Avance de dez em dez.",
+        input: z.object({ offset: z.number().int().nonnegative().optional() }),
+        async execute(context, input) {
+            return (await import("./plan/context")).consult(context, name === "get_planned_world", input.offset ?? 0)
+        },
+    })),
     define({
         name: "get_campaign_state",
         description: "Lê o estado atual da história (cena, local, situação, decisão aguardada) e a condição atual de cada personagem jogador.",
@@ -246,7 +255,7 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
                 MaddoxCampaignModel.findById(context.campaignId).select("state").lean<Pick<IMaddoxCampaign, "state">>(),
                 MaddoxCharacterModel.find({ campaignId: context.campaignId, status: "active" }).select("name currentState").lean<{ name: string; currentState?: string }[]>(),
             ])
-            return { state: stateShape(campaign), characters: characters.map((character) => ({ name: character.name, currentState: character.currentState ?? "" })) }
+            return { state: context.personal ? (await import("./journal")).stateDto(campaign?.state) : stateShape(campaign), characters: characters.map((character) => ({ name: character.name, currentState: character.currentState ?? "" })) }
         },
     }),
     define({
@@ -259,17 +268,23 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
             location: optionalText.describe("Onde o grupo está"),
             situation: optionalText.describe("Situação imediata: participantes, condição, último acontecimento"),
             pendingDecision: optionalText.describe("Pergunta ou decisão aguardada dos jogadores"),
+            reached: z.array(z.uuid()).optional().describe("IDs dos marcos do capítulo que de fato aconteceram nesta narração. Nunca antecipe acontecimentos."),
         }),
         async execute(context, input) {
             const fit = fitter()
             const set: Record<string, unknown> = { "state.updatedTurn": context.turnNumber, "state.updatedAt": new Date() }
+            if (input.reached?.length) {
+                const plan = context.jobId ? maddoxJobMeta(String(context.campaignId),context.jobId)?.plan : null
+                if (!plan || context.personal || input.reached.some(id => !plan.marks.includes(id))) throw new MaddoxToolError("Marco fora do capítulo atual.")
+                plan.reached = [...new Set([...plan.reached, ...input.reached])]
+            }
             const written = MADDOX_CAMPAIGN_STATE_FIELDS.filter((field) => input[field] !== undefined)
             for (const field of written) set[`state.${field}`] = fit.fit(field, input[field]!)
             // Regravado com o aviso de que é público: passa a aparecer no Diário da campanha (Maddox 9).
             await MaddoxCampaignModel.updateOne({ _id: context.campaignId }, { $set: set, ...(written.length ? { $addToSet: { "state.publicFields": { $each: written } } } : {}) }, { timestamps: false })
             const campaign = await MaddoxCampaignModel.findById(context.campaignId).select("state").lean<Pick<IMaddoxCampaign, "state">>()
             const warning = await combatConditionWarning(context.campaignId, written.map((field) => input[field] ?? "").join("\n"), null)
-            return { saved: true, state: stateShape(campaign), ...(warning ? { aviso: warning } : {}), ...fit.notice() }
+            return { saved: true, state: context.personal ? (await import("./journal")).stateDto(campaign?.state) : stateShape(campaign), ...(warning ? { aviso: warning } : {}), ...fit.notice() }
         },
     }),
     define({
@@ -282,7 +297,7 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
                 .sort({ updatedAt: -1 })
                 .limit(100)
                 .lean<IMaddoxNpc[]>()
-            return { npcs: npcs.map((npc) => npcDto(npc, false)) }
+            return { npcs: npcs.filter(npc => !context.personal || npc.visibility === "players").map((npc) => npcDto(npc, false)) }
         },
     }),
     define({
@@ -292,8 +307,8 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
         input: z.object({ name: z.string().min(1).describe("Nome do NPC") }),
         async execute(context, input) {
             const npc = await MaddoxNpcModel.findOne({ campaignId: context.campaignId, nameKey: keyOf(input.name) }).lean<IMaddoxNpc>()
-            if (!npc) return { found: false, message: `Nenhum NPC chamado "${input.name}" nesta campanha.` }
-            return { found: true, npc: npcDto(npc, true) }
+            if (!npc || context.personal && npc.visibility !== "players") return { found: false, message: `Nenhum NPC chamado "${input.name}" nesta campanha.` }
+            return { found: true, npc: npcDto(npc, !context.personal) }
         },
     }),
     define({
@@ -304,6 +319,7 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
         input: z.object({
             name: z.string().min(1).describe("Nome do NPC"),
             newName: z.string().optional().describe("Só para renomear um NPC que já existe"),
+            plannedId: z.string().regex(/^[a-f0-9]{24}$/).optional().describe("Identidade de get_planned_world ao introduzir o NPC"),
             publicDescription: optionalText.describe("Aparência, papel e o que os jogadores sabem"),
             masterNotes: optionalText.describe("Conhecimento exclusivo do mestre"),
             visibility: z.enum(MADDOX_VISIBILITIES).optional().describe("players = os jogadores já conhecem; master = só o mestre"),
@@ -311,7 +327,24 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
             gerarRetrato: z.boolean().optional().describe("true = NPC importante que os jogadores conhecem: ganha um retrato (uma vez), se a situação \"Retrato de NPC\" estiver ativa. Com o retrato automático ligado, NPC conhecido ganha retrato sem este campo"),
         }),
         async execute(context, input) {
+            const plannedId = !context.personal && input.plannedId
+            const campaign = plannedId ? await MaddoxCampaignModel.findById(context.campaignId).lean<IMaddoxCampaign>() : null
+            if (plannedId) {
+                const version = campaign?.plan?.current
+                const job = context.jobId && maddoxJobMeta(String(context.campaignId), context.jobId)
+                if (!version || !job || job.plan?.version !== version || !(await (await import("../models/maddox-plan")).entities().findOne({ campaignId: String(context.campaignId), version, "item.id": plannedId, "item.kind": "npc" })))
+                    throw new MaddoxToolError("Participante fora da preparação.")
+                const linked = campaign?.plan?.links?.[plannedId]
+                if (linked) {
+                    const npc = await MaddoxNpcModel.findOne({ _id: linked, campaignId: context.campaignId }).lean<IMaddoxNpc>()
+                    if (npc) input.name = npc.name
+                } else {
+                    const existing = await MaddoxNpcModel.findOne({ campaignId: context.campaignId, nameKey: keyOf(input.name) }).select("_id").lean()
+                    if (existing && Object.values(campaign?.plan?.links ?? {}).includes(String(existing._id))) throw new MaddoxToolError("Diferencie os NPCs homônimos com um sobrenome ou título.")
+                }
+            }
             const { output: saved, npcId, visibility } = await saveNpc(context, input)
+            if (plannedId && campaign?.plan?.current) await MaddoxCampaignModel.updateOne({ _id: context.campaignId, status: "active", "plan.current": campaign.plan.current, "turn.generating.token": campaign.turn?.generating?.token }, { $set: { [`plan.links.${plannedId}`]: String(npcId) } })
             // NPC Opex que morre deixa de ser Opex sozinho (DND-27).
             if (input.status === "dead") {
                 const { retireOpexNpcIfDead } = await import("./opex-npcs")
@@ -346,7 +379,7 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
                 const found = query
                     ? await memories.searchCampaignMemories(campaignId, { query, kind: input.kind, limit, scope: "all", reader: "maddox" })
                     : (await memories.listCampaignMemories(campaignId, { kind: input.kind, limit, scope: "all", reader: "maddox" })).items
-                return { memories: found.map(memoryDto) }
+                return { memories: found.filter(m => !context.personal || m.visibility === "players").map(memoryDto) }
             } catch (error) {
                 memoryToolError(error)
             }
@@ -1796,6 +1829,19 @@ export async function runMaddoxTool(tool: MaddoxMasterTool, context: MaddoxToolC
     const parsed = tool.input.safeParse(rawInput ?? {})
     if (!parsed.success) throw new MaddoxToolError(`Entrada inválida para ${tool.name}: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "entrada"}: ${issue.message}`).join("; ")}`)
     try {
+        const plan = context.jobId && maddoxJobMeta(String(context.campaignId),context.jobId)?.plan
+        if (plan && !tool.readOnly) {
+            const { checkPublicText } = await import("./plan/context")
+            const check = (value: unknown): void => {
+                if (typeof value === "string") checkPublicText(value, plan.version, plan.protectedIds)
+                else if (value && typeof value === "object") Object.values(value).forEach(check)
+            }
+            for (const [key, value] of Object.entries(parsed.data)) {
+                if (tool.name === "save_npc" && key === "plannedId") continue
+                if (tool.name === "update_campaign_state" && key === "reached") continue
+                check(value)
+            }
+        }
         const output = await tool.execute(context, parsed.data as never)
         if (!tool.readOnly) log.info({ tool: tool.name, campaignId: String(context.campaignId), turnNumber: context.turnNumber }, "[maddox] narrador gravou o estado")
         return output

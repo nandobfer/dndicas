@@ -116,6 +116,7 @@ export interface MaddoxCampaignListItemDto {
 }
 
 export interface MaddoxCampaignDetailDto extends Omit<MaddoxCampaignListItemDto, "lastSceneImageUrl"> {
+    preparation?: import("./plan-types").Preparation
     /** Id do meu registro de membro (sair da campanha). */
     myMemberId: string
     /** Convites abertos nesta fase (`false` em encerrada/arquivada). */

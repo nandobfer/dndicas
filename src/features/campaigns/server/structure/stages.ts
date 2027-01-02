@@ -79,6 +79,10 @@ async function read(job: Job): Promise<Round> {
     const budget = await settleBudget(job.doc.budget, job.settings)
     if (budget !== job.doc.budget) await commit(job, { budget })
     job.doc.budget = budget
+    if (job.adapter) {
+        const facts = masterFacts(config.idea, "Cenário confirmado", 0).map((fact, i) => ({ ...fact, code: `E${i + 1}` }))
+        return { budget, width: job.settings.concurrency, facts, byCode: new Map(facts.map(f => [f.code, f])), supported: new Set(), swapped: [], context: { freedom: config.freedom, facts, decisions: [] }, gaps: [] }
+    }
     const sources = await loadSources(campaignId, config)
     const [{ blocks, gaps }, conflicts] = await Promise.all([loadBlocks(campaignId, config, sources), decidedConflicts(campaignId, config)])
     if (!blocks.length && !config.idea) throw new StageError("empty", true)
@@ -214,7 +218,7 @@ export async function generate(job: Job): Promise<Generated> {
     const { context, facts } = reading
     const faithful = config.freedom === "faithful"
     const items = knownItems(doc)
-    const records = (await loadRecords(doc._id, null)).filter((record) => REFERABLE.has(record.kind))
+    const records = job.adapter ? [] : (await loadRecords(doc._id, null)).filter((record) => REFERABLE.has(record.kind))
     const known = new Set(items.flatMap((item) => [`entry:${item.id}`, ...(item.target ? [item.target] : [])]))
     const related = citedRecords(records, facts).filter((record) => !known.has(record.id))
     const everything = facts.map((fact) => `${fact.name} ${fact.text}`).join("\n")
@@ -228,7 +232,7 @@ export async function generate(job: Job): Promise<Generated> {
 
     // 1. Quem e o que faz parte: num pedido só, junto com a história, ou levantado por partes.
     const listed = listFor(existing, new Map(), listRoom(budget), mentionedIn(everything))
-    const input = { idea: config.idea, rules: config.houseRules, levels: config.levels, list: listed }
+    const input = { idea: job.adapter ? "A entrevista confirmada está nos fatos. Respeite todos os acordos." : config.idea, rules: config.houseRules, levels: config.levels, list: listed }
     const instructions = rules.foundation
     const count1 = facts.filter((fact) => !fact.code.startsWith("M")).length
     const together = async () => {

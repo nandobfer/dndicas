@@ -464,7 +464,7 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
     const npcBlock = narrating && task.tactical?.block?.kind === "npc"
     const userText = [
         transcript ? `# Últimos acontecimentos\n\n${mentionsToMarkup(transcript)}` : null,
-        narratorTaskText(args.task, { density: context.campaign.density ?? MADDOX_DEFAULT_DENSITY, combatDifficulty, actionOptions, opexNpcs: opexNpcs && !npcBlock ? context.opexNpcNames : [] }),
+        narratorTaskText(args.task, { density: context.campaign.density ?? MADDOX_DEFAULT_DENSITY, combatDifficulty, actionOptions, opexNpcs: opexNpcs && !npcBlock && args.engine !== "harness" ? context.opexNpcNames : [] }),
         remindersText || null,
         progressionText,
     ]
@@ -497,7 +497,13 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
     // campanha voltou ao servidor), o Maddox do servidor gera aqui mesmo, com o teto de duração de sempre.
     let finished: string | null = null
     if (args.engine === "harness") {
-        finished = await harnessGeneration(args, promptContext, userText, flags, sink)
+        const released = {
+            ...promptContext, agentMemories: "",
+            state: (await import("./journal")).stateDto(context.campaign.state),
+            npcs: promptContext.npcs.filter(n => n.visibility === "players").map(n => ({ ...n, masterNotes: "" })),
+            memories: promptContext.memories.filter(m => m.visibility === "players"),
+        }
+        finished = await harnessGeneration(args, released, userText, flags, sink)
         if (finished === null) {
             // Volta ao servidor: o teto de duração de sempre, com rejeição independente do provedor (um stream que ignore o
             // abort não segura a fila da campanha).
@@ -604,7 +610,19 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
     const { args, model, settings, context, promptContext, userText, endUser, signal } = input
     const { checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest } = input.flags
     const campaignId = new Types.ObjectId(args.campaignId)
-    const stream = liveText(sink)
+    const version = context.campaign.plan?.current
+    let privateIds: string[] = []
+    if (version && (args.task.kind === "narration" || args.task.kind === "continuation")) {
+        const { narrative, planInstructions } = await import("./plan/context")
+        const { protectedIds, ...part } = await narrative(context.campaign)
+        privateIds = protectedIds
+        const job = (await import("./game-live")).maddoxJobMeta(args.campaignId, args.jobId)
+        if (job) job.plan = { version, chapter: part.chapter?.id, marks: part.marks.map(mark => mark.id), reached: [], protectedIds }
+        promptContext.instructions += `\n${planInstructions}\n${JSON.stringify({ ...part, marks: part.marks.slice(0,10) })}`
+    }
+    // Com contexto privado o texto só sai depois da conferência, inclusive para o stream.
+    let visible = ""
+    const stream = liveText(version ? { delta: text => { visible += text }, replace: text => { visible = text }, tool: running => sink.tool(running) } : sink)
     let failure: string | null = null
     if (model.provider === "opencode") {
         const [{ ensureMaddoxMcp }, { ensureMaddoxSession }, { createMaddoxTurnToken }, { streamAi }] = await Promise.all([import("./opencode-mcp"), import("./opencode-sessions"), import("./master-turn-token"), import("@/lib/ai/stream")])
@@ -640,7 +658,13 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
     if (signal?.aborted) throw new Error(MADDOX_MASTER_TIMEOUT_MESSAGE)
     sink.tool(false)
     const finished = stream.finish().trim()
-    if (failure) throw new Error(failure)
+    if (failure) throw new Error(version ? "Falha ao gerar a narração da aventura." : failure)
+    if (version) {
+        const { checkPublicText } = await import("./plan/context")
+        checkPublicText(finished, version, privateIds)
+        checkPublicText(visible, version, privateIds)
+        if (visible) sink.delta(visible)
+    }
     return finished
 }
 
