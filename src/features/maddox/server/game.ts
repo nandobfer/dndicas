@@ -237,6 +237,16 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
                 { ordered: true },
             )
             const message = inserted.find((item) => item.kind === "narration")
+            const publications = maddoxJobMeta(String(campaignId), jobId)?.publicDrafts
+            if (message && publications) {
+                for (const draft of publications.splice(0)) {
+                    if (!isActiveMaddoxJob(String(campaignId), jobId)) throw new GenerationInterruptedError()
+                    try { await draft.apply(message.content) }
+                    catch {
+                        log.warn({ campaignId: String(campaignId), turnNumber, tool: draft.tool }, "[maddox] registro público não aplicado após a narração")
+                    }
+                }
+            }
             if (planEvent?.closing && progression) {
                 await (await import("./level-ups")).recordChapter(campaignId, planEvent.closing.title, planEvent.closing.summary, turnNumber, { token, id: message!._id })
                 progression.chapter = null

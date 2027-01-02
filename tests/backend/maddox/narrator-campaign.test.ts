@@ -13,7 +13,7 @@ import { maddoxUserChannel } from "@/lib/pusher/channel-names"
  */
 
 type ToolCall = { name: string; input: Record<string, unknown>; observe?: (result: unknown) => void }
-type Step = { tools?: ToolCall[]; text?: string | (() => string) }
+type Step = { tools?: ToolCall[]; text?: string | (() => string); failAfterTools?: boolean }
 
 const calls: { instructions: string; userText: string; toolNames: string[] }[] = []
 /** Roteiro por geração (na ordem em que o narrador é chamado). */
@@ -23,6 +23,7 @@ const agreement = "Negociação, sem combate obrigatório."
 const conflict = "As guildas disputam o abastecimento."
 const secret = "A conselheira envenenou o poço."
 const letter = "O escrivão falsificou o selo."
+const hidingPlace = "O original está no farol."
 const open = "Abro a gaveta e leio a carta."
 vi.mock("@/lib/ai/catalog", () => ({ listAiModels: async () => [{ id: "gemini-test", contextWindow: 32000 }] }))
 const reviews: { conhecido: unknown; privado: unknown; saída: string }[] = []
@@ -79,7 +80,8 @@ vi.mock("@/lib/ai/stream", () => ({
             reviews.push(decision)
             if (decision.saída.includes(letter)) {
                 const witnessed = decision.evidências.some((e: { semRolagem?: string; actions: string[] }) => e.semRolagem && e.actions.includes(open))
-                return { text: witnessed && JSON.stringify(decision.privado).includes(letter) ? "LIBERAR" : "RECUSAR" }
+                const confirmed = decision.conhecido?.narraçãoConfirmada?.includes(letter)
+                return { text: (witnessed || confirmed) && JSON.stringify(decision.privado).includes(letter) ? "LIBERAR" : "RECUSAR" }
             }
             const leak = JSON.stringify(decision.privado).includes(secret) && /veneno|envenenou/.test(decision.saída)
             return { text: leak ? "RECUSAR" : "LIBERAR" }
@@ -116,6 +118,10 @@ vi.mock("ai", () => ({
                         } catch (error) {
                             yield { type: "tool-error", toolCallId, toolName: call.name, error }
                         }
+                    }
+                    if (step.failAfterTools) {
+                        yield { type: "error", error: new Error("falha depois da ferramenta") }
+                        return
                     }
                     const text = typeof step.text === "function" ? step.text() : step.text
                     if (text) for (const piece of text.match(/[\s\S]{1,12}/g) ?? []) yield { type: "text-delta", text: piece }
@@ -220,6 +226,7 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
         const cast = story.cast!(prompt) as { sheets: { text: ReturnType<typeof part>[] }[] }
         cast.sheets[1]!.text.push(part(secret, [], true))
         cast.sheets[1]!.text.push(part(`Na gaveta há uma confissão assinada: ${letter}`, [], true))
+        cast.sheets[1]!.text.push(part(hidingPlace, [], true))
         return cast
     }
     const lobby = await completeInterview(id, "scenario", owner)
@@ -237,12 +244,15 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
         guide.id = mira.id
         guide.title = mira.data.title
     })
+    const drafted = vi.fn()
+    const saveLetter = { name: "save_memory", input: { title: "Confissão", kind: "fato", text: letter, visibility: "players" }, observe: drafted }
     script.push([{ tools: [
         { name: "get_planned_world", input: {}, observe: world },
         { name: "save_memory", input: { title: "O poço", kind: "local", text: secret, visibility: "players" } },
     ], text: () => guide.title ? `${guide.title} pergunta: ${conflict} Como vão negociar?` : "" }],
-    [{ tools: [{ name: "save_memory", input: { title: "Confissão", kind: "fato", text: letter, visibility: "players" } }], text: "A gaveta está fechada." }],
-    [{ text: `Na gaveta, a carta assinada confirma: ${letter}` }],
+    [{ tools: [saveLetter], text: "A gaveta está fechada." }],
+    [{ tools: [saveLetter], failAfterTools: true }],
+    [{ tools: [saveLetter], text: `Na gaveta, a carta assinada confirma: ${letter}` }],
     [{ text: "Foi a conselheira que pôs veneno na água." }])
     await game.startCampaign(id, owner)
     await waitForCampaignIdle(id)
@@ -256,7 +266,18 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
     await game.submitGameAction(id, { kind: "declaration", content: open }, owner)
     await game.submitGameAction(id, { kind: "pass" }, player)
     await waitForCampaignIdle(id)
+    expect(drafted).toHaveBeenCalledTimes(2)
+    expect(drafted).toHaveBeenLastCalledWith(expect.objectContaining({ draft: true }))
+    expect(await MaddoxCampaignMessageModel.exists({ campaignId: id, kind: "narration", turnNumber: 3 })).toBeNull()
+    const { searchJournal } = await import("@/features/maddox/server/journal")
+    expect(JSON.stringify(await searchJournal(id, { q: "escrivão" }, player))).not.toContain(letter)
+    expect(campaignMemoriesStore.all(id).some(m => m.text.includes(letter))).toBe(false)
+    await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "turn.failedAt": new Date(0) } })
+    await game.evaluateTurn(new mongoose.Types.ObjectId(id))
+    await waitForCampaignIdle(id)
     expect((await MaddoxCampaignMessageModel.findOne({ campaignId: id, kind: "narration", turnNumber: 3 }).lean())?.content).toContain(letter)
+    expect(campaignMemoriesStore.all(id).filter(m => m.text.includes(letter))).toHaveLength(1)
+    expect(JSON.stringify(await searchJournal(id, { q: "escrivão" }, player))).toContain(letter)
     await MaddoxCampaignModel.updateOne({ _id: id }, { $push: { chapters: { title: "Chegada", turnNumber: 1 } } })
     const { narrative, discoveryEvidence, publicationReview } = await import("@/features/maddox/server/plan/context")
     const next = await narrative((await MaddoxCampaignModel.findById(id).lean())!)
@@ -268,7 +289,6 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
     expect(reviews.some(r => r.saída.includes("veneno") && JSON.stringify(r.privado).includes(secret))).toBe(true)
     const events = vi.mocked(publishToChannels).mock.calls.filter(([channels]) => channels.includes(maddoxUserChannel(player)))
     expect(events.length).toBeGreaterThan(0)
-    const { searchJournal } = await import("@/features/maddox/server/journal")
     const exposed = JSON.stringify([events, lines, await campaigns.getCampaignDetail(id, player), await searchJournal(id, { q: "poço" }, player),
         await game.getGameState(id, player), await MaddoxCampaignMessageModel.find({ campaignId: id }).lean()])
     expect(exposed).not.toMatch(/conselheira|veneno|A cripta/)
@@ -279,14 +299,28 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
         if (Buffer.byteLength(prompt + instructions) > 32000) throw new Error("Janela excedida")
         const data = JSON.parse(prompt)
         if (data.saída === "Anoitece.") return "LIBERAR"
-        return JSON.stringify(data.histórico ?? []).includes(data.saída) ? "LIBERAR" : "HISTORICO"
+        if (!data.pendentes) return JSON.stringify({ pendentes: data.saída === both ? [letter, hidingPlace] : [data.saída] })
+        const provas = Object.entries<string>(data.pendentes).flatMap(([index, fact]) =>
+            JSON.stringify(data.histórico).includes(fact) ? [{ indice: Number(index), trecho: fact }] : [])
+        return JSON.stringify({ provas })
     })
+    const both = `${letter} ${hidingPlace}`
     const reviewLong = await publicationReview(id, lobby.preparation!.revision, next, {}, classifyHistory, [], [], 32000)
     await expect(reviewLong("Anoitece.")).resolves.toBeUndefined()
     expect(classifyHistory).toHaveBeenCalledOnce()
     await expect(reviewLong(letter)).resolves.toBeUndefined()
     expect(classifyHistory.mock.calls.length).toBeGreaterThan(4)
     await expect(reviewLong(secret)).rejects.toThrow(/sigilo/)
+    await expect(reviewLong(both)).rejects.toThrow(/sigilo/)
+    const later = await MaddoxCampaignMessageModel.create({ campaignId: id, turnNumber: 34, phase: "master", kind: "narration", content: hidingPlace })
+    classifyHistory.mockClear()
+    await expect(reviewLong(both)).resolves.toBeUndefined()
+    expect(classifyHistory.mock.calls.some(([, p]) => JSON.stringify(JSON.parse(p).pendentes) === JSON.stringify({ 0: letter }))).toBe(true)
+    await MaddoxCampaignMessageModel.collection.updateOne({ _id: later._id }, { $set: { discardedBy: { rewindId: crypto.randomUUID(), at: new Date() } } })
+    await expect(reviewLong(both)).rejects.toThrow(/sigilo/)
+    classifyHistory.mockResolvedValueOnce(JSON.stringify({ pendentes: [hidingPlace] }))
+        .mockResolvedValueOnce(JSON.stringify({ provas: [{ indice: 0, trecho: hidingPlace }] }))
+    await expect(reviewLong(hidingPlace)).rejects.toThrow(/sigilo/)
     await MaddoxNpcModel.create({ campaignId: id, name: "Mira", nameKey: "mira", visibility: "players", masterNotes: "Escondeu a prova na ponte." })
     for (const total of [9, 18]) {
         const evidence = discoveryEvidence({ kind: "continuation", turnNumber: 2, round: 1,

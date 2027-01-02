@@ -98,6 +98,13 @@ export interface MaddoxMasterTool {
 
 export class MaddoxToolError extends Error {}
 
+function recordReached(context: MaddoxToolContext, reached: string[]) {
+    if (!reached.length) return
+    const plan = context.jobId ? maddoxJobMeta(String(context.campaignId), context.jobId)?.plan : null
+    if (!plan || context.personal || reached.some(id => !plan.marks.includes(id))) throw new MaddoxToolError("Marco fora do capítulo atual.")
+    plan.reached = [...new Set([...plan.reached, ...reached])]
+}
+
 const clip = (value: string | undefined | null, max: number) => {
     const text = (value ?? "").trim()
     return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
@@ -276,11 +283,7 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
         async execute(context, input) {
             const fit = fitter()
             const set: Record<string, unknown> = { "state.updatedTurn": context.turnNumber, "state.updatedAt": new Date() }
-            if (input.reached?.length) {
-                const plan = context.jobId ? maddoxJobMeta(String(context.campaignId),context.jobId)?.plan : null
-                if (!plan || context.personal || input.reached.some(id => !plan.marks.includes(id))) throw new MaddoxToolError("Marco fora do capítulo atual.")
-                plan.reached = [...new Set([...plan.reached, ...input.reached])]
-            }
+            if (input.reached) recordReached(context, input.reached)
             const written = MADDOX_CAMPAIGN_STATE_FIELDS.filter((field) => input[field] !== undefined)
             for (const field of written) set[`state.${field}`] = fit.fit(field, input[field]!)
             // Regravado com o aviso de que é público: passa a aparecer no Diário da campanha (Maddox 9).
@@ -1845,6 +1848,10 @@ export async function runMaddoxTool(tool: MaddoxMasterTool, context: MaddoxToolC
     try {
         const job = context.jobId ? maddoxJobMeta(String(context.campaignId), context.jobId) : null
         const plan = job?.plan
+        const execute = () => {
+            if (context.jobId && !tool.readOnly && isAbortedMaddoxJob(context.jobId)) throw new MaddoxToolError("Esta narração foi interrompida.")
+            return tool.execute(context, parsed.data as never)
+        }
         if ((plan || job?.reviewPublication) && !tool.readOnly) {
             const { checkPublicText } = await import("./plan/context")
             const check = (value: unknown): void => {
@@ -1858,13 +1865,25 @@ export async function runMaddoxTool(tool: MaddoxMasterTool, context: MaddoxToolC
                 check(value)
                 if (tool.name !== "save_npc" || key !== "masterNotes") publication[key] = value
             }
-            if (job?.reviewPublication && !(tool.name === "save_memory" && publication.visibility === "master"))
-                await job.reviewPublication(JSON.stringify({ tool: tool.name, publication }))
+            const review = job?.reviewPublication
+            if (review && !(tool.name === "save_memory" && publication.visibility === "master")) {
+                const output = JSON.stringify({ tool: tool.name, publication })
+                // Estas ferramentas escrevem diretamente no Diário. A declaração ainda não comprova o resultado.
+                if (job?.publicDrafts && ["save_memory", "save_npc", "update_campaign_state", "update_character_state"].includes(tool.name)) {
+                    if (tool.name === "update_campaign_state" && Array.isArray(parsed.data.reached)) {
+                        // O vínculo privado precisa entrar no planEvent da própria mensagem, antes da escrita pública.
+                        recordReached(context, z.array(z.uuid()).parse(parsed.data.reached))
+                        delete parsed.data.reached
+                    }
+                    job.publicDrafts.push({ tool: tool.name, apply: async narration => {
+                        await review(output, { narration })
+                        await execute()
+                    } })
+                    return { draft: true, aviso: "O registro será conferido e aplicado depois da narração. Narre a descoberta antes de considerá-la pública." }
+                }
+                await review(output, {})
+            }
             if (context.jobId && isAbortedMaddoxJob(context.jobId)) throw new MaddoxToolError("Esta narração foi interrompida.")
-        }
-        const execute = () => {
-            if (context.jobId && !tool.readOnly && isAbortedMaddoxJob(context.jobId)) throw new MaddoxToolError("Esta narração foi interrompida.")
-            return tool.execute(context, parsed.data as never)
         }
         // A SDK pode emitir várias fichas no mesmo passo. Cada uma relê os vínculos da anterior.
         const result = job?.plan && tool.name === "save_npc" ? (job.pendingNpc ?? Promise.resolve()).then(execute) : execute()

@@ -613,7 +613,7 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
     const version = context.campaign.plan?.current
     let bindSession: ((id: string) => Promise<void>) | undefined
     let privateIds: string[] = []
-    let review: ((output: string) => Promise<void>) | undefined
+    let review: ((output: string, tool?: { narration?: string }) => Promise<void>) | undefined
     if (version) {
         const { narrative, planInstructions, publicationReview, discoveryEvidence, reviewSources } = await import("./plan/context")
         const privateMemories: unknown[] = promptContext.memories.filter(m => m.visibility !== "players")
@@ -623,6 +623,7 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
             (await listAiModels(model.provider)).find(row => row.id === model.model)?.contextWindow).catch(() => null)
         const decision = await narrative(context.campaign)
         const { protectedIds, ...part } = decision
+        const evidence = discoveryEvidence(args.task, context.campaign.rigor)
         review = await publicationReview(args.campaignId, version, decision, {
             setting: promptContext.setting, opening: promptContext.openingSituation,
             npcs: promptContext.npcs.filter(n => n.visibility === "players").map(n => ({ ...n, masterNotes: "" })),
@@ -635,11 +636,12 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
                 consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: args.campaignId },
             })
             return result.text
-        }, discoveryEvidence(args.task, context.campaign.rigor), privateMemories, window)
+        }, evidence, privateMemories, window)
         privateIds = protectedIds
         const job = (await import("./game-live")).maddoxJobMeta(args.campaignId, args.jobId)
         if (job) {
             job.reviewPublication = review
+            if (evidence.some(e => "semRolagem" in e)) job.publicDrafts = []
             job.recordPrivateMemories = sources.record
         }
         if (args.task.kind === "narration" || args.task.kind === "continuation") {
