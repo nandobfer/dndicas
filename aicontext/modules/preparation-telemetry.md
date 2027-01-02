@@ -258,3 +258,5 @@ Revisão integrada, evidências e lacunas: [validação da DND-147](../../docs/c
 ### Duração da preparação do Maddox
 
 O `work_ms` do Maddox inclui o tempo processado nas revisões substituídas da mesma entrevista. Para uma revisão interrompida durante a execução, o intervalo ativo termina no início da próxima revisão ou no vencimento da posse, o que ocorrer primeiro. `wait_ms` é o restante do tempo até a primeira aplicação.
+
+Ao recuperar uma posse vencida, a mesma escrita que instala a próxima acumula em `elapsed` o intervalo até o último progresso ou pulso persistido, limitado ao vencimento. O tempo sem trabalho confirmado depois desse marco conta como espera.

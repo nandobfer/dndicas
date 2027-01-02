@@ -34,17 +34,24 @@ export async function processPlans(id?: string) {
     const waiting = await runs().find(eligible, { projection: { _id: 1 } }).toArray()
     for (const { _id } of waiting) {
         const claim = randomUUID()
-        const run = await runs().findOneAndUpdate({ ...eligible, _id }, { $set: { claim, workingSince: Date.now(), until: Date.now()+LEASE, state: "running" } }, { returnDocument: "before" })
+        const started = Date.now()
+        // O último progresso ou pulso confirma trabalho. O restante da posse vencida pode ter sido indisponibilidade.
+        const run = await runs().findOneAndUpdate({ ...eligible, _id }, [{ $set: {
+            elapsed: { $add: [{ $ifNull: ["$elapsed", 0] }, { $cond: [
+                { $isNumber: "$workingSince" },
+                { $max: [0, { $subtract: [{ $min: [started, "$until", "$updatedAt"] }, "$workingSince"] }] }, 0,
+            ] }] },
+            claim, workingSince: started, updatedAt: started, until: started+LEASE, state: "running",
+        } }], { returnDocument: "before" })
         if (!run) continue
-        await leased(() => runs().updateOne({ _id, claim }, { $set: { until: Date.now()+LEASE } }),
-            signal => processRun(run, claim, signal))
+        await leased(() => runs().updateOne({ _id, claim }, { $set: { updatedAt: Date.now(), until: Date.now()+LEASE } }),
+            signal => processRun(run, claim, signal, started))
     }
     return `${waiting.length} preparação(ões) verificadas`
 }
 
-async function processRun(run: PlanRun, claim: string, signal: AbortSignal) {
+async function processRun(run: PlanRun, claim: string, signal: AbortSignal, started: number) {
     const { _id, campaignId, ownerId } = run
-    const started = Date.now()
     const scope = { _id: new Types.ObjectId(campaignId), ownerId, "plan.revision": _id, "scenarioInterview.status": "done", status: "lobby" }
     const owned = () => ({ _id, claim, until: { $gt: Date.now() }, state: { $ne: "superseded" as const } })
     const owns = async () => !signal.aborted && !!await runs().findOne(owned(), { projection: { _id: 1 } }) && !!await MaddoxCampaignModel.exists(scope)
@@ -144,7 +151,7 @@ Maddox v1. A entrevista é vinculante. Preserve conflitos, restrições, abertur
         await versions().updateOne({ _id, campaignId }, { $setOnInsert: { _id, campaignId, content, provenance, source: p.source, opening: c.openingSituation, agreements: [...p.agreements, ...(p.answer ? [`${p.preference}: ${p.answer}`] : [])] } }, { upsert: true })
         if (!await owns()) throw new LostLease()
         const spent = await roundSpent("campaign-structure", `maddox-v1-${campaignId}`, 1, _id)
-        const completed = await authorityTransaction(await resolveAccess(ownerId), [MADDOX_PLAY_PERMISSION], async (_, session) => {
+        const { completed, elapsed } = await authorityTransaction(await resolveAccess(ownerId), [MADDOX_PLAY_PERMISSION], async (_, session) => {
             // O Perfix serializa alterações de perfil. A escrita no membro faz o mesmo com a saída do dono.
             const member = await MaddoxCampaignMemberModel.updateOne({ campaignId, userId: ownerId, role: "owner", status: "joined" },
                 { $inc: { planFence: 1 } }, { session, timestamps: false })
@@ -152,16 +159,16 @@ Maddox v1. A entrevista é vinculante. Preserve conflitos, restrições, abertur
             const activated = await MaddoxCampaignModel.updateOne(scope, { $set: { "plan.original": _id, "plan.current": _id } }, { session })
             if (!activated.matchedCount || signal.aborted) throw new LostLease()
             const now = Date.now()
-            const ready = await runs().updateOne(owned(), { $set: { state: "ready", completed: now, updatedAt: now, spent },
-                $unset: { claim: 1, until: 1, workingSince: 1 }, $inc: { elapsed: now-started } }, { session })
-            if (!ready.matchedCount) throw new LostLease()
-            return now
+            const ready = await runs().findOneAndUpdate(owned(), { $set: { state: "ready", completed: now, updatedAt: now, spent },
+                $unset: { claim: 1, until: 1, workingSince: 1 }, $inc: { elapsed: now-started } }, { session, returnDocument: "after", projection: { elapsed: 1 } })
+            if (!ready) throw new LostLease()
+            return { completed: now, elapsed: ready.elapsed ?? 0 }
         })
         await notify()
         const first = await MaddoxCampaignModel.updateOne({ _id: c._id, "plan.source": p.source, "scenarioInterview.applied": { $ne: true } }, { $set: { "scenarioInterview.applied": true } }, { timestamps: false })
         if (first.modifiedCount) {
             const total = completed - (c.scenarioInterview.completedAt?.getTime() ?? run.startedAt)
-            const work = Math.min(total, (run.elapsed ?? 0) + completed - started + await previousWork(run, p.source))
+            const work = Math.min(total, elapsed + await previousWork(run, p.source))
             measurePlan("applied")
             measurePlan("total_ms", total)
             measurePlan("work_ms", work)

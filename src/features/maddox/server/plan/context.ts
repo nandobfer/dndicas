@@ -1,4 +1,6 @@
-import { entities, versions, type Version } from "../../models/maddox-plan"
+import { createHash } from "node:crypto"
+import { MADDOX_CHECK_RIGORS, type MaddoxRigorLevel } from "../../constants"
+import { entities, sessionSources, versions, type Version } from "../../models/maddox-plan"
 import { MaddoxCampaignModel, MaddoxCampaignMessageModel, MaddoxNpcModel, type IMaddoxCampaign } from "../../models"
 import type { NarratorTask } from "../narrator-prompt"
 import { maddoxJobMeta } from "../game-live"
@@ -54,7 +56,10 @@ export function checkPublicText(text: string, version: string, protectedIds: rea
         throw new Error("O Maddox precisa refazer a narração sem as notas da preparação.")
 }
 
-export function discoveryEvidence(task: NarratorTask) {
+export function discoveryEvidence(task: NarratorTask, rigor?: MaddoxRigorLevel | null) {
+    if (task.kind === "narration" && rigor && !MADDOX_CHECK_RIGORS.includes(rigor))
+        return task.declarations.filter(d => !d.skipped && d.kind === "declaration")
+            .map(d => ({ semRolagem: rigor, characterName: d.characterName, actions: [d.content] }))
     if (task.kind !== "continuation") return []
     return task.results.filter(r => r.status === "rolled" && r.total !== null && r.total >= r.dc)
         .map(({ characterName, title, reason, total, dc }) => ({
@@ -63,14 +68,76 @@ export function discoveryEvidence(task: NarratorTask) {
         }))
 }
 
+/** Somente para veto: as versões antigas de uma memória continuam no contexto da sessão do OpenCode. */
+export function reviewSources(campaignId: string, version: string, memories: unknown[]) {
+    let sessionId: string | undefined
+    const persist = async (items: unknown[]) => {
+        if (!sessionId) return
+        for (const memory of items) {
+            const _id = createHash("sha256").update(JSON.stringify([campaignId, version, sessionId, memory])).digest("hex")
+            await sessionSources().updateOne({ _id }, { $setOnInsert: { campaignId, sessionId, version, memory } }, { upsert: true })
+        }
+    }
+    return {
+        async bind(id: string) {
+            sessionId = id
+            await persist(memories)
+            // Se a sessão atravessar uma troca de versão, as fontes anteriores continuam confidenciais.
+            const saved = await sessionSources().find({ campaignId, sessionId }).toArray()
+            memories.splice(0, memories.length, ...saved.map(row => row.memory))
+        },
+        async record(items: unknown[]) {
+            await persist(items)
+            memories.push(...items)
+        },
+    }
+}
+
+// Fragmentos sobrepostos para não perder os dois lados de uma frase entre páginas.
+function* pages(value: unknown, bytes: number): Generator<unknown> {
+    const text = JSON.stringify(value)
+    if (Buffer.byteLength(text) <= bytes) { yield value; return }
+    for (let i = 0; i < text.length;) {
+        let end = Math.min(i+bytes, text.length)
+        while (end > i) {
+            const length = Buffer.byteLength(JSON.stringify(text.slice(i, end)))
+            if (length <= bytes) break
+            end = i + Math.floor((end-i)*bytes/length)
+        }
+        if (end <= i) throw new Error("Janela insuficiente para a revisão.")
+        yield text.slice(i, end)
+        if (end >= text.length) break
+        i += Math.ceil((end-i)/2)
+    }
+}
+
+async function* priorNarrations(campaignId: string, bytes: number) {
+    const cursor = MaddoxCampaignMessageModel.find({ campaignId, kind: "narration", discardedBy: null })
+        .select("content -_id").sort({ _id: -1 }).lean().cursor()
+    let batch: string[] = []
+    let used = 2
+    try {
+        for await (const row of cursor) {
+            const length = Buffer.byteLength(JSON.stringify(row.content))+1
+            if (used+length > bytes && batch.length) {
+                yield batch
+                batch = []
+                used = 2
+            }
+            if (length+2 > bytes) yield* pages(row.content, bytes)
+            else { batch.push(row.content); used += length }
+        }
+        if (batch.length) yield batch
+    } finally { await cursor.close() }
+}
+
 /** O histórico válido é o registro das revelações: voltar um turno também retira as descobertas descartadas. */
 export async function publicationReview(campaignId: string, version: string, part: Awaited<ReturnType<typeof narrative>>,
     known: unknown, classify: (instructions: string, prompt: string) => Promise<string>,
-    evidence: ReturnType<typeof discoveryEvidence> = [], privateMemories: unknown[] = []) {
-    const [plan, participants, history] = await Promise.all([
+    evidence: ReturnType<typeof discoveryEvidence> = [], privateMemories: unknown[] = [], window?: number | null) {
+    const [plan, participants] = await Promise.all([
         versions().findOne({ campaignId, _id: version }),
         entities().find({ campaignId, version }).toArray(),
-        MaddoxCampaignMessageModel.find({ campaignId, kind: "narration", discardedBy: null }).select("content turnNumber").sort({ _id: 1 }).lean(),
     ])
     if (!plan) throw new Error("A preparação da aventura mudou.")
     const ids = participants.map(row => row.item.id)
@@ -81,17 +148,47 @@ Conhecido e histórico contêm os fatos públicos e as descobertas já narradas.
 Avalie cada fato separadamente: conhecer um personagem não revela suas notas ou motivações.
 Permita a primeira descoberta de um fato se comprovada diretamente pelo objeto e resultado de um teste bem-sucedido
 em evidências deste turno. Declarações são intenções, nunca prova. Sucesso sem relação com o fato não autoriza revelá-lo.
+Quando houver semRolagem, julgue a consequência resolvida na saída: autorize somente o que se torna diretamente
+observável pela ação declarada conforme a cena e a fonte privada (ex.: abrir a gaveta e ler a carta ali guardada).
+Suposição, pedido de segredo ou alegação de sucesso do jogador não bastam. Não extrapole além do que foi observado.
 Permita ações, consequências observáveis e apresentação de personagens sem segredos. Recuse revelar ou confirmar
 motivações ocultas, culpados, fatos secretos, títulos ou possibilidades futuras sem descoberta pública anterior ou essa prova,
 inclusive em paráfrases, pistas que entreguem a solução ou frases repartidas entre campos. Na dúvida recuse.
-Responda exclusivamente LIBERAR ou RECUSAR.`
+Privado pode ser um fragmento. Examine todos os fatos da saída em relação a esta parte.
+Responda LIBERAR se segura, RECUSAR se proibida ou HISTORICO se só falta comprovar descoberta anterior.
+Ao receber histórico, LIBERAR exige comprovação de todos os fatos pendentes nessa página; senão peça HISTORICO.`
     return async (output: string) => {
         checkPublicText(output, version, ids)
         try {
             const privateData = { ...part, plan: plan.content, participants: participants.map(row => row.item.machine),
                 initial, npcs: await notes(), memories: privateMemories }
-            const decision = await classify(instructions, JSON.stringify({ conhecido: known, histórico: history, evidências: evidence, privado: privateData, saída: output }))
-            if (decision.trim() === "LIBERAR") return
+            // Um byte por token, reservando espaço para o envelope, a resposta e o provedor.
+            const limit = Math.floor((window || 16_384)*0.8) - Buffer.byteLength(instructions)
+            const fixed = { evidências: evidence, saída: output }
+            const available = limit - Buffer.byteLength(JSON.stringify(fixed)) - 128
+            const page = Math.floor(available/3)
+            if (page <= 0) throw new Error()
+            const compact = Buffer.byteLength(JSON.stringify(known)) <= page
+            for (const privado of pages(privateData, available-page)) {
+                const decide = async (facts: unknown, history: boolean) => {
+                    const prompt = JSON.stringify({ ...fixed, privado, [history ? "histórico" : "conhecido"]: facts })
+                    if (Buffer.byteLength(prompt) > limit) throw new Error()
+                    const answer = (await classify(instructions, prompt)).trim()
+                    if (answer === "LIBERAR") return true
+                    if (answer !== "HISTORICO") throw new Error()
+                    return false
+                }
+                if (await decide(compact ? known : {}, false)) continue
+                let proven = false
+                if (!compact) for (const facts of pages(known, page)) {
+                    if (await decide(facts, true)) { proven = true; break }
+                }
+                if (!proven) for await (const history of priorNarrations(campaignId, page)) {
+                    if (await decide(history, true)) { proven = true; break }
+                }
+                if (!proven) throw new Error()
+            }
+            return
         } catch { /* Uma falha do provedor também impede a publicação. */ }
         throw new Error("O Maddox não pôde confirmar o sigilo da aventura. Tente novamente.")
     }

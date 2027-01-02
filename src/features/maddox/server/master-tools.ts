@@ -392,7 +392,7 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
                     ? await memories.searchCampaignMemories(campaignId, { query, kind: input.kind, limit, scope: "all", reader: "maddox" })
                     : (await memories.listCampaignMemories(campaignId, { kind: input.kind, limit, scope: "all", reader: "maddox" })).items
                 if (!context.personal && context.jobId)
-                    maddoxJobMeta(campaignId, context.jobId)?.privateMemories?.push(...found.filter(m => m.visibility !== "players").map(memoryDto))
+                    await maddoxJobMeta(campaignId, context.jobId)?.recordPrivateMemories?.(found.filter(m => m.visibility !== "players").map(memoryDto))
                 return { memories: found.filter(m => !context.personal || m.visibility === "players").map(memoryDto) }
             } catch (error) {
                 memoryToolError(error)

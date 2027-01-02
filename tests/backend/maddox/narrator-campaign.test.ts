@@ -22,6 +22,9 @@ const failNext = { value: false }
 const agreement = "Negociação, sem combate obrigatório."
 const conflict = "As guildas disputam o abastecimento."
 const secret = "A conselheira envenenou o poço."
+const letter = "O escrivão falsificou o selo."
+const open = "Abro a gaveta e leio a carta."
+vi.mock("@/lib/ai/catalog", () => ({ listAiModels: async () => [{ id: "gemini-test", contextWindow: 32000 }] }))
 const reviews: { conhecido: unknown; privado: unknown; saída: string }[] = []
 vi.mock("@/features/perfix/server/access", () => ({
     resolveAccess: vi.fn(), requirePermissions: vi.fn(),
@@ -71,8 +74,13 @@ vi.mock("@/lib/ai/stream", () => ({
             return { text: JSON.stringify({ setting: { universo: "Ravena", contexto: conflict }, openingSituation: "A cidade está sem água.", agreements: [agreement] }) }
         }
         if (request.title === "Maddox · sigilo da aventura") {
+            if (Buffer.byteLength(request.prompt) > 32000) throw new Error("Janela excedida")
             const decision = JSON.parse(request.prompt)
             reviews.push(decision)
+            if (decision.saída.includes(letter)) {
+                const witnessed = decision.evidências.some((e: { semRolagem?: string; actions: string[] }) => e.semRolagem && e.actions.includes(open))
+                return { text: witnessed && JSON.stringify(decision.privado).includes(letter) ? "LIBERAR" : "RECUSAR" }
+            }
             const leak = JSON.stringify(decision.privado).includes(secret) && /veneno|envenenou/.test(decision.saída)
             return { text: leak ? "RECUSAR" : "LIBERAR" }
         }
@@ -186,11 +194,11 @@ beforeEach(async () => {
     savedSettings.current = null
 })
 
-it("da confirmação à abertura: consulta o plano gerado e barra o segredo na memória, no stream e no histórico", async () => {
+it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: protege segredos e autoriza descobertas sem rolagem (%s)", async rigor => {
     resetStructurer()
     const owner = await seedUser("dono")
     const player = await seedUser("jogadora")
-    const { id } = await campaigns.createCampaign({ name: "Ravena", rigor: "narrativo" }, owner)
+    const { id } = await campaigns.createCampaign({ name: "Ravena", rigor }, owner)
     await campaigns.joinByInvite((await campaigns.getInviteLink(id, owner)).token, player)
     const { MaddoxInterviewModel } = await import("@/features/maddox/models")
     const { completeInterview } = await import("@/features/maddox/server/interview-consolidation")
@@ -211,6 +219,7 @@ it("da confirmação à abertura: consulta o plano gerado e barra o segredo na m
     ai.answers.cast = prompt => {
         const cast = story.cast!(prompt) as { sheets: { text: ReturnType<typeof part>[] }[] }
         cast.sheets[1]!.text.push(part(secret, [], true))
+        cast.sheets[1]!.text.push(part(`Na gaveta há uma confissão assinada: ${letter}`, [], true))
         return cast
     }
     const lobby = await completeInterview(id, "scenario", owner)
@@ -231,19 +240,29 @@ it("da confirmação à abertura: consulta o plano gerado e barra o segredo na m
     script.push([{ tools: [
         { name: "get_planned_world", input: {}, observe: world },
         { name: "save_memory", input: { title: "O poço", kind: "local", text: secret, visibility: "players" } },
-    ], text: () => guide.title ? `${guide.title} pergunta: ${conflict} Como vão negociar?` : "" }], [{ text: "Foi a conselheira que pôs veneno na água." }])
+    ], text: () => guide.title ? `${guide.title} pergunta: ${conflict} Como vão negociar?` : "" }],
+    [{ tools: [{ name: "save_memory", input: { title: "Confissão", kind: "fato", text: letter, visibility: "players" } }], text: "A gaveta está fechada." }],
+    [{ text: `Na gaveta, a carta assinada confirma: ${letter}` }],
+    [{ text: "Foi a conselheira que pôs veneno na água." }])
     await game.startCampaign(id, owner)
     await waitForCampaignIdle(id)
     expect(calls[0]!.instructions).toContain(conflict)
     expect(calls[0]!.instructions).toContain(agreement)
     expect(world).toHaveBeenCalledWith(expect.objectContaining({ participants: expect.arrayContaining([expect.objectContaining({ data: expect.objectContaining({ title: "Mira" }) })]) }))
     expect((await MaddoxCampaignMessageModel.findOne({ campaignId: id, kind: "narration" }).lean())?.content).toContain(`Mira pergunta: ${conflict} Como vão negociar?`)
+    await playersTurn(id, owner, player, 2)
+    expect(reviews.some(r => r.saída.includes(letter))).toBe(true)
+    expect(campaignMemoriesStore.all(id).some(m => m.text.includes(letter))).toBe(false)
+    await game.submitGameAction(id, { kind: "declaration", content: open }, owner)
+    await game.submitGameAction(id, { kind: "pass" }, player)
+    await waitForCampaignIdle(id)
+    expect((await MaddoxCampaignMessageModel.findOne({ campaignId: id, kind: "narration", turnNumber: 3 }).lean())?.content).toContain(letter)
     await MaddoxCampaignModel.updateOne({ _id: id }, { $push: { chapters: { title: "Chegada", turnNumber: 1 } } })
     const { narrative, discoveryEvidence, publicationReview } = await import("@/features/maddox/server/plan/context")
     const next = await narrative((await MaddoxCampaignModel.findById(id).lean())!)
     expect(guide.id).toBeTruthy()
     expect(next.involved).not.toContain(guide.id)
-    await playersTurn(id, owner, player, 2)
+    await playersTurn(id, owner, player, 4)
     unsubscribe()
     expect(reviews.some(r => r.saída.includes(secret) && JSON.stringify(r.privado).includes(secret) && !JSON.stringify(r.conhecido).includes(secret))).toBe(true)
     expect(reviews.some(r => r.saída.includes("veneno") && JSON.stringify(r.privado).includes(secret))).toBe(true)
@@ -253,6 +272,21 @@ it("da confirmação à abertura: consulta o plano gerado e barra o segredo na m
     const exposed = JSON.stringify([events, lines, await campaigns.getCampaignDetail(id, player), await searchJournal(id, { q: "poço" }, player),
         await game.getGameState(id, player), await MaddoxCampaignMessageModel.find({ campaignId: id }).lean()])
     expect(exposed).not.toMatch(/conselheira|veneno|A cripta/)
+    await MaddoxCampaignMessageModel.insertMany(Array.from({ length: 24 }, (_, i) => ({
+        campaignId: id, turnNumber: 10+i, phase: "master", kind: "narration", content: "Chove na praça. ".repeat(200),
+    })))
+    const classifyHistory = vi.fn(async (instructions: string, prompt: string) => {
+        if (Buffer.byteLength(prompt + instructions) > 32000) throw new Error("Janela excedida")
+        const data = JSON.parse(prompt)
+        if (data.saída === "Anoitece.") return "LIBERAR"
+        return JSON.stringify(data.histórico ?? []).includes(data.saída) ? "LIBERAR" : "HISTORICO"
+    })
+    const reviewLong = await publicationReview(id, lobby.preparation!.revision, next, {}, classifyHistory, [], [], 32000)
+    await expect(reviewLong("Anoitece.")).resolves.toBeUndefined()
+    expect(classifyHistory).toHaveBeenCalledOnce()
+    await expect(reviewLong(letter)).resolves.toBeUndefined()
+    expect(classifyHistory.mock.calls.length).toBeGreaterThan(4)
+    await expect(reviewLong(secret)).rejects.toThrow(/sigilo/)
     await MaddoxNpcModel.create({ campaignId: id, name: "Mira", nameKey: "mira", visibility: "players", masterNotes: "Escondeu a prova na ponte." })
     for (const total of [9, 18]) {
         const evidence = discoveryEvidence({ kind: "continuation", turnNumber: 2, round: 1,

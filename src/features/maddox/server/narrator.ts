@@ -611,11 +611,16 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
     const { checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest } = input.flags
     const campaignId = new Types.ObjectId(args.campaignId)
     const version = context.campaign.plan?.current
+    let bindSession: ((id: string) => Promise<void>) | undefined
     let privateIds: string[] = []
     let review: ((output: string) => Promise<void>) | undefined
     if (version) {
-        const { narrative, planInstructions, publicationReview, discoveryEvidence } = await import("./plan/context")
+        const { narrative, planInstructions, publicationReview, discoveryEvidence, reviewSources } = await import("./plan/context")
         const privateMemories: unknown[] = promptContext.memories.filter(m => m.visibility !== "players")
+        const sources = reviewSources(args.campaignId, version, privateMemories)
+        bindSession = sources.bind
+        const window = await import("@/lib/ai/catalog").then(async ({ listAiModels }) =>
+            (await listAiModels(model.provider)).find(row => row.id === model.model)?.contextWindow).catch(() => null)
         const decision = await narrative(context.campaign)
         const { protectedIds, ...part } = decision
         review = await publicationReview(args.campaignId, version, decision, {
@@ -630,12 +635,12 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
                 consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: args.campaignId },
             })
             return result.text
-        }, discoveryEvidence(args.task), privateMemories)
+        }, discoveryEvidence(args.task, context.campaign.rigor), privateMemories, window)
         privateIds = protectedIds
         const job = (await import("./game-live")).maddoxJobMeta(args.campaignId, args.jobId)
         if (job) {
             job.reviewPublication = review
-            job.privateMemories = privateMemories
+            job.recordPrivateMemories = sources.record
         }
         if (args.task.kind === "narration" || args.task.kind === "continuation") {
             if (job) job.plan = { version, chapter: part.chapter?.id, marks: part.marks.map(mark => mark.id), reached: [], protectedIds }
@@ -650,6 +655,7 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
         const [{ ensureMaddoxMcp }, { ensureMaddoxSession }, { createMaddoxTurnToken }, { streamAi }] = await Promise.all([import("./opencode-mcp"), import("./opencode-sessions"), import("./master-turn-token"), import("@/lib/ai/stream")])
         await ensureMaddoxMcp(settings)
         const sessionId = await ensureMaddoxSession({ campaignId: args.campaignId, purpose: "narrator", agent: model.agent, model: model.model, variant: model.variant, title: `Maddox · narrador · ${context.campaign.name}` })
+        await bindSession?.(sessionId)
         const turnToken = createMaddoxTurnToken({ campaignId: args.campaignId, jobId: args.jobId, turnNumber: args.turnNumber })
         const instructions = buildNarratorInstructions(promptContext, { kind: "mcp", server: MADDOX_MCP_SERVER_NAME, turnToken, checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest })
         for await (const event of streamAi({

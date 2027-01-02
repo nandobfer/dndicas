@@ -38,12 +38,16 @@ export interface PlannedEntity {
 export const runs = () => mongoose.connection.collection<PlanRun>("maddox_plan_runs")
 export const versions = () => mongoose.connection.collection<Version>("maddox_plan_versions")
 export const entities = () => mongoose.connection.collection<PlannedEntity>("maddox_plan_entities")
+export const sessionSources = () => mongoose.connection.collection<{
+    _id: string; campaignId: string; version: string; sessionId: string; memory: unknown
+}>("maddox_plan_session_sources")
 
 // A revisão (UUID gerado pelo servidor) é também a chave imutável da versão inicial.
 export async function planIndexes() {
     await Promise.all([
         runs().createIndex({ instance: 1, state: 1, next: 1 }),
         versions().createIndex({ campaignId: 1, _id: 1 }),
+        sessionSources().createIndex({ campaignId: 1, sessionId: 1, version: 1 }),
         entities().createIndex({ campaignId: 1, version: 1, "item.id": 1 }, { unique: true }),
     ])
 }

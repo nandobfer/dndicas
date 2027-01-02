@@ -127,6 +127,18 @@ it.each(["automática", "confirmada"])("retomada %s preserva a fundação, reval
     vi.mocked(measurePlan).mockClear()
     const { id, ownerId, revision } = await pending("tom")
     await confirmPending(id)
+    const origin = Date.now()-180000
+    await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "scenarioInterview.completedAt": new Date(origin) } })
+    await runs().updateOne({ _id: revision }, { $set: { state: "running", startedAt: origin, claim: "expirada",
+        workingSince: origin, updatedAt: origin+40000, until: origin+100000, next: 0 } })
+    const resumed = vi.spyOn(Date, "now").mockReturnValue(origin+120000)
+    try {
+        // Dois recuperadores veem a queda; a nova posse sem vínculo termina em falha de acesso.
+        const { processPlans } = await import("@/features/maddox/server/plan/worker")
+        await Promise.all([processPlans(id), processPlans(id)])
+        expect(await runs().findOne({ _id: revision })).toMatchObject({ elapsed: 40000, failure: "access" })
+    } finally { resumed.mockRestore() }
+    await runs().updateOne({ _id: revision }, { $set: { state: "awaiting-preference" } })
     await MaddoxCampaignMemberModel.create({ campaignId: id, userId: ownerId, role: "owner", status: "joined" })
     ai.answers.check = () => ({ compatible: true, correction: "" })
     ai.answers.foundation = prompt => {
@@ -184,8 +196,7 @@ it.each(["automática", "confirmada"])("retomada %s preserva a fundação, reval
     await mongoose.connection.collection("users").updateOne({ _id: new mongoose.Types.ObjectId(ownerId) }, { $set: { roles: [role] } })
     // A primeira revisão estava em execução quando a segunda tomou seu lugar.
     const start = (await runs().findOne(key))!.startedAt
-    await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "scenarioInterview.completedAt": new Date(start-120000) } })
-    await runs().updateOne({ _id: revision }, { $set: { startedAt: start-120000, workingSince: start-120000, until: start+60000 } })
+    await runs().updateOne({ _id: revision }, { $set: { workingSince: start-30000, until: start+30000 } })
     await runs().updateOne({ _id: current }, { $set: { elapsed: 0 } })
     const clock = vi.spyOn(Date, "now").mockReturnValue(start+60000)
     ai.before = null
@@ -197,8 +208,8 @@ it.each(["automática", "confirmada"])("retomada %s preserva a fundação, reval
     await vi.waitFor(() => expect(measurePlan).toHaveBeenCalledWith("applied"))
     clock.mockRestore()
     claim.mockRestore()
-    expect(measurePlan).toHaveBeenCalledWith("work_ms", 150000)
-    expect(measurePlan).toHaveBeenCalledWith("wait_ms", 60000)
+    expect(measurePlan).toHaveBeenCalledWith("work_ms", 100000)
+    expect(measurePlan).toHaveBeenCalledWith("wait_ms", start+90000-origin-100000)
     expect(vi.mocked(measurePlan).mock.calls.map(([signal]) => signal).filter(s => ["confirmed", "applied"].includes(s))).toEqual(["confirmed", "applied"])
 })
 
