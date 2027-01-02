@@ -2,7 +2,7 @@
 
 ## Confirmação e lobby
 
-`completeScenario` grava cenário, revisão UUID e resultado pendente na mesma operação condicional. `confirmPending` conclui a entrevista e insere a execução uma vez. A campanha já aceita entrevistas de personagem. A ausência de `plan` preserva a compatibilidade com cenários anteriormente confirmados. A mudança de nível inicial ou a resposta a uma preferência cria outra revisão.
+`completeScenario` encerra a entrevista e grava a síntese e a revisão UUID em `scenarioCommit` na mesma operação condicionada à trava. A edição exige entrevista aberta. `confirmPending` aplica o cenário, insere uma execução por revisão e limpa a pendência. A campanha já aceita entrevistas de personagem. A ausência de `plan` preserva a compatibilidade com cenários anteriormente confirmados. A mudança de nível inicial ou a resposta a uma preferência cria outra revisão.
 
 O detalhe inclui `preparation` no lobby; apenas o dono vê ações e a pergunta. Os POST `plan/preference` e `plan/retry` sob `/api/maddox/campaigns/[id]` exigem `maddox.play`, vínculo, dono e revisão vigente. Envie `answer` para responder. Em `uncertain`, o dono precisa confirmar `confirmCharge` antes de reenviar. O evento de campanha invalida consultas; o cliente também relê ao voltar à janela e durante a preparação. `startCampaign` exige execução pronta e versão presente e confere a revisão ao trocar de estado. O início é explícito.
 
@@ -14,9 +14,11 @@ A central de IA herda o Estruturador ou usa `settings.preparation` do Maddox. O 
 
 ## Mundo e continuidade
 
+Cada resposta paga fica vinculada à revisão e à rodada de correção, inclusive após mudança de instruções. Depois de persistir o mundo e a versão, o worker revalida vínculo e `maddox.play` antes de ativar. Os segmentos citados guardam `interviewRefs` (entrevista, revisão, código E e trecho confirmado); `provenance` na versão preserva os trechos por item mesmo quando o plano usa apenas o resumo. Conteúdo inventado tem origem `ai` e nenhuma citação.
+
 `maddox_plan_versions` guarda `PlanContent`, entrevista de origem, abertura e acordos. `maddox_plan_entities` preserva a identidade, relações e proveniência dos participantes de cada versão. `plan.original` e `plan.current` apontam inicialmente para a mesma revisão imutável. As inserções são idempotentes e precedem a ativação.
 
-Só o narrador do servidor em narração ou continuação recebe `narrative` e pode detalhar o capítulo e participantes por `get_narrative_plan` e `get_planned_world`. O terminal pessoal usa projeção pública. Nunca espalhe o documento de campanha ou `planEvent` em DTO, tarefa, evento ou log. O filtro de saída bloqueia identificadores e estrutura privada; a adequação do texto narrativo também depende do modelo.
+Só o narrador do servidor em narração ou continuação recebe `narrative` e pode detalhar o capítulo e participantes por `get_narrative_plan` e `get_planned_world`. O terminal pessoal usa projeção pública. Nunca espalhe o documento de campanha ou `planEvent` em DTO, tarefa, evento ou log. Além de bloquear identificadores e estrutura privada, `publicationReview` compara a saída com o conhecimento público e o contexto privado em uma chamada isolada ao modelo do narrador antes do stream, gravação da fala e escritas públicas das ferramentas. Só `LIBERAR` autoriza a publicação. Essa classificação semântica tem custo e latência e pode errar; falha do provedor ou resposta inválida bloqueia a saída.
 
 `save_npc.plannedId` liga a identidade ao NPC da partida. `update_campaign_state.reached` registra marcos no trabalho em curso; só as narrações persistidas da linha ativa contam. Os capítulos realmente encerrados determinam o capítulo atual. Retratos restauram versão e vínculos; o reinício limpa os vínculos e volta ao original.
 

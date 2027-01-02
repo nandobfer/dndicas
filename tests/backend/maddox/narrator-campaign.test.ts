@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import mongoose from "mongoose"
 import { MongoMemoryServer } from "mongodb-memory-server"
 import type { CreateMaddoxCampaignInput } from "@/features/maddox/campaign-schemas"
+import { ai, resetStructurer, story, part } from "../campaigns/structure/mocks"
+import { publishToChannels } from "@/lib/pusher/channels"
+import { maddoxUserChannel } from "@/lib/pusher/channel-names"
 
 /**
  * Critério de aceite do Maddox 4: campanha narrativa com 2 jogadores por mais de 5 turnos, com o narrador REAL
@@ -16,6 +19,11 @@ const calls: { instructions: string; userText: string; toolNames: string[] }[] =
 /** Roteiro por geração (na ordem em que o narrador é chamado). */
 const script: Step[][] = []
 const failNext = { value: false }
+const agreement = "Negociação, sem combate obrigatório."
+const secret = "A conselheira envenenou o poço."
+const reviews: { conhecido: unknown; privado: unknown; saída: string }[] = []
+vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: vi.fn(), requirePermissions: vi.fn() }))
+vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("../campaigns/structure/mocks")).structurer)
 const prepareModel = vi.hoisted(() => vi.fn<(request: Record<string, unknown>) => Promise<Record<string, unknown>>>(async () => ({ model: {}, takeStepCost: () => null, dispose: async () => undefined })))
 
 vi.mock("@/lib/db", () => ({
@@ -31,6 +39,7 @@ vi.mock("@/features/maddox/server/settings", () => ({
     loadMaddoxSettings: vi.fn(async () => ({
         settings: savedSettings.current ?? {
             enabled: true,
+            interviewer: {}, interviewerInstructions: "",
             main: { provider: "gemini", model: "gemini-test", agent: null, variant: null, temperature: null, maxOutputTokens: null },
             instructions: "Você é Maddox, o mestre.",
             avatar: { url: null },
@@ -42,11 +51,28 @@ vi.mock("@/features/maddox/server/settings", () => ({
     })),
     maddoxAvailability: vi.fn(async () => ({ available: true, reason: null })),
 }))
-vi.mock("@/features/ai/server/settings", () => ({ availability: vi.fn(async () => ({ available: true, reason: null })) }))
+vi.mock("@/features/ai/server/settings", () => ({
+    availability: vi.fn(async () => ({ available: true, reason: null })),
+    loadImageGeneratorSettings: async () => ({ settings: {} }),
+    availabilityOfImageGenerator: async () => ({ available: false }),
+}))
 vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "- Narre sempre com calma.") }))
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
 vi.mock("@/lib/ai/stream", () => ({
     prepareModel,
+    generateAiText: async (request: Parameters<typeof ai.generate>[0] & { title: string; dispatch: () => Promise<void> }) => {
+        if (request.title?.startsWith("Maddox · validação")) return { text: '{"valid":true}' }
+        if (request.title === "Maddox · consolidação da entrevista") return { text: JSON.stringify({
+            setting: { universo: "Ravena" }, openingSituation: "A cidade está sem água.", agreements: [agreement],
+        }) }
+        if (request.title === "Maddox · sigilo da aventura") {
+            const decision = JSON.parse(request.prompt)
+            reviews.push(decision)
+            return { text: decision.saída.includes("veneno") || decision.saída.includes("envenenou") ? "RECUSAR" : "LIBERAR" }
+        }
+        await request.dispatch()
+        return ai.generate(request)
+    },
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))
@@ -147,8 +173,65 @@ beforeEach(async () => {
         mongoose.connection.collection("charactersheets").deleteMany({}),
     ])
     calls.length = 0
+    reviews.length = 0
     script.length = 0
     savedSettings.current = null
+})
+
+it("da confirmação à abertura: consulta o plano gerado e barra o segredo na memória, no stream e no histórico", async () => {
+    resetStructurer()
+    const owner = await seedUser("dono")
+    const player = await seedUser("jogadora")
+    const { id } = await campaigns.createCampaign({ name: "Ravena", rigor: "narrativo" }, owner)
+    await campaigns.joinByInvite((await campaigns.getInviteLink(id, owner)).token, player)
+    const { MaddoxInterviewModel } = await import("@/features/maddox/models")
+    const { completeInterview } = await import("@/features/maddox/server/interview-consolidation")
+    await MaddoxInterviewModel.create({ campaignId: id, userId: owner, kind: "scenario", status: "proposed", scriptVersion: 0,
+        messages: [{ id: crypto.randomUUID(), role: "maddox", content: agreement, proposal: true }] })
+    await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { status: "interview", "scenarioInterview.status": "proposed" } })
+    const conflict = "As guildas disputam o abastecimento."
+    ai.answers.check = () => ({ compatible: true, correction: "" })
+    ai.answers.foundation = prompt => {
+        const base = story.foundation!(prompt) as { story: object }
+        return { ...base, story: { ...base.story, premise: [part("Seca.", [], true)], conflict: [part(conflict, [], true)] } }
+    }
+    ai.answers.outline = prompt => {
+        const outline = story.outline!(prompt) as { chapters: { from: number | null; to: number | null }[] }
+        for (const row of outline.chapters) row.from = row.to = null
+        return outline
+    }
+    ai.answers.cast = prompt => {
+        const cast = story.cast!(prompt) as { sheets: { text: ReturnType<typeof part>[] }[] }
+        cast.sheets[1]!.text.push(part(secret, [], true))
+        return cast
+    }
+    const lobby = await completeInterview(id, "scenario", owner)
+    expect(lobby.preparation?.ready).toBe(false)
+    await giveCharacter(id, owner, "Lyra", {})
+    await giveCharacter(id, player, "Doran", {})
+    await vi.waitFor(async () => expect((await campaigns.getCampaignDetail(id, player)).preparation).toMatchObject({ ready: true, revision: lobby.preparation!.revision }))
+    expect(ai.generate.mock.calls.some(([input]) => input.prompt.includes(agreement))).toBe(true)
+    const lines: unknown[] = []
+    const unsubscribe = subscribeGameLive(id, line => lines.push(line))
+    script.push([{ tools: [
+        { name: "get_planned_world", input: {} },
+        { name: "save_memory", input: { title: "O poço", kind: "local", text: secret, visibility: "players" } },
+    ], text: "As guildas exigem água. Como vão negociar?" }], [{ text: "Foi a conselheira que pôs veneno na água." }])
+    await game.startCampaign(id, owner)
+    await waitForCampaignIdle(id)
+    expect(calls[0]!.instructions).toContain(conflict)
+    expect(calls[0]!.instructions).toContain(agreement)
+    expect((await MaddoxCampaignMessageModel.findOne({ campaignId: id, kind: "narration" }).lean())?.content).toContain("negociar")
+    await playersTurn(id, owner, player, 2)
+    unsubscribe()
+    expect(reviews.some(r => r.saída.includes(secret) && JSON.stringify(r.privado).includes(secret) && !JSON.stringify(r.conhecido).includes(secret))).toBe(true)
+    expect(reviews.some(r => r.saída.includes("veneno"))).toBe(true)
+    const events = vi.mocked(publishToChannels).mock.calls.filter(([channels]) => channels.includes(maddoxUserChannel(player)))
+    expect(events.length).toBeGreaterThan(0)
+    const { searchJournal } = await import("@/features/maddox/server/journal")
+    const exposed = JSON.stringify([events, lines, await campaigns.getCampaignDetail(id, player), await searchJournal(id, { q: "poço" }, player),
+        await game.getGameState(id, player), await MaddoxCampaignMessageModel.find({ campaignId: id }).lean()])
+    expect(exposed).not.toMatch(/conselheira|veneno|A cripta/)
 })
 
 it("abre com o conflito e os acordos, aceita um desvio e só registra o marco após a fala", async () => {

@@ -94,26 +94,22 @@ async function completeScenario(subject: InterviewSubject, doc: InterviewDoc, to
     const reserved = [...(await campaignReservedNames(subject.campaign)), ...(rename ? [rename] : [])]
     const [setting, openingSituation] = await Promise.all([linkCatalogMentions(settingMarkdown(data.setting), { reserved }), linkCatalogMentions(data.openingSituation, { reserved })])
     const world = MADDOX_WORLD_CATALOG_RIGORS.includes(subject.campaign.rigor) ? worldCatalogOf(doc.world) : null
-    // Grava o cenário antes de marcar a entrevista como concluída: uma falha no meio deixa a entrevista em
-    // `proposed`, e confirmar de novo reaplica (idempotente).
+    // A mesma escrita encerra a edição e reserva exatamente o cenário aceito para reaplicação.
     const revision = randomUUID()
-    const saved = await MaddoxCampaignModel.updateOne(
-        { _id: subject.campaign._id, "scenarioInterview.status": { $ne: "done" }, status: { $in: ["interview","lobby"] } },
-        {
-            $set: {
-                setting,
-                plan: { revision, source: String(doc._id), confirmed: Date.now(), agreements: data.agreements ?? [], preference: data.preference ?? undefined, pending: { token, data } },
-                openingSituation,
-                "scenarioInterview.status": "done",
-                "scenarioInterview.completedAt": new Date(),
-                ...(subject.campaign.status === "interview" ? { status: "lobby" } : {}),
-                ...(rename ? { name: rename } : {}),
-                // Nível (graus com ficha) ou estágio (narrativos) da mesa; sem valor combinado, cada personagem informa.
-                ...(hasLevels(subject.campaign.rigor) ? { startingLevel: data.startingLevel ?? subject.campaign.startingLevel ?? null } : { startingStage: data.startingStage ?? "" }),
-                // Fiel ao D&D: povos e classes do mundo (gravados pela ferramenta na entrevista; vazio = todo o catálogo).
-                ...(world ? { worldCatalog: world } : {}),
-            },
-        },
+    const confirmed = Date.now()
+    const fields = {
+        setting,
+        plan: { revision, source: String(doc._id), confirmed, agreements: data.agreements ?? [], preference: data.preference ?? undefined },
+        openingSituation,
+        scenarioInterview: { status: "done", completedAt: new Date(confirmed) },
+        ...(subject.campaign.status === "interview" ? { status: "lobby" } : {}),
+        ...(rename ? { name: rename } : {}),
+        ...(hasLevels(subject.campaign.rigor) ? { startingLevel: data.startingLevel ?? subject.campaign.startingLevel ?? null } : { startingStage: data.startingStage ?? "" }),
+        ...(world ? { worldCatalog: world } : {}),
+    }
+    const saved = await MaddoxInterviewModel.updateOne(
+        { _id: doc._id, status: "proposed", "generating.token": token },
+        { $set: { status: "done", result: data, completedAt: new Date(confirmed), generating: null, scenarioCommit: { revision, fields } } },
     )
     if (!saved.modifiedCount) throw new DomainError(409, "O cenário já mudou.", "INTERVIEW_CONFLICT")
     await (await import("./plan/service")).confirmPending(String(subject.campaign._id))
@@ -192,8 +188,8 @@ export async function completeInterview(campaignId: string, kind: MaddoxScriptKi
     const subject = await loadSubject(campaignId, kind, userId, "write")
     const doc = await MaddoxInterviewModel.findOne({ campaignId: subject.campaign._id, kind, memberId: kind === "character" ? subject.member._id : null }).lean<InterviewDoc>()
     if (!doc) throw new DomainError(404, "A entrevista ainda não começou.", "INTERVIEW_NOT_STARTED")
-    if (kind === "scenario" && subject.campaign.scenarioInterview?.status === "done") {
-        if (subject.campaign.plan?.pending) await (await import("./plan/service")).confirmPending(campaignId)
+    if (kind === "scenario" && (doc.scenarioCommit || subject.campaign.scenarioInterview?.status === "done")) {
+        if (doc.scenarioCommit || subject.campaign.plan?.pending) await (await import("./plan/service")).confirmPending(campaignId)
         return getCampaignDetail(campaignId, userId)
     }
     if (doc.status === "done") throw new DomainError(409, "Esta entrevista já foi concluída.", "INTERVIEW_DONE")

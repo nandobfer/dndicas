@@ -43,7 +43,7 @@ export interface IMaddoxCampaign {
     /** Situação inicial combinada na entrevista de cenário (Markdown). */
     openingSituation: string
     /** Entrevista de cenário (Maddox 2): começar trava o rigor; concluir grava `setting`. */
-    scenarioInterview: { status: MaddoxScenarioStatus; completedAt: Date | null }
+    scenarioInterview: { status: MaddoxScenarioStatus; completedAt: Date | null; counted?: boolean; applied?: boolean }
     /** Versões dos roteiros com que as entrevistas desta campanha começaram. */
     scriptVersions: { scenario: number | null; character: number | null }
     /**
@@ -272,6 +272,8 @@ const MaddoxCampaignSchema = new Schema<IMaddoxCampaign>(
         plan: { type: Object, default: undefined },
         openingSituation: { type: String, default: "" },
         scenarioInterview: {
+            counted: Boolean,
+            applied: Boolean,
             status: { type: String, enum: MADDOX_SCENARIO_STATUSES, default: "pending" },
             completedAt: { type: Date, default: null },
         },

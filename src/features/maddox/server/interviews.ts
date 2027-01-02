@@ -236,7 +236,7 @@ async function acquireLock(interviewId: Types.ObjectId): Promise<{ doc: Intervie
     const token = randomUUID()
     const stale = new Date(Date.now() - MADDOX_INTERVIEW_LOCK_MS)
     const doc = await MaddoxInterviewModel.findOneAndUpdate(
-        { _id: interviewId, $or: [{ generating: null }, { "generating.startedAt": { $lt: stale } }] },
+        { _id: interviewId, status: { $ne: "done" }, $or: [{ generating: null }, { "generating.startedAt": { $lt: stale } }] },
         { $set: { generating: { token, startedAt: new Date() } } },
         { new: true },
     ).lean<InterviewDoc>()
@@ -608,6 +608,7 @@ export async function startInterview(campaignId: string, kind: MaddoxScriptKind,
 }
 
 export async function existingInterview(subject: InterviewSubject, kind: MaddoxScriptKind): Promise<InterviewDoc> {
+    if (kind === "scenario" && subject.campaign.scenarioInterview.status === "done") throw new DomainError(409, "Esta entrevista já foi concluída.", "INTERVIEW_DONE")
     const doc = await MaddoxInterviewModel.findOne(interviewFilter(subject, kind)).lean<InterviewDoc>()
     if (!doc) throw new DomainError(404, "A entrevista ainda não começou.", "INTERVIEW_NOT_STARTED")
     if (doc.status === "done") throw new DomainError(409, "Esta entrevista já foi concluída.", "INTERVIEW_DONE")
@@ -628,13 +629,14 @@ export async function sendInterviewMessage(campaignId: string, kind: MaddoxScrip
     // a conversa fica intacta (sem mensagem órfã nem proposta desfeita).
     const turn = await prepareTurn(subject, kind, userId, { ...locked, messages, status: "in-progress" }, token, userMessage)
     try {
-        await MaddoxInterviewModel.updateOne({ _id: locked._id, "generating.token": token }, { $set: { messages, status: "in-progress" } })
+        const saved = await MaddoxInterviewModel.updateOne({ _id: locked._id, "generating.token": token, status: { $ne: "done" } }, { $set: { messages, status: "in-progress" } })
+        if (!saved.matchedCount) throw new DomainError(409, "A entrevista mudou. Recarregue a página.", "INTERVIEW_CONFLICT")
     } catch (error) {
         await releaseLock(locked._id, token).catch(() => undefined)
         throw error
     }
     if (kind === "scenario" && locked.status === "proposed") {
-        await MaddoxCampaignModel.updateOne({ _id: subject.campaign._id }, { $set: { "scenarioInterview.status": "in-progress" } })
+        await MaddoxCampaignModel.updateOne({ _id: subject.campaign._id, "scenarioInterview.status": { $ne: "done" } }, { $set: { "scenarioInterview.status": "in-progress" } })
         await changed(subject.campaign._id)
     }
     return turn

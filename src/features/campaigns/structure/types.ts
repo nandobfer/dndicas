@@ -8,6 +8,7 @@ export type SourceRef = MaterialRef & { quote: string }
 
 /** Trecho de texto (Markdown com os links do diário) e de onde ele veio. */
 export interface Segment {
+    interviewRefs?: { interview: string; revision: string; code: string; quote: string }[]
     text: string
     origin: StructureOrigin
     sources: SourceRef[]

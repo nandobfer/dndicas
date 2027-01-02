@@ -612,13 +612,32 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
     const campaignId = new Types.ObjectId(args.campaignId)
     const version = context.campaign.plan?.current
     let privateIds: string[] = []
-    if (version && (args.task.kind === "narration" || args.task.kind === "continuation")) {
-        const { narrative, planInstructions } = await import("./plan/context")
-        const { protectedIds, ...part } = await narrative(context.campaign)
+    let review: ((output: string) => Promise<void>) | undefined
+    if (version) {
+        const { narrative, planInstructions, publicationReview } = await import("./plan/context")
+        const decision = await narrative(context.campaign)
+        const { protectedIds, ...part } = decision
+        review = await publicationReview(args.campaignId, version, decision, {
+            setting: promptContext.setting, opening: promptContext.openingSituation,
+            history: context.messages.filter(m => m.kind === "narration" && !m.discardedBy).map(m => m.content),
+            npcs: promptContext.npcs.filter(n => n.visibility === "players").map(n => ({ ...n, masterNotes: "" })),
+            memories: promptContext.memories.filter(m => m.visibility === "players"),
+        }, async (instructions, prompt) => {
+            const { generateAiText } = await import("@/lib/ai/stream")
+            const result = await generateAiText({
+                provider: model.provider, model: model.model, agent: model.agent, variant: model.variant,
+                instructions, prompt, title: "Maddox · sigilo da aventura", signal, endUser,
+                consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: args.campaignId },
+            })
+            return result.text
+        })
         privateIds = protectedIds
         const job = (await import("./game-live")).maddoxJobMeta(args.campaignId, args.jobId)
-        if (job) job.plan = { version, chapter: part.chapter?.id, marks: part.marks.map(mark => mark.id), reached: [], protectedIds }
-        promptContext.instructions += `\n${planInstructions}\n${JSON.stringify({ ...part, marks: part.marks.slice(0,10) })}`
+        if (job) job.reviewPublication = review
+        if (args.task.kind === "narration" || args.task.kind === "continuation") {
+            if (job) job.plan = { version, chapter: part.chapter?.id, marks: part.marks.map(mark => mark.id), reached: [], protectedIds }
+            promptContext.instructions += `\n${planInstructions}\n${JSON.stringify({ ...part, marks: part.marks.slice(0,10) })}`
+        }
     }
     // Com contexto privado o texto só sai depois da conferência, inclusive para o stream.
     let visible = ""
@@ -663,6 +682,8 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
         const { checkPublicText } = await import("./plan/context")
         checkPublicText(finished, version, privateIds)
         checkPublicText(visible, version, privateIds)
+        if (review) await review(visible === finished ? finished : JSON.stringify({ finished, visible }))
+        if (signal?.aborted) throw new Error(MADDOX_MASTER_TIMEOUT_MESSAGE)
         if (visible) sink.delta(visible)
     }
     return finished

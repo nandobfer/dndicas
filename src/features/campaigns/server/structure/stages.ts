@@ -80,7 +80,10 @@ async function read(job: Job): Promise<Round> {
     if (budget !== job.doc.budget) await commit(job, { budget })
     job.doc.budget = budget
     if (job.adapter) {
-        const facts = masterFacts(config.idea, "Cenário confirmado", 0).map((fact, i) => ({ ...fact, code: `E${i + 1}` }))
+        const interview = job.adapter.interview
+        const facts = masterFacts(config.idea, "Cenário confirmado", 0).map((fact, i) => ({
+            ...fact, code: `E${i + 1}`, interviewRef: { interview, revision: campaignId, code: `E${i + 1}`, quote: fact.text },
+        }))
         return { budget, width: job.settings.concurrency, facts, byCode: new Map(facts.map(f => [f.code, f])), supported: new Set(), swapped: [], context: { freedom: config.freedom, facts, decisions: [] }, gaps: [] }
     }
     const sources = await loadSources(campaignId, config)

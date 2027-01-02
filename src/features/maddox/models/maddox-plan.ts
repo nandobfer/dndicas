@@ -21,6 +21,7 @@ export interface Version {
     _id: string
     campaignId: string
     content: PlanContent
+    provenance?: (Pick<StructureItem, "id" | "kind" | "section"> & Pick<StructureItem["machine"], "segments" | "conditions" | "choices" | "consequences">)[]
     source: string
     opening: string
     agreements: string[]

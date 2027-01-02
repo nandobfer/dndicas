@@ -83,9 +83,11 @@ Maddox v1. A entrevista é vinculante. Preserve conflitos, restrições, abertur
         const job: Job = {
             doc: { ...run, state: "running" }, settings, signal, claim,
             adapter: {
+                interview: c.plan.source,
                 save: async ({ progress, budget }) => { await save({ ...(progress && { progress }), ...(budget && { budget }) }) },
                 stage: {
                     campaignId: `maddox-v1-${campaignId}`, ownerId, settings, signal, origin: "campaign-structure",
+                    round: `${_id}:${run.corrections ?? 0}`,
                     owns, authorize: () => authorized(campaignId, ownerId),
                     keyOf: (stage, hash) => `maddox:${_id}:1:${stage}:${hash}:${claim}`,
                     settled: async () => {
@@ -131,18 +133,26 @@ Maddox v1. A entrevista é vinculante. Preserve conflitos, restrições, abertur
             await entities().updateOne(key, { $setOnInsert: { ...key, item } }, { upsert: true })
         }
         const p = c.plan
-        await versions().updateOne({ _id, campaignId }, { $setOnInsert: { _id, campaignId, content, source: p.source, opening: c.openingSituation, agreements: [...p.agreements, ...(p.answer ? [`${p.preference}: ${p.answer}`] : [])] } }, { upsert: true })
+        const provenance = candidate.filter(item => !isSheet(item.kind)).map(({ id, kind, section, machine }) => ({
+            id, kind, section, segments: machine.segments, conditions: machine.conditions, choices: machine.choices, consequences: machine.consequences,
+        }))
+        await versions().updateOne({ _id, campaignId }, { $setOnInsert: { _id, campaignId, content, provenance, source: p.source, opening: c.openingSituation, agreements: [...p.agreements, ...(p.answer ? [`${p.preference}: ${p.answer}`] : [])] } }, { upsert: true })
         if (!await owns()) throw new LostLease()
+        if (!await authorized(campaignId, ownerId)) throw new StageError("access", true)
         const activated = await MaddoxCampaignModel.updateOne(scope, { $set: { "plan.original": _id, "plan.current": _id } })
         if (!activated.matchedCount) throw new LostLease()
         const completed = Date.now()
         const spent = await roundSpent("campaign-structure", `maddox-v1-${campaignId}`, 1, _id)
         await save({ state: "ready", completed, spent }, true)
         const work = (run.elapsed ?? 0) + completed - started
-        measurePlan("applied")
-        measurePlan("total_ms", completed-run.startedAt)
-        measurePlan("work_ms", work)
-        measurePlan("wait_ms", Math.max(0, completed-run.startedAt-work))
+        const first = await MaddoxCampaignModel.updateOne({ _id: c._id, "plan.source": p.source, "scenarioInterview.applied": { $ne: true } }, { $set: { "scenarioInterview.applied": true } }, { timestamps: false })
+        if (first.modifiedCount) {
+            const total = completed - (c.scenarioInterview.completedAt?.getTime() ?? run.startedAt)
+            measurePlan("applied")
+            measurePlan("total_ms", total)
+            measurePlan("work_ms", work)
+            measurePlan("wait_ms", Math.max(0, total-work))
+        }
         runEnded("structure.run", run, "ok")
         await auditPlan(ownerId, campaignId, _id, "maddox.plan.applied")
     } catch (error) {

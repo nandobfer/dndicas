@@ -25,7 +25,7 @@ export { lanes } from "./split"
  * (DND-129). Nada é gravado aqui.
  */
 
-export type Fact = FactRow & SourceFact & { key: string; /** Texto da fonte em volta da citação. */ evidence: string }
+export type Fact = FactRow & SourceFact & { key: string; interviewRef?: NonNullable<Segment["interviewRefs"]>[number]; /** Texto da fonte em volta da citação. */ evidence: string }
 /** Faz um pedido de uma etapa pelo trabalho em andamento. */
 export type RunStage<S extends string> = <T extends z.ZodType>(stage: S, schema: T, request: StageRequest) => Promise<z.infer<T>>
 /** O que uma rodada já sabe das fontes. */
@@ -245,7 +245,11 @@ export function writer(reading: Reading, book: RefBook) {
         // No modo fiel, o que não tem fonte não entra, mesmo que a IA insista.
         if (!text || (faithful && (settled.origin === "ai" || !stands(reading, book, row)))) return []
         const codes = row.invented ? [] : row.cites.map((code) => code.trim().toUpperCase()).filter((code) => reading.byCode.has(code))
-        if (codes.length) cited.push({ codes, text })
+        if (codes.length) {
+            cited.push({ codes, text })
+            const refs = [...new Set(codes)].flatMap(code => reading.byCode.get(code)?.interviewRef ?? [])
+            if (refs.length) settled.interviewRefs = refs
+        }
         return [settled]
     }
     return {

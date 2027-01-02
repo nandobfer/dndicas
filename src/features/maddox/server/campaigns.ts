@@ -277,7 +277,11 @@ export async function listMyCampaigns(userId: string): Promise<MaddoxCampaignLis
 }
 
 export async function getCampaignDetail(campaignId: string, userId: string): Promise<MaddoxCampaignDetailDto> {
-    const { campaign } = await loadMembership(campaignId, userId)
+    let { campaign } = await loadMembership(campaignId, userId)
+    if (!campaign.plan && campaign.scenarioInterview?.status === "proposed") {
+        await (await import("./plan/service")).confirmPending(campaignId)
+        campaign = (await loadMembership(campaignId, userId)).campaign
+    }
     const reset = await resetDetail(campaign, userId)
     const [dto] = await buildDtos([campaign], userId)
     return {

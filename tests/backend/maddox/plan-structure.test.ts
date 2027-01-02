@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 import mongoose from "mongoose"
 import { MongoMemoryServer } from "mongodb-memory-server"
-import { ai, part, resetStructurer, story } from "../campaigns/structure/mocks"
+import { ai, calls as stages, part, resetStructurer, story } from "../campaigns/structure/mocks"
+import { measurePlan } from "@/features/maddox/server/plan/telemetry"
 import { MaddoxCampaignModel, MaddoxCampaignMemberModel } from "@/features/maddox/models"
 import { runs, versions, entities } from "@/features/maddox/models/maddox-plan"
 import { command, confirmPending, recoverPlans, project, revised } from "@/features/maddox/server/plan/service"
-import { checkPublicText, consult, narrative } from "@/features/maddox/server/plan/context"
+import { checkPublicText, consult, narrative, publicationReview } from "@/features/maddox/server/plan/context"
 import { enqueueMaddoxJob } from "@/features/maddox/server/game-live"
 import { validatePlan } from "@/features/maddox/server/plan/validation"
 
@@ -15,6 +16,7 @@ vi.mock("@/features/maddox/server/campaigns", () => ({
     loadMembership: async (id: string) => ({ campaign: await MaddoxCampaignModel.findById(id).lean(), member: { status: "joined" } }),
 }))
 vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: vi.fn(), requirePermissions: vi.fn() }))
+vi.mock("@/features/maddox/server/plan/telemetry", () => ({ measurePlan: vi.fn() }))
 vi.mock("@/features/maddox/server/settings", () => ({ loadMaddoxSettings: async () => ({ settings: { enabled: true } }) }))
 vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("../campaigns/structure/mocks")).structurer)
 vi.mock("@/lib/ai/stream", async () => ({ generateAiText: async (input: Parameters<typeof ai.generate>[0] & { dispatch: () => Promise<void> }) => {
@@ -34,6 +36,16 @@ it("aplica uma versão e um mundo privados, preserva a abertura e não repete a 
     ai.answers.check = () => ({compatible:true, correction:""})
     const conflict = "Duas facções disputam o abastecimento de água de Ravena."
     const agreement = "Investigação e negociação, sem combate obrigatório."
+    ai.answers.outline = prompt => {
+        const outline = story.outline!(prompt) as { arcs: {text: ReturnType<typeof part>[]}[]; chapters: {text: ReturnType<typeof part>[]}[] }
+        for (const row of [outline.arcs[0]!, outline.chapters[0]!]) row.text.push(part("Negociar.", ["E3"]))
+        return outline
+    }
+    ai.answers.cast = prompt => {
+        const cast = story.cast!(prompt) as { sheets: { motivation: ReturnType<typeof part> | null }[] }
+        cast.sheets[1]!.motivation = part("Buscar um acordo.", ["E3"])
+        return cast
+    }
     ai.answers.foundation = prompt => {
         const base = story.foundation!(prompt) as { story: object }
         return { ...base, story: { ...base.story, premise: [part("Falta água.", [], true)], conflict: [part(conflict, [], true)] } }
@@ -48,11 +60,23 @@ it("aplica uma versão e um mundo privados, preserva a abertura e não repete a 
     const run = await runs().findOne({ _id: revision })
     expect({ failure: run?.failure, stage: run?.progress.stage, state: run?.state }).toMatchObject({ state: "ready" })
     expect(await versions().countDocuments({ campaignId: id })).toBe(1)
+    const provenance = (await versions().findOne({ _id: revision }))!.provenance!
+    for (const kind of ["arc", "chapter"]) {
+        const segments = provenance.find(item => item.kind === kind)!.segments
+        expect(segments[0]).toMatchObject({ origin: "ai" })
+        expect(segments[0]).not.toHaveProperty("interviewRefs")
+        expect(segments[1]).toMatchObject({ origin: "master", interviewRefs: [{ interview: "cenário", revision, code: "E3", quote: agreement }] })
+    }
     expect(await entities().countDocuments({ campaignId: id })).toBeGreaterThan(0)
+    const mira = await entities().findOne({ campaignId: id, "item.machine.title": "Mira" })
+    expect(mira?.item.machine.motivation?.interviewRefs).toEqual([{ interview: "cenário", revision, code: "E3", quote: agreement }])
     const applied = (await MaddoxCampaignModel.findById(id).lean())!
     const opening = await narrative(applied)
     expect(opening).toMatchObject({ conflict, agreements: [agreement], chapter: { title: "Chegada" } })
     expect(JSON.stringify(opening)).not.toContain("A cripta")
+    const review = await publicationReview(id, revision, opening, {}, vi.fn().mockResolvedValueOnce("LIBERAR talvez").mockRejectedValueOnce(new Error("erro privado")))
+    await expect(review("texto")).rejects.toThrow(/sigilo/)
+    await expect(review("texto")).rejects.toThrow(/sigilo/)
     expect(applied.chapters).toHaveLength(0)
     expect(() => validatePlan(run!.candidate!, { ...applied, rigor: "narrativo" })).toThrow()
     expect(() => validatePlan(run!.candidate!.filter(item => item.kind !== "milestone"), applied)).toThrow()
@@ -86,6 +110,48 @@ it("aplica uma versão e um mundo privados, preserva a abertura e não repete a 
     expect(checked).toBe(true)
     await expect(consult({ campaignId: c._id, jobId: "encerrado", turnNumber: 1 }, false, 0)).rejects.toThrow()
     expect(() => checkPublicText(JSON.stringify(opening), revision)).toThrow()
+})
+
+it("reaproveita a fundação após troca das instruções e revalida o vínculo depois de gravar o mundo", async () => {
+    resetStructurer()
+    ai.generate.mockClear()
+    vi.mocked(measurePlan).mockClear()
+    const { id, ownerId, revision } = await pending("tom")
+    await confirmPending(id)
+    await MaddoxCampaignMemberModel.create({ campaignId: id, userId: ownerId, role: "owner", status: "joined" })
+    ai.answers.check = () => ({ compatible: true, correction: "" })
+    ai.answers.foundation = prompt => {
+        const base = story.foundation!(prompt) as { story: object }
+        return { ...base, story: { ...base.story, premise: [part("Seca.", [], true)], conflict: [part("Disputa.", [], true)] } }
+    }
+    ai.answers.outline = prompt => {
+        const outline = story.outline!(prompt) as { chapters: { from: number | null; to: number | null }[] }
+        for (const row of outline.chapters) row.from = row.to = null
+        return outline
+    }
+    ai.before = stage => { if (stage === "cast") throw new Error("queda") }
+    await command(id, ownerId, { revision, answer: "Leve" })
+    const key = { campaignId: id, _id: { $ne: revision } }
+    await vi.waitFor(async () => expect(await runs().findOne(key)).toMatchObject({ failure: "interrupted" }))
+    ai.before = null
+    ai.settings.structurer.instructions = "Instruções novas"
+    const collection = versions()
+    const write = collection.updateOne.bind(collection)
+    const spy = vi.spyOn(collection, "updateOne").mockImplementationOnce(async (...args) => {
+        const result = await write(...args)
+        await MaddoxCampaignMemberModel.deleteOne({ campaignId: id })
+        return result
+    })
+    const current = (await runs().findOne(key))!._id
+    await command(id, ownerId, { revision: current, confirmCharge: true })
+    await vi.waitFor(async () => expect(await runs().findOne(key)).toMatchObject({ failure: "access" }))
+    spy.mockRestore()
+    expect(stages().filter(s => s === "foundation")).toHaveLength(1)
+    expect((await MaddoxCampaignModel.findById(id).lean())?.plan?.current).toBeUndefined()
+    await MaddoxCampaignMemberModel.create({ campaignId: id, userId: ownerId, role: "owner", status: "joined" })
+    await command(id, ownerId, { revision: current })
+    await vi.waitFor(() => expect(measurePlan).toHaveBeenCalledWith("applied"))
+    expect(vi.mocked(measurePlan).mock.calls.map(([signal]) => signal).filter(s => ["confirmed", "applied"].includes(s))).toEqual(["confirmed", "applied"])
 })
 
 async function pending(preference?: string) {

@@ -21,15 +21,21 @@ export function revised({ source, agreements, preference, answer }: PlanPointer)
     return { source, agreements, preference, answer, revision: randomUUID(), confirmed: Date.now() }
 }
 
-// A campanha guarda a confirmação até a entrevista e a fila terem recebido a mesma revisão.
+// A entrevista guarda a confirmação até a campanha e a fila terem recebido a mesma revisão.
 export async function confirmPending(campaignId: string) {
+    const sealed = await MaddoxInterviewModel.findOne({ campaignId, kind: "scenario", status: "done", scenarioCommit: { $exists: true } }).select("scenarioCommit").lean()
+    const commit = sealed?.scenarioCommit
+    if (commit) await MaddoxCampaignModel.updateOne(
+        { _id: campaignId, "scenarioInterview.status": { $ne: "done" }, status: { $in: ["interview", "lobby"] } },
+        { $set: commit.fields },
+    )
     const c = await MaddoxCampaignModel.findById(campaignId).lean<IMaddoxCampaign>()
     const p = c?.plan
     if (!c || c.status !== "lobby" || !p || p.current || c.scenarioInterview.status !== "done") return
     const filter = { _id: c._id, "plan.revision": p.revision }
     if (p.pending) {
         const interview = { _id: p.source, campaignId: c._id, kind: "scenario" }
-        await MaddoxInterviewModel.updateOne({ ...interview, status: "proposed", $or: [{ "generating.token": p.pending.token }, { generating: null }] },
+        await MaddoxInterviewModel.updateOne({ ...interview, status: { $ne: "done" } },
             { $set: { status: "done", completedAt: new Date(p.confirmed), generating: null, result: p.pending.data } })
         if (!(await MaddoxInterviewModel.exists({ ...interview, status: "done" }))) throw stale()
         await MaddoxCampaignModel.updateOne(filter, { $unset: { "plan.pending": 1 } })
@@ -46,8 +52,9 @@ export async function confirmPending(campaignId: string) {
         startedAt: p.confirmed, updatedAt: Date.now(),
     }
     const result = await runs().updateOne({ _id: p.revision }, { $setOnInsert: doc }, { upsert: true })
+    if (sealed && commit) await MaddoxInterviewModel.updateOne({ _id: sealed._id, "scenarioCommit.revision": commit.revision }, { $unset: { scenarioCommit: 1 } })
+    if ((await MaddoxCampaignModel.updateOne({ ...filter, "scenarioInterview.counted": { $ne: true } }, { $set: { "scenarioInterview.counted": true } }, { timestamps: false })).modifiedCount) measurePlan("confirmed")
     if (result.upsertedCount) {
-        measurePlan("confirmed")
         await auditPlan(c.ownerId, campaignId, p.revision, "maddox.plan.confirmed")
     }
 }
@@ -106,10 +113,11 @@ function scheduleRecovery(id: string, immediate = false) {
 
 export async function recoverPlans(id?: string) {
     await dbConnect()
+    const sealed = await MaddoxInterviewModel.find({ kind: "scenario", status: "done", scenarioCommit: { $exists: true }, ...(id ? { campaignId: id } : {}) }).select("campaignId").lean()
     const filter = { status: "lobby", "plan.revision": { $exists: true }, "plan.current": { $exists: false }, ...(id ? { _id: id } : {}) }
     const waiting = await MaddoxCampaignModel.find(filter).select("_id").lean()
-    for (const row of waiting) {
-        try { await confirmPending(String(row._id)) }
+    for (const campaignId of new Set([...sealed.map(row => String(row.campaignId)), ...waiting.map(row => String(row._id))])) {
+        try { await confirmPending(campaignId) }
         catch { logger.warn("Falha ao recuperar confirmação de cenário do Maddox") }
     }
     const { processPlans } = await import("./worker")

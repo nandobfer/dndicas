@@ -23,7 +23,7 @@ Responda somente JSON {"compatible":true,"correction":""}. Se houver contradiç�
 progressão ou acordos, use false e explique a correção necessária. Verifique se há liberdade de escolha. Em partes isoladas
 não exija a repetição dos acordos nem confunda uma possibilidade com um acontecimento obrigatório.`
     const chunks = (text: string) => partition(masterFacts(text, "texto", 0).map(f => f.text), s => s.length + 2, budget.share, Infinity)
-    const body = items.map(({kind, section, machine}) => JSON.stringify({kind, section, ...machine}, (key,value) => ["id","sources"].includes(key) ? undefined : value)).join("\n\n")
+    const body = items.map(({kind, section, machine}) => JSON.stringify({kind, section, ...machine}, (key,value) => ["id","sources","interviewRefs"].includes(key) ? undefined : value)).join("\n\n")
     for (const source of chunks(job.doc.config.idea)) {
         for (const group of chunks(body)) {
             const checks = await divide(group, (rows, divisible) => runStage(job, "check", review, {

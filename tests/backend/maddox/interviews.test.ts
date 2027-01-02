@@ -433,6 +433,25 @@ describe("menções do catálogo", () => {
 })
 
 describe("conclusão do cenário", () => {
+    it("sela a proposta antes da queda e recusa uma edição atrasada mesmo após expirar a trava", async () => {
+        const campaignId = await newCampaign()
+        await startScenario(campaignId)
+        scripted.push(proposalReply())
+        await run(await interviews.sendInterviewMessage(campaignId, "scenario", { content: "Aceito." }, ids.owner))
+        generateAiText.mockResolvedValueOnce({ text: JSON.stringify({ setting: { universo: "Ravena" }, openingSituation: "Falta água.", preference: "tom" }) })
+        const service = await import("@/features/maddox/server/plan/service")
+        const stop = vi.spyOn(service, "confirmPending").mockRejectedValueOnce(new Error("queda"))
+        await expect(completeInterview(campaignId, "scenario", ids.owner)).rejects.toThrow("queda")
+        stop.mockRestore()
+        await MaddoxInterviewModel.updateOne({ campaignId }, { $set: { generating: { token: "antigo", startedAt: new Date(0) } } })
+        await expect(interviews.sendInterviewMessage(campaignId, "scenario", { content: "Ajuste" }, ids.owner)).rejects.toMatchObject({ code: "INTERVIEW_DONE" })
+        await Promise.all([service.recoverPlans(campaignId), service.recoverPlans(campaignId)])
+        const detail = await completeInterview(campaignId, "scenario", ids.owner)
+        expect(detail.openingSituation).toBe("Falta água.")
+        expect(detail.preparation?.state).toBe("awaiting-preference")
+        expect(await mongoose.connection.collection("maddox_plan_runs").countDocuments({ campaignId })).toBe(1)
+        expect(generateAiText).toHaveBeenCalledTimes(1)
+    })
     it("antes da síntese responde 409; ao confirmar grava o cenário, volta ao lobby, renomeia e libera a sessão", async () => {
         const campaignId = await newCampaign()
         await startScenario(campaignId)
@@ -493,7 +512,7 @@ describe("conclusão do cenário", () => {
         expect((await MaddoxCampaignModel.findById(campaignId).lean())!.setting).toBe("")
     })
 
-    it("falha ao gravar o cenário mantém a entrevista em 'proposed'; confirmar de novo conclui", async () => {
+    it("falha ao aplicar o cenário mantém a síntese aceita; confirmar de novo conclui sem nova geração", async () => {
         const campaignId = await newCampaign()
         await startScenario(campaignId)
         scripted.push(proposalReply())
@@ -503,8 +522,9 @@ describe("conclusão do cenário", () => {
         const spy = vi.spyOn(MaddoxCampaignModel, "updateOne").mockRejectedValueOnce(new Error("Mongo caiu") as never)
         await expect(completeInterview(campaignId, "scenario", ids.owner)).rejects.toThrow("Mongo caiu")
         spy.mockRestore()
-        expect((await MaddoxInterviewModel.findOne({ campaignId }).lean())).toMatchObject({ status: "proposed", generating: null })
+        expect(await MaddoxInterviewModel.findOne({ campaignId }).lean()).toMatchObject({ status: "done", generating: null, scenarioCommit: { fields: { openingSituation: "Início." } } })
         const detail = await completeInterview(campaignId, "scenario", ids.owner)
+        expect(generateAiText).toHaveBeenCalledTimes(1)
         expect(detail.scenarioStatus).toBe("done")
         expect((await MaddoxInterviewModel.findOne({ campaignId }).lean())!.status).toBe("done")
     })

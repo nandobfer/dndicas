@@ -168,7 +168,7 @@ type SaveNpcInput = { name: string; newName?: string; publicDescription?: string
 type SavedNpc = { saved: true; created: boolean; name: string; truncated?: string[]; note?: string }
 
 /** Grava o NPC; `npcId` e `visibility` (a final) ficam fora da saída da ferramenta e servem ao retrato automático. */
-async function saveNpc(context: MaddoxToolContext, input: SaveNpcInput): Promise<{ output: SavedNpc; npcId: Types.ObjectId; visibility: (typeof MADDOX_VISIBILITIES)[number] }> {
+async function saveNpc(context: MaddoxToolContext, input: SaveNpcInput, reserve?: (id: Types.ObjectId) => Promise<void>): Promise<{ output: SavedNpc; npcId: Types.ObjectId; visibility: (typeof MADDOX_VISIBILITIES)[number] }> {
     const fit = fitter()
     const name = clip(input.name, MADDOX_TOOL_NAME_MAX)
     const nameKey = keyOf(name)
@@ -188,10 +188,13 @@ async function saveNpc(context: MaddoxToolContext, input: SaveNpcInput): Promise
             if (taken) throw new MaddoxToolError(`Já existe um NPC chamado "${newName}" nesta campanha.`)
         }
         if (newName) Object.assign(set, { name: newName, nameKey: keyOf(newName) })
+        await reserve?.(existing._id)
         await MaddoxNpcModel.updateOne({ _id: existing._id }, { $set: set })
         return { output: { saved: true, created: false, name: newName ?? existing.name, ...fit.notice() }, npcId: existing._id, visibility: input.visibility ?? existing.visibility }
     }
-    const created = await MaddoxNpcModel.create({ campaignId: context.campaignId, name, nameKey, ...set })
+    const _id = new Types.ObjectId()
+    await reserve?.(_id)
+    const created = await MaddoxNpcModel.create({ _id, campaignId: context.campaignId, name, nameKey, ...set })
     return { output: { saved: true, created: true, name, ...fit.notice() }, npcId: created._id, visibility: created.visibility }
 }
 
@@ -343,8 +346,17 @@ export const MADDOX_MASTER_TOOLS: readonly MaddoxMasterTool[] = [
                     if (existing && Object.values(campaign?.plan?.links ?? {}).includes(String(existing._id))) throw new MaddoxToolError("Diferencie os NPCs homônimos com um sobrenome ou título.")
                 }
             }
-            const { output: saved, npcId, visibility } = await saveNpc(context, input)
-            if (plannedId && campaign?.plan?.current) await MaddoxCampaignModel.updateOne({ _id: context.campaignId, status: "active", "plan.current": campaign.plan.current, "turn.generating.token": campaign.turn?.generating?.token }, { $set: { [`plan.links.${plannedId}`]: String(npcId) } })
+            const reserve = plannedId && campaign?.plan?.current ? async (id: Types.ObjectId) => {
+                const links = campaign.plan?.links
+                const conflict = new MaddoxToolError("Diferencie os NPCs homônimos com um sobrenome ou título.")
+                if (Object.entries(links ?? {}).some(([key, value]) => key !== plannedId && value === String(id))) throw conflict
+                const result = await MaddoxCampaignModel.updateOne({
+                    _id: context.campaignId, status: "active", "plan.current": campaign.plan?.current,
+                    "turn.generating.token": campaign.turn?.generating?.token ?? null, "plan.links": links ?? null,
+                }, { $set: { [`plan.links.${plannedId}`]: String(id) } })
+                if (!result.matchedCount) throw conflict
+            } : undefined
+            const { output: saved, npcId, visibility } = await saveNpc(context, input, reserve)
             // NPC Opex que morre deixa de ser Opex sozinho (DND-27).
             if (input.status === "dead") {
                 const { retireOpexNpcIfDead } = await import("./opex-npcs")
@@ -1829,20 +1841,33 @@ export async function runMaddoxTool(tool: MaddoxMasterTool, context: MaddoxToolC
     const parsed = tool.input.safeParse(rawInput ?? {})
     if (!parsed.success) throw new MaddoxToolError(`Entrada inválida para ${tool.name}: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "entrada"}: ${issue.message}`).join("; ")}`)
     try {
-        const plan = context.jobId && maddoxJobMeta(String(context.campaignId),context.jobId)?.plan
-        if (plan && !tool.readOnly) {
+        const job = context.jobId ? maddoxJobMeta(String(context.campaignId), context.jobId) : null
+        const plan = job?.plan
+        if ((plan || job?.reviewPublication) && !tool.readOnly) {
             const { checkPublicText } = await import("./plan/context")
             const check = (value: unknown): void => {
-                if (typeof value === "string") checkPublicText(value, plan.version, plan.protectedIds)
+                if (typeof value === "string" && plan) checkPublicText(value, plan.version, plan.protectedIds)
                 else if (value && typeof value === "object") Object.values(value).forEach(check)
             }
+            const publication: Record<string, unknown> = {}
             for (const [key, value] of Object.entries(parsed.data)) {
                 if (tool.name === "save_npc" && key === "plannedId") continue
                 if (tool.name === "update_campaign_state" && key === "reached") continue
                 check(value)
+                if (tool.name !== "save_npc" || key !== "masterNotes") publication[key] = value
             }
+            if (job?.reviewPublication && !(tool.name === "save_memory" && publication.visibility === "master"))
+                await job.reviewPublication(JSON.stringify({ tool: tool.name, publication }))
+            if (context.jobId && isAbortedMaddoxJob(context.jobId)) throw new MaddoxToolError("Esta narração foi interrompida.")
         }
-        const output = await tool.execute(context, parsed.data as never)
+        const execute = () => {
+            if (context.jobId && !tool.readOnly && isAbortedMaddoxJob(context.jobId)) throw new MaddoxToolError("Esta narração foi interrompida.")
+            return tool.execute(context, parsed.data as never)
+        }
+        // A SDK pode emitir várias fichas no mesmo passo. Cada uma relê os vínculos da anterior.
+        const result = job?.plan && tool.name === "save_npc" ? (job.pendingNpc ?? Promise.resolve()).then(execute) : execute()
+        if (job?.plan && tool.name === "save_npc") job.pendingNpc = Promise.resolve(result).then(() => undefined, () => undefined)
+        const output = await result
         if (!tool.readOnly) log.info({ tool: tool.name, campaignId: String(context.campaignId), turnNumber: context.turnNumber }, "[maddox] narrador gravou o estado")
         return output
     } catch (error) {

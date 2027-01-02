@@ -50,6 +50,7 @@ export async function leased(renew: () => Promise<{ matchedCount: number }>, run
 export interface Job {
     /** Campanhas conduzidas por agente fornecem fontes, autorização e persistência próprias. */
     adapter?: {
+        interview: string
         stage: import("./ai").StageJob<import("../../structure/constants").StructureStage>
         save: (set: Partial<StructureDoc>) => Promise<void>
     }
