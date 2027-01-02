@@ -6,5 +6,7 @@ import { command, retrySchema } from "@/features/maddox/server/plan/service"
 
 export const POST = withRoute<{ id: string }>(async ({ params, req }) => {
     const actor = await requirePermissionActor(MADDOX_PLAY_PERMISSION)
-    return ok(await command(params.id, actor.id, await parseBody(req, retrySchema)))
+    const body = await parseBody(req, retrySchema)
+    if (!body.ok) return body.response
+    return ok(await command(params.id, actor.id, body.data))
 })

@@ -332,7 +332,7 @@ async function publishSheet(sheetId: string) {
 export async function recordChapter(campaignId: Types.ObjectId, title: string, summary: string, turnNumber: number, event?: { token: string; id: Types.ObjectId }): Promise<Types.ObjectId> {
     if (event) {
         const chapterId = event.id
-        const filter = { _id: campaignId, status: "active", "turn.generating.token": event.token }
+        const filter = { _id: campaignId, status: "active" as const, "turn.generating.token": event.token }
         await MaddoxCampaignModel.updateOne({ ...filter, "chapters._id": { $ne: chapterId } }, { $push: { chapters: { _id: chapterId, title, summary, turnNumber, createdAt: new Date() } } })
         if (await MaddoxCampaignModel.exists(filter)) await MaddoxCampaignMessageModel.updateOne(
             { campaignId, kind: "chapter", "chapter.chapterId": chapterId },

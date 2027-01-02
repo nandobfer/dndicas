@@ -33,6 +33,7 @@ import {
     integrationPermissionKeys,
     MADDOX_COMBAT_PREP_RECOVERY_JOB_ID,
     MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID,
+    MADDOX_PLAN_RECOVERY_JOB_ID,
     MADDOX_SESSIONS_CLEANUP_JOB_ID,
     OPEX_FILES_CLEANUP_JOB_ID,
     PERMISSION_INTEGRATIONS,
@@ -124,6 +125,7 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
             [OPEX_FILES_CLEANUP_JOB_ID, { type: "interval", minutes: 60 }],
             [ENGRAMIND_CAMPAIGN_SYNC_JOB_ID, { type: "interval", minutes: 15 }],
             [MADDOX_SESSIONS_CLEANUP_JOB_ID, { type: "interval", minutes: 60 }],
+            [MADDOX_PLAN_RECOVERY_JOB_ID, { type: "interval", minutes: 1 }],
             [MADDOX_COMBAT_PREP_RECOVERY_JOB_ID, { type: "interval", minutes: 1 }],
             [MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_MATERIALS_JOB_ID, { type: "interval", minutes: 1 }],
@@ -147,6 +149,7 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
             [CAMPAIGN_ATLAS_JOB_ID, { type: "interval", minutes: 1 }],
         ])
         expect(DEFAULT_CRON_JOBS.find((job) => job.id === MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID)?.enabled).toBe(true)
+        expect(DEFAULT_CRON_JOBS.find((job) => job.id === MADDOX_PLAN_RECOVERY_JOB_ID)?.enabled).toBe(true)
     })
 
     it("Apps externos (DND-82): sem campos, chaves próprias no Perfix e caminho /integracoes/apps_externos", () => {

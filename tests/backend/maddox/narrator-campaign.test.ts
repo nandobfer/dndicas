@@ -338,7 +338,7 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
     } finally { clock.mockRestore() }
     expect(pending?.aborted).toBe(true)
     expect((await MaddoxCampaignModel.findById(id).lean())?.turn).toMatchObject({ failedAt: expect.any(Date), generating: null })
-    const narration = { campaignId: id, kind: "narration", turnNumber: 3 }
+    const narration = { campaignId: id, kind: "narration" as const, turnNumber: 3 }
     const recorded = await MaddoxCampaignMessageModel.findOne(narration).select("+pendingPublications").lean()
     expect(recorded?.pendingPublications?.requests.map(r => r.tool)).toEqual(["update_campaign_state", "save_memory", "save_npc", "save_npc", "request_scene_image"])
     expect((await MaddoxCampaignMessageModel.findById(reminderId).lean())?.reminder?.status).toBe("saved")
@@ -720,7 +720,7 @@ describe("Maddox 4 — campanha narrativa de ponta a ponta", () => {
                 return update(filter as never, change as never, options)
             }) as never)
             try { await playersTurn(id, owner, player, 1) } finally { failure.mockRestore() }
-            const narration = { campaignId: id, turnNumber: 2, kind: "narration" }
+            const narration = { campaignId: id, turnNumber: 2, kind: "narration" as const }
             expect(await MaddoxCampaignMessageModel.findOne(narration).select("+pendingReminders").lean()).toMatchObject({
                 content: expect.stringContaining("nível 2"), pendingReminders: [{ id: String(reminder._id) }],
             })

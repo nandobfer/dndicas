@@ -9,6 +9,7 @@ const confirmation = z.strictObject({ attempt: z.uuid(), confirmCharge: z.litera
 
 export const POST = withRoute<{ id: string }>(async ({ params, req }) => {
     const actor = await requirePermissionActor(MADDOX_PLAY_PERMISSION)
-    const { attempt } = await parseBody(req, confirmation)
-    return ok(await confirmReviewRetry(params.id, actor.id, attempt))
+    const body = await parseBody(req, confirmation)
+    if (!body.ok) return body.response
+    return ok(await confirmReviewRetry(params.id, actor.id, body.data.attempt))
 })

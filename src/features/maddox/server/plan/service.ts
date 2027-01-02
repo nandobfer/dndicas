@@ -34,7 +34,7 @@ export async function confirmPending(campaignId: string) {
     if (!c || c.status !== "lobby" || !p || p.current || c.scenarioInterview.status !== "done") return
     const filter = { _id: c._id, "plan.revision": p.revision }
     if (p.pending) {
-        const interview = { _id: p.source, campaignId: c._id, kind: "scenario" }
+        const interview = { _id: p.source, campaignId: c._id, kind: "scenario" as const }
         await MaddoxInterviewModel.updateOne({ ...interview, status: { $ne: "done" } },
             { $set: { status: "done", completedAt: new Date(p.confirmed), generating: null, result: p.pending.data } })
         if (!(await MaddoxInterviewModel.exists({ ...interview, status: "done" }))) throw stale()
@@ -114,7 +114,7 @@ function scheduleRecovery(id: string, immediate = false) {
 export async function recoverPlans(id?: string) {
     await dbConnect()
     const sealed = await MaddoxInterviewModel.find({ kind: "scenario", status: "done", scenarioCommit: { $exists: true }, ...(id ? { campaignId: id } : {}) }).select("campaignId").lean()
-    const filter = { status: "lobby", "plan.revision": { $exists: true }, "plan.current": { $exists: false }, ...(id ? { _id: id } : {}) }
+    const filter = { status: "lobby" as const, "plan.revision": { $exists: true }, "plan.current": { $exists: false }, ...(id ? { _id: id } : {}) }
     const waiting = await MaddoxCampaignModel.find(filter).select("_id").lean()
     for (const campaignId of new Set([...sealed.map(row => String(row.campaignId)), ...waiting.map(row => String(row._id))])) {
         try { await confirmPending(campaignId) }

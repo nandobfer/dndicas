@@ -52,7 +52,7 @@ export async function processPlans(id?: string) {
 
 async function processRun(run: PlanRun, claim: string, signal: AbortSignal, started: number) {
     const { _id, campaignId, ownerId } = run
-    const scope = { _id: new Types.ObjectId(campaignId), ownerId, "plan.revision": _id, "scenarioInterview.status": "done", status: "lobby" }
+    const scope = { _id: new Types.ObjectId(campaignId), ownerId, "plan.revision": _id, "scenarioInterview.status": "done" as const, status: "lobby" as const }
     const owned = () => ({ _id, claim, until: { $gt: Date.now() }, state: { $ne: "superseded" as const } })
     const owns = async () => !signal.aborted && !!await runs().findOne(owned(), { projection: { _id: 1 } }) && !!await MaddoxCampaignModel.exists(scope)
     const notify = () => changed(scope._id).catch(() => undefined)
