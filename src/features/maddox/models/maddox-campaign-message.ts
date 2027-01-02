@@ -149,11 +149,18 @@ export interface PublicationQueue {
     known: unknown
     memories: unknown[]
     notes: unknown[]
-    requests: { tool: string; input: Record<string, unknown>; output: string; memoryKey?: string }[]
+    requests: {
+        tool: string; input: Record<string, unknown>; output: string; memoryKey?: string
+        sending?: string
+        answers?: Record<string, string>
+        verdict?: "approved" | "denied"
+    }[]
 }
 
 export interface IMaddoxCampaignMessage {
     pendingPublications?: PublicationQueue
+    pendingReminders?: import("../server/game-live").MaddoxDraftReminder[]
+    memoryWarning?: boolean
     planEvent?: { version: string; chapter?: string; reached: string[]; closing?: { title: string; summary: string } | null }
     _id: Types.ObjectId
     campaignId: Types.ObjectId
@@ -277,6 +284,8 @@ const MaddoxCampaignMessageSchema = new Schema<IMaddoxCampaignMessage>(
         segment: { type: Number, default: 0 },
         planEvent: { type: Schema.Types.Mixed, select: false },
         pendingPublications: { type: Schema.Types.Mixed, select: false },
+        pendingReminders: { type: Schema.Types.Mixed, select: false },
+        memoryWarning: Boolean,
         check: {
             type: new Schema<IMaddoxCheck>(
                 {

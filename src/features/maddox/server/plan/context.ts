@@ -201,7 +201,7 @@ Sem prova nesta página use {"provas":[]}. Nunca use a saída ou o contexto priv
                     const { provas } = pageProof.parse(JSON.parse(response))
                     const texts = Array.isArray(history) ? history : [history]
                     for (const { indice, trecho } of provas) {
-                        if (!missing.has(indice) || !texts.some(text => typeof text === "string" && text.includes(trecho))) throw new Error()
+                        if (!missing.has(indice) || !texts.some(text => typeof text === "string" && text.includes(trecho))) throw new PublicationDenied()
                         missing.delete(indice)
                     }
                 }
@@ -218,6 +218,8 @@ Sem prova nesta página use {"provas":[]}. Nunca use a saída ou o contexto priv
             return
         } catch (error) {
             if (error instanceof PublicationDenied) throw error
+            // Uma resposta já recebida e inválida não muda quando relida do cache.
+            if (tool?.narration && (error instanceof SyntaxError || error instanceof z.ZodError)) throw new PublicationDenied()
         }
         throw new Error("O Maddox não pôde confirmar o sigilo da aventura. Tente novamente.")
     }

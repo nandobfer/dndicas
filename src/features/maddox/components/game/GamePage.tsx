@@ -32,6 +32,7 @@ import {
     useMaddoxGamePresence,
     useMaddoxGameRealtime,
     useRollMaddoxCheck,
+    useConfirmReviewRetry,
     useSendMaddoxGameAction,
     useSkipMaddoxPlayer,
     type MaddoxGamePresence,
@@ -150,6 +151,7 @@ function GameTable({ state, presence, stream }: { state: MaddoxGameStateDto; pre
     const skip = useSkipMaddoxPlayer(state.campaignId)
     const opexActions = useMaddoxOpexTableActions(state.campaignId)
     const rollCheck = useRollMaddoxCheck(state.campaignId)
+    const retryReview = useConfirmReviewRetry(state.campaignId)
     const sceneImage = useRequestMaddoxSceneImage(state.campaignId)
     const talk = useSendMasterTalk(state.campaignId)
     const portrait = useRequestMaddoxNpcPortrait(state.campaignId)
@@ -284,6 +286,14 @@ function GameTable({ state, presence, stream }: { state: MaddoxGameStateDto; pre
                         </p>
                     )}
                     <MasterRevertNotice master={state.master} />
+                    {state.me.isOwner && state.turn.reviewRetry && (
+                        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+                            A revisão de um registro ficou sem resposta. Reenviar pode gerar outra cobrança.
+                            <Button size="sm" disabled={retryReview.isPending} onClick={() => retryReview.mutate(state.turn.reviewRetry!)}>
+                                {retryReview.isPending ? "Autorizando…" : "Autorizar reenvio com possível cobrança"}
+                            </Button>
+                        </div>
+                    )}
                     {levelUps.banner}
                     {state.me.isOwner && state.turn.opexActor?.failed && <OpexFailureBanner actor={state.turn.opexActor} retrying={opexActions.retry.isPending} skipping={opexActions.skip.isPending} onRetry={() => opexActions.retry.mutate(state.turn.opexActor!.memberId)} onSkip={() => opexActions.skip.mutate(state.turn.opexActor!.memberId)} />}
                     </>

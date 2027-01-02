@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { Types } from "mongoose"
 import { AcaoAuditoria, dbConnect, recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
@@ -156,7 +156,8 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
             await publishGameChanged(campaignId)
             return
         }
-        const existing = await MaddoxCampaignMessageModel.findOne({ campaignId, turnNumber, kind: "narration", ...segmentFilter(round) }).select("_id turnNumber content +planEvent +pendingPublications").lean<MessageDoc>()
+        const existing = await MaddoxCampaignMessageModel.findOne({ campaignId, turnNumber, kind: "narration", ...segmentFilter(round) }).select("_id turnNumber content +planEvent +pendingPublications +pendingReminders").lean<MessageDoc>()
+        if (existing?.pendingReminders) await (await import("./reminders")).commitNarratedReminders(campaignId, jobId, existing)
         if (existing?.pendingPublications) {
             await commitPublications(campaign, existing, jobId, token, round)
             await scheduleDraftImages(campaignId, jobId, turnNumber, round, existing._id)
@@ -225,6 +226,7 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
             const { maddoxJobMeta, jobDraftProgression } = await import("./game-live")
             const position = maddoxJobMeta(String(campaignId),jobId)?.plan
             const pendingPublications = maddoxJobMeta(String(campaignId), jobId)?.publicDrafts
+            const reminders = jobReminders(String(campaignId), jobId)
             // A ilustração só pode consultar NPCs depois das escritas do Diário.
             pendingPublications?.requests.sort((a, b) => Number(a.tool === "request_scene_image") - Number(b.tool === "request_scene_image"))
             const progression = jobDraftProgression(String(campaignId),jobId)
@@ -236,6 +238,7 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
                     // Bloco de um adversário (DND-25): os dados (cards das ações) vêm antes da narração dele.
                     ...(blockBefore?.kind === "npc" ? tacticalMessages : []),
                     { campaignId, turnNumber, phase: "master", kind: "narration", content, segment: round, planEvent, actionOptions, opexNpcFailures: opexNpcFailures.length ? opexNpcFailures : null,
+                        pendingReminders: reminders.length ? reminders : undefined,
                         pendingPublications: pendingPublications?.requests.length ? pendingPublications : undefined },
                     ...(restDoc ? [restDoc] : []),
                     ...drafts.map((draft) => draftCheckMessage(campaignId, turnNumber, round, draft)),
@@ -246,6 +249,7 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
                 { ordered: true },
             )
             const message = inserted.find((item) => item.kind === "narration")
+            if (message?.pendingReminders) await (await import("./reminders")).commitNarratedReminders(campaignId, jobId, message)
             if (message?.pendingPublications) await commitPublications(campaign, message, jobId, token, round)
             if (planEvent?.closing && progression) {
                 await (await import("./level-ups")).recordChapter(campaignId, planEvent.closing.title, planEvent.closing.summary, turnNumber, { token, id: message!._id })
@@ -257,8 +261,6 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
             live.end({ messageId: String(message!._id), error: null })
             const restMessage = inserted.find((item) => item.kind === "rest")
             if (restMessage) await (await import("./rest")).afterRestCreated(campaign, restMessage)
-            // Lembranças desta narração (DND-25): guardadas como memória ou usadas só agora, depois da narração gravada.
-            await (await import("./reminders")).commitReminders(campaignId, jobId, turnNumber)
             // Progressão de nível (DND-56): capítulo, XP e declaração pedidos nesta geração, e a orientação do marco.
             await (await import("./level-ups")).commitProgression(campaignId, jobId, turnNumber)
             // Imagens nas cenas (Maddox 10): a pedida nesta narração fica ligada a ela; os retratos marcados, aos NPCs.
@@ -334,6 +336,7 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
         await (await import("./reminders")).releaseReminders(campaignId, jobId)
         try {
             await MaddoxCampaignModel.updateOne({ _id: campaignId, "turn.generating.token": token }, { $set: { "turn.generating": null, "turn.failedAt": new Date() } })
+            if (campaign.plan?.current && await uncertainReview(campaign)) await publishGameChanged(campaignId)
         } catch (writeError) {
             // A trava velha (`MADDOX_MASTER_LOCK_STALE_MS`) ainda permite retomar quando o banco voltar.
             log.error({ err: writeError instanceof Error ? writeError.message : writeError, campaignId: String(campaignId), turnNumber }, "[maddox] Falha ao gravar a falha do turno do mestre")
@@ -367,6 +370,9 @@ async function commitPublications(campaign: CampaignDoc, message: MessageDoc, jo
         if (!tool) throw new Error("Registro pendente inválido.")
         const input = tool.input.parse(draft.input)
         const remaining = queue.requests.length - index
+        const head = { ...scope, "pendingPublications.requests": { $size: remaining } }
+        const path = "pendingPublications.requests.0"
+        if (draft.sending) throw new Error("Reenvio da revisão aguarda confirmação do dono.")
         const publicationId = `${message._id}:${remaining}`
         const image = draft.tool === MADDOX_SCENE_IMAGE_TOOL_NAME
         const applied = image
@@ -375,12 +381,43 @@ async function commitPublications(campaign: CampaignDoc, message: MessageDoc, jo
         try {
             if (!applied) {
                 // Só a revisão disputa o prazo. Uma resposta tardia nunca executa a escrita.
-                await withGenerationTimeout(async signal => {
+                if (!draft.verdict) await withGenerationTimeout(async signal => {
                     const { model } = await loadNarrator(campaign.rigor)
                     const { classify, window } = await publicationClassifier(id, model, maddoxEndUser(campaign), signal)
-                    const review = await publicationReview(id, planEvent.version, decision, queue.known, classify, [], queue.memories, window, queue.notes)
-                    await review(draft.output, { narration: message.content })
+                    const answers = draft.answers ?? {}
+                    const checked = async (instructions: string, prompt: string) => {
+                        const key = createHash("sha256").update(JSON.stringify([instructions, prompt])).digest("hex")
+                        if (answers[key] !== undefined) return answers[key]
+                        const attempt = randomUUID()
+                        const answer = await classify(instructions, prompt, async () => {
+                            signal.throwIfAborted()
+                            const sent = await MaddoxCampaignMessageModel.collection.updateOne(
+                                { ...head, [`${path}.sending`]: null }, { $set: { [`${path}.sending`]: attempt } })
+                            if (!sent.matchedCount) throw new GenerationInterruptedError()
+                            signal.throwIfAborted()
+                        })
+                        signal.throwIfAborted()
+                        const saved = await MaddoxCampaignMessageModel.collection.updateOne(
+                            { ...head, [`${path}.sending`]: attempt },
+                            { $set: { [`${path}.answers.${key}`]: answer }, $unset: { [`${path}.sending`]: 1 } })
+                        if (!saved.matchedCount) throw new GenerationInterruptedError()
+                        answers[key] = answer
+                        return answer
+                    }
+                    const review = await publicationReview(id, planEvent.version, decision, queue.known, checked, [], queue.memories, window, queue.notes)
+                    try {
+                        await review(draft.output, { narration: message.content })
+                        draft.verdict = "approved"
+                    } catch (error) {
+                        if (!(error instanceof PublicationDenied)) throw error
+                        draft.verdict = "denied"
+                    }
+                    signal.throwIfAborted()
+                    const result = await MaddoxCampaignMessageModel.collection.updateOne(
+                        { ...head, [`${path}.sending`]: null }, { $set: { [`${path}.verdict`]: draft.verdict } })
+                    if (!result.matchedCount) throw new GenerationInterruptedError()
                 }, maddoxJobSignal(id, jobId))
+                if (draft.verdict !== "approved") throw new PublicationDenied()
                 if (!await MaddoxCampaignModel.exists({ _id: campaignId, "turn.generating.token": token, "plan.current": planEvent.version })
                     || !isActiveMaddoxJob(id, jobId)) throw new GenerationInterruptedError()
                 await tool.execute({ campaignId, jobId, turnNumber, publicationId }, input as never)
@@ -388,12 +425,15 @@ async function commitPublications(campaign: CampaignDoc, message: MessageDoc, jo
             }
         } catch (error) {
             if (error instanceof GenerationInterruptedError) throw error
-            if (!(error instanceof PublicationDenied) && !(error instanceof MaddoxToolError && draft.tool !== "save_memory"))
+            const refusedMemory = draft.tool === "save_memory" && error instanceof MaddoxToolError &&
+                (error.code === "ENGRAMIND_NOT_CONFIGURED" || error.code === "ENGRAMIND_REJECTED")
+            if (!refusedMemory && !(error instanceof PublicationDenied) && !(error instanceof MaddoxToolError && draft.tool !== "save_memory"))
                 throw new Error("Não foi possível concluir os registros da narração. A mesa retomará as pendências.")
+            if (refusedMemory) await MaddoxCampaignMessageModel.collection.updateOne(head, { $set: { memoryWarning: true } })
             log.warn({ campaignId: id, turnNumber, tool: draft.tool }, "[maddox] registro público recusado após a narração")
         }
         const saved = await MaddoxCampaignMessageModel.collection.updateOne(
-            { ...scope, "pendingPublications.requests": { $size: remaining } },
+            head,
             remaining === 1 ? { $unset: { pendingPublications: 1 } } : { $pop: { "pendingPublications.requests": -1 } },
         )
         if (!saved.matchedCount) throw new GenerationInterruptedError()
@@ -713,6 +753,7 @@ async function resumeMasterTurn(campaign: CampaignDoc): Promise<boolean> {
     if (generating && Date.now() - new Date(generating.startedAt).getTime() < MADDOX_MASTER_LOCK_STALE_MS) return false
     const failedAt = campaign.turn.failedAt
     if (!generating && failedAt && Date.now() - new Date(failedAt).getTime() < MADDOX_MASTER_RETRY_MS) return false
+    if (campaign.plan?.current && await uncertainReview(campaign)) return false
     const token = randomUUID()
     const stale = new Date(Date.now() - MADDOX_MASTER_LOCK_STALE_MS)
     const retryAfter = new Date(Date.now() - MADDOX_MASTER_RETRY_MS)
@@ -1065,11 +1106,37 @@ export async function skipPlayer(campaignId: string, input: MaddoxSkipPlayerInpu
     return getGameState(campaignId, userId)
 }
 
-/**
- * Reavalia o turno (um jogador saiu da mesa, trava do mestre presa). Qualquer membro chama — inclusive quem
- * ainda não pode jogar e só assiste — porque não grava nada em nome de ninguém: o servidor consulta a
- * presença por conta própria e só aplica as regras do turno.
- */
+/** A tentativa é privada e só é válida na cabeça da fila da narração vigente. */
+async function uncertainReview(campaign: CampaignDoc) {
+    if (!campaign.plan?.current || campaign.turn?.phase !== "master" || campaign.turn.awaitingChecks) return null
+    const filter = {
+        campaignId: campaign._id, turnNumber: campaign.turn.number, kind: "narration" as const,
+        ...segmentFilter(campaign.turn.checkRound ?? 0), discardedBy: null, "planEvent.version": campaign.plan.current,
+    }
+    const message = await MaddoxCampaignMessageModel.findOne({ ...filter, "pendingPublications.requests.0.sending": { $exists: true } })
+        .select("_id +pendingPublications").lean<MessageDoc>()
+    const attempt = message?.pendingPublications?.requests[0]?.sending
+    return attempt ? { filter, attempt } : null
+}
+
+export async function confirmReviewRetry(campaignId: string, userId: string, attempt: string) {
+    const { campaign } = await loadAsMember(campaignId, userId)
+    if (campaign.ownerId !== userId) throw new DomainError(403, "Só o dono pode autorizar outra cobrança.", "OWNER_ONLY")
+    const pending = await uncertainReview(campaign)
+    const conflict = () => new DomainError(409, "A revisão mudou. Atualize a mesa.", "REVIEW_CHANGED")
+    if (campaign.status !== "active" || pending?.attempt !== attempt || isCampaignBusy(campaignId) ||
+        (campaign.turn?.generating && Date.now() - new Date(campaign.turn.generating.startedAt).getTime() < MADDOX_MASTER_LOCK_STALE_MS)) throw conflict()
+    const changed = await MaddoxCampaignMessageModel.updateOne(
+        { ...pending.filter, "pendingPublications.requests.0.sending": attempt },
+        { $unset: { "pendingPublications.requests.0.sending": 1 } })
+    if (!changed.modifiedCount) throw conflict()
+    await recordAudit({ userId, entidade: MADDOX_CAMPAIGN_AUDIT_ENTITY, entidadeId: campaignId, acao: AcaoAuditoria.ATUALIZAR,
+        depois: { turn: campaign.turn?.number, reviewRetryConfirmed: true } })
+    await MaddoxCampaignModel.updateOne({ _id: campaign._id, "turn.number": campaign.turn?.number, "turn.phase": "master" }, { $set: { "turn.failedAt": null } })
+    return checkTurn(campaignId, userId)
+}
+
+/** Qualquer membro pode pedir a reavaliação do turno; a presença é consultada no servidor. */
 export async function checkTurn(campaignId: string, userId: string): Promise<MaddoxGameStateDto> {
     const { campaign } = await loadAsMember(campaignId, userId)
     if (campaign.status === "active") {
@@ -1211,6 +1278,7 @@ async function messagesDto(all: MessageDoc[], viewer: MessagesViewer): Promise<M
             ...(message.kind === "narration" ? { actionOptions: actionOptionsFor(message, viewer) } : {}),
             // O motivo bruto do provedor só vai ao dono; para os demais o campo nem é serializado (DND-27).
             ...opexNpcFailuresDto(message, viewer, knownFailureNpcs),
+            ...(viewer.isOwner && message.memoryWarning ? { memoryWarning: true } : {}),
             ...(message.kind === "combat-prep" && message.combatPrep ? { combatPrep: { characterName: message.combatPrep.characterName, changes: message.combatPrep.changes ?? [], source: message.combatPrep.source ?? null, question: message.combatPrep.question ? { ...message.combatPrep.question, deadline: new Date(message.combatPrep.question.deadline).toISOString(), settled: message.combatPrep.question.settled !== false, halted: message.combatPrep.question.halted ?? null } : null } } : {}),
             ...(message.kind === "rest" && rests?.has(String(message._id)) ? { rest: rests.get(String(message._id))! } : {}),
             ...(message.kind === "rest-request" && message.restId ? { restId: String(message.restId) } : {}),
@@ -1450,6 +1518,8 @@ export async function getGameState(campaignId: string, userId: string): Promise<
     const rewindModule = await import("./rewind")
     const rewindBanner = await rewindModule.rewindBanner(campaign)
     const rewindControl = campaign.ownerId === userId ? await rewindModule.rewindControl(campaign, mine?.ready ?? false) : null
+    const pendingReview = !campaign.turn?.generating || Date.now() - new Date(campaign.turn.generating.startedAt).getTime() >= MADDOX_MASTER_LOCK_STALE_MS
+        ? await uncertainReview(campaign) : null
     return {
         campaignId: String(campaign._id),
         name: campaign.name,
@@ -1466,6 +1536,7 @@ export async function getGameState(campaignId: string, userId: string): Promise<
             rewinding: Boolean(campaign.turn?.generating?.rewind),
             rewind: rewindBanner,
             masterReviewing: hasPendingReview(String(campaign._id)),
+            ...(pendingReview ? { reviewRetry: campaign.ownerId === userId ? pendingReview.attempt : "waiting" } : {}),
             failed: campaign.turn?.phase === "master" && !campaign.turn?.generating && !campaign.turn?.awaitingChecks && Boolean(campaign.turn?.failedAt),
             awaitingChecks: campaign.turn?.phase === "master" && Boolean(campaign.turn?.awaitingChecks),
             pendingChecks: pendingChecks.map((check) => ({ checkId: String(check._id), memberId: String(check.memberId), characterName: check.characterName ?? "Personagem" })),

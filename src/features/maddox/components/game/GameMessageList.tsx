@@ -246,6 +246,7 @@ export function GameMessageList({ messages, myMemberId, maddoxAvatarUrl, color, 
                                     <GameMessage message={message} mine={message.memberId !== null && message.memberId === myMemberId} replyTo={message.replyToId ? (byId.get(message.replyToId) ?? null) : null} maddoxAvatarUrl={maddoxAvatarUrl} color={color} />
                                 )}
                                 {message.kind === "narration" && message.opexNpcFailures?.length ? <OpexNpcFailureLine failures={message.opexNpcFailures} /> : null}
+                                {message.memoryWarning && <p role="status" className="text-xs text-muted-foreground">Uma memória não foi gravada. Verifique a integração Engramind e peça ao Maddox para registrar o fato novamente.</p>}
                                 {actionOptions && actionOptions.view.messageId === message.id && <GameActionOptions view={actionOptions.view} color={color} busy={actionOptions.busy} onPick={actionOptions.onPick} />}
                             </div>
                         </Fragment>

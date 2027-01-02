@@ -125,6 +125,7 @@ export function masterBannerText(state: Pick<MaddoxGameStateDto, "turn" | "maste
         if (mine) return `${MADDOX_TURN_PHASE_LABELS.master} — o Maddox pediu um teste para você${others.length ? ` (e aguarda ${listNames(others)})` : ""}`
         return `${MADDOX_TURN_PHASE_LABELS.master} — aguardando o teste de ${listNames(others) || "um jogador"}`
     }
+    if (state.turn.reviewRetry) return "Aguardando o dono autorizar o reenvio da revisão."
     return state.turn.failed ? `${MADDOX_TURN_PHASE_LABELS.master} — o Maddox teve um problema; tentando de novo em instantes…` : `${MADDOX_TURN_PHASE_LABELS.master} — o Maddox está narrando…`
 }
 

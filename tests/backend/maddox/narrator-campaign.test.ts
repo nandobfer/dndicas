@@ -87,6 +87,7 @@ vi.mock("@/lib/ai/stream", () => ({
         }
         if (request.title === "Maddox · sigilo da aventura") {
             if (Buffer.byteLength(request.prompt) > 32000) throw new Error("Janela excedida")
+            await request.dispatch?.()
             const decision = JSON.parse(request.prompt)
             reviews.push(decision)
             if (decision.saída.includes("Farol aceso")) await pauseReview(request.signal)
@@ -259,6 +260,19 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
         guide.title = mira.data.title
     })
     const drafted = vi.fn()
+    const reminderId = new mongoose.Types.ObjectId()
+    const memories = await import("@/features/engramind/server/campaign-memories")
+    const save = memories.saveCampaignMemory
+    let transientFailure = true
+    const writes = vi.spyOn(memories, "saveCampaignMemory").mockImplementation(async (campaignId, input) => {
+        if (input.title === "Rede ausente") throw Object.assign(new Error("Sem integração"), { code: "ENGRAMIND_NOT_CONFIGURED" })
+        if (input.title === "Registro recusado") throw Object.assign(new Error("Resposta privada"), { code: "ENGRAMIND_REJECTED" })
+        if (input.title === "Registro temporário" && transientFailure) {
+            transientFailure = false
+            throw Object.assign(new Error("Falha transitória"), { code: "ENGRAMIND_UNAVAILABLE" })
+        }
+        return save(campaignId, input)
+    })
     const saveLetter = { name: "save_memory", input: { title: "Confissão", kind: "fato", text: letter, visibility: "players" }, observe: drafted }
     script.push([{ tools: [
         { name: "get_planned_world", input: {}, observe: world },
@@ -270,7 +284,10 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
     ], text: "A gaveta está fechada." }],
     [{ tools: [saveLetter], failAfterTools: true }],
     [{ tools: [saveLetter,
+        { name: "resolve_reminder", input: { lembranca: String(reminderId), guardar: true, titulo: "Lanterna", texto: "Temos uma lanterna." } },
+        ...["Rede ausente", "Registro recusado"].map(title => ({ name: "save_memory", input: { title, kind: "fato", text: "Está claro." } })),
         { name: "update_campaign_state", input: { scene: "Farol aceso" } },
+        { name: "save_memory", input: { title: "Registro temporário", kind: "fato", text: "A luz voltou." } },
         { name: "save_npc", input: { name: "Vigia", newName: "Lia", publicDescription: "Guardiã do farol", visibility: "players" } },
         { name: "save_npc", input: { name: "Ivo", publicDescription: "Aprendiz", visibility: "players" } },
         { name: "request_scene_image", input: { situacao: "new-location", descricaoVisual: "Lia e Ivo na porta do farol.", npcs: ["Lia", "Ivo"] } },
@@ -289,6 +306,7 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
     expect(reviews.some(r => r.saída.includes("Versão pública antiga"))).toBe(false)
     expect(reviews.some(r => r.saída.includes(letter))).toBe(true)
     expect(campaignMemoriesStore.all(id).some(m => m.text.includes(letter))).toBe(false)
+    await MaddoxCampaignMessageModel.create({ _id: reminderId, campaignId: id, turnNumber: 2, phase: "players", kind: "reminder", characterName: "Lyra", content: "Temos uma lanterna.", reminder: { status: "pending", jobId: null } })
     await game.submitGameAction(id, { kind: "declaration", content: open }, owner)
     await game.submitGameAction(id, { kind: "pass" }, player)
     await waitForCampaignIdle(id)
@@ -322,7 +340,25 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
     expect((await MaddoxCampaignModel.findById(id).lean())?.turn).toMatchObject({ failedAt: expect.any(Date), generating: null })
     const narration = { campaignId: id, kind: "narration", turnNumber: 3 }
     const recorded = await MaddoxCampaignMessageModel.findOne(narration).select("+pendingPublications").lean()
-    expect(recorded?.pendingPublications?.requests.map(r => r.tool)).toEqual(["update_campaign_state", "save_npc", "save_npc", "request_scene_image"])
+    expect(recorded?.pendingPublications?.requests.map(r => r.tool)).toEqual(["update_campaign_state", "save_memory", "save_npc", "save_npc", "request_scene_image"])
+    expect((await MaddoxCampaignMessageModel.findById(reminderId).lean())?.reminder?.status).toBe("saved")
+    const attempt = recorded!.pendingPublications!.requests[0]!.sending!
+    expect(attempt).toBeTruthy()
+    await retry()
+    await waitForCampaignIdle(id)
+    expect(pauseReview).toHaveBeenCalledTimes(1)
+    const ownerState = await game.getGameState(id, owner)
+    expect(ownerState.turn.reviewRetry).toBe(attempt)
+    expect(ownerState.messages.find(m => m.id === String(recorded!._id))?.memoryWarning).toBe(true)
+    const playerState = await game.getGameState(id, player)
+    expect(playerState.turn.reviewRetry).toBe("waiting")
+    expect(playerState.messages.find(m => m.id === String(recorded!._id))?.memoryWarning).toBeUndefined()
+    await expect(game.confirmReviewRetry(id, player, attempt)).rejects.toMatchObject({ code: "OWNER_ONLY" })
+    await expect(game.confirmReviewRetry(id, owner, crypto.randomUUID())).rejects.toMatchObject({ code: "REVIEW_CHANGED" })
+    await game.confirmReviewRetry(id, owner, attempt)
+    await waitForCampaignIdle(id)
+    await expect(game.confirmReviewRetry(id, owner, attempt)).rejects.toMatchObject({ code: "REVIEW_CHANGED" })
+    expect((await MaddoxCampaignMessageModel.findOne(narration).select("+pendingPublications").lean())?.pendingPublications?.requests[0]).toMatchObject({ tool: "save_memory", verdict: "approved" })
     expect(await MaddoxCampaignMessageModel.findOne(narration).lean()).not.toHaveProperty("pendingPublications")
     expect(schedulePicture).not.toHaveBeenCalled()
     expect(campaignMemoriesStore.all(id).filter(m => m.text.includes(letter))).toHaveLength(1)
@@ -338,6 +374,11 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
     await waitForCampaignIdle(id)
     expect(calls).toHaveLength(callsBefore)
     expect(pauseReview).toHaveBeenCalledTimes(2)
+    expect(reviews.filter(r => r.saída.includes("Registro temporário"))).toHaveLength(1)
+    for (const title of ["Lanterna", "Registro recusado", "Rede ausente"])
+        expect(writes.mock.calls.filter(([, input]) => input.title === title)).toHaveLength(1)
+    expect((await MaddoxCampaignModel.findById(id).lean())?.turn?.phase).toBe("players")
+    writes.mockRestore()
     expect(reviews.filter(r => r.saída.includes("save_memory") && r.saída.includes(letter))).toHaveLength(2)
     expect((await MaddoxCampaignModel.findById(id).lean())?.state).toMatchObject({ scene: "Farol aceso", updatedTurn: 3 })
     expect(await MaddoxNpcModel.exists({ campaignId: id, name: "Lia", visibility: "players" })).toBeTruthy()

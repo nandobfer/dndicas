@@ -98,7 +98,9 @@ export interface MaddoxMasterTool {
     execute: (context: MaddoxToolContext, input: never) => Promise<unknown>
 }
 
-export class MaddoxToolError extends Error {}
+export class MaddoxToolError extends Error {
+    constructor(message: string, readonly code?: string) { super(message) }
+}
 
 export const deferredTools = ["save_memory", "save_npc", "update_campaign_state", "update_character_state", "request_scene_image"]
 
@@ -171,7 +173,8 @@ const memoryDto = (memory: CampaignMemoryLike) => ({
 function memoryToolError(error: unknown): never {
     if (error instanceof MaddoxToolError) throw error
     const message = error instanceof Error ? error.message : String(error)
-    throw new MaddoxToolError(error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "ENGRAMIND_UNAVAILABLE" ? "A rede de memórias está indisponível agora; siga sem consultar." : message)
+    const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined
+    throw new MaddoxToolError(code === "ENGRAMIND_UNAVAILABLE" ? "A rede de memórias está indisponível agora; siga sem consultar." : message, code)
 }
 
 type SaveNpcInput = { name: string; newName?: string; publicDescription?: string; masterNotes?: string; visibility?: (typeof MADDOX_VISIBILITIES)[number]; status?: (typeof MADDOX_NPC_STATUSES)[number] }

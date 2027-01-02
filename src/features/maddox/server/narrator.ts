@@ -60,12 +60,12 @@ export type NarratorModel = MaddoxResolvedModel
 export async function publicationClassifier(campaignId: string, model: NarratorModel, endUser: string | null, signal?: AbortSignal) {
     const window = await import("@/lib/ai/catalog").then(async ({ listAiModels }) =>
         (await listAiModels(model.provider)).find(row => row.id === model.model)?.contextWindow).catch(() => null)
-    const classify = async (instructions: string, prompt: string) => {
+    const classify = async (instructions: string, prompt: string, dispatch?: () => Promise<void>) => {
         const { generateAiText } = await import("@/lib/ai/stream")
         signal?.throwIfAborted()
         const result = await generateAiText({
             provider: model.provider, model: model.model, agent: model.agent, variant: model.variant,
-            instructions, prompt, title: "Maddox · sigilo da aventura", signal, endUser,
+            instructions, prompt, title: "Maddox · sigilo da aventura", signal, endUser, dispatch,
             consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: campaignId },
         })
         return result.text
