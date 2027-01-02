@@ -48,6 +48,12 @@ export async function leased(renew: () => Promise<{ matchedCount: number }>, run
 }
 
 export interface Job {
+    /** Campanhas conduzidas por agente fornecem fontes, autorização e persistência próprias. */
+    adapter?: {
+        interview: string
+        stage: import("./ai").StageJob<import("../../structure/constants").StructureStage>
+        save: (set: Partial<StructureDoc>) => Promise<void>
+    }
     doc: StructureDoc
     claim: string
     signal: AbortSignal
@@ -60,6 +66,7 @@ export function alive(job: Job) {
 }
 /** Grava só se a posse e a geração ainda forem desta passada. */
 export async function commit(job: Job, set: Partial<StructureDoc>, { unset = [], bump = false, session }: { unset?: (keyof StructureDoc)[]; bump?: boolean; session?: ClientSession } = {}) {
+    if (job.adapter) return job.adapter.save(set)
     const now = Date.now()
     const saved = await structures().updateOne(
         owned(job),

@@ -1,5 +1,7 @@
 # Documentação de Contexto para IA
 
+- [Preparação privada do Maddox](modules/maddox-plan.md): entrevista, retomada, mundo, narração e sigilo (DND-209).
+
 - [Diário da campanha](modules/campaign-journal.md): diário vivo e wiki do mestre, visibilidade por grupo, destinatários ou só mestre, notas pessoais e consulta pelo Agente Opex (DND-102).
 - [Conhecimento por jogador](modules/campaign-knowledge.md): o que cada pessoa sabe, rumores e crenças, verdade só do mestre, revogação, linha do tempo por sessão e "Ver como jogador" (DND-142).
 

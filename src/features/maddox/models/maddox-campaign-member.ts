@@ -36,6 +36,7 @@ export interface IMaddoxCampaignMember {
     kind?: MaddoxMemberKind
     opex?: IMaddoxOpexMember | null
     role: MaddoxMemberRole
+    planFence?: number
     status: MaddoxMemberStatus
     invitedBy: string | null
     joinedAt: Date | null
@@ -80,6 +81,7 @@ const MaddoxCampaignMemberSchema = new Schema<IMaddoxCampaignMember>(
             default: null,
         },
         role: { type: String, enum: MADDOX_MEMBER_ROLES, default: "player" },
+        planFence: Number,
         status: { type: String, enum: MADDOX_MEMBER_STATUSES, default: "invited" },
         invitedBy: { type: String, default: null },
         joinedAt: { type: Date, default: null },

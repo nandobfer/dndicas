@@ -28,6 +28,7 @@ import { MaddoxAvatarCard } from "./MaddoxAvatarCard"
 import { MaddoxJevCard } from "./MaddoxJevCard"
 import { AgentMemoriesLink } from "@/features/engramind/components/AgentMemoriesLink"
 import { MaddoxModelCard } from "./MaddoxModelCard"
+import { MaddoxPreparationCard } from "./MaddoxPreparationCard"
 import { MaddoxOpencodeMcpCard, MaddoxOpencodePolicyCard, MaddoxOpencodeSessionsCard } from "./MaddoxOpencodeCard"
 import { MaddoxSceneImagesCard } from "./MaddoxSceneImagesCard"
 import { MaddoxScriptCard } from "./MaddoxScriptCard"
@@ -177,6 +178,7 @@ export function MaddoxTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =
                             <MaddoxAvatarCard form={form} imageGenerator={imageGenerator.data?.availability} />
                             <MaddoxModelCard form={form} target="main" providers={providers} title="Maddox (narrador)" description="Modelo que narra as campanhas como mestre. Inclui o OpenCode, com sessões próprias por campanha." />
                             <MaddoxModelCard form={form} target="interviewer" providers={providers} title="Entrevistador" description="Modelo que conduz as entrevistas de cenário e de personagem. Sem provedor próprio, usa o do Maddox." />
+                            <MaddoxPreparationCard form={form} providers={providers} reason={data.preparationAvailability?.reason} />
 
                             <Card>
                                 <CardHeader>

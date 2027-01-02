@@ -31,6 +31,7 @@ import type { MaddoxMemoryChannelRef } from "./maddox-campaign-snapshot"
  * (Maddox 2) e segue em turnos do mestre e dos jogadores (Maddox 3+).
  */
 export interface IMaddoxCampaign {
+    plan?: import("../plan-types").PlanPointer
     _id: Types.ObjectId
     name: string
     ownerId: string
@@ -42,7 +43,7 @@ export interface IMaddoxCampaign {
     /** Situação inicial combinada na entrevista de cenário (Markdown). */
     openingSituation: string
     /** Entrevista de cenário (Maddox 2): começar trava o rigor; concluir grava `setting`. */
-    scenarioInterview: { status: MaddoxScenarioStatus; completedAt: Date | null }
+    scenarioInterview: { status: MaddoxScenarioStatus; completedAt: Date | null; counted?: boolean; applied?: boolean }
     /** Versões dos roteiros com que as entrevistas desta campanha começaram. */
     scriptVersions: { scenario: number | null; character: number | null }
     /**
@@ -268,8 +269,11 @@ const MaddoxCampaignSchema = new Schema<IMaddoxCampaign>(
         status: { type: String, enum: MADDOX_CAMPAIGN_STATUSES, default: "lobby" },
         coverUrl: { type: String, default: null },
         setting: { type: String, default: "" },
+        plan: { type: Object, default: undefined },
         openingSituation: { type: String, default: "" },
         scenarioInterview: {
+            counted: Boolean,
+            applied: Boolean,
             status: { type: String, enum: MADDOX_SCENARIO_STATUSES, default: "pending" },
             completedAt: { type: Date, default: null },
         },

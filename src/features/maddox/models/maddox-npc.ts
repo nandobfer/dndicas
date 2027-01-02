@@ -24,6 +24,7 @@ export interface IMaddoxNpc {
     name: string
     /** Nome normalizado (sem acento e sem caixa) para a gravação pelo nome (Maddox 4). */
     nameKey: string
+    lastPublication?: string
     portraitUrl: string | null
     publicDescription: string
     masterNotes: string
@@ -39,6 +40,7 @@ const MaddoxNpcSchema = new Schema<IMaddoxNpc>(
         campaignId: { type: Schema.Types.ObjectId, ref: "MaddoxCampaign", required: true },
         name: { type: String, required: true, trim: true },
         nameKey: { type: String, default: "" },
+        lastPublication: { type: String, select: false },
         portraitUrl: { type: String, default: null },
         publicDescription: { type: String, default: "" },
         masterNotes: { type: String, default: "" },

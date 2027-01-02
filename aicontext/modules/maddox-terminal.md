@@ -1,5 +1,7 @@
 # Jogar Campanhas Maddox pelo terminal
 
+Em novas confirmações, aguarde a [preparação da aventura](maddox-plan.md) antes de iniciar. Você pode criar o personagem enquanto isso. Se houver pergunta ou falha, o dono pode responder ou retomar no lobby. O terminal pessoal recebe a abertura e o que o grupo já conhece; as consultas ao plano completo são exclusivas do narrador do servidor.
+
 Guia para jogar uma campanha Maddox **sozinho** pelo terminal, com um harness de IA de linha de comando (OpenCode,
 Claude Code e similares). A IA do seu terminal é o **mestre** da campanha; você joga o seu personagem. O Maddox do
 servidor continua fazendo as entrevistas e jogando os Personagens Opex. Dados, testes, combate e regras são sempre

@@ -55,11 +55,14 @@ const getOpencodeClient = vi.fn(async () => client)
 vi.mock("@/lib/ai/opencode-client", () => ({ getOpencodeClient, isOpencodeSessionNotFound: vi.fn(async (error: unknown) => error instanceof Error && error.message === "not-found") }))
 
 const CAMPAIGN = new Types.ObjectId()
+const forget = vi.hoisted(() => vi.fn())
+vi.mock("@/features/maddox/models/maddox-plan", () => ({ sessionSources: () => ({ deleteMany: forget }) }))
 const { deleteMaddoxSession, ensureMaddoxSession, listMaddoxSessions, processPendingMaddoxSessionDeletions, opencodeModelRef, releaseCampaignSessions, releaseInterviewSession } = await import("@/features/maddox/server/opencode-sessions")
 
 describe("sessões do OpenCode do Maddox", () => {
     beforeEach(() => {
         rows.length = 0
+        forget.mockClear()
         recordAudit.mockClear()
         client.session.get.mockReset().mockImplementation(async ({ sessionID }) => ({ id: sessionID }))
         client.session.create.mockClear()
@@ -279,8 +282,11 @@ describe("sessões do OpenCode do Maddox", () => {
         const result = await deleteMaddoxSession(String(rows[0]!._id), "admin-1")
         expect(result).toEqual({ deleted: false })
         expect(rows[0]).toMatchObject({ status: "pending-deletion", lastError: "ECONNREFUSED" })
+        expect(forget).not.toHaveBeenCalled()
+        const sessionId = rows[0]!.sessionId
         expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "EXCLUIR" }))
         expect(await processPendingMaddoxSessionDeletions()).toBe("1 sessão(ões) excluída(s)")
+        expect(forget).toHaveBeenCalledWith({ campaignId: String(CAMPAIGN), sessionId })
         expect(rows).toHaveLength(0)
     })
 

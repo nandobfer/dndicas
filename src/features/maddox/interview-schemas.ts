@@ -43,6 +43,8 @@ const sectionsObject = <T extends readonly { key: string }[]>(sections: T) =>
 
 /** Saída da consolidação do cenário (JSON gerado pelo entrevistador). */
 export const scenarioConsolidationSchema = z.object({
+    agreements: z.array(z.string().trim().min(1)).optional(),
+    preference: z.enum(["tom", "limites", "progressão", "regras da casa"]).nullish(),
     setting: sectionsObject(MADDOX_SETTING_SECTIONS),
     openingSituation: z.string().trim().min(1),
     campaignName: z

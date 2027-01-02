@@ -57,6 +57,7 @@ import {
     useRetryMaddoxSheetRestore,
 } from "../../hooks/useMaddoxCampaigns"
 import { useStartMaddoxCampaign } from "../../hooks/useMaddoxGame"
+import { readyToStart } from "../../plan-types"
 import { useMaddoxOpexLobbyActions } from "../../hooks/useMaddoxOpex"
 import { AddOpexDialog } from "./AddOpexDialog"
 import { EditCampaignDialog } from "./EditCampaignDialog"
@@ -145,6 +146,8 @@ function CampaignView({ campaign, userId }: { campaign: MaddoxCampaignDetailDto;
     const startBlocked =
         campaign.status !== "lobby" || !scenarioDone
             ? "Conclua a entrevista de cenário com o Maddox"
+            : !readyToStart(campaign.preparation)
+              ? "Aguarde a preparação da aventura"
             : !meReady
               ? "Conclua a sua entrevista de personagem"
               : campaign.resetting

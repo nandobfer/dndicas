@@ -29,6 +29,7 @@ import {
     INTEGRATION_IDS,
     LIVEKIT_JOB,
     MADDOX_COMBAT_PREP_RECOVERY_JOB_ID,
+    MADDOX_PLAN_RECOVERY_JOB_ID,
     MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID,
     MADDOX_SESSIONS_CLEANUP_JOB_ID,
     OPEX_FILES_CLEANUP_JOB_ID,
@@ -59,6 +60,7 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
     },
     [MADDOX_SESSIONS_CLEANUP_JOB_ID]: async () => (await import("@/features/maddox/server/opencode-sessions")).processPendingMaddoxSessionDeletions(),
     [MADDOX_COMBAT_PREP_RECOVERY_JOB_ID]: async () => (await import("@/features/maddox/server/combat-prep-recovery")).runCombatPrepRecovery(),
+    [MADDOX_PLAN_RECOVERY_JOB_ID]: async () => (await import("@/features/maddox/server/plan/service")).recoverPlans(),
     [MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID]: async () => (await import("@/features/maddox/server/harness-recovery")).runHarnessTaskRecovery(),
     [CAMPAIGN_MATERIALS_JOB_ID]: async () => {
         const { removed, resumed } = await (await import("@/features/campaigns/server/materials/recovery")).recoverMaterials()

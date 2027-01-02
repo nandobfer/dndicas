@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto"
 import { Types } from "mongoose"
+import { hasLevels } from "./progression-mode"
 import { AcaoAuditoria, dbConnect, recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { loggerFor } from "@/lib/logger"
 import { User } from "@/features/users/models/user"
-import { MADDOX_CAMPAIGN_AUDIT_ENTITY, MADDOX_INTERVIEW_CONSUMPTION_ORIGIN, MADDOX_CATALOG_ORIGIN_RIGORS, MADDOX_PROFILE_SECTIONS, MADDOX_SHEET_RIGORS, MADDOX_WORLD_CATALOG_RIGORS, type MaddoxScriptKind } from "../constants"
+import { MADDOX_CAMPAIGN_AUDIT_ENTITY, MADDOX_INTERVIEW_CONSUMPTION_ORIGIN, MADDOX_CATALOG_ORIGIN_RIGORS, MADDOX_PROFILE_SECTIONS, MADDOX_WORLD_CATALOG_RIGORS, type MaddoxScriptKind } from "../constants"
 import { worldCatalogOf, type WorldCatalog } from "../world-catalog"
 import { MaddoxCampaignModel, MaddoxCharacterModel, MaddoxInterviewModel, type IMaddoxInterview } from "../models"
 import { characterConsolidationSchema, scenarioConsolidationSchema, type CharacterConsolidation, type ScenarioConsolidation } from "../interview-schemas"
@@ -92,26 +94,25 @@ async function completeScenario(subject: InterviewSubject, doc: InterviewDoc, to
     const reserved = [...(await campaignReservedNames(subject.campaign)), ...(rename ? [rename] : [])]
     const [setting, openingSituation] = await Promise.all([linkCatalogMentions(settingMarkdown(data.setting), { reserved }), linkCatalogMentions(data.openingSituation, { reserved })])
     const world = MADDOX_WORLD_CATALOG_RIGORS.includes(subject.campaign.rigor) ? worldCatalogOf(doc.world) : null
-    // Grava o cenário antes de marcar a entrevista como concluída: uma falha no meio deixa a entrevista em
-    // `proposed`, e confirmar de novo reaplica (idempotente).
-    await MaddoxCampaignModel.updateOne(
-        { _id: subject.campaign._id },
-        {
-            $set: {
-                setting,
-                openingSituation,
-                "scenarioInterview.status": "done",
-                "scenarioInterview.completedAt": new Date(),
-                ...(subject.campaign.status === "interview" ? { status: "lobby" } : {}),
-                ...(rename ? { name: rename } : {}),
-                // Nível (graus com ficha) ou estágio (narrativos) da mesa; sem valor combinado, cada personagem informa.
-                ...(MADDOX_SHEET_RIGORS.includes(subject.campaign.rigor) ? { startingLevel: data.startingLevel ?? null } : { startingStage: data.startingStage ?? "" }),
-                // Fiel ao D&D: povos e classes do mundo (gravados pela ferramenta na entrevista; vazio = todo o catálogo).
-                ...(world ? { worldCatalog: world } : {}),
-            },
-        },
+    // A mesma escrita encerra a edição e reserva exatamente o cenário aceito para reaplicação.
+    const revision = randomUUID()
+    const confirmed = Date.now()
+    const fields = {
+        setting,
+        plan: { revision, source: String(doc._id), confirmed, agreements: data.agreements ?? [], preference: data.preference ?? undefined },
+        openingSituation,
+        scenarioInterview: { status: "done", completedAt: new Date(confirmed) },
+        ...(subject.campaign.status === "interview" ? { status: "lobby" } : {}),
+        ...(rename ? { name: rename } : {}),
+        ...(hasLevels(subject.campaign.rigor) ? { startingLevel: data.startingLevel ?? subject.campaign.startingLevel ?? null } : { startingStage: data.startingStage ?? "" }),
+        ...(world ? { worldCatalog: world } : {}),
+    }
+    const saved = await MaddoxInterviewModel.updateOne(
+        { _id: doc._id, status: "proposed", "generating.token": token },
+        { $set: { status: "done", result: data, completedAt: new Date(confirmed), generating: null, scenarioCommit: { revision, fields } } },
     )
-    await finishInterview(doc, token, data)
+    if (!saved.modifiedCount) throw new DomainError(409, "O cenário já mudou.", "INTERVIEW_CONFLICT")
+    await (await import("./plan/service")).confirmPending(String(subject.campaign._id))
     await recordAudit({
         userId,
         entidade: MADDOX_CAMPAIGN_AUDIT_ENTITY,
@@ -120,6 +121,7 @@ async function completeScenario(subject: InterviewSubject, doc: InterviewDoc, to
         antes: { status: subject.campaign.status, ...(rename ? { name: subject.campaign.name } : {}) },
         depois: {
             interview: "cenário concluído",
+            revision,
             scriptVersion: doc.scriptVersion,
             status: "lobby",
             ...(rename ? { name: rename } : {}),
@@ -133,7 +135,7 @@ async function completeCharacter(subject: InterviewSubject, doc: InterviewDoc, t
     const name = data.name ?? character.name
     // DND-31: o nome vem da entrevista. Sem ele, nada é gravado e a entrevista continua `proposed`.
     if (!name) throw new DomainError(409, "O Maddox não combinou o nome do personagem. Peça a ele para definir o nome e apresentar a síntese de novo.", "CHARACTER_NAME_REQUIRED")
-    const withSheet = MADDOX_SHEET_RIGORS.includes(subject.campaign.rigor)
+    const withSheet = hasLevels(subject.campaign.rigor)
     const card = withSheet ? submittedAbilityCard(doc.messages) : null
     const final = withSheet ? buildFinalScores(doc) : null
     const reserved = [...(await campaignReservedNames(subject.campaign)), name]
@@ -186,10 +188,14 @@ export async function completeInterview(campaignId: string, kind: MaddoxScriptKi
     const subject = await loadSubject(campaignId, kind, userId, "write")
     const doc = await MaddoxInterviewModel.findOne({ campaignId: subject.campaign._id, kind, memberId: kind === "character" ? subject.member._id : null }).lean<InterviewDoc>()
     if (!doc) throw new DomainError(404, "A entrevista ainda não começou.", "INTERVIEW_NOT_STARTED")
+    if (kind === "scenario" && (doc.scenarioCommit || subject.campaign.scenarioInterview?.status === "done")) {
+        if (doc.scenarioCommit || subject.campaign.plan?.pending) await (await import("./plan/service")).confirmPending(campaignId)
+        return getCampaignDetail(campaignId, userId)
+    }
     if (doc.status === "done") throw new DomainError(409, "Esta entrevista já foi concluída.", "INTERVIEW_DONE")
     if (doc.status !== "proposed") throw new DomainError(409, "O Maddox ainda não apresentou a síntese para você confirmar.", "NO_PROPOSAL")
     // Card de atributos aberto e nunca enviado: a ficha não sai de atributos extraídos da conversa.
-    if (kind === "character" && MADDOX_SHEET_RIGORS.includes(subject.campaign.rigor) && abilityCardAwaitingFirstSubmit(doc.messages)) {
+    if (kind === "character" && hasLevels(subject.campaign.rigor) && abilityCardAwaitingFirstSubmit(doc.messages)) {
         throw new DomainError(409, "Envie os atributos pelo card antes de concluir a entrevista.", "ABILITY_SCORES_PENDING")
     }
     // Rigoroso e Fiel: um bônus de origem fora do catálogo não vira ficha (o Maddox reaplica com uma origem do catálogo).
@@ -203,7 +209,7 @@ export async function completeInterview(campaignId: string, kind: MaddoxScriptKi
         if (missing.length) throw new DomainError(409, `Estes povos ou classes do mundo não estão mais no catálogo: ${missing.join(", ")}. Peça ao Maddox para ajustar a lista do mundo antes de concluir.`, "WORLD_OPTIONS_INVALID")
     }
     // Graus com ficha: a ficha só sai completa (escolhas e, acima do nível 1, o card de PV).
-    if (kind === "character" && MADDOX_SHEET_RIGORS.includes(subject.campaign.rigor)) {
+    if (kind === "character" && hasLevels(subject.campaign.rigor)) {
         const ctx = buildContextOf(subject)
         const build = doc.build ?? emptyBuild()
         // Fiel ao D&D: raça e classe só dos povos e classes do mundo combinado no cenário.
@@ -228,7 +234,7 @@ export async function completeInterview(campaignId: string, kind: MaddoxScriptKi
     try {
         const context = await promptContext(subject, kind, locked.scriptVersion, settings)
         const transcript = transcriptText(locked.messages.filter((message) => !message.error))
-        const withSheet = kind === "character" && MADDOX_SHEET_RIGORS.includes(subject.campaign.rigor)
+        const withSheet = kind === "character" && hasLevels(subject.campaign.rigor)
         const instructions = buildConsolidationInstructions(context, withSheet, withSheet && Boolean(submittedAbilityCard(locked.messages)))
         const endUser = (await import("./ai-end-user")).maddoxEndUser(subject.campaign, userId)
         if (kind === "scenario") await completeScenario(subject, locked, token, await consolidate(instructions, transcript, scenarioConsolidationSchema, model, campaignId, endUser), userId)

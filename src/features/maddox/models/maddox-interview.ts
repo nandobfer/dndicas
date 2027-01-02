@@ -152,6 +152,7 @@ export interface IMaddoxInterview {
     generating: { token: string; startedAt: Date } | null
     /** JSON consolidado gravado ao concluir (cenário ou perfil/ficha). */
     result: unknown
+    scenarioCommit?: { revision: string; fields: Record<string, unknown> }
     abilityRolls?: IMaddoxAbilityRolls | null
     /** Escolhas da ficha (graus com ficha). */
     build?: IMaddoxCharacterBuild | null
@@ -193,6 +194,7 @@ const MaddoxInterviewSchema = new Schema<IMaddoxInterview>(
         messages: { type: [MessageSchema], default: [] },
         generating: { type: new Schema({ token: String, startedAt: Date }, { _id: false }), default: null },
         result: { type: Schema.Types.Mixed, default: null },
+        scenarioCommit: { type: Schema.Types.Mixed, default: undefined },
         abilityRolls: { type: Schema.Types.Mixed, default: null },
         build: { type: Schema.Types.Mixed, default: null },
         world: { type: Schema.Types.Mixed, default: null },

@@ -73,6 +73,7 @@ export interface MaddoxGameMessageDto {
     actionOptions?: string[] | null
     /** NPCs Opex cujo agente não respondeu nesta narração (DND-27): só o dono recebe, com o motivo. */
     opexNpcFailures?: { npcName: string; reason: string }[]
+    memoryWarning?: boolean
     /** DND-41: card privado "Sua mesa está pronta" (só o dono do personagem o recebe). */
     combatPrep?: MaddoxCombatPrepCardDto | null
     /** Linha de aviso da volta a um turno (DND-44, `kind: "rewind"`). */
@@ -550,6 +551,7 @@ export interface MaddoxGameStateDto {
         rewinding?: boolean
         /** DND-59: o mestre está respondendo uma pergunta ou corrigindo um lembrete; o Rolar dos cards de ação espera. */
         masterReviewing?: boolean
+        reviewRetry?: string
     }
     /** DND-28: o mestre da mesa (ausente em respostas antigas = o Maddox do servidor). */
     master?: MaddoxGameMasterDto

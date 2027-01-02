@@ -57,6 +57,22 @@ const log = loggerFor({ module: "maddox", feature: "narrator" })
 
 export type NarratorModel = MaddoxResolvedModel
 
+export async function publicationClassifier(campaignId: string, model: NarratorModel, endUser: string | null, signal?: AbortSignal) {
+    const window = await import("@/lib/ai/catalog").then(async ({ listAiModels }) =>
+        (await listAiModels(model.provider)).find(row => row.id === model.model)?.contextWindow).catch(() => null)
+    const classify = async (instructions: string, prompt: string, dispatch?: () => Promise<void>) => {
+        const { generateAiText } = await import("@/lib/ai/stream")
+        signal?.throwIfAborted()
+        const result = await generateAiText({
+            provider: model.provider, model: model.model, agent: model.agent, variant: model.variant,
+            instructions, prompt, title: "Maddox · sigilo da aventura", signal, endUser, dispatch,
+            consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: campaignId },
+        })
+        return result.text
+    }
+    return { classify, window }
+}
+
 /**
  * Modelo do narrador (o "Maddox" da aba) para o rigor da campanha: o bloco do nível ou o padrão (DND-32);
  * indisponível = 409 `MADDOX_UNAVAILABLE` com o motivo.
@@ -464,7 +480,7 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
     const npcBlock = narrating && task.tactical?.block?.kind === "npc"
     const userText = [
         transcript ? `# Últimos acontecimentos\n\n${mentionsToMarkup(transcript)}` : null,
-        narratorTaskText(args.task, { density: context.campaign.density ?? MADDOX_DEFAULT_DENSITY, combatDifficulty, actionOptions, opexNpcs: opexNpcs && !npcBlock ? context.opexNpcNames : [] }),
+        narratorTaskText(args.task, { density: context.campaign.density ?? MADDOX_DEFAULT_DENSITY, combatDifficulty, actionOptions, opexNpcs: opexNpcs && !npcBlock && args.engine !== "harness" ? context.opexNpcNames : [] }),
         remindersText || null,
         progressionText,
     ]
@@ -497,7 +513,13 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
     // campanha voltou ao servidor), o Maddox do servidor gera aqui mesmo, com o teto de duração de sempre.
     let finished: string | null = null
     if (args.engine === "harness") {
-        finished = await harnessGeneration(args, promptContext, userText, flags, sink)
+        const released = {
+            ...promptContext, agentMemories: "",
+            state: (await import("./journal")).stateDto(context.campaign.state),
+            npcs: promptContext.npcs.filter(n => n.visibility === "players").map(n => ({ ...n, masterNotes: "" })),
+            memories: promptContext.memories.filter(m => m.visibility === "players"),
+        }
+        finished = await harnessGeneration(args, released, userText, flags, sink)
         if (finished === null) {
             // Volta ao servidor: o teto de duração de sempre, com rejeição independente do provedor (um stream que ignore o
             // abort não segura a fila da campanha).
@@ -604,12 +626,47 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
     const { args, model, settings, context, promptContext, userText, endUser, signal } = input
     const { checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest } = input.flags
     const campaignId = new Types.ObjectId(args.campaignId)
-    const stream = liveText(sink)
+    const version = context.campaign.plan?.current
+    let bindSession: ((id: string) => Promise<void>) | undefined
+    let privateIds: string[] = []
+    let review: ((output: string, tool?: { narration?: string }) => Promise<void>) | undefined
+    if (version) {
+        const { narrative, planInstructions, publicationReview, discoveryEvidence, reviewSources } = await import("./plan/context")
+        const privateMemories: unknown[] = promptContext.memories.filter(m => m.visibility !== "players")
+        const sources = reviewSources(args.campaignId, version, privateMemories)
+        bindSession = sources.bind
+        const { classify, window } = await publicationClassifier(args.campaignId, model, endUser, signal)
+        const decision = await narrative(context.campaign)
+        const { protectedIds, ...part } = decision
+        const evidence = discoveryEvidence(args.task, context.campaign.rigor)
+        const known = {
+            setting: promptContext.setting, opening: promptContext.openingSituation,
+            npcs: promptContext.npcs.filter(n => n.visibility === "players").map(n => ({ ...n, masterNotes: "" })),
+            memories: promptContext.memories.filter(m => m.visibility === "players"),
+        }
+        const notes = await MaddoxNpcModel.find({ campaignId: args.campaignId }).select("name visibility publicDescription masterNotes").lean()
+        review = await publicationReview(args.campaignId, version, decision, known, classify, evidence, privateMemories, window, notes)
+        privateIds = protectedIds
+        const job = (await import("./game-live")).maddoxJobMeta(args.campaignId, args.jobId)
+        if (job) {
+            job.reviewPublication = review
+            if (evidence.some(e => "semRolagem" in e)) job.publicDrafts = { requests: [], known, memories: privateMemories, notes }
+            job.recordPrivateMemories = sources.record
+        }
+        if (args.task.kind === "narration" || args.task.kind === "continuation") {
+            if (job) job.plan = { version, chapter: part.chapter?.id, marks: part.marks.map(mark => mark.id), reached: [], protectedIds }
+            promptContext.instructions += `\n${planInstructions}\n${JSON.stringify({ ...part, marks: part.marks.slice(0,10) })}`
+        }
+    }
+    // Com contexto privado o texto só sai depois da conferência, inclusive para o stream.
+    let visible = ""
+    const stream = liveText(version ? { delta: text => { visible += text }, replace: text => { visible = text }, tool: running => sink.tool(running) } : sink)
     let failure: string | null = null
     if (model.provider === "opencode") {
         const [{ ensureMaddoxMcp }, { ensureMaddoxSession }, { createMaddoxTurnToken }, { streamAi }] = await Promise.all([import("./opencode-mcp"), import("./opencode-sessions"), import("./master-turn-token"), import("@/lib/ai/stream")])
         await ensureMaddoxMcp(settings)
         const sessionId = await ensureMaddoxSession({ campaignId: args.campaignId, purpose: "narrator", agent: model.agent, model: model.model, variant: model.variant, title: `Maddox · narrador · ${context.campaign.name}` })
+        await bindSession?.(sessionId)
         const turnToken = createMaddoxTurnToken({ campaignId: args.campaignId, jobId: args.jobId, turnNumber: args.turnNumber })
         const instructions = buildNarratorInstructions(promptContext, { kind: "mcp", server: MADDOX_MCP_SERVER_NAME, turnToken, checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest })
         for await (const event of streamAi({
@@ -640,7 +697,15 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
     if (signal?.aborted) throw new Error(MADDOX_MASTER_TIMEOUT_MESSAGE)
     sink.tool(false)
     const finished = stream.finish().trim()
-    if (failure) throw new Error(failure)
+    if (failure) throw new Error(version ? "Falha ao gerar a narração da aventura." : failure)
+    if (version) {
+        const { checkPublicText } = await import("./plan/context")
+        checkPublicText(finished, version, privateIds)
+        checkPublicText(visible, version, privateIds)
+        if (review) await review(visible === finished ? finished : JSON.stringify({ finished, visible }))
+        if (signal?.aborted) throw new Error(MADDOX_MASTER_TIMEOUT_MESSAGE)
+        if (visible) sink.delta(visible)
+    }
     return finished
 }
 

@@ -16,7 +16,7 @@ export const PLAYER_GUIDE = [
     "2. Entrevista de cenário: `start_interview` kind `scenario`, responda com `send_interview_message` até o Maddox propor a síntese e conclua com `complete_interview`.",
     "3. Seu personagem: `start_interview` kind `character` → `send_interview_message` (cards de atributos/PV: `roll_ability_scores`, `submit_ability_scores`, `roll_hit_points`, `submit_hit_points`) → `complete_interview`.",
     "4. Opcional: `add_opex_character` (e a entrevista dele: `get_opex_interview`, `approve_opex_draft`, `complete_opex_interview`).",
-    "5. `start_campaign` — a abertura é a primeira tarefa do mestre.",
+    "5. Confira `preparation` no detalhe: se presente, aguarde `ready`. Se houver preferência ou falha, responda ou retome no lobby. `start_campaign` — a abertura é a primeira tarefa do mestre. O terminal recebe apenas a situação liberada.",
     "6. Laço do jogo: `get_game` (com `waitSeconds`) mostra `next`. Como MESTRE: `get_master_task` → ferramentas do narrador → `submit_narration`/`answer_question`/`submit_task_result`. Como JOGADOR: `declare_action`/`pass_turn`, `roll_check`, `talk_to_master`, e no combate `get_combat_state` → `combat_action` → `roll_combat_action` → `end_combat_turn`.",
     "7. Consulta: `get_campaign_diary`, `search_campaign_history`, `list_known_npcs`, `get_party`.",
     "",

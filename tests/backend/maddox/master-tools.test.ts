@@ -49,6 +49,23 @@ beforeEach(async () => {
 })
 
 describe("ferramentas do Maddox narrador", () => {
+    it("reserva uma única Mira antes de escrever as descrições concorrentes", async () => {
+        const id = await campaign()
+        const version = crypto.randomUUID()
+        const ids = [new mongoose.Types.ObjectId().toString(), new mongoose.Types.ObjectId().toString()]
+        await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { status: "active", plan: { current: version } } })
+        await mongoose.connection.collection("maddox_plan_entities").insertMany(ids.map(key => ({ version, campaignId: String(id), item: { id: key, kind: "npc" } })))
+        const results: PromiseSettledResult<unknown>[] = []
+        await enqueueMaddoxJob(String(id), "Mira", async ({ jobId }) => {
+            results.push(...await Promise.allSettled(ids.map(plannedId => runMaddoxTool(findMaddoxTool("save_npc")!, { jobId, campaignId: id, turnNumber: 1 }, { name: "Mira", plannedId, publicDescription: `Descrição ${plannedId}` }))))
+        }, { kind: "narration", turnNumber: 1, round: 0, plan: { version, marks: [], reached: [] } })
+        expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1)
+        expect(results.find(r => r.status === "rejected")?.reason.message).toContain("homônimos")
+        const links = (await MaddoxCampaignModel.findById(id).lean())!.plan!.links!
+        expect(Object.keys(links)).toHaveLength(1)
+        expect((await MaddoxNpcModel.find({ campaignId: id }).lean()).map(n => n.publicDescription)).toEqual([`Descrição ${Object.keys(links)[0]}`])
+    })
+
     it("save_npc grava pelo nome sem acento e sem caixa, sem duplicar e mantendo a grafia gravada; get_npc traz as notas do mestre", async () => {
         const id = await campaign()
         expect(await run("save_npc", id, { name: "Ângela", publicDescription: "Taverneira.", masterNotes: "Espiã." })).toMatchObject({ created: true })

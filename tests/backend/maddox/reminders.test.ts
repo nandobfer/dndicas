@@ -257,6 +257,28 @@ describe("DND-25 — Injetar Lembrança", () => {
         expect((await remindersOf(id))[1]!.reminder!.status).toBe("failed")
     })
 
+    it("retoma a decisão gravada junto da fala e ignora uma lembrança já resolvida antes da queda", async () => {
+        const { id, owner } = await activeTable()
+        await start(id, owner)
+        const campaignId = new mongoose.Types.ObjectId(id)
+        const pending = await MaddoxCampaignMessageModel.create({ campaignId, turnNumber: 1, phase: "players", kind: "reminder",
+            characterName: "Lyra", content: "Tenho uma lanterna.", reminder: { status: "pending", jobId: "anterior" } })
+        const decision = { id: String(pending._id), characterName: "Lyra", text: pending.content, decided: true,
+            memory: { kind: "fato", title: "Lanterna", text: pending.content, visibility: "players" as const } }
+        const narration = await MaddoxCampaignMessageModel.create({ campaignId, turnNumber: 2, phase: "master", kind: "narration",
+            content: "Lyra ilumina o caminho.", pendingReminders: [decision] })
+        await MaddoxCampaignModel.updateOne({ _id: campaignId }, { $set: { "turn.phase": "master", "turn.number": 2, "turn.failedAt": new Date(0) } })
+        const writes = vi.spyOn(await import("@/features/engramind/server/campaign-memories"), "saveCampaignMemory")
+        try {
+            await game.evaluateTurn(campaignId)
+            await waitForCampaignIdle(id)
+            expect((await remindersOf(id))[0]?.reminder).toMatchObject({ status: "saved", memoryTitle: "Lanterna" })
+            expect(await MaddoxCampaignMessageModel.findById(narration._id).select("+pendingReminders").lean()).not.toHaveProperty("pendingReminders")
+            await reminders.commitNarratedReminders(campaignId, "repetido", narration)
+            expect(writes).toHaveBeenCalledTimes(1)
+        } finally { writes.mockRestore() }
+    })
+
     it("falha ao gravar a situação do lembrete não derruba a resposta já gravada; a conversa fica encerrada como tratada (DND-74)", async () => {
         const { id, owner } = await activeTable()
         await start(id, owner)

@@ -139,6 +139,11 @@ function useGameMutation<TInput>(campaignId: string, request: (input: TInput) =>
     })
 }
 
+export const useConfirmReviewRetry = (campaignId: string) =>
+    useGameMutation<string>(campaignId, async attempt => unwrapApi((await api.post<ApiResponse<MaddoxGameStateDto>>(
+        `${gamePath(campaignId)}/review-retry`, { attempt, confirmCharge: true },
+    )).data), "Não foi possível autorizar o reenvio.")
+
 /** Declarar, perguntar ao mestre ou "Não fazer nada". */
 export const useSendMaddoxGameAction = (campaignId: string) =>
     useGameMutation<MaddoxGameActionInput>(campaignId, async (input) => unwrapApi((await api.post<ApiResponse<MaddoxGameStateDto>>(`${gamePath(campaignId)}/actions`, input)).data), "Não foi possível enviar")

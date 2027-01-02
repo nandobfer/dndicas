@@ -29,6 +29,7 @@ import { telemetry } from "@/features/telemetry/server/telemetry"
 import { publishPreparation } from "./preparation-sample"
 import { AI_CONSUMPTION_ORIGIN_LABELS } from "@/features/ai/origins"
 import { HttpMetrics } from "@/lib/observability/metrics"
+import { measurePlan, PLAN_SIGNALS } from "@/features/maddox/server/plan/telemetry"
 
 const operations = Object.keys(CAMPAIGN_SERVER_OPERATIONS) as CampaignOperation[]
 const samples = (text: string) => text.split("\n").filter((line) => line && !line.startsWith("#"))
@@ -69,6 +70,7 @@ beforeAll(async () => {
     for (const outcome of CAMPAIGN_TIME_PROPOSALS) countTimeProposal(outcome)
     for (const decision of ["applied", "ignored", "undone"] as const) countAdaptation(decision, CAMPAIGN_ADAPT_DECISIONS[decision])
     publishPreparation()
+    for (const signal of PLAN_SIGNALS) measurePlan(signal)
 })
 
 it("Campanhas e Preparação cabem cada uma na própria cota, sem descartar nenhuma série", () => {
@@ -150,6 +152,7 @@ it("com o transporte do navegador em uso, o limite do processo fica cheio: medir
     const headers = { "Content-Type": "application/json", Origin: "http://localhost", Host: "localhost" }
     expect((await telemetry.ingest(new Request("http://localhost/api/telemetry", { method: "POST", headers, body }), { session: "p" })).status).toBe(200)
     expect(telemetry.status().series).toBe(TELEMETRY_SERIES_LIMIT)
+    expect(samples(telemetry.render()).filter(line => line.startsWith("dndicas_preparation_maddox_plan_total"))).toHaveLength(8)
     expect(samples(new HttpMetrics().render() + telemetry.render()).length).toBeLessThan(TELEMETRY_SCRAPE_SAMPLES_BUDGET)
     expect(TELEMETRY_CATALOG.names.filter((name) => name.includes("engine"))).toEqual([])
 })

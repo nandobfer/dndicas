@@ -22,8 +22,10 @@ export async function register() {
         process.once('exit',()=>invalidateRooms())
 
         const [{ dbConnect }, { logger }] = await Promise.all([import("@/lib/db"), import("@/lib/logger")])
+        let connected = false
         try {
             await dbConnect()
+            connected = true
             void import('@/features/livekit/server/recovery').then(m=>m.recover()).catch(()=>logger.warn('Recuperação LiveKit pendente.'))
         } catch (error) {
             logger.error({ err: error }, "[boot] Falha ao conectar no banco ou rodar as migrações; nova tentativa no primeiro acesso")
@@ -42,6 +44,11 @@ export async function register() {
         void import("@/features/telemetry/server/epic-diagnostics")
             .then(({ startEpicDiagnostics }) => startEpicDiagnostics())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao iniciar o envio dos agregados do motor"))
+
+        if (connected) {
+            await (await import("@/features/maddox/models/maddox-plan")).planIndexes()
+            void import("@/features/maddox/server/plan/service").then(m => m.recoverPlans()).catch(() => logger.error("[boot] Falha ao retomar aventuras do Maddox"))
+        }
 
         // DND-75: preparações de combate do Maddox que o reinício deixou sem job (a fila vive só na memória) voltam à fila.
         void import("@/features/maddox/server/combat-prep-recovery")

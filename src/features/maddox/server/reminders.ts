@@ -222,12 +222,19 @@ export async function commitReminders(campaignId: Types.ObjectId, jobId: string,
     }
 }
 
-async function commitRemindersUnsafe(campaignId: Types.ObjectId, jobId: string, turnNumber: number): Promise<void> {
-    const reminders = jobReminders(String(campaignId), jobId)
+export async function commitNarratedReminders(campaignId: Types.ObjectId, jobId: string, message: IMaddoxCampaignMessage) {
+    if (!message.pendingReminders?.length) return
+    await commitRemindersUnsafe(campaignId, jobId, message.turnNumber, message.pendingReminders)
+    await MaddoxCampaignMessageModel.updateOne({ _id: message._id, campaignId }, { $unset: { pendingReminders: 1 } })
+}
+
+async function commitRemindersUnsafe(campaignId: Types.ObjectId, jobId: string, turnNumber: number, recorded?: MaddoxDraftReminder[]): Promise<void> {
+    const reminders = recorded ?? jobReminders(String(campaignId), jobId)
     if (!reminders.length) return
     setJobReminders(String(campaignId), jobId, [])
     const phase = reminders.some((item) => item.talk && item.result) ? ((await MaddoxCampaignModel.findById(campaignId).select("turn.phase").lean<{ turn?: { phase?: "master" | "players" } }>())?.turn?.phase ?? "master") : "master"
     for (const reminder of reminders) {
+        if (recorded && !await MaddoxCampaignMessageModel.exists({ _id: reminder.id, campaignId, "reminder.status": "pending" })) continue
         let saved = false
         if (reminder.memory) {
             try {

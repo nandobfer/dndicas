@@ -1,5 +1,7 @@
 # Módulo: Estruturação da campanha (DND-128)
 
+O [Maddox](maddox-plan.md) usa `Job.adapter` para fornecer fatos, posse, autorização e gravação próprias em `generate`. Sem adaptador, mantenha os materiais, chaves `structure:`, notificações e aprovação manual do mestre. `planWith` é a transformação compartilhada; a aplicação em Campanhas continua exclusiva do mestre humano.
+
 Área "Estruturar" da [central de preparação](campaign-preparation.md): a partir dos [materiais](campaign-materials.md) já lidos, de uma
 ideia escrita ou dos dois, a IA propõe história, arcos, capítulos, marcos e fichas preliminares. O mestre revisa, vê de onde veio cada
 trecho e aprova o que quiser. Só o mestre vê. Também cuida de "Identificar nomes" no editor do [diário](campaign-journal.md).

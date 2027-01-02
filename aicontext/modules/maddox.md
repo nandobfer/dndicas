@@ -1,5 +1,7 @@
 # Módulo: Agente Maddox (Campanhas Maddox)
 
+Desde a DND-209, a confirmação de cenário cria a [preparação privada](maddox-plan.md). O início aguarda a versão aplicada. Campanhas sem `plan` mantêm o fluxo anterior.
+
 Épico DND-2 (issue #192): campanhas narradas pela IA, com o **Maddox** como mestre/narrador. Esta
 documentação cobre a **entrega 0 (DND-8, #200)** — modelos no MongoDB e a configuração do agente — e a
 **entrega 1 (DND-18, #209)** — lista, criação com rigor, lobby e convite por link (seção "Campanhas").

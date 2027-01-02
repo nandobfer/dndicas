@@ -32,6 +32,11 @@ vi.mock("@/features/maddox/server/scripts", () => ({ getAllMaddoxScripts: vi.fn(
 
 const { getMaddoxSettings, saveMaddoxSettings, normalizeMaddoxSettings, withMaddoxDefaults } = await import("@/features/maddox/server/settings")
 const { DEFAULT_MADDOX_SETTINGS, maddoxSettingsSchema } = await import("@/features/maddox/schemas")
+it("herda o Estruturador e recusa a personalização por OpenCode", async () => {
+    const { defaults } = await import("@/features/ai/campaign-structurer")
+    expect(maddoxSettingsSchema.parse(DEFAULT_MADDOX_SETTINGS).preparation).toBeUndefined()
+    expect(maddoxSettingsSchema.safeParse({ ...DEFAULT_MADDOX_SETTINGS, preparation: { ...defaults, structurer: { ...defaults.structurer, enabled: true, provider: "opencode", model: "modelo" } } }).success).toBe(false)
+})
 type Settings = typeof DEFAULT_MADDOX_SETTINGS
 
 const configured = (patch: Partial<Settings> = {}): Settings => ({

@@ -13,6 +13,7 @@ import { journalHref } from "../journal/journal-links"
 import { JournalStateCard, hasJournalState } from "../journal/JournalStateCard"
 import { InterviewChip, rigorColor } from "./campaign-visuals"
 import { TableTutorialCard } from "./TableTutorialCard"
+import { CampaignPreparationCard } from "./CampaignPreparationCard"
 
 /**
  * Card da história no lobby (DND-37): entrevista de cenário (dono) ou espera (jogadores) enquanto o cenário não fica
@@ -24,6 +25,10 @@ export function CampaignStoryCard({ campaign }: { campaign: MaddoxCampaignDetail
     // O resumo do Diário só é buscado com o cenário pronto.
     const summary = useMaddoxJournalSummary(campaign.id, done)
     if (!done) return <ScenarioInterviewCard campaign={campaign} />
+    if (campaign.preparation && campaign.status === "lobby") return <div className="space-y-4">
+        <CampaignPreparationCard key={campaign.preparation.revision} id={campaign.id} plan={campaign.preparation} />
+        {campaign.preparation.ready && <StoryCard campaign={campaign} summary={summary} />}
+    </div>
     return <StoryCard campaign={campaign} summary={summary} />
 }
 

@@ -1,5 +1,7 @@
 # Telemetria da Preparação (DND-147)
 
+Na DND-209, `structure.run` inclui a [preparação do Maddox](maddox-plan.md). Para medir a conversão específica use os incrementos `applied / confirmed` de `dndicas_preparation_maddox_plan_total` na mesma janela. Cada entrevista conta uma confirmação e, no máximo, uma primeira aplicação. Preferências, mudanças de nível e retomadas não duplicam esses sinais. As revisões ficam em `maddox_plan_runs` e as tentativas em seus registros de execução. Não some esses indicadores aos totais técnicos.
+
 Mede uso, falha, retomada, custo e tempo da preparação do mestre para o Prognóstico do Opex. Usa a mesma instância, o mesmo exportador, os
 mesmos resultados e a mesma chave de ligar da [telemetria de Campanhas](telemetry.md). **Leia as regras de lá antes daqui.**
 
@@ -252,3 +254,9 @@ Pedidos, retomadas, falhas, espera, itens, sugestões, duração da one-shot e c
 - Sem dimensão por campanha, sessão ou pessoa.
 
 Revisão integrada, evidências e lacunas: [validação da DND-147](../../docs/campaigns/validacao-dnd-147.md).
+
+### Duração da preparação do Maddox
+
+O `work_ms` do Maddox inclui o tempo processado nas revisões substituídas da mesma entrevista. Para uma revisão interrompida durante a execução, o intervalo ativo termina no início da próxima revisão ou no vencimento da posse, o que ocorrer primeiro. `wait_ms` é o restante do tempo até a primeira aplicação.
+
+Ao recuperar uma posse vencida, a mesma escrita que instala a próxima acumula em `elapsed` o intervalo até o último progresso ou pulso persistido, limitado ao vencimento. O tempo sem trabalho confirmado depois desse marco conta como espera.

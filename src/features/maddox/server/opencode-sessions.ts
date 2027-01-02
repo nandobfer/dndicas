@@ -7,6 +7,7 @@ import { loggerFor } from "@/lib/logger"
 import { MADDOX_SESSION_AUDIT_ENTITY, type MaddoxSessionPurpose } from "../constants"
 import { MaddoxCampaignModel } from "../models/maddox-campaign"
 import { MaddoxOpencodeSessionModel, type IMaddoxOpencodeSession } from "../models/maddox-opencode-session"
+import { sessionSources } from "../models/maddox-plan"
 import type { MaddoxOpencodeSessionDto } from "../types"
 import { loadMaddoxSettings } from "./settings"
 
@@ -153,6 +154,7 @@ export async function ensureMaddoxSession(input: EnsureMaddoxSessionInput): Prom
                 throw new DomainError(502, `Não foi possível consultar a sessão do OpenCode: ${errorText(error)}`, "OPENCODE_SESSION_UNAVAILABLE")
             }
             // Sumiu do OpenCode (excluída por fora): o registro é reaproveitado para a nova sessão.
+            await forgetSources(existing)
         }
     }
 
@@ -196,6 +198,11 @@ export async function ensureMaddoxSession(input: EnsureMaddoxSessionInput): Prom
 }
 
 /** Marca como pendente e tenta excluir agora. `true` = excluída; `false` = ficou para a rotina. */
+async function forgetSources(row: SessionRow) {
+    if (row.purpose === "narrator")
+        await sessionSources().deleteMany({ campaignId: String(row.campaignId), sessionId: row.sessionId })
+}
+
 async function releaseRow(row: SessionRow): Promise<boolean> {
     await MaddoxOpencodeSessionModel.updateOne({ _id: row._id }, { $set: { status: "pending-deletion" } })
     let opencode: OpencodeClient
@@ -210,6 +217,7 @@ async function releaseRow(row: SessionRow): Promise<boolean> {
         await MaddoxOpencodeSessionModel.updateOne({ _id: row._id }, { $set: { lastError: result.error } })
         return false
     }
+    await forgetSources(row)
     await MaddoxOpencodeSessionModel.deleteOne({ _id: row._id })
     return true
 }
@@ -348,6 +356,7 @@ export async function processPendingMaddoxSessionDeletions(limit = 20): Promise<
         for (const row of rows) {
             const result = await removeSession(opencode, row.sessionId)
             if (result.ok) {
+                await forgetSources(row)
                 await MaddoxOpencodeSessionModel.deleteOne({ _id: row._id })
                 removed++
             } else {
