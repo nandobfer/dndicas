@@ -614,12 +614,12 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
     let privateIds: string[] = []
     let review: ((output: string) => Promise<void>) | undefined
     if (version) {
-        const { narrative, planInstructions, publicationReview } = await import("./plan/context")
+        const { narrative, planInstructions, publicationReview, discoveryEvidence } = await import("./plan/context")
+        const privateMemories: unknown[] = promptContext.memories.filter(m => m.visibility !== "players")
         const decision = await narrative(context.campaign)
         const { protectedIds, ...part } = decision
         review = await publicationReview(args.campaignId, version, decision, {
             setting: promptContext.setting, opening: promptContext.openingSituation,
-            history: context.messages.filter(m => m.kind === "narration" && !m.discardedBy).map(m => m.content),
             npcs: promptContext.npcs.filter(n => n.visibility === "players").map(n => ({ ...n, masterNotes: "" })),
             memories: promptContext.memories.filter(m => m.visibility === "players"),
         }, async (instructions, prompt) => {
@@ -630,10 +630,13 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
                 consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: args.campaignId },
             })
             return result.text
-        })
+        }, discoveryEvidence(args.task), privateMemories)
         privateIds = protectedIds
         const job = (await import("./game-live")).maddoxJobMeta(args.campaignId, args.jobId)
-        if (job) job.reviewPublication = review
+        if (job) {
+            job.reviewPublication = review
+            job.privateMemories = privateMemories
+        }
         if (args.task.kind === "narration" || args.task.kind === "continuation") {
             if (job) job.plan = { version, chapter: part.chapter?.id, marks: part.marks.map(mark => mark.id), reached: [], protectedIds }
             promptContext.instructions += `\n${planInstructions}\n${JSON.stringify({ ...part, marks: part.marks.slice(0,10) })}`

@@ -12,17 +12,21 @@ import { maddoxUserChannel } from "@/lib/pusher/channel-names"
  * o teste confere a persistência no banco e o estado entregue ao prompt dos turnos seguintes.
  */
 
-type ToolCall = { name: string; input: Record<string, unknown> }
-type Step = { tools?: ToolCall[]; text?: string }
+type ToolCall = { name: string; input: Record<string, unknown>; observe?: (result: unknown) => void }
+type Step = { tools?: ToolCall[]; text?: string | (() => string) }
 
 const calls: { instructions: string; userText: string; toolNames: string[] }[] = []
 /** Roteiro por geração (na ordem em que o narrador é chamado). */
 const script: Step[][] = []
 const failNext = { value: false }
 const agreement = "Negociação, sem combate obrigatório."
+const conflict = "As guildas disputam o abastecimento."
 const secret = "A conselheira envenenou o poço."
 const reviews: { conhecido: unknown; privado: unknown; saída: string }[] = []
-vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: vi.fn(), requirePermissions: vi.fn() }))
+vi.mock("@/features/perfix/server/access", () => ({
+    resolveAccess: vi.fn(), requirePermissions: vi.fn(),
+    authorityTransaction: async (_access: unknown, _keys: string[], apply: () => Promise<unknown>) => apply(),
+}))
 vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("../campaigns/structure/mocks")).structurer)
 const prepareModel = vi.hoisted(() => vi.fn<(request: Record<string, unknown>) => Promise<Record<string, unknown>>>(async () => ({ model: {}, takeStepCost: () => null, dispose: async () => undefined })))
 
@@ -62,13 +66,15 @@ vi.mock("@/lib/ai/stream", () => ({
     prepareModel,
     generateAiText: async (request: Parameters<typeof ai.generate>[0] & { title: string; dispatch: () => Promise<void> }) => {
         if (request.title?.startsWith("Maddox · validação")) return { text: '{"valid":true}' }
-        if (request.title === "Maddox · consolidação da entrevista") return { text: JSON.stringify({
-            setting: { universo: "Ravena" }, openingSituation: "A cidade está sem água.", agreements: [agreement],
-        }) }
+        if (request.title === "Maddox · consolidação da entrevista") {
+            if (!request.prompt.includes(conflict) || !request.prompt.includes(agreement)) throw new Error("Síntese ausente")
+            return { text: JSON.stringify({ setting: { universo: "Ravena", contexto: conflict }, openingSituation: "A cidade está sem água.", agreements: [agreement] }) }
+        }
         if (request.title === "Maddox · sigilo da aventura") {
             const decision = JSON.parse(request.prompt)
             reviews.push(decision)
-            return { text: decision.saída.includes("veneno") || decision.saída.includes("envenenou") ? "RECUSAR" : "LIBERAR" }
+            const leak = JSON.stringify(decision.privado).includes(secret) && /veneno|envenenou/.test(decision.saída)
+            return { text: leak ? "RECUSAR" : "LIBERAR" }
         }
         await request.dispatch()
         return ai.generate(request)
@@ -97,12 +103,14 @@ vi.mock("ai", () => ({
                         yield { type: "tool-call", toolCallId, toolName: call.name, input: call.input }
                         try {
                             const output = await options.tools[call.name]!.execute(call.input, { toolCallId })
+                            call.observe?.(output)
                             yield { type: "tool-result", toolCallId, toolName: call.name, output }
                         } catch (error) {
                             yield { type: "tool-error", toolCallId, toolName: call.name, error }
                         }
                     }
-                    if (step.text) for (const piece of step.text.match(/[\s\S]{1,12}/g) ?? []) yield { type: "text-delta", text: piece }
+                    const text = typeof step.text === "function" ? step.text() : step.text
+                    if (text) for (const piece of text.match(/[\s\S]{1,12}/g) ?? []) yield { type: "text-delta", text: piece }
                 }
                 yield { type: "finish", finishReason: "stop", totalUsage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 } }
             })(),
@@ -187,13 +195,13 @@ it("da confirmação à abertura: consulta o plano gerado e barra o segredo na m
     const { MaddoxInterviewModel } = await import("@/features/maddox/models")
     const { completeInterview } = await import("@/features/maddox/server/interview-consolidation")
     await MaddoxInterviewModel.create({ campaignId: id, userId: owner, kind: "scenario", status: "proposed", scriptVersion: 0,
-        messages: [{ id: crypto.randomUUID(), role: "maddox", content: agreement, proposal: true }] })
+        messages: [{ id: crypto.randomUUID(), role: "maddox", content: `${conflict} ${agreement}`, proposal: true }] })
     await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { status: "interview", "scenarioInterview.status": "proposed" } })
-    const conflict = "As guildas disputam o abastecimento."
     ai.answers.check = () => ({ compatible: true, correction: "" })
     ai.answers.foundation = prompt => {
         const base = story.foundation!(prompt) as { story: object }
-        return { ...base, story: { ...base.story, premise: [part("Seca.", [], true)], conflict: [part(conflict, [], true)] } }
+        if (!prompt.includes(conflict) || !prompt.includes(agreement)) throw new Error("Cenário incompleto")
+        return { ...base, story: { ...base.story, premise: [part("Seca.", [], true)], conflict: [part(conflict, ["E1"])] } }
     }
     ai.answers.outline = prompt => {
         const outline = story.outline!(prompt) as { chapters: { from: number | null; to: number | null }[] }
@@ -213,25 +221,52 @@ it("da confirmação à abertura: consulta o plano gerado e barra o segredo na m
     expect(ai.generate.mock.calls.some(([input]) => input.prompt.includes(agreement))).toBe(true)
     const lines: unknown[] = []
     const unsubscribe = subscribeGameLive(id, line => lines.push(line))
+    const guide = { id: "", title: "" }
+    const world = vi.fn((result: unknown) => {
+        const { participants } = result as { participants: { id: string; data: { title: string } }[] }
+        const mira = participants.find(p => p.data.title === "Mira")!
+        guide.id = mira.id
+        guide.title = mira.data.title
+    })
     script.push([{ tools: [
-        { name: "get_planned_world", input: {} },
+        { name: "get_planned_world", input: {}, observe: world },
         { name: "save_memory", input: { title: "O poço", kind: "local", text: secret, visibility: "players" } },
-    ], text: "As guildas exigem água. Como vão negociar?" }], [{ text: "Foi a conselheira que pôs veneno na água." }])
+    ], text: () => guide.title ? `${guide.title} pergunta: ${conflict} Como vão negociar?` : "" }], [{ text: "Foi a conselheira que pôs veneno na água." }])
     await game.startCampaign(id, owner)
     await waitForCampaignIdle(id)
     expect(calls[0]!.instructions).toContain(conflict)
     expect(calls[0]!.instructions).toContain(agreement)
-    expect((await MaddoxCampaignMessageModel.findOne({ campaignId: id, kind: "narration" }).lean())?.content).toContain("negociar")
+    expect(world).toHaveBeenCalledWith(expect.objectContaining({ participants: expect.arrayContaining([expect.objectContaining({ data: expect.objectContaining({ title: "Mira" }) })]) }))
+    expect((await MaddoxCampaignMessageModel.findOne({ campaignId: id, kind: "narration" }).lean())?.content).toContain(`Mira pergunta: ${conflict} Como vão negociar?`)
+    await MaddoxCampaignModel.updateOne({ _id: id }, { $push: { chapters: { title: "Chegada", turnNumber: 1 } } })
+    const { narrative, discoveryEvidence, publicationReview } = await import("@/features/maddox/server/plan/context")
+    const next = await narrative((await MaddoxCampaignModel.findById(id).lean())!)
+    expect(guide.id).toBeTruthy()
+    expect(next.involved).not.toContain(guide.id)
     await playersTurn(id, owner, player, 2)
     unsubscribe()
     expect(reviews.some(r => r.saída.includes(secret) && JSON.stringify(r.privado).includes(secret) && !JSON.stringify(r.conhecido).includes(secret))).toBe(true)
-    expect(reviews.some(r => r.saída.includes("veneno"))).toBe(true)
+    expect(reviews.some(r => r.saída.includes("veneno") && JSON.stringify(r.privado).includes(secret))).toBe(true)
     const events = vi.mocked(publishToChannels).mock.calls.filter(([channels]) => channels.includes(maddoxUserChannel(player)))
     expect(events.length).toBeGreaterThan(0)
     const { searchJournal } = await import("@/features/maddox/server/journal")
     const exposed = JSON.stringify([events, lines, await campaigns.getCampaignDetail(id, player), await searchJournal(id, { q: "poço" }, player),
         await game.getGameState(id, player), await MaddoxCampaignMessageModel.find({ campaignId: id }).lean()])
     expect(exposed).not.toMatch(/conselheira|veneno|A cripta/)
+    await MaddoxNpcModel.create({ campaignId: id, name: "Mira", nameKey: "mira", visibility: "players", masterNotes: "Escondeu a prova na ponte." })
+    for (const total of [9, 18]) {
+        const evidence = discoveryEvidence({ kind: "continuation", turnNumber: 2, round: 1,
+            declarations: [{ kind: "declaration", characterName: "Lyra", content: "Investigo o poço.", skipped: false }],
+            results: [{ characterName: "Lyra", title: "Investigação", reason: "Identificar quem contaminou o poço", dc: 15, status: "rolled", mode: "normal", total, d20: total, modifier: 0, discarded: null, rolledByOwner: false, cancelReason: null }] })
+        const classify = vi.fn(async (_instructions: string, prompt: string) => {
+            const data = JSON.parse(prompt)
+            return data.evidências[0]?.actions.includes("Investigo o poço.") ? "LIBERAR" : "RECUSAR"
+        })
+        const review = await publicationReview(id, lobby.preparation!.revision, next, {}, classify, evidence)
+        if (total < 15) await expect(review(secret)).rejects.toThrow(/sigilo/)
+        else await expect(review(secret)).resolves.toBeUndefined()
+        expect(classify.mock.calls[0]![1]).toContain("Escondeu a prova na ponte.")
+    }
 })
 
 it("abre com o conflito e os acordos, aceita um desvio e só registra o marco após a fala", async () => {

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { Types } from "mongoose"
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
-import { resolveAccess, requirePermissions } from "@/features/perfix/server/access"
+import { authorityTransaction, resolveAccess, requirePermissions } from "@/features/perfix/server/access"
+import { DomainError } from "@/lib/api/route"
 import { structureStages } from "@/features/campaigns/models/structure"
 import { instance } from "@/features/campaigns/server/materials/uploads"
 import { runStarted, runEnded, countResume } from "@/features/campaigns/server/preparation-telemetry"
@@ -33,7 +34,7 @@ export async function processPlans(id?: string) {
     const waiting = await runs().find(eligible, { projection: { _id: 1 } }).toArray()
     for (const { _id } of waiting) {
         const claim = randomUUID()
-        const run = await runs().findOneAndUpdate({ ...eligible, _id }, { $set: { claim, until: Date.now()+LEASE, state: "running" } }, { returnDocument: "before" })
+        const run = await runs().findOneAndUpdate({ ...eligible, _id }, { $set: { claim, workingSince: Date.now(), until: Date.now()+LEASE, state: "running" } }, { returnDocument: "before" })
         if (!run) continue
         await leased(() => runs().updateOne({ _id, claim }, { $set: { until: Date.now()+LEASE } }),
             signal => processRun(run, claim, signal))
@@ -51,7 +52,7 @@ async function processRun(run: PlanRun, claim: string, signal: AbortSignal) {
     let lastStage = ""
     const save = async (set: Partial<PlanRun>, release = false) => {
         const result = await runs().updateOne(owned(), { $set: { ...set, updatedAt: Date.now() },
-            ...(release ? { $unset: { claim: 1, until: 1 }, $inc: { elapsed: Date.now()-started } } : {}) })
+            ...(release ? { $unset: { claim: 1, until: 1, workingSince: 1 }, $inc: { elapsed: Date.now()-started } } : {}) })
         if (!result.matchedCount) throw new LostLease()
         if (release || set.state || (set.progress && lastStage !== set.progress.stage)) {
             lastStage = set.progress?.stage ?? ""
@@ -74,12 +75,16 @@ async function processRun(run: PlanRun, claim: string, signal: AbortSignal) {
         }
         if (!await authorized(campaignId, ownerId)) throw new StageError("access", true)
         const { settings: maddox } = await loadMaddoxSettings()
-        const base = maddox.preparation ?? (await loadCampaignStructurer()).settings
+        const round = run.corrections ?? 0
+        const frozen = run.generationSettings?.round === round ? run.generationSettings.settings : undefined
+        const base = frozen ?? maddox.preparation ?? (await loadCampaignStructurer()).settings
         if (!maddox.enabled || !(await structurerAvailability(base)).available) throw new StageError("unavailable", true)
         limit = base.attempts
         const instructions = `${base.structurer.instructions}
 Maddox v1. A entrevista é vinculante. Preserve conflitos, restrições, abertura e acordos. Invente apenas o que falta, diferenciando sugestões. Crie premissa, conflito, arcos, capítulos sem sessões e possíveis desfechos. Cada capítulo precisa de marcos com condições, caminhos alternativos e consequências. Respeite o nível inicial e a progressão. Sem ficha, não atribua níveis. Nunca imponha um caminho.${run.corrections ? ` Revisão ${run.corrections}: confira todos esses requisitos e repare lacunas.` : ""}`
-        const settings = { ...base, structurer: { ...base.structurer, instructions: run.correction ? `${instructions}\nCorreção da conferência anterior: ${run.correction}` : instructions } }
+        const settings = frozen ?? { ...base, structurer: { ...base.structurer, instructions: run.correction ? `${instructions}\nCorreção da conferência anterior: ${run.correction}` : instructions } }
+        // settleBudget reutiliza o orçamento persistido quando provedor, modelo e saída são os mesmos.
+        if (!frozen) await save({ generationSettings: { round, settings } })
         const job: Job = {
             doc: { ...run, state: "running" }, settings, signal, claim,
             adapter: {
@@ -138,16 +143,25 @@ Maddox v1. A entrevista é vinculante. Preserve conflitos, restrições, abertur
         }))
         await versions().updateOne({ _id, campaignId }, { $setOnInsert: { _id, campaignId, content, provenance, source: p.source, opening: c.openingSituation, agreements: [...p.agreements, ...(p.answer ? [`${p.preference}: ${p.answer}`] : [])] } }, { upsert: true })
         if (!await owns()) throw new LostLease()
-        if (!await authorized(campaignId, ownerId)) throw new StageError("access", true)
-        const activated = await MaddoxCampaignModel.updateOne(scope, { $set: { "plan.original": _id, "plan.current": _id } })
-        if (!activated.matchedCount) throw new LostLease()
-        const completed = Date.now()
         const spent = await roundSpent("campaign-structure", `maddox-v1-${campaignId}`, 1, _id)
-        await save({ state: "ready", completed, spent }, true)
-        const work = (run.elapsed ?? 0) + completed - started
+        const completed = await authorityTransaction(await resolveAccess(ownerId), [MADDOX_PLAY_PERMISSION], async (_, session) => {
+            // O Perfix serializa alterações de perfil. A escrita no membro faz o mesmo com a saída do dono.
+            const member = await MaddoxCampaignMemberModel.updateOne({ campaignId, userId: ownerId, role: "owner", status: "joined" },
+                { $inc: { planFence: 1 } }, { session, timestamps: false })
+            if (!member.matchedCount) throw new StageError("access", true)
+            const activated = await MaddoxCampaignModel.updateOne(scope, { $set: { "plan.original": _id, "plan.current": _id } }, { session })
+            if (!activated.matchedCount || signal.aborted) throw new LostLease()
+            const now = Date.now()
+            const ready = await runs().updateOne(owned(), { $set: { state: "ready", completed: now, updatedAt: now, spent },
+                $unset: { claim: 1, until: 1, workingSince: 1 }, $inc: { elapsed: now-started } }, { session })
+            if (!ready.matchedCount) throw new LostLease()
+            return now
+        })
+        await notify()
         const first = await MaddoxCampaignModel.updateOne({ _id: c._id, "plan.source": p.source, "scenarioInterview.applied": { $ne: true } }, { $set: { "scenarioInterview.applied": true } }, { timestamps: false })
         if (first.modifiedCount) {
             const total = completed - (c.scenarioInterview.completedAt?.getTime() ?? run.startedAt)
+            const work = Math.min(total, (run.elapsed ?? 0) + completed - started + await previousWork(run, p.source))
             measurePlan("applied")
             measurePlan("total_ms", total)
             measurePlan("work_ms", work)
@@ -159,11 +173,23 @@ Maddox v1. A entrevista é vinculante. Preserve conflitos, restrições, abertur
         const current = await runs().findOne(owned())
         if (!current) return
         if (!await MaddoxCampaignModel.exists(scope)) return save({ state: "superseded" }, true)
-        const { code, final } = current.sending.length ? new StageError("interrupted", true) : failureOf(error)
+        const denied = error instanceof DomainError && [401, 403].includes(error.status)
+        const { code, final } = current.sending.length ? new StageError("interrupted", true) : denied ? new StageError("access", true) : failureOf(error)
         const attempts = code === "invalid" && current.corrections !== run.corrections ? current.corrections! : current.attempts + 1
         if (!final && attempts < limit) return save({ state: "queued", attempts, next: Date.now()+backoff(attempts) }, true)
         await save({ state: "failed", attempts, failure: code }, true)
         measurePlan("failed")
         runEnded("structure.run", run, "error", code)
     }
+}
+
+/** Se a revisão foi substituída em execução, a posse termina no início da próxima revisão. */
+async function previousWork(run: PlanRun, interview: string) {
+    const prior = await runs().find({ campaignId: run.campaignId, interview, _id: { $ne: run._id }, startedAt: { $lte: run.startedAt } },
+        { projection: { elapsed: 1, workingSince: 1, startedAt: 1, until: 1 } }).sort({ startedAt: 1 }).toArray()
+    return prior.reduce((sum, row, i) => {
+        const end = prior[i+1]?.startedAt ?? run.startedAt
+        const active = row.workingSince == null ? 0 : Math.max(0, Math.min(end, row.until ?? end) - row.workingSince)
+        return sum + Math.min(end - row.startedAt, (row.elapsed ?? 0) + active)
+    }, 0)
 }

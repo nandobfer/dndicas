@@ -44,7 +44,7 @@ export async function confirmPending(campaignId: string) {
     const idea = [c.setting, `Abertura: ${c.openingSituation}`, ...p.agreements, p.answer && `${p.preference}: ${p.answer}`,
         JSON.stringify({ rigor: c.rigor, progressão: progressionModeOf(c), nível: c.startingLevel, estágio: c.startingStage, catálogo: c.worldCatalog })].filter(Boolean).join("\n\n")
     const doc: PlanRun = {
-        _id: p.revision, campaignId, instance: instance(), ownerId: c.ownerId,
+        _id: p.revision, campaignId, instance: instance(), ownerId: c.ownerId, interview: p.source,
         state: p.preference && !p.answer ? "awaiting-preference" : "queued",
         config: { materials: [], freedom: "balanced", chapters: null, levels: null, houseRules: "", idea },
         revision: 1, generation: 1, known: [], progress: { stage: "read", done: 0, total: 0 },

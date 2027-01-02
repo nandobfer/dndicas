@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 import mongoose from "mongoose"
-import { MongoMemoryServer } from "mongodb-memory-server"
+import { MongoMemoryReplSet } from "mongodb-memory-server"
+import { AccessRole, RoleHierarchy } from "@/features/perfix/server/models"
+import * as access from "@/features/perfix/server/access"
 import { ai, calls as stages, part, resetStructurer, story } from "../campaigns/structure/mocks"
 import { measurePlan } from "@/features/maddox/server/plan/telemetry"
 import { MaddoxCampaignModel, MaddoxCampaignMemberModel } from "@/features/maddox/models"
@@ -15,7 +17,7 @@ vi.mock("@/features/maddox/server/campaigns", () => ({
     changed: vi.fn(async () => {}),
     loadMembership: async (id: string) => ({ campaign: await MaddoxCampaignModel.findById(id).lean(), member: { status: "joined" } }),
 }))
-vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: vi.fn(), requirePermissions: vi.fn() }))
+vi.mock("@/features/auth/auth-options", () => ({ authOptions: {} }))
 vi.mock("@/features/maddox/server/plan/telemetry", () => ({ measurePlan: vi.fn() }))
 vi.mock("@/features/maddox/server/settings", () => ({ loadMaddoxSettings: async () => ({ settings: { enabled: true } }) }))
 vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("../campaigns/structure/mocks")).structurer)
@@ -24,10 +26,18 @@ vi.mock("@/lib/ai/stream", async () => ({ generateAiText: async (input: Paramete
     return ai.generate(input)
 } }))
 
-let mongo: MongoMemoryServer
+let mongo: MongoMemoryReplSet
+let role: string
+async function owner() {
+    const _id = new mongoose.Types.ObjectId()
+    await mongoose.connection.collection("users").insertOne({ _id, username: String(_id), email: `${_id}@example.com`, status: "active", deleted: false, roles: [role] })
+    return String(_id)
+}
 beforeAll(async () => {
-    mongo = await MongoMemoryServer.create()
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     await mongoose.connect(mongo.getUri())
+    await RoleHierarchy.create({ _id: "global" })
+    role = String((await AccessRole.create({ slug: "jogador", nome: "Jogador", permissoes: ["maddox.play"] }))._id)
 })
 afterAll(async () => { await mongoose.disconnect(); await mongo?.stop() })
 
@@ -51,7 +61,7 @@ it("aplica uma versão e um mundo privados, preserva a abertura e não repete a 
         return { ...base, story: { ...base.story, premise: [part("Falta água.", [], true)], conflict: [part(conflict, [], true)] } }
     }
     const revision = crypto.randomUUID()
-    const ownerId = String(new mongoose.Types.ObjectId())
+    const ownerId = await owner()
     const c = await MaddoxCampaignModel.create({ name: "Ravena", ownerId, status: "lobby", rigor: "equilibrado", setting: conflict, openingSituation: "A ponte de Ravena caiu.", scenarioInterview: {status:"done"}, plan: { revision, source: "cenário", confirmed: Date.now(), agreements: [agreement] } })
     const id = String(c._id)
     await MaddoxCampaignMemberModel.create({ campaignId: c._id, userId: ownerId, role: "owner", status: "joined" })
@@ -87,7 +97,6 @@ it("aplica uma versão e um mundo privados, preserva a abertura e não repete a 
     const calls = ai.generate.mock.calls.length
     await recoverPlans(id)
     expect(ai.generate).toHaveBeenCalledTimes(calls)
-    // Queda entre a ativação e a notificação de prontidão.
     await runs().updateOne({ _id: revision }, { $set: { state: "applying", claim: "expirada", until: 1 } })
     const worldCount = await entities().countDocuments({ campaignId: id })
     await recoverPlans(id)
@@ -112,7 +121,7 @@ it("aplica uma versão e um mundo privados, preserva a abertura e não repete a 
     expect(() => checkPublicText(JSON.stringify(opening), revision)).toThrow()
 })
 
-it("reaproveita a fundação após troca das instruções e revalida o vínculo depois de gravar o mundo", async () => {
+it.each(["automática", "confirmada"])("retomada %s preserva a fundação, revalida a autoridade e soma o trabalho substituído", async mode => {
     resetStructurer()
     ai.generate.mockClear()
     vi.mocked(measurePlan).mockClear()
@@ -134,7 +143,12 @@ it("reaproveita a fundação após troca das instruções e revalida o vínculo 
     const key = { campaignId: id, _id: { $ne: revision } }
     await vi.waitFor(async () => expect(await runs().findOne(key)).toMatchObject({ failure: "interrupted" }))
     ai.before = null
-    ai.settings.structurer.instructions = "Instruções novas"
+    const budget = (await runs().findOne(key))!.budget!
+    if (mode === "automática") {
+        ai.settings.structurer.instructions = "X".repeat(budget.total)
+        ai.settings.structurer.model = "menor"
+        ai.window = 1000
+    } else ai.settings.structurer.instructions = "Instruções novas"
     const collection = versions()
     const write = collection.updateOne.bind(collection)
     const spy = vi.spyOn(collection, "updateOne").mockImplementationOnce(async (...args) => {
@@ -143,19 +157,53 @@ it("reaproveita a fundação após troca das instruções e revalida o vínculo 
         return result
     })
     const current = (await runs().findOne(key))!._id
-    await command(id, ownerId, { revision: current, confirmCharge: true })
+    if (mode === "automática") {
+        // Estado de queda entre a fundação aceita e o despacho do elenco.
+        await runs().updateOne(key, { $set: { state: "running", claim: "expirada", until: 1, sending: [] }, $unset: { failure: 1 } })
+        await recoverPlans(id)
+    } else await command(id, ownerId, { revision: current, confirmCharge: true })
     await vi.waitFor(async () => expect(await runs().findOne(key)).toMatchObject({ failure: "access" }))
     spy.mockRestore()
+    expect((await runs().findOne(key))!.budget).toEqual(budget)
     expect(stages().filter(s => s === "foundation")).toHaveLength(1)
     expect((await MaddoxCampaignModel.findById(id).lean())?.plan?.current).toBeUndefined()
     await MaddoxCampaignMemberModel.create({ campaignId: id, userId: ownerId, role: "owner", status: "joined" })
+    const transaction = access.authorityTransaction
+    const revoke = vi.spyOn(access, "authorityTransaction").mockImplementationOnce(async (initial, keys, activate) => {
+        // A leitura final fora da transação ainda autorizava. A revogação ganha a escrita no fence.
+        await transaction(initial, keys, async (_, session) => {
+            await mongoose.connection.collection("users").updateOne({ _id: new mongoose.Types.ObjectId(ownerId) }, { $set: { roles: [] } }, { session })
+        })
+        return transaction(initial, keys, activate)
+    })
+    await command(id, ownerId, { revision: current })
+    await vi.waitFor(async () => expect(await runs().findOne(key)).toMatchObject({ failure: "access" }))
+    expect(revoke).toHaveBeenCalledOnce()
+    revoke.mockRestore()
+    expect((await MaddoxCampaignModel.findById(id).lean())?.plan?.current).toBeUndefined()
+    await mongoose.connection.collection("users").updateOne({ _id: new mongoose.Types.ObjectId(ownerId) }, { $set: { roles: [role] } })
+    // A primeira revisão estava em execução quando a segunda tomou seu lugar.
+    const start = (await runs().findOne(key))!.startedAt
+    await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "scenarioInterview.completedAt": new Date(start-120000) } })
+    await runs().updateOne({ _id: revision }, { $set: { startedAt: start-120000, workingSince: start-120000, until: start+60000 } })
+    await runs().updateOne({ _id: current }, { $set: { elapsed: 0 } })
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start+60000)
+    ai.before = null
+    const claim = vi.spyOn(access, "authorityTransaction").mockImplementationOnce(async (initial, keys, activate) => {
+        clock.mockReturnValue(start+90000)
+        return transaction(initial, keys, activate)
+    })
     await command(id, ownerId, { revision: current })
     await vi.waitFor(() => expect(measurePlan).toHaveBeenCalledWith("applied"))
+    clock.mockRestore()
+    claim.mockRestore()
+    expect(measurePlan).toHaveBeenCalledWith("work_ms", 150000)
+    expect(measurePlan).toHaveBeenCalledWith("wait_ms", 60000)
     expect(vi.mocked(measurePlan).mock.calls.map(([signal]) => signal).filter(s => ["confirmed", "applied"].includes(s))).toEqual(["confirmed", "applied"])
 })
 
 async function pending(preference?: string) {
-    const ownerId = String(new mongoose.Types.ObjectId())
+    const ownerId = await owner()
     const plan = revised({ revision: "", source: "entrevista", confirmed: 0, agreements: ["privado"], preference })
     const c = await MaddoxCampaignModel.create({ name: "Teste", ownerId, status: "lobby", rigor: "narrativo", setting: "Mar", openingSituation: "Cais", scenarioInterview: {status:"done"}, plan })
     const id = String(c._id)

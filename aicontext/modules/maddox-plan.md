@@ -14,6 +14,10 @@ A central de IA herda o Estruturador ou usa `settings.preparation` do Maddox. O 
 
 ## Mundo e continuidade
 
+Na retomada, `generationSettings` conserva o modelo, os parâmetros e as instruções efetivas de cada rodada junto do orçamento salvo antes do envio. A disponibilidade continua sendo conferida. A ativação e a prontidão são confirmadas na mesma `authorityTransaction` do Perfix: a transação escreve também `planFence` no vínculo ativo do dono para serializar a saída ou remoção do membro.
+
+A revisão isolada de publicação recebe a versão vigente, participantes inclusive de capítulos anteriores, notas de NPCs e memórias privadas consultadas. A narração continua recebendo só o recorte pertinente. Cada fato é comparado com a história pública não descartada; apresentar alguém não revela sua motivação. Uma continuação pode revelar pela primeira vez o que um teste bem-sucedido comprovou: a evidência usa resultado do servidor, motivo e declaração correspondente. O contexto da revisão cresce com a história e o mundo; se o provedor não conseguir avaliá-lo, a publicação fica bloqueada.
+
 Cada resposta paga fica vinculada à revisão e à rodada de correção, inclusive após mudança de instruções. Depois de persistir o mundo e a versão, o worker revalida vínculo e `maddox.play` antes de ativar. Os segmentos citados guardam `interviewRefs` (entrevista, revisão, código E e trecho confirmado); `provenance` na versão preserva os trechos por item mesmo quando o plano usa apenas o resumo. Conteúdo inventado tem origem `ai` e nenhuma citação.
 
 `maddox_plan_versions` guarda `PlanContent`, entrevista de origem, abertura e acordos. `maddox_plan_entities` preserva a identidade, relações e proveniência dos participantes de cada versão. `plan.original` e `plan.current` apontam inicialmente para a mesma revisão imutável. As inserções são idempotentes e precedem a ativação.

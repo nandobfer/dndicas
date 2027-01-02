@@ -254,3 +254,7 @@ Pedidos, retomadas, falhas, espera, itens, sugestões, duração da one-shot e c
 - Sem dimensão por campanha, sessão ou pessoa.
 
 Revisão integrada, evidências e lacunas: [validação da DND-147](../../docs/campaigns/validacao-dnd-147.md).
+
+### Duração da preparação do Maddox
+
+O `work_ms` do Maddox inclui o tempo processado nas revisões substituídas da mesma entrevista. Para uma revisão interrompida durante a execução, o intervalo ativo termina no início da próxima revisão ou no vencimento da posse, o que ocorrer primeiro. `wait_ms` é o restante do tempo até a primeira aplicação.

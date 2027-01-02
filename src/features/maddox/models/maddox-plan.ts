@@ -10,6 +10,9 @@ export interface PlanRun extends Omit<StructureDoc, "state"> {
     sending: string[]
     completed?: number
     elapsed?: number
+    workingSince?: number
+    interview?: string
+    generationSettings?: { round: number; settings: import("../../ai/campaign-structurer").CampaignStructurerSettings }
     retries?: number
     spent?: Partial<import("../../campaigns/structure/dto").CostDto>
     corrections?: number
