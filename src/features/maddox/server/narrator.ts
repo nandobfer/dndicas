@@ -57,6 +57,22 @@ const log = loggerFor({ module: "maddox", feature: "narrator" })
 
 export type NarratorModel = MaddoxResolvedModel
 
+export async function publicationClassifier(campaignId: string, model: NarratorModel, endUser: string | null, signal?: AbortSignal) {
+    const window = await import("@/lib/ai/catalog").then(async ({ listAiModels }) =>
+        (await listAiModels(model.provider)).find(row => row.id === model.model)?.contextWindow).catch(() => null)
+    const classify = async (instructions: string, prompt: string) => {
+        const { generateAiText } = await import("@/lib/ai/stream")
+        signal?.throwIfAborted()
+        const result = await generateAiText({
+            provider: model.provider, model: model.model, agent: model.agent, variant: model.variant,
+            instructions, prompt, title: "Maddox · sigilo da aventura", signal, endUser,
+            consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: campaignId },
+        })
+        return result.text
+    }
+    return { classify, window }
+}
+
 /**
  * Modelo do narrador (o "Maddox" da aba) para o rigor da campanha: o bloco do nível ou o padrão (DND-32);
  * indisponível = 409 `MADDOX_UNAVAILABLE` com o motivo.
@@ -619,29 +635,22 @@ async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink)
         const privateMemories: unknown[] = promptContext.memories.filter(m => m.visibility !== "players")
         const sources = reviewSources(args.campaignId, version, privateMemories)
         bindSession = sources.bind
-        const window = await import("@/lib/ai/catalog").then(async ({ listAiModels }) =>
-            (await listAiModels(model.provider)).find(row => row.id === model.model)?.contextWindow).catch(() => null)
+        const { classify, window } = await publicationClassifier(args.campaignId, model, endUser, signal)
         const decision = await narrative(context.campaign)
         const { protectedIds, ...part } = decision
         const evidence = discoveryEvidence(args.task, context.campaign.rigor)
-        review = await publicationReview(args.campaignId, version, decision, {
+        const known = {
             setting: promptContext.setting, opening: promptContext.openingSituation,
             npcs: promptContext.npcs.filter(n => n.visibility === "players").map(n => ({ ...n, masterNotes: "" })),
             memories: promptContext.memories.filter(m => m.visibility === "players"),
-        }, async (instructions, prompt) => {
-            const { generateAiText } = await import("@/lib/ai/stream")
-            const result = await generateAiText({
-                provider: model.provider, model: model.model, agent: model.agent, variant: model.variant,
-                instructions, prompt, title: "Maddox · sigilo da aventura", signal, endUser,
-                consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: args.campaignId },
-            })
-            return result.text
-        }, evidence, privateMemories, window)
+        }
+        const notes = await MaddoxNpcModel.find({ campaignId: args.campaignId }).select("name visibility publicDescription masterNotes").lean()
+        review = await publicationReview(args.campaignId, version, decision, known, classify, evidence, privateMemories, window, notes)
         privateIds = protectedIds
         const job = (await import("./game-live")).maddoxJobMeta(args.campaignId, args.jobId)
         if (job) {
             job.reviewPublication = review
-            if (evidence.some(e => "semRolagem" in e)) job.publicDrafts = []
+            if (evidence.some(e => "semRolagem" in e)) job.publicDrafts = { requests: [], known, memories: privateMemories, notes }
             job.recordPrivateMemories = sources.record
         }
         if (args.task.kind === "narration" || args.task.kind === "continuation") {

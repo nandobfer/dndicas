@@ -19,6 +19,17 @@ const calls: { instructions: string; userText: string; toolNames: string[] }[] =
 /** Roteiro por geração (na ordem em que o narrador é chamado). */
 const script: Step[][] = []
 const failNext = { value: false }
+const pauseReview = vi.fn<(signal?: AbortSignal) => Promise<void>>()
+const schedulePicture = vi.fn()
+vi.mock("@/features/maddox/server/scene-images", async importOriginal => ({
+    ...await importOriginal<typeof import("@/features/maddox/server/scene-images")>(),
+    narratorSceneImageContext: async () => ({ situations: [{ key: "new-location", label: "Local", description: "Chegada" }] }),
+    checkSceneImageRequest: async () => ({ ok: true }),
+    loadSceneImageEnvironment: async () => ({}),
+    scheduleAutoNpcPortraits: vi.fn(async () => []),
+    scheduleNpcPortraits: async () => undefined,
+    scheduleSceneImage: (...args: unknown[]) => schedulePicture(...args),
+}))
 const agreement = "Negociação, sem combate obrigatório."
 const conflict = "As guildas disputam o abastecimento."
 const secret = "A conselheira envenenou o poço."
@@ -68,7 +79,7 @@ vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async (
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
 vi.mock("@/lib/ai/stream", () => ({
     prepareModel,
-    generateAiText: async (request: Parameters<typeof ai.generate>[0] & { title: string; dispatch: () => Promise<void> }) => {
+    generateAiText: async (request: Parameters<typeof ai.generate>[0] & { title: string; signal?: AbortSignal; dispatch: () => Promise<void> }) => {
         if (request.title?.startsWith("Maddox · validação")) return { text: '{"valid":true}' }
         if (request.title === "Maddox · consolidação da entrevista") {
             if (!request.prompt.includes(conflict) || !request.prompt.includes(agreement)) throw new Error("Síntese ausente")
@@ -78,6 +89,7 @@ vi.mock("@/lib/ai/stream", () => ({
             if (Buffer.byteLength(request.prompt) > 32000) throw new Error("Janela excedida")
             const decision = JSON.parse(request.prompt)
             reviews.push(decision)
+            if (decision.saída.includes("Farol aceso")) await pauseReview(request.signal)
             if (decision.saída.includes(letter)) {
                 const witnessed = decision.evidências.some((e: { semRolagem?: string; actions: string[] }) => e.semRolagem && e.actions.includes(open))
                 const confirmed = decision.conhecido?.narraçãoConfirmada?.includes(letter)
@@ -196,6 +208,8 @@ beforeEach(async () => {
     ])
     calls.length = 0
     reviews.length = 0
+    pauseReview.mockReset()
+    schedulePicture.mockReset()
     script.length = 0
     savedSettings.current = null
 })
@@ -250,9 +264,17 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
         { name: "get_planned_world", input: {}, observe: world },
         { name: "save_memory", input: { title: "O poço", kind: "local", text: secret, visibility: "players" } },
     ], text: () => guide.title ? `${guide.title} pergunta: ${conflict} Como vão negociar?` : "" }],
-    [{ tools: [saveLetter], text: "A gaveta está fechada." }],
+    [{ tools: [saveLetter,
+        { name: "save_memory", input: { kind: "fato", title: "Chave", text: "Versão pública antiga", visibility: "players" } },
+        { name: "save_memory", input: { kind: "fato", title: "CHAVE", text: "Versão reservada", visibility: "master" } },
+    ], text: "A gaveta está fechada." }],
     [{ tools: [saveLetter], failAfterTools: true }],
-    [{ tools: [saveLetter], text: `Na gaveta, a carta assinada confirma: ${letter}` }],
+    [{ tools: [saveLetter,
+        { name: "update_campaign_state", input: { scene: "Farol aceso" } },
+        { name: "save_npc", input: { name: "Vigia", newName: "Lia", publicDescription: "Guardiã do farol", visibility: "players" } },
+        { name: "save_npc", input: { name: "Ivo", publicDescription: "Aprendiz", visibility: "players" } },
+        { name: "request_scene_image", input: { situacao: "new-location", descricaoVisual: "Lia e Ivo na porta do farol.", npcs: ["Lia", "Ivo"] } },
+    ], text: `Lia e Ivo abrem a porta do farol. Na gaveta, a carta assinada confirma: ${letter}` }],
     [{ text: "Foi a conselheira que pôs veneno na água." }])
     await game.startCampaign(id, owner)
     await waitForCampaignIdle(id)
@@ -261,6 +283,10 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
     expect(world).toHaveBeenCalledWith(expect.objectContaining({ participants: expect.arrayContaining([expect.objectContaining({ data: expect.objectContaining({ title: "Mira" }) })]) }))
     expect((await MaddoxCampaignMessageModel.findOne({ campaignId: id, kind: "narration" }).lean())?.content).toContain(`Mira pergunta: ${conflict} Como vão negociar?`)
     await playersTurn(id, owner, player, 2)
+    const { searchJournal } = await import("@/features/maddox/server/journal")
+    expect(campaignMemoriesStore.all(id)).toContainEqual(expect.objectContaining({ visibility: "master", text: "Versão reservada" }))
+    expect(JSON.stringify(await searchJournal(id, { q: "chave" }, player))).not.toMatch(/Versão reservada|Versão pública antiga/)
+    expect(reviews.some(r => r.saída.includes("Versão pública antiga"))).toBe(false)
     expect(reviews.some(r => r.saída.includes(letter))).toBe(true)
     expect(campaignMemoriesStore.all(id).some(m => m.text.includes(letter))).toBe(false)
     await game.submitGameAction(id, { kind: "declaration", content: open }, owner)
@@ -269,12 +295,56 @@ it.each(["narrativo", "flexivel"] as const)("da confirmação à abertura: prote
     expect(drafted).toHaveBeenCalledTimes(2)
     expect(drafted).toHaveBeenLastCalledWith(expect.objectContaining({ draft: true }))
     expect(await MaddoxCampaignMessageModel.exists({ campaignId: id, kind: "narration", turnNumber: 3 })).toBeNull()
-    const { searchJournal } = await import("@/features/maddox/server/journal")
     expect(JSON.stringify(await searchJournal(id, { q: "escrivão" }, player))).not.toContain(letter)
     expect(campaignMemoriesStore.all(id).some(m => m.text.includes(letter))).toBe(false)
-    await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "turn.failedAt": new Date(0) } })
-    await game.evaluateTurn(new mongoose.Types.ObjectId(id))
+    const retry = async () => {
+        await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "turn.failedAt": new Date(0) } })
+        await game.evaluateTurn(new mongoose.Types.ObjectId(id))
+    }
+    const { MADDOX_MASTER_GENERATION_TIMEOUT_MS } = await import("@/features/maddox/constants")
+    let pending: AbortSignal | undefined
+    let expire: (() => void) | undefined
+    const originalTimer = globalThis.setTimeout
+    const clock = vi.spyOn(globalThis, "setTimeout").mockImplementation(((cb: () => void, ms: number, ...args: unknown[]) => {
+        if (ms === MADDOX_MASTER_GENERATION_TIMEOUT_MS) expire = cb
+        return originalTimer(cb, ms, ...args)
+    }) as typeof setTimeout)
+    pauseReview.mockImplementationOnce(async signal => {
+        pending = signal
+        expire?.()
+        return new Promise<void>(() => {})
+    })
+    try {
+        await retry()
+        await waitForCampaignIdle(id)
+    } finally { clock.mockRestore() }
+    expect(pending?.aborted).toBe(true)
+    expect((await MaddoxCampaignModel.findById(id).lean())?.turn).toMatchObject({ failedAt: expect.any(Date), generating: null })
+    const narration = { campaignId: id, kind: "narration", turnNumber: 3 }
+    const recorded = await MaddoxCampaignMessageModel.findOne(narration).select("+pendingPublications").lean()
+    expect(recorded?.pendingPublications?.requests.map(r => r.tool)).toEqual(["update_campaign_state", "save_npc", "save_npc", "request_scene_image"])
+    expect(await MaddoxCampaignMessageModel.findOne(narration).lean()).not.toHaveProperty("pendingPublications")
+    expect(schedulePicture).not.toHaveBeenCalled()
+    expect(campaignMemoriesStore.all(id).filter(m => m.text.includes(letter))).toHaveLength(1)
+    const callsBefore = calls.length
+    await MaddoxNpcModel.create({ campaignId: id, name: "Vigia", nameKey: "vigia", visibility: "master" })
+    const { scheduleAutoNpcPortraits } = await import("@/features/maddox/server/scene-images")
+    vi.mocked(scheduleAutoNpcPortraits).mockRejectedValueOnce(new Error("Queda após gravar a NPC"))
+    await retry()
     await waitForCampaignIdle(id)
+    expect(await MaddoxNpcModel.exists({ campaignId: id, name: "Lia", visibility: "players" })).toBeTruthy()
+    expect(schedulePicture).not.toHaveBeenCalled()
+    await retry()
+    await waitForCampaignIdle(id)
+    expect(calls).toHaveLength(callsBefore)
+    expect(pauseReview).toHaveBeenCalledTimes(2)
+    expect(reviews.filter(r => r.saída.includes("save_memory") && r.saída.includes(letter))).toHaveLength(2)
+    expect((await MaddoxCampaignModel.findById(id).lean())?.state).toMatchObject({ scene: "Farol aceso", updatedTurn: 3 })
+    expect(await MaddoxNpcModel.exists({ campaignId: id, name: "Lia", visibility: "players" })).toBeTruthy()
+    expect(await MaddoxNpcModel.exists({ campaignId: id, nameKey: "vigia" })).toBeNull()
+    expect(await MaddoxNpcModel.countDocuments({ campaignId: id, name: "Ivo", visibility: "players" })).toBe(1)
+    expect(schedulePicture).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ npcs: ["Lia", "Ivo"], messageId: recorded!._id, turnNumber: 3 }), expect.anything())
+    expect(await MaddoxCampaignMessageModel.findOne(narration).select("+pendingPublications").lean()).not.toHaveProperty("pendingPublications")
     expect((await MaddoxCampaignMessageModel.findOne({ campaignId: id, kind: "narration", turnNumber: 3 }).lean())?.content).toContain(letter)
     expect(campaignMemoriesStore.all(id).filter(m => m.text.includes(letter))).toHaveLength(1)
     expect(JSON.stringify(await searchJournal(id, { q: "escrivão" }, player))).toContain(letter)

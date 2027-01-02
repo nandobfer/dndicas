@@ -37,7 +37,7 @@ interface CampaignHub {
 export interface MaddoxJobMeta {
     plan?: { version: string; chapter?: string; marks: string[]; reached: string[]; protectedIds?: string[] }
     reviewPublication?: (output: string, tool?: { narration?: string }) => Promise<void>
-    publicDrafts?: { tool: string; apply: (narration: string) => Promise<void> }[]
+    publicDrafts?: import("../models/maddox-campaign-message").PublicationQueue
     recordPrivateMemories?: (memories: unknown[]) => Promise<void>
     pendingNpc?: Promise<void>
     /** `rest-exchange` (DND-58): o Maddox avalia as trocas pedidas depois de um descanso. `reminder` (DND-59): o Maddox

@@ -145,7 +145,15 @@ export interface IMaddoxActionOptions {
  * Mensagem da mesa (Maddox 3) — `maddox_campaign_messages`. Um documento por mensagem (o histórico cresce
  * sem limite). Declaração e "não fazer nada" (`turnAction: true`) são únicas por membro e turno.
  */
+export interface PublicationQueue {
+    known: unknown
+    memories: unknown[]
+    notes: unknown[]
+    requests: { tool: string; input: Record<string, unknown>; output: string; memoryKey?: string }[]
+}
+
 export interface IMaddoxCampaignMessage {
+    pendingPublications?: PublicationQueue
     planEvent?: { version: string; chapter?: string; reached: string[]; closing?: { title: string; summary: string } | null }
     _id: Types.ObjectId
     campaignId: Types.ObjectId
@@ -268,6 +276,7 @@ const MaddoxCampaignMessageSchema = new Schema<IMaddoxCampaignMessage>(
         error: { type: String, default: null },
         segment: { type: Number, default: 0 },
         planEvent: { type: Schema.Types.Mixed, select: false },
+        pendingPublications: { type: Schema.Types.Mixed, select: false },
         check: {
             type: new Schema<IMaddoxCheck>(
                 {

@@ -81,6 +81,8 @@ import type { CampaignMemoryView } from "@/features/engramind/campaign-memory-fo
 const log = loggerFor({ module: "maddox", feature: "narrator-tools" })
 
 export interface MaddoxToolContext {
+    /** Identificação interna da escrita retomável, estável mesmo após renomear o NPC. */
+    publicationId?: string
     personal?: boolean
     campaignId: Types.ObjectId
     turnNumber: number
@@ -97,6 +99,8 @@ export interface MaddoxMasterTool {
 }
 
 export class MaddoxToolError extends Error {}
+
+export const deferredTools = ["save_memory", "save_npc", "update_campaign_state", "update_character_state", "request_scene_image"]
 
 function recordReached(context: MaddoxToolContext, reached: string[]) {
     if (!reached.length) return
@@ -181,6 +185,7 @@ async function saveNpc(context: MaddoxToolContext, input: SaveNpcInput, reserve?
     const nameKey = keyOf(name)
     if (!nameKey) throw new MaddoxToolError("Informe o nome do NPC.")
     const set: Record<string, unknown> = {}
+    if (context.publicationId) set.lastPublication = context.publicationId
     if (input.publicDescription !== undefined) set.publicDescription = fit.fit("publicDescription", input.publicDescription)
     if (input.masterNotes !== undefined) set.masterNotes = fit.fit("masterNotes", input.masterNotes)
     if (input.visibility) set.visibility = input.visibility
@@ -1866,19 +1871,28 @@ export async function runMaddoxTool(tool: MaddoxMasterTool, context: MaddoxToolC
                 if (tool.name !== "save_npc" || key !== "masterNotes") publication[key] = value
             }
             const review = job?.reviewPublication
+            const queue = job?.publicDrafts
+            let memoryKey: string | undefined
+            if (queue && tool.name === "save_memory") {
+                const { memoryKeyOf } = await import("@/features/engramind/campaign-memory-format")
+                const { kind, title } = parsed.data as { kind: Parameters<typeof memoryKeyOf>[0]; title: string }
+                if (!keyOf(clip(title, MADDOX_TOOL_NAME_MAX))) throw new MaddoxToolError("Informe o título da memória.")
+                memoryKey = memoryKeyOf(kind, clip(title, MADDOX_TOOL_NAME_MAX))
+                // Inclui correções para "Só mestre", que são gravadas imediatamente.
+                queue.requests = queue.requests.filter(request => request.memoryKey !== memoryKey)
+            }
             if (review && !(tool.name === "save_memory" && publication.visibility === "master")) {
                 const output = JSON.stringify({ tool: tool.name, publication })
                 // Estas ferramentas escrevem diretamente no Diário. A declaração ainda não comprova o resultado.
-                if (job?.publicDrafts && ["save_memory", "save_npc", "update_campaign_state", "update_character_state"].includes(tool.name)) {
+                if (queue && deferredTools.includes(tool.name)) {
                     if (tool.name === "update_campaign_state" && Array.isArray(parsed.data.reached)) {
                         // O vínculo privado precisa entrar no planEvent da própria mensagem, antes da escrita pública.
                         recordReached(context, z.array(z.uuid()).parse(parsed.data.reached))
                         delete parsed.data.reached
                     }
-                    job.publicDrafts.push({ tool: tool.name, apply: async narration => {
-                        await review(output, { narration })
-                        await execute()
-                    } })
+                    if (tool.name === MADDOX_SCENE_IMAGE_TOOL_NAME && queue.requests.some(r => r.tool === tool.name))
+                        throw new MaddoxToolError("Já existe uma imagem pedida nesta narração: uma por narração.")
+                    queue.requests.push({ tool: tool.name, input: parsed.data, output, memoryKey })
                     return { draft: true, aviso: "O registro será conferido e aplicado depois da narração. Narre a descoberta antes de considerá-la pública." }
                 }
                 await review(output, {})

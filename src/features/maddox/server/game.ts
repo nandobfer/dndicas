@@ -34,6 +34,7 @@ import {
     MaddoxCharacterModel,
     MaddoxCombatModel,
     MaddoxNpcModel,
+    MaddoxSceneImageModel,
     type IMaddoxCampaign,
     type IMaddoxCombat,
     type IMaddoxNpc,
@@ -155,7 +156,11 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
             await publishGameChanged(campaignId)
             return
         }
-        const existing = await MaddoxCampaignMessageModel.findOne({ campaignId, turnNumber, kind: "narration", ...segmentFilter(round) }).select("_id +planEvent").lean<MessageDoc>()
+        const existing = await MaddoxCampaignMessageModel.findOne({ campaignId, turnNumber, kind: "narration", ...segmentFilter(round) }).select("_id turnNumber content +planEvent +pendingPublications").lean<MessageDoc>()
+        if (existing?.pendingPublications) {
+            await commitPublications(campaign, existing, jobId, token, round)
+            await scheduleDraftImages(campaignId, jobId, turnNumber, round, existing._id)
+        }
         if (existing?.planEvent?.closing && existing.planEvent.version === campaign.plan?.current) {
             const { title, summary } = existing.planEvent.closing
             await (await import("./level-ups")).recordChapter(campaignId, title, summary, turnNumber, { token, id: existing._id })
@@ -219,6 +224,9 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
             const combatCard = (plan: { event: "start" | "end"; combatId: Types.ObjectId }) => ({ campaignId, turnNumber, phase: "master" as const, kind: "combat" as const, content: "", segment: round, combat: plan })
             const { maddoxJobMeta, jobDraftProgression } = await import("./game-live")
             const position = maddoxJobMeta(String(campaignId),jobId)?.plan
+            const pendingPublications = maddoxJobMeta(String(campaignId), jobId)?.publicDrafts
+            // A ilustração só pode consultar NPCs depois das escritas do Diário.
+            pendingPublications?.requests.sort((a, b) => Number(a.tool === "request_scene_image") - Number(b.tool === "request_scene_image"))
             const progression = jobDraftProgression(String(campaignId),jobId)
             const planEvent = campaign.plan?.current ? { version: campaign.plan.current, chapter: position?.chapter, reached: position?.reached ?? [], closing: progression?.chapter } : undefined
             if (!isActiveMaddoxJob(String(campaignId), jobId)) throw new GenerationInterruptedError()
@@ -227,7 +235,8 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
                     ...combat.messages.filter((plan) => plan.event === "start").map(combatCard),
                     // Bloco de um adversário (DND-25): os dados (cards das ações) vêm antes da narração dele.
                     ...(blockBefore?.kind === "npc" ? tacticalMessages : []),
-                    { campaignId, turnNumber, phase: "master", kind: "narration", content, segment: round, planEvent, actionOptions, opexNpcFailures: opexNpcFailures.length ? opexNpcFailures : null },
+                    { campaignId, turnNumber, phase: "master", kind: "narration", content, segment: round, planEvent, actionOptions, opexNpcFailures: opexNpcFailures.length ? opexNpcFailures : null,
+                        pendingPublications: pendingPublications?.requests.length ? pendingPublications : undefined },
                     ...(restDoc ? [restDoc] : []),
                     ...drafts.map((draft) => draftCheckMessage(campaignId, turnNumber, round, draft)),
                     ...(blockBefore?.kind === "npc" ? [] : tacticalMessages),
@@ -237,16 +246,7 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
                 { ordered: true },
             )
             const message = inserted.find((item) => item.kind === "narration")
-            const publications = maddoxJobMeta(String(campaignId), jobId)?.publicDrafts
-            if (message && publications) {
-                for (const draft of publications.splice(0)) {
-                    if (!isActiveMaddoxJob(String(campaignId), jobId)) throw new GenerationInterruptedError()
-                    try { await draft.apply(message.content) }
-                    catch {
-                        log.warn({ campaignId: String(campaignId), turnNumber, tool: draft.tool }, "[maddox] registro público não aplicado após a narração")
-                    }
-                }
-            }
+            if (message?.pendingPublications) await commitPublications(campaign, message, jobId, token, round)
             if (planEvent?.closing && progression) {
                 await (await import("./level-ups")).recordChapter(campaignId, planEvent.closing.title, planEvent.closing.summary, turnNumber, { token, id: message!._id })
                 progression.chapter = null
@@ -345,8 +345,63 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
     await publishGameChanged(campaignId)
 }
 
-/** Pede a imagem e os retratos que o narrador deixou no job. Falha não derruba o turno (aviso no log). */
-async function scheduleDraftImages(campaignId: Types.ObjectId, jobId: string, turnNumber: number, round: number, narrationId: Types.ObjectId): Promise<void> {
+/** O tamanho da fila só diminui: identifica a mesma escrita antes e depois da retomada. */
+async function commitPublications(campaign: CampaignDoc, message: MessageDoc, jobId: string, token: string, round: number) {
+    const queue = message.pendingPublications
+    if (!queue?.requests.length) return
+    const campaignId = campaign._id
+    const id = String(campaignId)
+    const { turnNumber, planEvent } = message
+    const { maddoxJobMeta } = await import("./game-live")
+    const job = maddoxJobMeta(id, jobId)
+    if (!job || !planEvent || planEvent.version !== campaign.plan?.current) throw new GenerationInterruptedError()
+    const { narrative, publicationReview, PublicationDenied } = await import("./plan/context")
+    const { loadNarrator, publicationClassifier } = await import("./narrator")
+    const { maddoxEndUser } = await import("./ai-end-user")
+    const { MADDOX_NARRATOR_TOOLS, deferredTools, MaddoxToolError, MADDOX_SCENE_IMAGE_TOOL_NAME } = await import("./master-tools")
+    const decision = await narrative(campaign)
+    job.plan ??= { version: planEvent.version, chapter: planEvent.chapter, marks: [], reached: planEvent.reached, protectedIds: decision.protectedIds }
+    const scope = { _id: message._id, campaignId, discardedBy: null, "planEvent.version": planEvent.version }
+    for (const [index, draft] of queue.requests.entries()) {
+        const tool = MADDOX_NARRATOR_TOOLS.find(t => t.name === draft.tool && deferredTools.includes(t.name))
+        if (!tool) throw new Error("Registro pendente inválido.")
+        const input = tool.input.parse(draft.input)
+        const remaining = queue.requests.length - index
+        const publicationId = `${message._id}:${remaining}`
+        const image = draft.tool === MADDOX_SCENE_IMAGE_TOOL_NAME
+        const applied = image
+            ? await MaddoxSceneImageModel.exists({ campaignId, messageId: message._id, source: "tool" })
+            : draft.tool === "save_npc" && await MaddoxNpcModel.exists({ campaignId, lastPublication: publicationId })
+        try {
+            if (!applied) {
+                // Só a revisão disputa o prazo. Uma resposta tardia nunca executa a escrita.
+                await withGenerationTimeout(async signal => {
+                    const { model } = await loadNarrator(campaign.rigor)
+                    const { classify, window } = await publicationClassifier(id, model, maddoxEndUser(campaign), signal)
+                    const review = await publicationReview(id, planEvent.version, decision, queue.known, classify, [], queue.memories, window, queue.notes)
+                    await review(draft.output, { narration: message.content })
+                }, maddoxJobSignal(id, jobId))
+                if (!await MaddoxCampaignModel.exists({ _id: campaignId, "turn.generating.token": token, "plan.current": planEvent.version })
+                    || !isActiveMaddoxJob(id, jobId)) throw new GenerationInterruptedError()
+                await tool.execute({ campaignId, jobId, turnNumber, publicationId }, input as never)
+                if (image) await scheduleDraftImages(campaignId, jobId, turnNumber, round, message._id, true)
+            }
+        } catch (error) {
+            if (error instanceof GenerationInterruptedError) throw error
+            if (!(error instanceof PublicationDenied) && !(error instanceof MaddoxToolError && draft.tool !== "save_memory"))
+                throw new Error("Não foi possível concluir os registros da narração. A mesa retomará as pendências.")
+            log.warn({ campaignId: id, turnNumber, tool: draft.tool }, "[maddox] registro público recusado após a narração")
+        }
+        const saved = await MaddoxCampaignMessageModel.collection.updateOne(
+            { ...scope, "pendingPublications.requests": { $size: remaining } },
+            remaining === 1 ? { $unset: { pendingPublications: 1 } } : { $pop: { "pendingPublications.requests": -1 } },
+        )
+        if (!saved.matchedCount) throw new GenerationInterruptedError()
+    }
+}
+
+/** Em uma publicação durável, a falha de agendamento mantém o pedido para retomada. */
+async function scheduleDraftImages(campaignId: Types.ObjectId, jobId: string, turnNumber: number, round: number, narrationId: Types.ObjectId, durable = false): Promise<void> {
     const { sceneImage, npcPortraits } = takeDraftImages(String(campaignId), jobId)
     if (!sceneImage && !npcPortraits.length) return
     try {
@@ -372,6 +427,7 @@ async function scheduleDraftImages(campaignId: Types.ObjectId, jobId: string, tu
         }
         await images.scheduleNpcPortraits(campaignId, npcPortraits, env)
     } catch (error) {
+        if (durable) throw error
         log.warn({ err: error instanceof Error ? error.message : String(error), campaignId: String(campaignId), turnNumber }, "[maddox] falha ao pedir a imagem da cena")
     }
 }
